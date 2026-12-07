@@ -1,12 +1,15 @@
-// 宿主幂等关停回收、清理错误汇总与运行时状态/统计观测接口。
+// 宿主幂等关停回收、插件优雅重启（RestartPlugin）、常驻预热启动、清理错误汇总与运行时状态观测。
 package pluginhost
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 // Close 拒绝所有新请求，取消全部在途启动，关闭 UI 合批器；
@@ -21,7 +24,6 @@ func (h *Host) Close(ctx context.Context) error {
 
 	doneCh := h.startCloseOnce()
 
-	// 若清理此前已彻底完成，直接确定性核对归零并返回 nil。
 	select {
 	case <-doneCh:
 		return h.verifyCloseSettled()
@@ -73,10 +75,7 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 	h.closeDone = doneCh
 
 	instSet := make(map[*runningInstance]struct{}, len(h.allInsts))
-	var (
-		startCancels []context.CancelFunc
-		builtins     []*builtinEntry
-	)
+	var startCancels []context.CancelFunc
 	for _, ps := range h.pendingStarts {
 		startCancels = append(startCancels, ps.cancel)
 	}
@@ -100,21 +99,22 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 		ep.state = StateStopping
 		ep.mu.Unlock()
 	}
-	for _, b := range h.builtins {
-		builtins = append(builtins, b)
-	}
 	insts := make([]*runningInstance, 0, len(instSet))
 	for inst := range instSet {
 		insts = append(insts, inst)
 	}
+	lifeCancel := h.lifeCancel
 	h.mu.Unlock()
 
+	if lifeCancel != nil {
+		lifeCancel()
+	}
 	// 在释放 L1 锁 h.mu 之后再清零并派发 Steward 回调，彻底杜绝回调重入 Host 方法引发自锁或 ABBA 死锁。
 	if h.steward != nil {
 		h.steward.clear()
 	}
 
-	go h.runCloseOnce(doneCh, insts, startCancels, builtins)
+	go h.runCloseOnce(doneCh, insts, startCancels)
 	return doneCh
 }
 
@@ -122,7 +122,6 @@ func (h *Host) runCloseOnce(
 	doneCh chan struct{},
 	insts []*runningInstance,
 	startCancels []context.CancelFunc,
-	builtins []*builtinEntry,
 ) {
 	defer close(doneCh)
 
@@ -131,9 +130,6 @@ func (h *Host) runCloseOnce(
 	}
 	if h.uiBatch != nil {
 		h.uiBatch.Close()
-	}
-	for _, b := range builtins {
-		b.stop()
 	}
 
 	grace := h.cfg.ShutdownGrace
@@ -169,9 +165,6 @@ func (h *Host) runCloseOnce(
 
 	wg.Wait()
 	h.startWG.Wait()
-	for _, b := range builtins {
-		<-b.doneCh
-	}
 
 	// 兜底强杀在途启动尾声新登记的实例，并严格等待全部全局进程名额（含 Refresh 摘表中的退役实例 Wait）归零。
 	for {
@@ -236,12 +229,8 @@ func (h *Host) RunningPID(pluginID string) (int, bool) {
 // InstanceGeneration 返回指定插件当前活跃运行实例的唯一实例代际（无运行实例时返回 "", false）。
 func (h *Host) InstanceGeneration(pluginID string) (string, bool) {
 	h.mu.RLock()
-	b := h.builtins[pluginID]
 	ep := h.externals[pluginID]
 	h.mu.RUnlock()
-	if b != nil {
-		return b.instanceGen, true
-	}
 	if ep == nil {
 		return "", false
 	}
@@ -263,14 +252,129 @@ func (h *Host) State(pluginID string) (RuntimeState, bool) {
 	}
 	ep.mu.Lock()
 	defer ep.mu.Unlock()
+	if ep.state == StateDisabledByUser || ep.state == StateWaitingDeps || ep.state == StateQuarantined || ep.state == StateStopping {
+		return ep.state, true
+	}
 	if open, _ := ep.breaker.isOpen(h.clock.Now()); open {
 		return StateOpenCircuit, true
 	}
 	return ep.state, true
 }
 
+// StagedUIAssets 返回指定插件私有不可变 staging 下的前端 ui/ 目录、安装代际与经核验的资产列表。
+// 若插件已启用且声明了 uiAssets 但尚未暂存，将在锁外按需完成逐字节校验与 staging 后缓存返回。
+func (h *Host) StagedUIAssets(pluginID string) (dir string, generation string, assets []pluginapi.AssetDigest, ok bool) {
+	if h == nil || h.closed.Load() || pluginID == "" {
+		return "", "", nil, false
+	}
+	h.mu.RLock()
+	ep := h.externals[pluginID]
+	h.mu.RUnlock()
+	if ep == nil {
+		return "", "", nil, false
+	}
+
+	ep.mu.Lock()
+	cand := ep.current
+	if cand == nil || cand.Disabled() || ep.userDisabled || ep.waitingDeps || len(cand.Manifest.UIAssets) == 0 {
+		ep.mu.Unlock()
+		return "", "", nil, false
+	}
+	if ep.stagedImage != nil && ep.stagedImage.Generation == cand.Generation && ep.stagedImage.StagedUIDir != "" {
+		img := *ep.stagedImage
+		ep.mu.Unlock()
+		return img.StagedUIDir, img.Generation, cloneAssetDigests(img.UIAssets), true
+	}
+	snap := *cand
+	ep.mu.Unlock()
+
+	if h.cfg.StagingDir == "" {
+		return "", "", nil, false
+	}
+	img, err := prepareStagedImage(h.cfg.StagingDir, &snap)
+	if err != nil || img.StagedUIDir == "" {
+		return "", "", nil, false
+	}
+
+	h.mu.Lock()
+	ep.mu.Lock()
+	stillValid := !h.closed.Load() &&
+		h.externals[pluginID] == ep &&
+		ep.current != nil &&
+		!ep.current.Disabled() &&
+		!ep.userDisabled &&
+		!ep.waitingDeps &&
+		ep.current.Generation == snap.Generation &&
+		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
+	if stillValid {
+		cp := img
+		ep.stagedImage = &cp
+	}
+	ep.mu.Unlock()
+	if stillValid {
+		h.rebuildCatalogLocked()
+	}
+	h.mu.Unlock()
+	if !stillValid {
+		return "", "", nil, false
+	}
+	return img.StagedUIDir, img.Generation, cloneAssetDigests(img.UIAssets), true
+}
+
 func (h *Host) countRunningProcesses() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.reservedProcs
+}
+
+// RestartPlugin 优雅停止目标插件当前运行中的旧实例（若正在运行）；
+// 若该插件处于启用态、未等待依赖且声明 ActivationOnStartup，则在旧实例回收完毕后立即按需重新拉起，否则待下次调用懒启动。
+func (h *Host) RestartPlugin(ctx context.Context, pluginID string) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkPreAbortedContext(ctx); err != nil {
+		return err
+	}
+
+	var (
+		toCancels       []context.CancelFunc
+		toStop          []*runningInstance
+		ep              *externalPlugin
+		shouldAutoStart bool
+	)
+
+	h.mu.Lock()
+	if h.closed.Load() {
+		h.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	ep = h.externals[id]
+	if ep == nil {
+		h.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("plugin %q not found", id))
+	}
+	ep.mu.Lock()
+	collectAndClearRunningLocked(ep, &toCancels, &toStop)
+	ep.resetDynamicToolsLocked()
+	if ep.state == StateReady || ep.state == StateStarting || ep.state == StateStopping {
+		ep.state = ep.idleFallbackStateLocked()
+	}
+	shouldAutoStart = h.launcher.Available() && ep.isAutoStartCandidateLocked()
+	ep.mu.Unlock()
+	h.rebuildCatalogLocked()
+	h.mu.Unlock()
+
+	h.stopInstancesAsync(toCancels, toStop)
+	if !shouldAutoStart {
+		return nil
+	}
+	return h.startAutoPlugin(ctx, ep)
 }

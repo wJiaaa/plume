@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -336,4 +337,59 @@ func sameImageAttachments(a, b []llm.Content) bool {
 		}
 	}
 	return true
+}
+
+// InlineQuoteSlot 描述待展开的一条行内引文占位标识与正文。
+type InlineQuoteSlot struct {
+	Token string
+	Text  string
+}
+
+// ExpandInlineQuoteSlots 将正文中的【quote:<id>】占位符原位展开为 Markdown 引用块，并返回未在正文中出现的槽位索引。
+func ExpandInlineQuoteSlots(text string, slots []InlineQuoteSlot) (string, []int) {
+	if len(slots) == 0 {
+		return strings.TrimSpace(text), nil
+	}
+	chips := make([]richinput.InlineChip, 0, len(slots))
+	idxByToken := make(map[string]int, len(slots))
+	allUnplaced := make([]int, len(slots))
+	for i, slot := range slots {
+		allUnplaced[i] = i
+		if slot.Token != "" {
+			chips = append(chips, richinput.InlineChip{ID: slot.Token, Token: slot.Token})
+			idxByToken[slot.Token] = i
+		}
+	}
+	if len(chips) == 0 || !strings.Contains(text, "【") {
+		return strings.TrimSpace(text), allUnplaced
+	}
+	hits := richinput.ScanChipPlaceholders(text, chips)
+	if len(hits) == 0 {
+		return strings.TrimSpace(text), allUnplaced
+	}
+	placed := make([]bool, len(slots))
+	var blocks []string
+	cursor := 0
+	for _, hit := range hits {
+		if before := strings.TrimSpace(text[cursor:hit.Start]); before != "" {
+			blocks = append(blocks, before)
+		}
+		if idx, ok := idxByToken[hit.Chip.ID]; ok {
+			placed[idx] = true
+			if q := strings.TrimSpace(slots[idx].Text); q != "" {
+				blocks = append(blocks, "> "+strings.ReplaceAll(q, "\n", "\n> "))
+			}
+		}
+		cursor = hit.End
+	}
+	if tail := strings.TrimSpace(text[cursor:]); tail != "" {
+		blocks = append(blocks, tail)
+	}
+	var unplaced []int
+	for i := range slots {
+		if !placed[i] {
+			unplaced = append(unplaced, i)
+		}
+	}
+	return strings.Join(blocks, "\n\n"), unplaced
 }

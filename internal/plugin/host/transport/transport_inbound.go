@@ -1,9 +1,16 @@
-// 宿主侧入站协议帧路由：响应结算、插件反向能力请求拦截与声明式 UI/取消通知处理。
+// transport_inbound.go 实现宿主侧 v2 入站响应结算与并发反向请求（capability.request / ui.host_action / service.call）派发。
 package transport
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/plugin/host/capgate"
 )
 
 func (t *HostTransport) handleFrame(env pluginapi.Envelope) error {
@@ -29,12 +36,6 @@ func (t *HostTransport) handleResponse(env pluginapi.Envelope) error {
 	if active {
 		delete(t.pending, env.ID)
 		t.tombstones.add(env.ID)
-		if t.activeToolCallID == env.ID {
-			t.activeToolCallID = ""
-		}
-		if t.activeUIActionID == env.ID {
-			t.activeUIActionID = ""
-		}
 		t.mu.Unlock()
 		if env.OK != nil && *env.OK {
 			ch <- hostCallResult{body: env.Body}
@@ -62,6 +63,15 @@ func (t *HostTransport) handleResponse(env pluginapi.Envelope) error {
 	return pluginapi.NewError(pluginapi.CodeProtocolError, "response for unknown host request id")
 }
 
+func isSupportedPluginRequestOp(op pluginapi.Op) bool {
+	switch op {
+	case pluginapi.OpCapabilityRequest, pluginapi.OpUIHostAction, pluginapi.OpServiceCall:
+		return true
+	default:
+		return false
+	}
+}
+
 func (t *HostTransport) handlePluginRequest(env pluginapi.Envelope) error {
 	prefix, seq, ok := pluginapi.ParseRequestID(env.ID)
 	if !ok || prefix != 'p' {
@@ -73,95 +83,192 @@ func (t *HostTransport) handlePluginRequest(env pluginapi.Envelope) error {
 		return pluginapi.NewError(pluginapi.CodeProtocolError, "plugin request id must strictly increase")
 	}
 	t.lastPluginSeq = seq
+	if t.closed {
+		t.mu.Unlock()
+		return nil
+	}
 	if len(t.inboundCaps) >= hostMaxInboundInflight {
 		t.mu.Unlock()
 		_ = t.sendPluginError(env.ID, pluginapi.NewError(pluginapi.CodeBusy, "too many in-flight plugin requests"))
 		return nil
 	}
-	activeToolID := t.activeToolCallID
-	t.mu.Unlock()
-
-	if env.Op != pluginapi.OpCapabilityRequest {
+	if !isSupportedPluginRequestOp(env.Op) {
+		t.mu.Unlock()
 		_ = t.sendPluginError(env.ID, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported plugin-to-host operation"))
 		return nil
 	}
+	reqCtx, cancel := context.WithTimeout(context.Background(), time.Duration(env.TimeoutMs)*time.Millisecond)
+	t.inboundCaps[env.ID] = cancel
+	t.mu.Unlock()
 
-	req, err := pluginapi.DecodeCapabilityRequest(env.Body)
-	if err != nil {
-		_ = t.sendPluginError(env.ID, ToHostPluginErr(err, pluginapi.CodeInvalidArgument))
-		return nil
-	}
-	if activeToolID == "" || req.ParentID != activeToolID {
-		if t.cb.OnCapabilityDeny != nil {
-			t.cb.OnCapabilityDeny()
-		}
-		_ = t.sendPluginError(env.ID, pluginapi.NewError(pluginapi.CodePermissionDenied, "capability parentId is not an active tool.call"))
-		return nil
-	}
-
-	// Wave 1 冻结策略：宿主始终拒绝所有特权能力请求，无论清单是否声明，零文件/命令/审批副作用。
-	if t.cb.OnCapabilityDeny != nil {
-		t.cb.OnCapabilityDeny()
-	}
-	_ = t.sendPluginError(env.ID, pluginapi.NewError(pluginapi.CodePermissionDenied, "capability denied by host policy"))
+	go t.dispatchPluginRequest(reqCtx, cancel, env)
 	return nil
 }
 
-func (t *HostTransport) handlePluginNotify(env pluginapi.Envelope) error {
-	switch env.Op {
-	case pluginapi.OpCancel:
-		body, err := pluginapi.DecodeCancelBody(env.Body)
-		if err != nil {
-			return err
+func (t *HostTransport) dispatchPluginRequest(reqCtx context.Context, cancel context.CancelFunc, env pluginapi.Envelope) {
+	released := false
+	releaseInbound := func() {
+		if released {
+			return
 		}
-		prefix, _, ok := pluginapi.ParseRequestID(body.RequestID)
-		if !ok || prefix != 'p' {
-			return pluginapi.NewError(pluginapi.CodeProtocolError, "plugin cancel notify may only cancel p: requests")
-		}
+		released = true
+		cancel()
 		t.mu.Lock()
-		cancel := t.inboundCaps[body.RequestID]
+		delete(t.inboundCaps, env.ID)
 		t.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		return nil
-
-	case pluginapi.OpUIPublish:
-		pub, err := pluginapi.DecodeUIPublishBody(env.Body)
-		if err != nil {
-			if t.cb.OnUIDrop != nil {
-				t.cb.OnUIDrop()
-			}
-			return nil
-		}
-		t.mu.Lock()
-		validParent := (t.activeToolCallID != "" && pub.ParentID == t.activeToolCallID) ||
-			(t.activeUIActionID != "" && pub.ParentID == t.activeUIActionID)
-		t.mu.Unlock()
-
-		if !validParent || !t.cb.AllowUIPublish || t.cb.UIBatch == nil {
-			if t.cb.OnUIDrop != nil {
-				t.cb.OnUIDrop()
-			}
-			return nil
-		}
-		doc, err := uischema.Decode(pub.Document)
-		if err != nil {
-			if t.cb.OnUIDrop != nil {
-				t.cb.OnUIDrop()
-			}
-			return nil
-		}
-		if !t.cb.UIBatch.Publish(t.cb.PluginID, t.cb.DisplayName, t.cb.Generation, pub.Revision, doc, len(pub.Document)) {
-			if t.cb.OnUIDrop != nil {
-				t.cb.OnUIDrop()
-			}
-		}
-		return nil
-
-	default:
-		return pluginapi.NewError(pluginapi.CodeProtocolError, "unexpected notify op from plugin")
 	}
+	defer releaseInbound()
+
+	var (
+		respBody json.RawMessage
+		callErr  *pluginapi.Error
+	)
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				callErr = pluginapi.NewError(pluginapi.CodeHandlerError, "host inbound handler panicked")
+			}
+		}()
+		switch env.Op {
+		case pluginapi.OpCapabilityRequest:
+			respBody, callErr = t.execCapabilityRequest(reqCtx, env.Body)
+		case pluginapi.OpUIHostAction:
+			respBody, callErr = t.execHostActionRequest(reqCtx, env.Body)
+		case pluginapi.OpServiceCall:
+			respBody, callErr = t.execInboundServiceCall(reqCtx, env.Body)
+		default:
+			callErr = pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported plugin-to-host operation")
+		}
+	}()
+
+	// 先释放入站并发槽位再发送终态响应，防止插件收到回包后立刻发起的新请求误撞 CodeBusy。
+	releaseInbound()
+
+	if callErr != nil {
+		if callErr.Code == pluginapi.CodePermissionDenied && t.cb.OnCapabilityDeny != nil {
+			t.cb.OnCapabilityDeny()
+		}
+		_ = t.sendPluginError(env.ID, callErr)
+		return
+	}
+	if err := t.sendPluginOK(env.ID, respBody); err != nil {
+		_ = t.sendPluginError(env.ID, ToHostPluginErr(err, pluginapi.CodeInvalidResult))
+	}
+}
+
+func (t *HostTransport) execCapabilityRequest(ctx context.Context, raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	req, err := pluginapi.DecodeCapabilityRequest(raw)
+	if err != nil {
+		return nil, ToHostPluginErr(err, pluginapi.CodeInvalidArgument)
+	}
+	if t.cb.CapabilityRouter == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "capability router not configured")
+	}
+	if req.CallID != "" {
+		if turnEntry := t.beginEngineTurnCap(req.CallID); turnEntry != nil {
+			defer t.endEngineTurnCap(turnEntry)
+		}
+	}
+	data, err := t.cb.CapabilityRouter.Invoke(ctx, capgate.Request{
+		Caller:     t.callerIdentity(),
+		Capability: req.Capability,
+		Action:     req.Action,
+		CallID:     req.CallID,
+		SessionID:  req.SessionID,
+		Payload:    req.Payload,
+	})
+	if err != nil {
+		return nil, mapInboundErr(ctx, err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		data = json.RawMessage(`{}`)
+	}
+	encoded, err := json.Marshal(pluginapi.CapabilityResult{Data: data})
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode capability result")
+	}
+	return encoded, nil
+}
+
+func (t *HostTransport) execHostActionRequest(ctx context.Context, raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var req pluginapi.UIHostActionRequest
+	if err := decodeStrictBody(raw, &req, pluginapi.CodeInvalidArgument); err != nil {
+		return nil, ToHostPluginErr(err, pluginapi.CodeInvalidArgument)
+	}
+	if req.Action == "" || len(req.Payload) > pluginapi.MaxPayloadBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid ui.host_action request")
+	}
+	if t.cb.OnHostAction == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "ui.host_action handler not configured")
+	}
+	data, err := t.cb.OnHostAction(ctx, req)
+	if err != nil {
+		return nil, mapInboundErr(ctx, err)
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return json.RawMessage(`{}`), nil
+	}
+	if trimmed[0] == '{' {
+		return trimmed, nil
+	}
+	encoded, err := json.Marshal(struct {
+		Result json.RawMessage `json:"result"`
+	}{Result: trimmed})
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode ui.host_action result")
+	}
+	return encoded, nil
+}
+
+func (t *HostTransport) execInboundServiceCall(ctx context.Context, raw json.RawMessage) (json.RawMessage, *pluginapi.Error) {
+	var req pluginapi.ServiceCallRequest
+	if err := decodeStrictBody(raw, &req, pluginapi.CodeInvalidArgument); err != nil {
+		return nil, ToHostPluginErr(err, pluginapi.CodeInvalidArgument)
+	}
+	if req.Service == "" || req.Method == "" || len(req.Payload) > pluginapi.MaxPayloadBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid service.call request")
+	}
+	if len(req.Payload) == 0 {
+		req.Payload = json.RawMessage(`{}`)
+	}
+	if t.cb.OnServiceCall == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "service.call handler not configured")
+	}
+	resp, err := t.cb.OnServiceCall(ctx, t.callerIdentity(), req)
+	if err != nil {
+		return nil, mapInboundErr(ctx, err)
+	}
+	if len(bytes.TrimSpace(resp.Data)) == 0 {
+		resp.Data = json.RawMessage(`{}`)
+	}
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode service.call response")
+	}
+	return encoded, nil
+}
+
+func (t *HostTransport) sendPluginOK(id string, body json.RawMessage) error {
+	if len(bytes.TrimSpace(body)) == 0 {
+		body = json.RawMessage(`{}`)
+	}
+	env := pluginapi.Envelope{
+		V:    pluginapi.ProtocolVersion,
+		Kind: pluginapi.KindResponse,
+		ID:   id,
+		OK:   pluginapi.BoolPtr(true),
+		Body: body,
+	}
+	err := t.writer.enqueue(env, false)
+	if err != nil {
+		var perr *pluginapi.Error
+		if errors.As(err, &perr) && perr.Code == pluginapi.CodeBusy {
+			return t.writer.enqueue(env, true)
+		}
+	}
+	return err
 }
 
 func (t *HostTransport) sendPluginError(id string, perr *pluginapi.Error) error {
@@ -170,6 +277,23 @@ func (t *HostTransport) sendPluginError(id string, perr *pluginapi.Error) error 
 		Kind:  pluginapi.KindResponse,
 		ID:    id,
 		OK:    pluginapi.BoolPtr(false),
-		Error: perr,
+		Error: normalizeHostPluginErr(perr),
 	}, true)
+}
+
+func mapInboundErr(ctx context.Context, err error) *pluginapi.Error {
+	if err == nil {
+		return nil
+	}
+	var perr *pluginapi.Error
+	if errors.As(err, &perr) {
+		return normalizeHostPluginErr(perr)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "inbound request deadline exceeded")
+	}
+	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return pluginapi.NewError(pluginapi.CodeCancelled, "inbound request cancelled")
+	}
+	return ToHostPluginErr(err, pluginapi.CodeHandlerError)
 }

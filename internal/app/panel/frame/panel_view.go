@@ -21,43 +21,54 @@ import (
 	"plume/internal/app/state"
 )
 
-// buildPanel 画合体圆角卡片右半边的侧边面板：常规模式下按动画进度裁宽度并画左侧 1px 分隔线，
-// 内部保持目标定宽以避免开合或拖拽期间终端反复重排；全屏模式下撑满工作区且隐藏左侧分隔线。
-func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProgress float32, inCardHeader, maximized, compact bool, toggleRightPad float32) {
+// buildPanel 画合体圆角卡片右半边的侧边面板：常规与展开/折叠过渡期间按动画进度裁宽度并平滑淡隐左侧 1px 分隔线，
+// 拖拽或展开滑行期间冻结终端宽度以避免反复触发 SIGWINCH；完全落位全屏态后撑满工作区且隐藏左侧分隔线。
+func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
 	a.pruneDisabledPluginTabs(c)
+	fullyMaximized := maxProgress >= 1 && panelProgress >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+	maxMoving := maxProgress > 0 && !fullyMaximized
+	fullInnerW := kit.SplitShellWidth(innerPanelW, 1)
 	width := kit.SplitShellWidth(innerPanelW, panelProgress)
-	if !maximized && width < 0.5 && !a.Panels.PanelOpen {
+	if !fullyMaximized && width < 0.5 && !a.Panels.PanelOpen {
 		a.Panels.PanelLastBodyW = 0
 		ui.Box(c.Key("panel-shell")).Width(0).Shrink(0).FillHeight().Clip().Bind(&a.Panels.PanelHandle)
 		return
 	}
-	bodyW := max(float32(0), innerPanelW-1)
+	bodyW := max(float32(0), fullInnerW-1)
+	if fullyMaximized {
+		bodyW = max(float32(0), fullInnerW)
+	}
+	shell := ui.Row(c.Key("panel-shell")).FillHeight().AlignItems(ui.Stretch).
+		Background(p.Shell).Clip().Bind(&a.Panels.PanelHandle)
+	if fullyMaximized {
+		shell.Grow(1).MinWidth(0)
+	} else {
+		borderAlpha := max(float32(0), 1-maxProgress)
+		shell.Width(width).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.LineFloat.Alpha(borderAlpha))
+	}
+	a.Panels.PanelRect = shell.Bounds()
 	frozenTermW := float32(0)
-	if maximized {
-		a.Panels.PanelLastBodyW = 0
-	} else if a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging {
+	if fullyMaximized {
+		if a.Panels.PanelRect.W > 0 {
+			a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
+		} else {
+			a.Panels.PanelLastBodyW = bodyW
+		}
+	} else if a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging || maxMoving {
 		frozenTermW = a.Panels.PanelLastBodyW
 	} else {
 		a.Panels.PanelLastBodyW = bodyW
 	}
-	shell := ui.Row(c.Key("panel-shell")).FillHeight().AlignItems(ui.Stretch).
-		Background(p.Shell).Clip().Bind(&a.Panels.PanelHandle)
-	if maximized {
-		shell.Grow(1).MinWidth(0)
-	} else {
-		shell.Width(width).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.LineFloat)
-	}
-	a.Panels.PanelRect = shell.Bounds()
 	shell.Children(func() {
 		body := ui.Column(c.Key("panel-body")).FillHeight().Background(p.Shell)
-		if maximized {
+		if fullyMaximized {
 			body.Grow(1).MinWidth(0).FillWidth()
 		} else {
 			body.Width(bodyW).Shrink(0)
 		}
 		// 面板底色是不透明的 p.shell：用 DrawOver 盖同色半透明遮罩与整组 Opacity 视觉等价，
 		// 同时彻底消除滑行期间每帧重建离屏 Canvas/Metal 纹理的显存与内存抖动。
-		if !maximized && panelProgress < 0.999 {
+		if !fullyMaximized && panelProgress < 0.999 {
 			scrim := p.Shell.Alpha(1 - panelProgress)
 			body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 				painter.Fill(r, scrim, 0)
@@ -70,10 +81,10 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 			if inCardHeader {
 				ui.Row(c.Key("panel-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).
 					Padding(0, toggleRightPad, 0, 10).BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
-					a.buildPanelHeaderControls(c, p, compact, p.Shell)
+					a.buildPanelHeaderControls(c, p, compact, p.Shell, maxMoving)
 				})
 			}
-			a.buildPanelPane(c, p, frozenTermW)
+			a.buildPanelPane(c, p, bodyW, frozenTermW)
 		})
 	})
 }
@@ -129,137 +140,7 @@ func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState 
 	return st
 }
 
-// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列时，是否应采用对话在上、面板在下的上下排轴向。
-// 判定仅依赖几何尺寸与非全屏态，不绑定 PanelOpen，确保面板在窄窗执行关闭动画期间仍留在底部平滑收起，不会中途跳回右侧并排。
-func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool) bool {
-	if a == nil || maximized {
-		return false
-	}
-	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth {
-		return false
-	}
-	return stageH <= 0 || stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
-}
-
-// SingleStackedPanelHeight 按当前会话 VerticalShare 计算单屏上下排时的面板高度并夹紧到安全上下界。
-func SingleStackedPanelHeight(a *state.App, stageH float32) float32 {
-	if stageH <= 0 {
-		return paneStackedPanelMin
-	}
-	share := paneDefaultShare
-	if a != nil && a.Panels.SessionPanels != nil {
-		if st := a.Panels.SessionPanels[a.CurrentID]; st != nil && st.VerticalShare > 0 {
-			share = min(paneMaxShare, max(paneMinShare, st.VerticalShare))
-		}
-	}
-	maxH := max(paneStackedPanelMin, stageH-paneStackedChatMin-paneStackedGap)
-	return min(maxH, max(paneStackedPanelMin, float32(math.Round(float64(stageH*share)))))
-}
-
-// BuildMainStageLayout 在主卡片内维护稳定的「对话舞台 + 可选底部堆叠面板」槽位树：
-// 无论横排与上下排切换还是面板开合，chatContent 始终留在同一父节点路径下，避免重挂载导致欢迎页入场动效重播或输入框丢焦。
-func BuildMainStageLayout(a *state.App, h *Host, c *ui.Context, p theme.Palette, stageH, panelProgress float32, stacked, compact bool, chatContent func()) {
-	v := &view{App: a, host: h.orEmpty()}
-	var panelH, shownH float32
-	if stacked {
-		v.pruneDisabledPluginTabs(c)
-		panelH = SingleStackedPanelHeight(a, stageH)
-		shownH = kit.SplitShellWidth(panelH, panelProgress)
-		a.Panels.PanelLastBodyW = 0
-	}
-	showPanel := stacked && shownH >= 1
-	if stacked && !showPanel && !a.Panels.PanelOpen {
-		a.Panels.PanelRect = ui.Rect{}
-	}
-	canVertResize := stacked && a.Panels.PanelOpen && panelProgress >= 0.99 && stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
-	if !canVertResize && a.Panels.SessionPanels != nil {
-		if st := a.Panels.SessionPanels[a.CurrentID]; st != nil {
-			st.VertDragActive, st.VertDragDeltaY = false, 0
-		}
-	}
-
-	host := ui.Box(c.Key("single-stacked-host")).Grow(1).MinWidth(0).FillHeight()
-	host.Children(func() {
-		col := ui.Column(c.Key("single-stacked-col")).Fill()
-		if showPanel {
-			col.Gap(paneStackedGap)
-		}
-		col.Children(func() {
-			ui.Row(c.Key("single-stacked-chat")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(chatContent)
-			if showPanel {
-				bodyH := max(float32(0), panelH-1)
-				shell := ui.Column(c.Key("panel-shell")).Height(shownH).Shrink(0).FillWidth().
-					Background(p.Shell).BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat).Clip().Bind(&a.Panels.PanelHandle)
-				if !a.Panels.PanelOpen {
-					shell.IgnoreInput(true)
-				}
-				a.Panels.PanelRect = shell.Bounds()
-				shell.Children(func() {
-					// 内部保持目标定高并由外层按 shownH 裁切，避免开合滑行期间开始页居中抖动或终端逐帧触发 SIGWINCH。
-					body := ui.Column(c.Key("panel-body")).Height(bodyH).Shrink(0).FillWidth().Background(p.Shell)
-					if panelProgress < 0.999 {
-						scrim := p.Shell.Alpha(1 - panelProgress)
-						body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-							painter.Fill(r, scrim, 0)
-						})
-					}
-					if !a.Panels.PanelOpen {
-						body.IgnoreInput(true)
-					}
-					body.Children(func() {
-						ui.Row(c.Key("panel-stacked-header")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().
-							AlignItems(ui.Center).Padding(0, 8, 0, 10).
-							BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
-							v.buildPanelHeaderControls(c, p, compact, p.Shell)
-						})
-						v.buildPanelPane(c, p, 0)
-					})
-				})
-			}
-		})
-
-		// 纵向拖拽调高热区：严格遵守 MyGo !held 与 PressCanceled 双路径清态。
-		if canVertResize {
-			st := v.ensureSessionPanelWidthSlot(a.CurrentID)
-			m := locales.In(c.Locale())
-			chatH := max(float32(0), stageH-panelH-paneStackedGap)
-			hit := ui.Box(c.Key("single-panel-vert-resizer")).Absolute().
-				Left(0).Right(0).Top(max(float32(0), chatH-2)).Height(paneSplitterHit).
-				ZIndex(20).Cursor(ui.CursorResizeRow).Role(ui.RoleSplitter).Label(m.PanelResizeLabel())
-			_, dy, held := hit.Dragged()
-			switch {
-			case hit.PressCanceled():
-				st.VertDragActive, st.VertDragDeltaY = false, 0
-			case hit.DoubleClicked():
-				st.VertDragActive, st.VertDragDeltaY = false, 0
-				st.VerticalShare = paneDefaultShare
-			case held:
-				if !st.VertDragActive {
-					st.VertDragActive = true
-					st.VertDragStartH = panelH
-					st.VertDragDeltaY = 0
-				}
-				st.VertDragDeltaY += dy
-				if math.Abs(float64(st.VertDragDeltaY)) > 1 && stageH > 0 {
-					maxH := max(paneStackedPanelMin, stageH-paneStackedChatMin-paneStackedGap)
-					nextH := min(maxH, max(paneStackedPanelMin, st.VertDragStartH-st.VertDragDeltaY))
-					st.VerticalShare = min(paneMaxShare, max(paneMinShare, nextH/stageH))
-				}
-			default:
-				if st.VertDragActive {
-					st.VertDragActive, st.VertDragDeltaY = false, 0
-				}
-			}
-		}
-	})
-}
-
-// BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
-func BuildSingleStackedLayout(a *state.App, h *Host, c *ui.Context, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
-	BuildMainStageLayout(a, h, c, p, stageH, panelProgress, true, compact, chatContent)
-}
-
-func (a *view) buildPanelPane(c *ui.Context, p theme.Palette, frozenTermW float32) {
+func (a *view) buildPanelPane(c *ui.Context, p theme.Palette, bodyW, frozenTermW float32) {
 	tab := a.ActivePanelTab()
 	if tab == nil {
 		if !a.Panels.PanelOpen {
@@ -269,10 +150,10 @@ func (a *view) buildPanelPane(c *ui.Context, p theme.Palette, frozenTermW float3
 		a.buildPanelStartPane(c, nil, p)
 		return
 	}
-	a.buildSinglePanelTabContent(c, tab, p, frozenTermW)
+	a.buildSinglePanelTabContent(c, tab, p, bodyW, frozenTermW)
 }
 
-func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenTermW float32) {
+func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette, bodyW, frozenTermW float32) {
 	switch tab.Kind {
 	case state.PanelStart:
 		a.buildPanelStartPane(c, tab, p)
@@ -289,11 +170,11 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	case state.PanelTasks:
 		a.buildTasksPane(c, p)
 	case state.PanelTrace:
-		a.buildTracePane(c, p)
+		a.buildTracePane(c, p, bodyW)
 	case state.PanelTerminal, "":
 		terminal.BuildTerminalPane(a.App, a.host.Terminal, c, tab, p, frozenTermW)
 	default:
-		a.buildPluginPanelTabContent(c, tab, p)
+		a.buildPluginPanelTabContent(c, tab, p, bodyW)
 	}
 }
 

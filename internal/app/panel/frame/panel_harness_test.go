@@ -162,7 +162,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		}
 		ui.Row(c).Fill().Background(p.Shell).Children(func() {
 			if a.Panels.PanelOpen {
-				panelframe.BuildPanel(&a.App, &a.frameHost, c, p, panelW, 1, false, false, false, 0)
+				panelframe.BuildPanel(&a.App, &a.frameHost, c, p, panelW, 1, 0, false, false, 0)
 			}
 		})
 	}, 1200, 760)

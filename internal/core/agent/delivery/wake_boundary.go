@@ -1,6 +1,35 @@
-// wake_boundary.go 实现 CollabHub 的步骤边界合成消费、钩子返回二次作废重检与中止回退 held 保信。
-// 核心入口：ConsumeBoundary、RestoreHeld、DrainHeld、InvalidateItem、InvalidateChild、HeldCount、ReadyCount。
+// wake_boundary.go 实现 CollabHub 的步骤边界合成消费、钩子返回二次作废重检、中止回退保信与回调动态绑定。
+// 核心入口：SetCallbacks、ConsumeBoundary、RestoreHeld、DrainHeld、InvalidateItem、InvalidateChild、HeldCount、ReadyCount。
 package delivery
+
+// CollabHubCallbacks 用于在运行时装配期动态绑定协作中枢的唤醒与信件生命周期回调（线程安全）。
+type CollabHubCallbacks struct {
+	OnWake             func(sessionID string, kind ReadyKind)
+	OnAutoWakeLimitHit func(sessionID string)
+	OnLetterHeld       func(sessionID string, letters []PeerLetter)
+	OnLetterClosed     func(sessionID string, letters []PeerLetter)
+}
+
+// SetCallbacks 线程安全地替换协作中枢的唤醒与信件回调（非零字段覆盖原值，供壳层装配期挂载）。
+func (h *CollabHub) SetCallbacks(cb CollabHubCallbacks) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if cb.OnWake != nil {
+		h.opts.OnWake = cb.OnWake
+	}
+	if cb.OnAutoWakeLimitHit != nil {
+		h.opts.OnAutoWakeLimitHit = cb.OnAutoWakeLimitHit
+	}
+	if cb.OnLetterHeld != nil {
+		h.opts.OnLetterHeld = cb.OnLetterHeld
+	}
+	if cb.OnLetterClosed != nil {
+		h.opts.OnLetterClosed = cb.OnLetterClosed
+	}
+	h.mu.Unlock()
+}
 
 // InvalidateItem 将指定条目标记作废：立即从聚批与就绪队列移除，并在有在途 ConsumeBoundary 钩子时于二次校验阶段剔除。
 func (h *CollabHub) InvalidateItem(sessionID, itemID string) {
@@ -135,10 +164,11 @@ func (h *CollabHub) ConsumeBoundary(sessionID string, ending bool, validate func
 				s.limitNotified = true
 				limitHit = true
 			}
+			onLimit := h.opts.OnAutoWakeLimitHit
 			h.mu.Unlock()
 			h.notifyLettersHeld(sessionID, heldLetters, heldReason)
-			if limitHit && h.opts.OnAutoWakeLimitHit != nil {
-				h.opts.OnAutoWakeLimitHit(sessionID)
+			if limitHit && onLimit != nil {
+				onLimit(sessionID)
 			}
 			return Batch{}, false
 		}
@@ -201,7 +231,13 @@ func (h *CollabHub) DrainHeld(sessionID string) Batch {
 	}
 	items := s.held
 	s.held = nil
+	ledger := h.opts.Ledger
 	h.mu.Unlock()
+	if ledger != nil {
+		for _, l := range collectLetters(items) {
+			ledger.SetFate(l.ID, LetterRead, "")
+		}
+	}
 	b := Batch{SessionID: sessionID, Items: items}
 	b.RebuildText()
 	return b

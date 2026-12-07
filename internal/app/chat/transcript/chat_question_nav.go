@@ -53,9 +53,11 @@ func FormatConversationTimeFor(m locales.Messages, at, now time.Time) string {
 }
 
 type navQuestion struct {
-	itemIdx int
-	text    string
-	answer  string
+	itemIdx  int
+	msgID    int
+	roundIdx int
+	text     string
+	answer   string
 }
 
 func collectNavQuestions(items []state.TranscriptItem, messages []*state.ChatMessage) []navQuestion {
@@ -77,47 +79,61 @@ func truncateUTF8Runes(s string, maxRunes int) string {
 }
 
 func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem, messages []*state.ChatMessage) []navQuestion {
-	// 仅统计用户提问条目，不足 2 条时外层不展示导航，避免每次流式重绘都扫描和分配 map。
-	userCount := 0
-	for _, it := range items {
-		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
-			userCount++
-		}
-	}
-	if userCount == 0 {
-		return nil
-	}
-	// 按消息对象找到每条非插话用户提问后面的最后一段助手正文作为预览回答，仅对最终命中文本做零分配 UTF-8 截断。
-	answerByUserID := make(map[int]string, userCount)
-	lastUserID := 0
-	for _, m := range messages {
-		if m.Mine {
-			if !m.Steered {
-				lastUserID = m.Id
-			}
-			continue
-		}
-		if lastUserID != 0 {
-			if t := strings.TrimSpace(m.Text); t != "" {
-				answerByUserID[lastUserID] = t
-			}
-		}
-	}
-
-	out := make([]navQuestion, 0, userCount)
+	itemIdxByMsgID := make(map[int]int, len(items))
 	for idx, it := range items {
-		if it.Kind != state.ItemUser || it.Msg == nil || it.Msg.Steered {
-			continue
+		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
+			itemIdxByMsgID[it.Msg.Id] = idx
 		}
-		text := kit.MessagePreviewFallback(it.Msg.SpokenText(), it.Msg.Images, it.Msg.FileRefs, msgs)
-		ans := truncateUTF8Runes(answerByUserID[it.Msg.Id], 600)
-		out = append(out, navQuestion{
-			itemIdx: idx,
-			text:    text,
-			answer:  ans,
-		})
+	}
+	var out []navQuestion
+	roundIdx := 0
+	for roundStart := 0; roundStart < len(messages); roundIdx++ {
+		roundEnd := roundStart + 1
+		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
+			roundEnd++
+		}
+		u := messages[roundStart]
+		if isHumanUserMsg(u) {
+			ans := ""
+			for k := roundStart + 1; k < roundEnd; k++ {
+				if !messages[k].Mine {
+					if t := strings.TrimSpace(messages[k].Text); t != "" {
+						ans = t
+					}
+				}
+			}
+			itemIdx, ok := itemIdxByMsgID[u.Id]
+			if !ok {
+				itemIdx = -1
+			}
+			out = append(out, navQuestion{
+				itemIdx:  itemIdx,
+				msgID:    u.Id,
+				roundIdx: roundIdx,
+				text:     kit.MessagePreviewFallback(u.SpokenText(), u.Images, u.FileRefs, msgs),
+				answer:   truncateUTF8Runes(ans, 600),
+			})
+		}
+		roundStart = roundEnd
 	}
 	return out
+}
+
+func jumpToNavQuestion(c *ui.Context, vp *state.TranscriptViewport, q navQuestion, totalRounds int, roundWeights []int) {
+	vp.Returning = false
+	vp.ListState.HoldPlace()
+	if q.itemIdx >= 0 {
+		vp.PendingJumpMsgID = 0
+		vp.ListState.ScrollTo(q.itemIdx, ui.Start)
+		return
+	}
+	if len(roundWeights) > 0 {
+		vp.Window.RevealForWeights(q.roundIdx, roundWeights)
+	} else {
+		vp.Window.Reveal(q.roundIdx, totalRounds)
+	}
+	vp.PendingJumpMsgID = q.msgID
+	c.AnimationFrame()
 }
 
 func questionWindowBounds(total, center int) (start, end int) {
@@ -130,13 +146,10 @@ func questionWindowBounds(total, center int) (start, end int) {
 // - 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、垂直居中、宽 28px；
 // - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
 // - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
-func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem, paneW float32, p theme.Palette) {
-	if cp != nil && cp.Mode == pane.ModeChild {
-		return
-	}
+func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem, startRound, totalRounds int, roundWeights []int, paneW float32, p theme.Palette) {
 	userCount := 0
-	for _, it := range items {
-		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
+	for _, msg := range view.Messages {
+		if isHumanUserMsg(msg) {
 			userCount++
 			if userCount >= 2 {
 				break
@@ -153,9 +166,13 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 	}
 	vp := a.TranscriptViewportFor(cp, view)
 	firstVis, _ := vp.ListState.Visible()
+	visRound := firstVisibleTranscriptRound(items, firstVis)
+	if visRound < 0 {
+		visRound = startRound
+	}
 	activePos := 0
 	for i, q := range questions {
-		if q.itemIdx <= firstVis {
+		if q.roundIdx <= visRound {
 			activePos = i
 		} else {
 			break
@@ -206,9 +223,7 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 			vp.QnavHovered = next
 			vp.QnavCenter = next
 			vp.QnavDismissed = false
-			vp.Returning = false
-			vp.ListState.HoldPlace()
-			vp.ListState.ScrollTo(questions[next].itemIdx, ui.Start)
+			jumpToNavQuestion(c, vp, questions[next], totalRounds, roundWeights)
 		}
 		if rail.Shortcut(0, ui.KeyDown) {
 			next := min(len(questions)-1, max(0, vp.QnavHovered)+1)
@@ -218,9 +233,7 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 			vp.QnavHovered = next
 			vp.QnavCenter = next
 			vp.QnavDismissed = false
-			vp.Returning = false
-			vp.ListState.HoldPlace()
-			vp.ListState.ScrollTo(questions[next].itemIdx, ui.Start)
+			jumpToNavQuestion(c, vp, questions[next], totalRounds, roundWeights)
 		}
 
 		hoveredThisFrame := -1
@@ -240,7 +253,7 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 			for slot := 0; slot < end-start; slot++ {
 				at := start + slot
 				q := questions[at]
-				btn := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("qnav-mark-%d", q.itemIdx))).Size(28, 12).
+				btn := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("qnav-mark-%d", q.msgID))).Size(28, 12).
 					Padding(0, 0, 0, 6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 					Label(m.ChatQuestionNavJump(at+1, q.text))
 				if btn.Hovered() {
@@ -269,18 +282,16 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 
 				btn.Children(func() {
 					navAnim := ui.Animation{Duration: 150 * time.Millisecond, Ease: anim.EasePlumeOut}
-					bar := ui.Box(paneKey(cp, c, fmt.Sprintf("qnav-bar-%d", q.itemIdx))).Height(2).Radius(1).Background(barCol)
+					bar := ui.Box(paneKey(cp, c, fmt.Sprintf("qnav-bar-%d", q.msgID))).Height(2).Radius(1).Background(barCol)
 					w := anim.AnimateToOrJump(bar, "qnav-w", targetW, navAnim, a.ReduceMotion(c) || vp.QnavDismissed)
 					bar.Width(w)
 				})
-				targetItemIdx := q.itemIdx
+				targetQ := q
 				btn.OnClick(func() {
 					vp.QnavKeyboard = false
 					vp.QnavEngaged = true
 					vp.QnavDismissed = true
-					vp.Returning = false
-					vp.ListState.HoldPlace()
-					vp.ListState.ScrollTo(targetItemIdx, ui.Start)
+					jumpToNavQuestion(c, vp, targetQ, totalRounds, roundWeights)
 				})
 			}
 

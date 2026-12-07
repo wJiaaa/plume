@@ -16,8 +16,10 @@ import (
 const (
 	// MaxReadmeImageBytes 是 README 相对路径本地图片允许的最大字节数（5 MiB）。
 	MaxReadmeImageBytes int64 = 5 * 1024 * 1024
-	// DefaultHostSDKVersion 是当前 Plume 宿主内建的原生插件 SDK 语义版本。
-	DefaultHostSDKVersion = "1.1.0"
+	// DefaultHostSDKVersion 是当前 Plume 宿主内建的插件 SDK v2 语义版本。
+	DefaultHostSDKVersion = "2.0.0"
+
+	maxManifestBytes int64 = 128 * 1024
 )
 
 // SDKCompatStatus 描述插件 dist/build.json 中记录的 SDK 版本与宿主版本的比对结果。
@@ -153,28 +155,25 @@ func readBoundedRegularNoSymlink(root, relPath string, limit int64) ([]byte, err
 }
 
 func validateStagedPluginDir(staging, expectedID string) error {
-	raw, err := readBoundedRegularNoSymlink(staging, "manifest.json", 64*1024)
-	if err == nil {
-		var doc struct {
-			ID string `json:"id"`
-		}
-		if json.Unmarshal(raw, &doc) != nil || strings.TrimSpace(doc.ID) == "" {
-			return errors.New("插件包 manifest.json 格式非法或缺少 id")
-		}
-		if expectedID != "" && doc.ID != expectedID {
-			return fmt.Errorf("插件包 manifest.id (%q) 与市场条目 (%q) 不一致", doc.ID, expectedID)
-		}
-		return nil
+	raw, err := readBoundedRegularNoSymlink(staging, "manifest.json", maxManifestBytes)
+	if err != nil {
+		return errors.New("插件包缺少有效的 manifest.json")
 	}
-	rawPkg, perr := readBoundedRegularNoSymlink(staging, "package.json", 64*1024)
-	if perr != nil {
-		return errors.New("插件包缺少有效的 manifest.json 或 package.json")
+	var doc struct {
+		ID              string `json:"id"`
+		ManifestVersion int    `json:"manifestVersion"`
 	}
-	var pdoc struct {
-		Name string `json:"name"`
+	if json.Unmarshal(raw, &doc) != nil {
+		return errors.New("插件包 manifest.json 格式非法")
 	}
-	if json.Unmarshal(rawPkg, &pdoc) != nil || strings.TrimSpace(pdoc.Name) == "" {
-		return errors.New("插件包 package.json 格式非法")
+	if doc.ManifestVersion != ProtocolVersionV2 {
+		return errors.New("插件包 manifest.json 仅支持 manifestVersion 2")
+	}
+	if !validEntryID(doc.ID) {
+		return errors.New("插件包 manifest.json 缺少合法 id")
+	}
+	if expectedID != "" && doc.ID != expectedID {
+		return fmt.Errorf("插件包 manifest.id (%q) 与市场条目 (%q) 不一致", doc.ID, expectedID)
 	}
 	return nil
 }

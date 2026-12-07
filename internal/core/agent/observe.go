@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -384,4 +385,16 @@ func newTurnID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return "turn-" + hex.EncodeToString(b[:])
+}
+
+// ExecuteExternalTool 复用原生单工具管线执行外部引擎调用（含 BeforeTool、参数校验、只读门控与 AfterTool）。
+func (a *Agent) ExecuteExternalTool(ctx context.Context, tc *ToolContext, name string, argsRaw json.RawMessage) ToolOutput {
+	if a == nil || a.registry == nil {
+		return ToolOutput{Content: fmt.Sprintf("未注册的工具：%s", name), IsError: true}
+	}
+	call := llm.Content{Type: "tool_use", Name: name, Input: argsRaw}
+	if tc != nil {
+		call.ID = tc.CallID
+	}
+	return a.runSingleTool(ctx, tc, call, a.registry.enabledHooks())
 }

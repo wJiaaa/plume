@@ -243,9 +243,8 @@ func (h *WebViewHost) createSandboxedHandle(
 	if factory == nil || !mygo.WebViewAvailable() {
 		return nil, nil
 	}
-	// 先以 about:blank 创建，拿到 *mygo.Page 完成 CallerPage 强绑定和加载监听后再 LoadURL，杜绝竞态。
+	// 初始 URL 留空，拿到 *mygo.Page 完成 CallerPage 强绑定、同源导航守卫与加载监听后再 LoadURL，杜绝竞态。
 	wv, err := factory(mygo.WebViewOptions{
-		URL: "about:blank",
 		Page: mygo.PageOptions{
 			Session:   mygo.NewEphemeralSession(),
 			Untrusted: true,
@@ -260,6 +259,12 @@ func (h *WebViewHost) createSandboxedHandle(
 		h.BindPage(snapID, pg, isCheck)
 		pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 		pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+		wantPrefix := domain.PreviewScheme + "://" + strings.ToLower(strings.TrimSpace(snapID)) + "/"
+		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if e != nil && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.URL)), wantPrefix) {
+				e.PreventDefault()
+			}
+		})
 		if onFinishLoad != nil {
 			var off func()
 			off = pg.OnDidFinishLoad(func() {

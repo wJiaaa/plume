@@ -178,6 +178,9 @@ func (p *Plugin) AskAIFromActiveTerminal(c *ui.Context, selectedOverride string)
 	if raw == "" {
 		raw = p.captureTerminalTailRedacted(tab, 200)
 	}
+	if st := p.Store(); st != nil {
+		raw = st.RedactHostSecrets(raw)
+	}
 	sanitized := redact.Text(raw)
 	p.rightOpen = true
 	sid := p.EnsureAssistantSession()

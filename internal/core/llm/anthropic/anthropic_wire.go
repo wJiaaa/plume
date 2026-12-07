@@ -167,7 +167,10 @@ func encodeAnthropicBlocks(message llm.Message, mediaDir string, supportsImages 
 	for _, part := range message.Content {
 		switch part.Type {
 		case "thinking":
-			if message.Role == llm.RoleAssistant && part.Thinking != "" && part.Signature != "" {
+			if message.Role == llm.RoleAssistant && part.Thinking != "" && part.Signature != "" &&
+				part.EncryptedContent == "" && part.ReasoningField == "" &&
+				(message.API == "" || message.API == string(llm.APIAnthropicMessages)) &&
+				!strings.HasPrefix(part.Signature, "rs_") {
 				blocks = append(blocks, anthropicContentBlock{
 					Type:      "thinking",
 					Thinking:  part.Thinking,

@@ -237,14 +237,15 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 			}
 		}
 	}
+	onLimit, onWake := h.opts.OnAutoWakeLimitHit, h.opts.OnWake
 	h.mu.Unlock()
 
 	h.notifyLettersHeld(sessionID, heldLetters, heldReason)
-	if limitHit && h.opts.OnAutoWakeLimitHit != nil {
-		h.opts.OnAutoWakeLimitHit(sessionID)
+	if limitHit && onLimit != nil {
+		onLimit(sessionID)
 	}
-	if shouldWake && h.opts.OnWake != nil {
-		h.opts.OnWake(sessionID, wakeKind)
+	if shouldWake && onWake != nil {
+		onWake(sessionID, wakeKind)
 	}
 }
 
@@ -348,13 +349,16 @@ func (h *CollabHub) notifyLettersHeld(sessionID string, letters []PeerLetter, re
 	if len(letters) == 0 {
 		return
 	}
-	if h.opts.Ledger != nil {
+	h.mu.Lock()
+	ledger, onHeld := h.opts.Ledger, h.opts.OnLetterHeld
+	h.mu.Unlock()
+	if ledger != nil {
 		for _, l := range letters {
-			h.opts.Ledger.SetFate(l.ID, LetterHeld, reason)
+			ledger.SetFate(l.ID, LetterHeld, reason)
 		}
 	}
-	if h.opts.OnLetterHeld != nil {
-		h.opts.OnLetterHeld(sessionID, letters)
+	if onHeld != nil {
+		onHeld(sessionID, letters)
 	}
 }
 
@@ -362,12 +366,15 @@ func (h *CollabHub) notifyLettersClosed(sessionID string, letters []PeerLetter, 
 	if len(letters) == 0 {
 		return
 	}
-	if h.opts.Ledger != nil {
+	h.mu.Lock()
+	ledger, onClosed := h.opts.Ledger, h.opts.OnLetterClosed
+	h.mu.Unlock()
+	if ledger != nil {
 		for _, l := range letters {
-			h.opts.Ledger.SetFate(l.ID, LetterClosed, reason)
+			ledger.SetFate(l.ID, LetterClosed, reason)
 		}
 	}
-	if h.opts.OnLetterClosed != nil {
-		h.opts.OnLetterClosed(sessionID, letters)
+	if onClosed != nil {
+		onClosed(sessionID, letters)
 	}
 }

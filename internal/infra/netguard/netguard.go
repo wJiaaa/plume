@@ -1,193 +1,304 @@
-// Package netguard 提供 Plume 桌面端统一的安全网络边界校验（零 GUI 依赖、纯 Go 标准库）：
-// 精准区分真实私网/回环/元数据 SSRF 与本机活跃 TUN 代理（Clash/Mihomo/Surge/Sing-box 等）的
-// RFC 2544 Fake-IP 映射（198.18.0.0/15），做到「字面 IP 与内网域名 100% 拦截、公网域名经 TUN 合法放行」。
+// Package netguard 提供全仓统一的 L0 抗 SSRF 与 DNS Rebinding HTTP 客户端及 URL/IP 校验器。
+// 仅依赖 Go 标准库，零业务与 GUI 依赖，默认禁用环境代理并强制 TLS 1.2+。
+//
+// netguard.go 定义 Options、NewClient、ValidateURL、ValidateIP 与安全拨号/重定向策略。
 package netguard
 
 import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
-// FakeIPPrefix 是桌面端 TUN 透明代理（Clash/Mihomo/Surge/Sing-box 等）事实标准的 Fake-IP 映射池（RFC 2544）。
-var FakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
-
-const tunDetectCacheTTL = 5 * time.Second
-
-var (
-	tunCacheMu    sync.Mutex
-	tunCacheVal   bool
-	tunCacheAt    time.Time
-	tunDetectHook atomic.Pointer[func() bool]
+const (
+	defaultMaxRedirects          = 5
+	defaultDialTimeout           = 15 * time.Second
+	defaultKeepAlive             = 30 * time.Second
+	defaultTLSHandshakeTimeout   = 15 * time.Second
+	defaultResponseHeaderTimeout = 30 * time.Second
+	defaultIdleConnTimeout       = 30 * time.Second
 )
 
-// SetTUNFakeIPDetectorForTest 替换本机 TUN Fake-IP 探测函数并返回恢复闭包，仅供单元测试使用。
-func SetTUNFakeIPDetectorForTest(fn func() bool) func() {
-	var prev *func() bool
-	if fn == nil {
-		prev = tunDetectHook.Swap(nil)
-	} else {
-		f := fn
-		prev = tunDetectHook.Swap(&f)
-	}
-	return func() {
-		tunDetectHook.Store(prev)
-	}
+// tunnelFakeIPPrefix 为 RFC 2544 基准测试网段，常见于本机 TUN 代理（Clash/Mihomo/Surge）Fake-IP 虚拟地址池。
+var tunnelFakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
+
+// blockedPrefixes 覆盖全部保留、私有、CGNAT（含云元数据）、链路本地、组播、文档与 NAT64 非公网网段。
+var blockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	tunnelFakeIPPrefix,
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("ff00::/8"),
 }
 
-// HasActiveTUNFakeIP 检测本机当前是否存在已启用且携带 198.18.0.0/15 地址的非回环网络接口（如 utun/Wintun/tun）。
-// 结果按 5 秒 TTL 缓存，避免每次出站拨号都扫描网卡列表。
-func HasActiveTUNFakeIP() bool {
-	if hook := tunDetectHook.Load(); hook != nil && *hook != nil {
-		return (*hook)()
-	}
-	now := time.Now()
-	tunCacheMu.Lock()
-	if !tunCacheAt.IsZero() && now.Sub(tunCacheAt) < tunDetectCacheTTL {
-		v := tunCacheVal
-		tunCacheMu.Unlock()
-		return v
-	}
-	tunCacheMu.Unlock()
-
-	detected := detectTUNFakeIPInterface()
-
-	tunCacheMu.Lock()
-	tunCacheVal = detected
-	tunCacheAt = now
-	tunCacheMu.Unlock()
-	return detected
+// Options 配置统一抗 SSRF / DNS Rebinding HTTP 客户端的超时、重定向、协议、回环、TUN Fake-IP 与主机白名单策略。
+type Options struct {
+	Timeout       time.Duration
+	MaxRedirects  int
+	AllowHTTP     bool
+	AllowLoopback bool
+	// AllowTunnelFakeIP 仅允许已通过域名校验的主机经系统 DNS 解析为 198.18.0.0/15（本机 TUN 代理 Fake-IP）时拨号；
+	// 绝不放行 URL 字面 IP 或任何回环/私网/链路本地/云元数据网段，仅限强 TLS + 哈希校验的官方固定制品下载开启。
+	AllowTunnelFakeIP bool
+	HostValidator     func(host string) error
 }
 
-func detectTUNFakeIPInterface() bool {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return false
+// NewClient 构造禁用环境代理、强制 TLS 1.2+、解析后逐 IP 复检直连（抗 DNS Rebinding）
+// 并在重定向每跳执行 URL/主机复检与跨源凭据剥离的安全 HTTP 客户端。
+func NewClient(opts Options) *http.Client {
+	maxRedirects := opts.MaxRedirects
+	if maxRedirects <= 0 {
+		maxRedirects = defaultMaxRedirects
 	}
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, aerr := iface.Addrs()
-		if aerr != nil {
-			continue
-		}
-		for _, a := range addrs {
-			if ipAddr, ok := extractNetIP(a); ok && FakeIPPrefix.Contains(ipAddr.Unmap()) {
-				return true
+	dialTimeout := defaultDialTimeout
+	if opts.Timeout > 0 && opts.Timeout < dialTimeout {
+		dialTimeout = opts.Timeout
+	}
+	respHeaderTimeout := defaultResponseHeaderTimeout
+	if opts.Timeout > respHeaderTimeout {
+		respHeaderTimeout = opts.Timeout
+	}
+	dialer := &net.Dialer{
+		Timeout:   dialTimeout,
+		KeepAlive: defaultKeepAlive,
+	}
+	tr := &http.Transport{
+		Proxy:                 nil, // 显式禁用环境代理，避免 HTTP_PROXY/HTTPS_PROXY 绕过抗 SSRF 拨号器
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   defaultTLSHandshakeTimeout,
+		ResponseHeaderTimeout: respHeaderTimeout,
+		IdleConnTimeout:       defaultIdleConnTimeout,
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return safeDialContext(ctx, dialer, network, addr, opts)
+		},
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   opts.Timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return fmt.Errorf("netguard: too many redirects (max %d)", maxRedirects)
 			}
+			if _, err := ValidateURL(req.URL.String(), opts.AllowHTTP, opts.AllowLoopback); err != nil {
+				return err
+			}
+			if opts.HostValidator != nil {
+				if err := opts.HostValidator(req.URL.Hostname()); err != nil {
+					return err
+				}
+			}
+			if len(via) > 0 && (!sameOrigin(via[0].URL, req.URL) || !sameOrigin(via[len(via)-1].URL, req.URL)) {
+				req.Header.Del("Authorization")
+				req.Header.Del("Proxy-Authorization")
+				req.Header.Del("Cookie")
+			}
+			return nil
+		},
+	}
+}
+
+// ValidateURL 校验远端请求 URL 的控制字符、userinfo、协议白名单以及目标主机/IP 的 SSRF 安全边界。
+func ValidateURL(raw string, allowHTTP, allowLoopback bool) (*url.URL, error) {
+	if hasControlChar(raw) {
+		return nil, errors.New("netguard: URL contains control characters")
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("netguard: URL is empty")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.Hostname() == "" {
+		return nil, fmt.Errorf("netguard: invalid URL %q", raw)
+	}
+	if u.User != nil {
+		return nil, errors.New("netguard: URL must not contain userinfo")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		if !allowHTTP {
+			return nil, fmt.Errorf("netguard: disallowed URL scheme %q (https required)", u.Scheme)
+		}
+	default:
+		return nil, fmt.Errorf("netguard: disallowed URL scheme %q", u.Scheme)
+	}
+	if err := validateHost(u.Hostname(), allowLoopback); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// ValidateIP 校验 IP 地址属于可公开路由单播地址；自动解包 IPv4-mapped IPv6，
+// 拒绝任何携带非空 Zone 的地址，仅在 allowLoopback 为 true 时放行 127.0.0.0/8 与 ::1/128。
+func ValidateIP(ip netip.Addr, allowLoopback bool) error {
+	if !ip.IsValid() {
+		return errors.New("netguard: invalid IP address")
+	}
+	if ip.Zone() != "" {
+		return fmt.Errorf("netguard: blocked SSRF IP with zone %q", ip.String())
+	}
+	u := ip.Unmap()
+	if u.IsLoopback() {
+		if allowLoopback {
+			return nil
+		}
+		return fmt.Errorf("netguard: blocked SSRF loopback IP %s", u)
+	}
+	if u.IsPrivate() || u.IsLinkLocalUnicast() || u.IsLinkLocalMulticast() ||
+		u.IsInterfaceLocalMulticast() || u.IsMulticast() || u.IsUnspecified() || !u.IsGlobalUnicast() {
+		return fmt.Errorf("netguard: blocked SSRF non-public IP %s", u)
+	}
+	for _, pfx := range blockedPrefixes {
+		if pfx.Contains(u) {
+			return fmt.Errorf("netguard: blocked SSRF reserved IP %s", u)
+		}
+	}
+	return nil
+}
+
+func validateDialIP(ip netip.Addr, opts Options, fromHostname bool) error {
+	err := ValidateIP(ip, opts.AllowLoopback)
+	if err == nil {
+		return nil
+	}
+	if fromHostname && opts.AllowTunnelFakeIP && ip.IsValid() && ip.Zone() == "" && tunnelFakeIPPrefix.Contains(ip.Unmap()) {
+		return nil
+	}
+	return err
+}
+
+func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr string, opts Options) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("netguard: invalid dial address %q: %w", addr, err)
+	}
+	if err := validateHost(host, opts.AllowLoopback); err != nil {
+		return nil, err
+	}
+	if opts.HostValidator != nil {
+		if err := opts.HostValidator(host); err != nil {
+			return nil, err
+		}
+	}
+	norm := normalizeHost(host)
+	if ip, err := netip.ParseAddr(norm); err == nil {
+		if err := validateDialIP(ip, opts, false); err != nil {
+			return nil, err
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", norm)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("netguard: host %q resolved no IP", host)
+	}
+	allowed := make([]netip.Addr, 0, len(ips))
+	for _, ip := range ips {
+		if err := validateDialIP(ip, opts, true); err != nil {
+			return nil, fmt.Errorf("netguard: host %q resolved to disallowed IP: %w", host, err)
+		}
+		allowed = append(allowed, ip.Unmap())
+	}
+	var lastErr error
+	for _, ip := range allowed {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
+}
+
+func validateHost(host string, allowLoopback bool) error {
+	if hasControlChar(host) {
+		return fmt.Errorf("netguard: host %q contains control characters", host)
+	}
+	h := normalizeHost(host)
+	if h == "" {
+		return errors.New("netguard: empty host")
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		if allowLoopback {
+			return nil
+		}
+		return fmt.Errorf("netguard: blocked SSRF host %q", host)
+	}
+	if h == "local" || strings.HasSuffix(h, ".local") || h == "internal" || strings.HasSuffix(h, ".internal") {
+		return fmt.Errorf("netguard: blocked SSRF host %q", host)
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return ValidateIP(addr, allowLoopback)
+	}
+	if strings.ContainsRune(h, '%') {
+		return fmt.Errorf("netguard: blocked SSRF host %q", host)
+	}
+	return nil
+}
+
+func normalizeHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimPrefix(h, "[")
+	h = strings.TrimSuffix(h, "]")
+	return strings.TrimRight(h, ".")
+}
+
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
 		}
 	}
 	return false
 }
 
-func extractNetIP(a net.Addr) (netip.Addr, bool) {
-	switch v := a.(type) {
-	case *net.IPNet:
-		return netip.AddrFromSlice(v.IP)
-	case *net.IPAddr:
-		return netip.AddrFromSlice(v.IP)
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	schemeA, schemeB := strings.ToLower(a.Scheme), strings.ToLower(b.Scheme)
+	return schemeA == schemeB &&
+		normalizeHost(a.Hostname()) == normalizeHost(b.Hostname()) &&
+		effectivePort(schemeA, a.Port()) == effectivePort(schemeB, b.Port())
+}
+
+func effectivePort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	switch scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
 	default:
-		return netip.Addr{}, false
+		return ""
 	}
-}
-
-// IsFakeIPAddr 判断归一化后的地址是否落在 198.18.0.0/15 Fake-IP 网段。
-func IsFakeIPAddr(addr netip.Addr) bool {
-	if !addr.IsValid() {
-		return false
-	}
-	return FakeIPPrefix.Contains(addr.Unmap().WithZone(""))
-}
-
-// IsPublicDomainForFakeIP 判断 host 是否为合法的公网 FQDN 域名：
-// 严格拒绝字面 IP、非标准数字 IP（127.1 / 0x7f000001 / 2130706433）、单标签主机名以及本机/内网/云元数据后缀。
-func IsPublicDomainForFakeIP(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		h = h[1 : len(h)-1]
-	}
-	h = strings.TrimSuffix(h, ".")
-	if h == "" || strings.HasSuffix(h, ".") || !strings.Contains(h, ".") {
-		return false
-	}
-	if _, err := netip.ParseAddr(h); err == nil {
-		return false
-	}
-	if isNonStandardNumericIPv4(h) {
-		return false
-	}
-	switch h {
-	case "localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback",
-		"metadata.google.internal", "metadata.goog", "metadata.azure.internal", "instance-data":
-		return false
-	}
-	for _, suffix := range []string{
-		".localhost",
-		".localhost.localdomain",
-		".local",
-		".internal",
-		".lan",
-		".home.arpa",
-		".localdomain",
-	} {
-		if strings.HasSuffix(h, suffix) {
-			return false
-		}
-	}
-	return true
-}
-
-// IsAllowedTUNFakeIP 判断 DNS 解析得到的 addr 是否属于合法的本机 TUN Fake-IP 映射。
-// 必须同时满足：本机检测到活跃 TUN 198.18.0.0/15 接口、目标为合法公网域名、且解析地址落在 198.18.0.0/15。
-// 字面 IP 直连（例如 http://198.18.4.210）永远返回 false。
-func IsAllowedTUNFakeIP(host string, addr netip.Addr) bool {
-	if !IsFakeIPAddr(addr) {
-		return false
-	}
-	if !IsPublicDomainForFakeIP(host) {
-		return false
-	}
-	return HasActiveTUNFakeIP()
-}
-
-func isNonStandardNumericIPv4(h string) bool {
-	parts := strings.Split(h, ".")
-	if len(parts) < 1 || len(parts) > 4 {
-		return false
-	}
-	for _, p := range parts {
-		if !isNumericPart(p) {
-			return false
-		}
-	}
-	return true
-}
-
-func isNumericPart(part string) bool {
-	if part == "" {
-		return false
-	}
-	if strings.HasPrefix(part, "0x") || strings.HasPrefix(part, "0X") {
-		hexPart := part[2:]
-		if hexPart == "" {
-			return false
-		}
-		for i := 0; i < len(hexPart); i++ {
-			c := hexPart[i]
-			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-				return false
-			}
-		}
-		return true
-	}
-	for i := 0; i < len(part); i++ {
-		if part[i] < '0' || part[i] > '9' {
-			return false
-		}
-	}
-	return true
 }

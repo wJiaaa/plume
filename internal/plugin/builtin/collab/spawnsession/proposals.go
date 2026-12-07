@@ -54,44 +54,15 @@ const (
 type ProposalStatus string
 
 const (
-	ProposalPending   ProposalStatus = "pending"
-	ProposalStarted   ProposalStatus = "started"
-	ProposalDismissed ProposalStatus = "dismissed"
-	ProposalExpired   ProposalStatus = "expired"
-	ProposalInherited ProposalStatus = "inherited"
+	ProposalPending       ProposalStatus = "pending"
+	ProposalStarted       ProposalStatus = "started"
+	ProposalDismissed     ProposalStatus = "dismissed"
+	ProposalWithdrawn     ProposalStatus = "withdrawn"
+	ProposalExpired       ProposalStatus = "expired"
+	ProposalInherited     ProposalStatus = "inherited"
+	ProposalOfferAccepted ProposalStatus = "offer_accepted"
+	ProposalOfferDeclined ProposalStatus = "offer_declined"
 )
-
-// SpawnToolDetails 序列化落入 spawn_session 的 tool_result.details。
-type SpawnToolDetails struct {
-	ProposalID       string         `json:"proposalId,omitempty"`
-	Initiation       InitiationKind `json:"initiation,omitempty"`
-	Title            string         `json:"title,omitempty"`
-	Prompt           string         `json:"prompt,omitempty"`
-	Background       string         `json:"background,omitempty"`
-	Summary          string         `json:"summary,omitempty"`
-	Context          ContextMode    `json:"context,omitempty"`
-	Name             string         `json:"name,omitempty"`
-	UseWorktree      bool           `json:"useWorktree,omitempty"`
-	OriginSessionID  string         `json:"originSessionId,omitempty"`
-	StartedSessionID string         `json:"startedSessionId,omitempty"`
-	WorktreePath     string         `json:"worktreePath,omitempty"`
-	WorktreeBranch   string         `json:"worktreeBranch,omitempty"`
-	CreatedAt        int64          `json:"createdAt,omitempty"`
-	Status           string         `json:"status,omitempty"`
-}
-
-// HandOffToolDetails 序列化落入 hand_off_to_session 的 tool_result.details。
-type HandOffToolDetails struct {
-	Title            string `json:"title,omitempty"`
-	Prompt           string `json:"prompt,omitempty"`
-	Name             string `json:"name,omitempty"`
-	UseWorktree      bool   `json:"useWorktree,omitempty"`
-	OriginSessionID  string `json:"originSessionId,omitempty"`
-	StartedSessionID string `json:"startedSessionId,omitempty"`
-	WorktreePath     string `json:"worktreePath,omitempty"`
-	WorktreeBranch   string `json:"worktreeBranch,omitempty"`
-	CreatedAt        int64  `json:"createdAt,omitempty"`
-}
 
 // Proposal 表示从会话记录与 SpawnedFromMeta.ToolCallID 推导出的建议卡快照。
 type Proposal struct {
@@ -106,6 +77,8 @@ type Proposal struct {
 	Context          ContextMode
 	Name             string
 	UseWorktree      bool
+	Model            string
+	ThinkingEffort   string
 	CreatedAt        int64
 	Status           ProposalStatus
 	StartedSessionID string
@@ -265,12 +238,17 @@ func DeriveProposalStates(current session.Summary, records []session.Record, all
 
 // ResolveProposalState 针对单张卡片的入参/结果详情与当前会话上下文推导建议卡状态（供 UI 卡片直接复用）。
 func ResolveProposalState(current session.Summary, callID string, input, detailsRaw json.RawMessage, allSessions []session.Summary, dismissed *DismissedStore, now time.Time) Proposal {
+	return ResolveProposalStateWithWithdrawn(current, callID, input, detailsRaw, allSessions, nil, dismissed, now)
+}
+
+// ResolveProposalStateWithWithdrawn 在 ResolveProposalState 基础上区分模型调用 dismiss_task 的撤回态与用户本地收起态。
+func ResolveProposalStateWithWithdrawn(current session.Summary, callID string, input, detailsRaw json.RawMessage, allSessions []session.Summary, withdrawn map[string]bool, dismissed *DismissedStore, now time.Time) Proposal {
 	if now.IsZero() {
 		now = time.Now()
 	}
 	part := llm.Content{Type: "tool_use", ID: callID, Name: ToolSpawnSession, Input: input}
 	res := llm.Content{Type: "tool_result", ToolUseID: callID, Name: ToolSpawnSession, Details: detailsRaw}
-	return buildProposalFromParts(current, 0, part, res, len(detailsRaw) > 0, indexStartedByToolCall(allSessions), nil, dismissed, now)
+	return buildProposalFromParts(current, 0, part, res, len(detailsRaw) > 0, indexStartedByToolCall(allSessions), withdrawn, dismissed, now)
 }
 
 func indexStartedByToolCall(allSessions []session.Summary) map[string]string {
@@ -325,6 +303,8 @@ func buildProposalFromParts(current session.Summary, msgTS int64, usePart, resPa
 		Context:          in.Context,
 		Name:             firstNonEmpty(det.Name, in.Name),
 		UseWorktree:      in.UseWorktree || det.UseWorktree,
+		Model:            strings.TrimSpace(det.Model),
+		ThinkingEffort:   strings.TrimSpace(det.ThinkingEffort),
 		CreatedAt:        det.CreatedAt,
 		StartedSessionID: strings.TrimSpace(det.StartedSessionID),
 		WorktreePath:     strings.TrimSpace(det.WorktreePath),
@@ -353,8 +333,21 @@ func buildProposalFromParts(current session.Summary, msgTS int64, usePart, resPa
 		prop.Status = ProposalStarted
 		return prop
 	}
+	if prop.Initiation == InitiationOffer {
+		switch det.Status {
+		case "accepted":
+			prop.Status = ProposalOfferAccepted
+			return prop
+		case "declined":
+			prop.Status = ProposalOfferDeclined
+			return prop
+		}
+	}
+	if dismissedRec[prop.ID] || dismissedRec[prop.ToolCallID] {
+		prop.Status = ProposalWithdrawn
+		return prop
+	}
 	if det.Status == string(ProposalDismissed) || det.Status == "declined" ||
-		dismissedRec[prop.ID] || dismissedRec[prop.ToolCallID] ||
 		dismissed.Has(prop.ID) || dismissed.Has(prop.ToolCallID) {
 		prop.Status = ProposalDismissed
 		return prop

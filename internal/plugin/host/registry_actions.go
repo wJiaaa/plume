@@ -1,12 +1,10 @@
-// 声明式插件 UI 动作路由、实例代际防串投校验（DispatchAction*）与独占 Steward 会话代管控制状态机。
+// 双层 UI 生命周期与 RPC（MountUI / UnmountUI / InvokeUIRPC / DispatchAction*）、独占 Steward 会话代管与定向会话观察投递。
 package pluginhost
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +14,49 @@ import (
 	"plume/internal/plugin/host/transport"
 )
 
-// DispatchAction 将用户显式触发的 UI 动作经文档/revision/字段校验后路由到原插件当前实例代际。
-// 若需绑定屏幕绘制瞬间的实例代际防升级串投，请使用 DispatchActionForGeneration。
+// MountUI 在界面与事件通道通知插件挂载 HTML 视图或原生轻槽位（按需冷启动）。
+func (h *Host) MountUI(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, error) {
+	return dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, defaultUIMountTimeoutMs, "uim", func(c context.Context, inst *runningInstance) (json.RawMessage, error) {
+		resp, err := inst.transport.MountUI(c, req)
+		if err != nil {
+			return nil, err
+		}
+		inst.markSurfaceMounted(req.SurfaceID, true)
+		return resp, nil
+	})
+}
+
+// UnmountUI 向当前运行中的插件发送视图销毁通知（绝不冷启动未运行的插件）。
+func (h *Host) UnmountUI(ctx context.Context, pluginID string, body pluginapi.UIUnmountBody) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if body.SurfaceID == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "surfaceId is required")
+	}
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return err
+	}
+	ep.mu.Lock()
+	inst := ep.activeInst
+	ready := ep.state == StateReady
+	ep.mu.Unlock()
+	if inst == nil || !ready {
+		return nil
+	}
+	inst.markSurfaceMounted(body.SurfaceID, false)
+	return inst.transport.UnmountUI(ctx, body)
+}
+
+// InvokeUIRPC 在界面与事件通道将 HTML 前端 Bridge RPC 转发至插件后端（ui.rpc，绝不被慢工具阻塞）。
+func (h *Host) InvokeUIRPC(ctx context.Context, pluginID string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+	return dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, defaultUIRPCTimeoutMs, "uirpc", func(c context.Context, inst *runningInstance) (pluginapi.UIRPCResponse, error) {
+		return inst.transport.InvokeUIRPC(c, req)
+	})
+}
+
+// DispatchAction 将用户显式触发的原生轻槽位 UI 动作经文档/revision/字段校验后路由到原插件当前实例代际。
 func (h *Host) DispatchAction(ctx context.Context, owner string, event uischema.ActionEvent) error {
 	if owner == "" {
 		return pluginapi.NewError(pluginapi.CodeNotFound, "action owner is empty")
@@ -42,7 +81,6 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 		return err
 	}
 
-	// 1. 按 (owner, expectedGeneration, docID) 精确核对当前已验证的 UI 文档快照。
 	cur, ok := h.uiBatch.Lookup(owner, expectedGeneration, event.DocumentID)
 	if !ok {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "target ui document generation is no longer active")
@@ -54,43 +92,15 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
 	}
 
-	h.mu.RLock()
-	if h.closed.Load() {
-		h.mu.RUnlock()
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
-	}
-	builtin := h.builtins[owner]
-	ext := h.externals[owner]
-	h.mu.RUnlock()
-
-	if builtin != nil {
-		if builtin.instanceGen != expectedGeneration {
-			return pluginapi.NewError(pluginapi.CodeProcessExited, "builtin generation mismatch")
-		}
-		if !builtin.tryAcquireSlot() {
-			return pluginapi.NewError(pluginapi.CodeBusy, "builtin plugin is busy with an active request")
-		}
-		defer builtin.releaseSlot()
-		actCtx, cancel := context.WithTimeout(ctx, time.Duration(defaultUIActionTimeoutMs)*time.Millisecond)
-		defer cancel()
-		return builtin.adapter.OnAction(actCtx, event)
-	}
-	if ext == nil {
-		return pluginapi.NewError(pluginapi.CodeNotFound, "owner plugin not found")
-	}
-
-	// 2. 绑定原插件且要求仍在同一存活运行时实例代际（不冷启动、不把旧代动作发给新代）。
-	isProbe, err := ext.acquireBusinessSlot()
+	ext, err := h.lookupExternal(owner)
 	if err != nil {
 		return err
 	}
-	slotReleased := false
-	var boundInst *runningInstance
-	defer func() {
-		if !slotReleased {
-			ext.releaseSlot(boundInst, false)
-		}
-	}()
+
+	isProbe, cbErr := ext.acquireBreakerProbe()
+	if cbErr != nil {
+		return cbErr
+	}
 
 	ext.mu.Lock()
 	inst := ext.activeInst
@@ -99,7 +109,6 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 		ext.finishNeutralProbe(isProbe)
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
 	}
-	boundInst = inst
 	ext.mu.Unlock()
 
 	budgetMs := transport.EffectiveBudgetMs(ctx, defaultUIActionTimeoutMs)
@@ -110,75 +119,32 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 	actCtx, cancel := context.WithTimeout(ctx, time.Duration(budgetMs)*time.Millisecond)
 	defer cancel()
 
-	body, err := json.Marshal(event)
-	if err != nil {
+	if err := inst.acquireUIEvent(actCtx); err != nil {
+		ext.finishNeutralProbe(isProbe)
+		return err
+	}
+
+	payload, merr := json.Marshal(event)
+	if merr != nil {
+		inst.releaseUIEvent(false)
 		ext.finishNeutralProbe(isProbe)
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode action event")
 	}
 
 	callToken := fmt.Sprintf("act:%s:%d:%d", ext.id, inst.pid, h.clock.Now().UnixNano())
-	var (
-		cancelMu         sync.Mutex
-		cancelDone       bool
-		deferredToCancel bool
-		slotFreedByAsync bool
-	)
-	onAck := func() {
-		cancelMu.Lock()
-		cancelDone = true
-		needRelease := deferredToCancel && !slotFreedByAsync
-		if needRelease {
-			slotFreedByAsync = true
-		}
-		cancelMu.Unlock()
-		if needRelease {
-			ext.releaseSlot(inst, true)
-		}
-	}
-	onTimeout := func() {
-		inst.crashAndCleanup(false, callToken)
-		cancelMu.Lock()
-		cancelDone = true
-		needRelease := deferredToCancel && !slotFreedByAsync
-		if needRelease {
-			slotFreedByAsync = true
-		}
-		cancelMu.Unlock()
-		if needRelease {
-			ext.releaseSlot(inst, false)
-		}
-	}
-
-	respBody, localAborted, callErr := inst.transport.Request(actCtx, pluginapi.OpUIAction, body, budgetMs, false, onAck, onTimeout)
+	callErr := inst.transport.SendUIAction(actCtx, pluginapi.UIActionRequest{
+		SurfaceID: event.DocumentID,
+		SlotID:    string(cur.Document.Slot),
+		ActionID:  event.ActionID,
+		Payload:   payload,
+	})
 	if callErr != nil {
-		var perr *pluginapi.Error
-		userCancelled := false
-		if errors.As(callErr, &perr) {
-			userCancelled = localAborted && perr.Code == pluginapi.CodeCancelled && errors.Is(ctx.Err(), context.Canceled)
-		}
-		if localAborted {
-			inst.mu.Lock()
-			stillStopping := inst.stopping
-			inst.mu.Unlock()
-			if !stillStopping {
-				cancelMu.Lock()
-				if !cancelDone {
-					deferredToCancel = true
-					slotReleased = true
-				}
-				cancelMu.Unlock()
-			}
-		}
-		ext.recordCallOutcome(inst, isProbe, callErr, userCancelled, localAborted, callToken)
+		inst.releaseUIEvent(false)
+		h.handleCallError(ctx, actCtx, ext, inst, isProbe, callErr, callToken, true)
 		return transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
-	if err := pluginapi.DecodeEmptyObject(respBody); err != nil {
-		ext.finishNeutralProbe(isProbe)
-		return err
-	}
 	ext.recordCallSuccess(isProbe)
-	slotReleased = true
-	ext.releaseSlot(inst, true)
+	inst.releaseUIEvent(true)
 	return nil
 }
 
@@ -272,7 +238,6 @@ func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, err
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
 	}
 
-	// 先串行化状态变更，再在 h.mu.RLock 下原子复核 !closed 与最新目录，防止与 Close/Refresh 竞态写入脏代管态。
 	h.steward.notifyMu.Lock()
 	defer h.steward.notifyMu.Unlock()
 
@@ -298,13 +263,13 @@ func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, err
 		h.mu.RUnlock()
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "disabled or untrusted plugin cannot manage sessions")
 	}
-	if !slices.Contains(entry.Capabilities, pluginapi.CapSessionManage) {
+	if !hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionManage) {
 		h.mu.RUnlock()
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare session.manage capability")
 	}
 
-	observe := pluginapi.StewardObserveNone
-	if slices.Contains(entry.Capabilities, pluginapi.CapSessionObserveAll) {
+	observe := entry.Observe
+	if observe == pluginapi.StewardObserveNone && hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionObserveAll) {
 		observe = pluginapi.StewardObserveAll
 	}
 	displayName := strings.TrimSpace(entry.DisplayName)
@@ -351,7 +316,7 @@ func (h *Host) findCatalogPlugin(id string) (PluginEntry, bool) {
 	return PluginEntry{}, false
 }
 
-// reconcileStewardAfterRefresh 在目录刷新后核验当前代管插件是否仍然启用且保有 session.manage 权限，
+// reconcileStewardAfterRefresh 在目录刷新或停用后核验当前代管插件是否仍然启用且保有 session.manage 权限，
 // 否则按原插件 ID 做 CAS 收回，绝不误清并发刚切换上的新代管插件。
 func (h *Host) reconcileStewardAfterRefresh() {
 	cur := h.StewardState()
@@ -359,7 +324,76 @@ func (h *Host) reconcileStewardAfterRefresh() {
 		return
 	}
 	entry, ok := h.findCatalogPlugin(cur.PluginID)
-	if !ok || entry.Status != StatusEnabled || !slices.Contains(entry.Capabilities, pluginapi.CapSessionManage) {
+	if !ok || entry.Status != StatusEnabled || !hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionManage) {
 		h.steward.clearIfPlugin(cur.PluginID)
 	}
+}
+
+// EmitSessionEventTo 仅向目标已 Ready 且声明 observe="all" 的单个外部插件异步推送会话观察事件（session.event）。
+// 绝不冷启动未运行的外部子进程，绝不阻塞调用者。
+func (h *Host) EmitSessionEventTo(pluginID string, body pluginapi.SessionEventBody) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" || strings.TrimSpace(body.Event) == "" || strings.TrimSpace(body.SessionID) == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId, event and sessionId are required")
+	}
+
+	h.mu.RLock()
+	if h.closed.Load() {
+		h.mu.RUnlock()
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	ep := h.externals[id]
+	if ep == nil {
+		h.mu.RUnlock()
+		return pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("plugin %q not found", id))
+	}
+	ep.mu.Lock()
+	cand, cerr := ep.checkCallableLocked()
+	if cerr != nil {
+		ep.mu.Unlock()
+		h.mu.RUnlock()
+		return cerr
+	}
+	if cand.Manifest.Observe != pluginapi.StewardObserveAll {
+		ep.mu.Unlock()
+		h.mu.RUnlock()
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare observe=all")
+	}
+	var inst *runningInstance
+	if ep.state == StateReady && ep.activeInst != nil {
+		inst = ep.activeInst
+	}
+	ep.mu.Unlock()
+	h.mu.RUnlock()
+
+	if inst == nil {
+		return nil
+	}
+	if !inst.enqueueSessionEvent(body) {
+		h.droppedHooks.Add(1)
+		return pluginapi.NewError(pluginapi.CodeBusy, "session event queue full")
+	}
+	return nil
+}
+
+// ListEngineModels 在同步钩子通道按需拉起插件并查询外部引擎模型列表（engine.models）。
+func (h *Host) ListEngineModels(ctx context.Context, pluginID string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
+	if _, err := h.activePluginInst(pluginID, req.EngineID, true, false); err != nil {
+		return pluginapi.EngineModelsResponse{}, err
+	}
+	return dispatchChannelRPC(h, ctx, pluginID, slotHook, defaultEngineModelsTimeoutMs, "engm", func(c context.Context, inst *runningInstance) (pluginapi.EngineModelsResponse, error) {
+		return inst.transport.ListEngineModels(c, req)
+	})
+}
+
+// SendProcessStdioEvent 向当前活跃插件实例推送受控子进程 stdio 流式事件，未运行时返回 process_exited。
+func (h *Host) SendProcessStdioEvent(pluginID string, ev pluginapi.ProcessStdioEvent) error {
+	inst, err := h.activePluginInst(pluginID, "", false, true)
+	if err != nil {
+		return err
+	}
+	return inst.transport.SendProcessStdioEvent(ev)
 }

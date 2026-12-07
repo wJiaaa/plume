@@ -1,17 +1,18 @@
 // contributors.go 实现 EnvironmentSectionContributor（started-sessions order 40「关联会话」）、
-// SettingsContributor（「另开会话前先问我」offers 持久化开关）与 CommandContributor（Cmd+K 查看关联会话）。
+// GeneralSettingsContributor（常规设置页「另开会话前先问我」offers 开关）与 CommandContributor（Cmd+K 查看关联会话）。
 package spawnsession
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -20,7 +21,7 @@ import (
 const (
 	// SectionStartedSessions 是环境卡片中「关联会话」分区的唯一标识。
 	SectionStartedSessions environment.SectionID = "started-sessions"
-	// SectionStartedSessionsOrder 规定「关联会话」在环境卡片后台区的固定排序（40）。
+	// SectionStartedSessionsOrder 规定「关联会话」在环境卡片产出区的固定排序（40）。
 	SectionStartedSessionsOrder = 40
 )
 
@@ -55,10 +56,10 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 
 	snap := environment.SectionSnapshot{
 		ID:         SectionStartedSessions,
-		Place:      environment.PlaceBackground,
+		Place:      environment.PlaceOutput,
 		Order:      SectionStartedSessionsOrder,
 		Label:      txt.envSectionTitle,
-		ShowCount:  true,
+		ShowCount:  false,
 		ItemCount:  len(states),
 		HasContent: true,
 		Running:    runningCount > 0 || waitingCount > 0,
@@ -73,6 +74,8 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 func (p *Plugin) renderLinkedSessionsSection(c *ui.Context, pal theme.Palette, m locales.Messages, states []linkedSessionState) {
 	txt := stringsFor(c, m)
 	ringCol := environment.CardSurfaceColor(pal)
+	anyRunning := false
+	now := p.svc.Now()
 	ui.Column(c.Key("env-started-sessions")).FillWidth().Gap(theme.Space2).Children(func() {
 		for _, item := range states {
 			st := item
@@ -82,26 +85,24 @@ func (p *Plugin) renderLinkedSessionsSection(c *ui.Context, pal theme.Palette, m
 				title = sid
 			}
 			statusLabel := p.linkedStatusWord(st, txt)
-			detail := statusLabel
-			if st.summary.SpawnedFromMeta != nil && strings.TrimSpace(st.summary.SpawnedFromMeta.Name) != "" {
-				detail = "@" + strings.TrimSpace(st.summary.SpawnedFromMeta.Name) + " · " + statusLabel
-			}
-			if st.waiting && st.waitingTitle != "" {
-				detail = statusLabel + " · " + st.waitingTitle
-			}
-			fact := st.elapsed
-			if fact == "" {
-				fact = statusLabel
+			fact := statusLabel
+			if st.running {
+				anyRunning = true
+				elapsed := formatLinkedDuration(st.summary, true, now)
+				if elapsed == "" {
+					elapsed = st.elapsed
+				}
+				if elapsed != "" {
+					fact = statusLabel + " · " + elapsed
+				}
 			}
 			table.EnvironmentRow(c, pal, table.EnvironmentRowSpec{
 				Key:       "env-spawned-" + sid,
-				Icon:      icons.GitFork,
+				Icon:      icons.MessageSquarePlus,
 				Title:     title,
-				Detail:    detail,
 				Fact:      fact,
 				Running:   st.running,
 				RingColor: ringCol,
-				Urgent:    st.waiting,
 				Tip:       txt.cardOpenTip,
 				OnClick: func() {
 					p.openSession(sid)
@@ -109,6 +110,37 @@ func (p *Plugin) renderLinkedSessionsSection(c *ui.Context, pal theme.Palette, m
 			})
 		}
 	})
+	if anyRunning {
+		c.After(time.Second)
+	}
+}
+
+func (p *Plugin) hasSessionBackgroundWork(sid string) bool {
+	if p == nil || p.app == nil || strings.TrimSpace(sid) == "" {
+		return false
+	}
+	id := strings.TrimSpace(sid)
+	if p.app.RT != nil {
+		if p.app.RT.BgJobs != nil && p.app.RT.BgJobs.PendingCount(id) > 0 {
+			return true
+		}
+		if p.app.RT.ChildTasks != nil {
+			if cnt, _ := p.app.RT.ChildTasks.PendingSummary(id); cnt > 0 {
+				return true
+			}
+		}
+		if p.app.RT.Waiters != nil {
+			if cnt, _ := p.app.RT.Waiters.PendingSummary(id); cnt > 0 {
+				return true
+			}
+		}
+	}
+	for _, s := range p.app.Sessions {
+		if s.ParentSessionID == id && s.IsSubsession() && p.app.IsRunning(s.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (*Plugin) linkedStatusWord(st linkedSessionState, txt uiStrings) string {
@@ -119,18 +151,22 @@ func (*Plugin) linkedStatusWord(st linkedSessionState, txt uiStrings) string {
 		return txt.statusWaiting
 	case st.running:
 		return txt.statusRunning
+	case st.stopped:
+		return txt.statusStopped
 	case st.failed:
 		return txt.statusFailed
-	default:
+	case st.done:
 		return txt.statusDone
+	default:
+		return txt.statusStarted
 	}
 }
 
-// --- SettingsContributor ---
+// --- GeneralSettingsContributor ---
 
-// BuildSettingsBody 在「设置 › 插件」渲染「另开会话前先问我」（offers）持久化开关。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
+// BuildGeneralSettingsRows 在「设置 › 常规」行为分组渲染「另开会话前先问我」（offers）持久化开关（对齐 Electron page: "general"）。
+func (p *Plugin) BuildGeneralSettingsRows(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	if c == nil || !p.enabled.Load() {
 		return
 	}
 	txt := stringsFor(c, m)
@@ -139,17 +175,12 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 		reduced = reduced || p.app.ReduceMotion(c)
 	}
 	on := p.OffersEnabled()
-
-	ui.Row(c.Key("spawnsession-settings-offers")).FillWidth().AlignItems(ui.Center).Gap(theme.Space12).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-			ui.Text(c, txt.settingsOffersName).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-			ui.Text(c, txt.settingsOffersDesc).FontSize(theme.FontLabel).LineHeight(1.4).TextColor(pal.InkMuted)
-		})
-		toggleLabel := "开关：" + txt.settingsOffersName
-		if isEnglishContext(c, m) {
-			toggleLabel = "Toggle: " + txt.settingsOffersName
-		}
-		form.Switch(c, pal, "spawnsession-offers-switch", toggleLabel, on, reduced, func(next bool) {
+	toggleLabel := "开关：" + txt.settingsOffersName
+	if isEnglishContext(c, m) {
+		toggleLabel = "Toggle: " + txt.settingsOffersName
+	}
+	kit.SettingsRow(c, txt.settingsOffersName, txt.settingsOffersDesc, pal, func() {
+		kit.SettingsSwitch(c, "spawnsession-offers-switch", toggleLabel, on, reduced, pal, func(next bool) {
 			p.SetOffersEnabled(next)
 		})
 	})

@@ -4,14 +4,29 @@ package tools
 import (
 	"fmt"
 	"path/filepath"
-	"plume/internal/app/state/kit"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/i18n"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
+
+// ToolLineEvaluator 抽象外部插件零 IPC 工具行摘要求值回调（由壳层注入 pluginsurface.State.EvalToolLineFor）。
+type ToolLineEvaluator func(toolName, lang string, args, details map[string]any) (verb, subject, note string, expandFields []ToolLineExpandField, ok bool)
+
+var toolLineEval atomic.Pointer[ToolLineEvaluator]
+
+// SetToolLineEvaluator 注册或清除外部插件零 IPC 工具行摘要求值器（无锁原子替换，传 nil 清除）。
+func SetToolLineEvaluator(fn ToolLineEvaluator) {
+	if fn == nil {
+		toolLineEval.Store(nil)
+		return
+	}
+	toolLineEval.Store(&fn)
+}
 
 func FormatToolCallLabel(tc *state.ToolCallEntry, running bool, cwd string) ToolCallLabel {
 	return FormatToolCallLabelFor(locales.In(i18n.Locale()), tc, running, cwd)
@@ -171,8 +186,14 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 		}
 		return ToolCallLabel{Verb: verb, Subject: subj}
 	default:
-		if lbl, ok := formatSpecializedToolLabel(m, tc, running, strings.HasPrefix(string(i18n.Locale()), "zh")); ok {
+		lang := toolLangFromMessages(m)
+		if lbl, ok := formatSpecializedToolLabel(m, tc, running, strings.HasPrefix(lang, "zh")); ok {
 			return lbl
+		}
+		if evalPtr := toolLineEval.Load(); evalPtr != nil && *evalPtr != nil {
+			if verb, subject, note, _, ok := (*evalPtr)(tc.Name, lang, decodeToolJSONMap(args.Effective), decodeToolJSONMap(tc.Details)); ok && verb != "" {
+				return ToolCallLabel{Verb: verb, Subject: subject, Note: note}
+			}
 		}
 		verb := toolDisplayNameFor(m, tc.Name)
 		if running {

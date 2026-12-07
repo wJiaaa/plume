@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
@@ -52,6 +53,22 @@ func (a *view) runCommandInTerminal(c *ui.Context, raw string) {
 		return
 	}
 	a.ClosePanelAddMenu()
+	if a.RT != nil && a.RT.Plugins != nil {
+		handled, err := a.RT.Plugins.RunInTerminal(stateplugins.TerminalRunReq{
+			SessionID: a.CurrentID,
+			CWD:       a.CurrentSessionCWD(),
+			Command:   cmd,
+		})
+		if handled {
+			if err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
+	}
 	a.Panels.PanelOpen = true
 	var tab *state.PanelTab
 	if cur := a.ActivePanelTab(); cur != nil && cur.Kind == state.PanelTerminal && !cur.Exited && cur.Term != nil {

@@ -20,6 +20,7 @@ func AttachExternalRuntime(reg *stateplugins.Registry, rt *pluginruntime.Runtime
 	if rt == nil {
 		reg.SetExternalProvider(nil)
 		reg.SetExternalEventHook(nil)
+		reg.SetExternalToggle(nil)
 		return
 	}
 	reg.SetExternalProvider(func() []stateplugins.PluginOverview {
@@ -36,6 +37,9 @@ func AttachExternalRuntime(reg *stateplugins.Registry, rt *pluginruntime.Runtime
 	reg.SetExternalEventHook(func(ev stateplugins.SessionEvent) {
 		forwardEventToExternalRuntime(rt, ev)
 	})
+	reg.SetExternalToggle(func(id string, enabled bool) error {
+		return rt.SetPluginEnabled(context.Background(), id, enabled)
+	})
 }
 
 func mapExternalOverview(e pluginruntime.ExternalPluginEntry) stateplugins.PluginOverview {
@@ -44,16 +48,21 @@ func mapExternalOverview(e pluginruntime.ExternalPluginEntry) stateplugins.Plugi
 		name = e.ID
 	}
 	return stateplugins.PluginOverview{
-		ID:          e.ID,
-		Name:        name,
-		Version:     e.Version,
-		Source:      stateplugins.SourceExternal,
-		Category:    stateplugins.CategoryExtension,
-		Status:      mapExternalStatus(e.Status),
-		Reason:      e.Reason,
-		CanDisable:  false,
-		HasSettings: false,
-		ToolCount:   e.ToolCount,
+		ID:                e.ID,
+		Name:              name,
+		Desc:              e.Description,
+		Version:           e.Version,
+		Origin:            e.Origin,
+		Runtime:           e.Runtime,
+		Source:            stateplugins.SourceExternal,
+		Category:          stateplugins.CategoryExtension,
+		Status:            mapExternalStatus(e.Status),
+		Reason:            e.Reason,
+		CanDisable:        e.CanDisable,
+		HasSettings:       e.HasSettings,
+		LocalTrustPending: e.LocalTrustPending,
+		ToolCount:         e.ToolCount,
+		Capabilities:      append([]string(nil), e.Capabilities...),
 	}
 }
 
@@ -73,7 +82,9 @@ func forwardEventToExternalRuntime(rt *pluginruntime.Runtime, ev stateplugins.Se
 		return
 	}
 	switch ev.Kind {
-	case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed, stateplugins.EventTurnFinished:
+	case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed,
+		stateplugins.EventSessionDeleted, stateplugins.EventSessionArchived,
+		stateplugins.EventTurnFinished:
 	default:
 		return
 	}

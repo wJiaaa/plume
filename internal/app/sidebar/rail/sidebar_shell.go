@@ -215,7 +215,8 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 			}
 		})
 	})
-	ui.Box(c.Key(keyPrefix+"sidebar-footer")).Shrink(0).FillWidth().Padding(4, 10, 10, 10).Children(func() {
+	ui.Column(c.Key(keyPrefix+"sidebar-footer")).Shrink(0).FillWidth().Padding(4, 10, 10, 10).Children(func() {
+		a.buildSidebarMeters(c, p, keyPrefix)
 		a.settingsFooterRow(c, p, keyPrefix)
 	})
 }

@@ -7,7 +7,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 	"plume/internal/ui/tokens/icons"
@@ -53,16 +55,16 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		return
 	}
 
-	ui.Column(c.Key(cardKey)).FillWidth().Radius(pal.RCard).Background(pal.Shell).
-		Border(1, pal.LineSoft).Padding(theme.Space12).Children(func() {
+	ui.Column(c.Key(cardKey)).FillWidth().MaxWidth(420).Radius(pal.RCard).
+		Background(pal.Card.Alpha(0.30)).Border(1, pal.Line).Padding(10, 12).Children(func() {
 		ui.Row(c.Key(cardKey + "-hdr")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Icon(c, icons.CornerUpRight).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
-			ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+			ui.Icon(c, icons.Forward).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
+			ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
 				TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
 		})
 		if inst := strings.TrimSpace(payload.Instruction); inst != "" {
-			ui.Text(c, inst).Margin(theme.Space4, 0, 0, 0).
-				FontSize(theme.FontSmall).LineHeight(1.45).TextColor(pal.InkMuted).Tooltip(inst)
+			ui.Text(c, inst).Margin(2, 0, 0, 0).
+				FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.InkMuted).MaxLines(3).Tooltip(inst)
 		}
 		p.buildDispatchDestinations(c, pal, m, tr, cardKey, payload, st)
 	})
@@ -95,10 +97,12 @@ func (p *Plugin) buildDispatchDestinations(
 	st *dispatchCardUIState,
 ) {
 	spawnedPeers := p.listSideChatSpawnedSessions(context.Background(), payload.ChildID)
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
+	anyBusy := st.BusyDest != ""
 
 	ui.Column(c.Key(cardKey+"-dests")).FillWidth().Margin(theme.Space10, 0, 0, 0).Gap(theme.Space4).Children(func() {
 		// 1. 交给主会话
-		buildDispatchDestRow(c, pal, cardKey+"-to-main", icons.CornerUpRight, tr.DispatchToMain(), tr.DispatchToMainTip(), nil, func() {
+		buildDispatchDestRow(c, pal, cardKey+"-to-main", icons.Forward, tr.DispatchToMain(), tr.DispatchToMainTip(), st.BusyDest == "main", anyBusy, reduced, nil, func() {
 			p.dispatchToMain(payload, st)
 			c.Invalidate()
 		})
@@ -110,17 +114,17 @@ func (p *Plugin) buildDispatchDestinations(
 			if peerTitle == "" {
 				peerTitle = target.ID
 			}
-			buildDispatchDestRow(c, pal, cardKey+"-peer-"+target.ID, icons.Repeat, tr.DispatchContinue(peerTitle), tr.DispatchContinueTip(), nil, func() {
+			buildDispatchDestRow(c, pal, cardKey+"-peer-"+target.ID, icons.Repeat, tr.DispatchContinue(peerTitle), tr.DispatchContinueTip(), st.BusyDest == "existing:"+target.ID, anyBusy, reduced, nil, func() {
 				p.dispatchToExistingPeer(target, payload, st, tr)
 				c.Invalidate()
 			})
 		}
 
 		// 3. 开新会话（行尾内联「做完送回」、模型选择与思考档位选择）
-		p.buildNewSessionDestRow(c, pal, m, tr, cardKey, payload, st)
+		p.buildNewSessionDestRow(c, pal, m, tr, cardKey, payload, st, anyBusy, reduced)
 
 		// 4. 在这里做
-		buildDispatchDestRow(c, pal, cardKey+"-do-here", icons.MessageSquare, tr.DispatchDoHere(), tr.DispatchDoHereTip(), nil, func() {
+		buildDispatchDestRow(c, pal, cardKey+"-do-here", icons.MessageCircle, tr.DispatchDoHere(), tr.DispatchDoHereTip(), st.BusyDest == "here", anyBusy, reduced, nil, func() {
 			p.dispatchDoHere(payload, st)
 			c.Invalidate()
 		})
@@ -133,14 +137,15 @@ func buildDispatchDestRow(
 	key string,
 	icon *ui.SVG,
 	label, tip string,
+	busy, disabled, reduced bool,
 	trailing func(),
 	onPick func(),
 ) {
 	row := ui.Row(c.Key(key)).FillWidth().Height(34).AlignItems(ui.Center).
 		Padding(0, theme.Space4, 0, theme.Space10).Gap(theme.Space8).Radius(pal.RBtn)
-	rowHovered := row.Hovered()
+	rowHovered := !disabled && row.Hovered()
 	bg := pal.Card
-	if row.Pressed() {
+	if !disabled && row.Pressed() {
 		bg = pal.Elevated
 	} else if rowHovered {
 		bg = pal.CardHover
@@ -149,21 +154,31 @@ func buildDispatchDestRow(
 
 	row.Children(func() {
 		pick := ui.ButtonBase(c.Key(key + "-pick")).Grow(1).MinWidth(0).FillHeight().
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+			AlignItems(ui.Center).Label(label).Tooltip(tip).Disabled(disabled)
+		if !disabled {
+			pick.Cursor(ui.CursorPointer)
+		}
 		pick.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-				ui.Icon(c, icon).Size(15, 15).TextColor(pal.InkMuted).Shrink(0)
+				if busy {
+					anim.DrawStatusSpinner(c, 15, pal.InkMuted, reduced)
+				} else {
+					ui.Icon(c, icon).Size(15, 15).TextColor(pal.InkMuted).Shrink(0)
+				}
 				ui.Text(c, label).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
 			})
 		})
-		pick.OnClick(onPick)
+		if !disabled {
+			pick.OnClick(onPick)
+		}
 
 		if trailing != nil {
 			trailing()
+			return
 		}
 
 		goOp := float32(0)
-		if rowHovered || pick.Hovered() {
+		if rowHovered || (!disabled && pick.Hovered()) {
 			goOp = 1
 		}
 		goWrap := ui.Box(c).Margin(0, theme.Space4, 0, 0).Shrink(0)
@@ -182,12 +197,13 @@ func (p *Plugin) buildNewSessionDestRow(
 	cardKey string,
 	payload sidechatdomain.DispatchCardPayload,
 	st *dispatchCardUIState,
+	disabled, reduced bool,
 ) {
 	modelDisplay := p.modelDisplayLabel(st.ModelID, tr.DispatchModelInherit())
 	effortDisplay := p.effortDisplayLabel(st.ThinkingEffort, tr, m)
-	buildDispatchDestRow(c, pal, cardKey+"-to-new", icons.SquarePen, tr.DispatchToNew(), tr.DispatchToNewTip(), func() {
+	buildDispatchDestRow(c, pal, cardKey+"-to-new", icons.SquarePen, tr.DispatchToNew(), tr.DispatchToNewTip(), st.BusyDest == "new", disabled, reduced, func() {
 		ui.Row(c.Key(cardKey + "-new-controls")).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
-			// 做完送回开关（图标按钮，对齐 Electron ComposerToggle iconOnly）
+			// 做完送回开关（图标按钮，对齐 Electron ComposerToggle size="sm" 26×26 iconOnly）
 			reportTip := tr.DispatchReportBackOffTip()
 			reportFg := pal.InkFaint
 			reportBg := ui.Transparent
@@ -196,60 +212,88 @@ func (p *Plugin) buildNewSessionDestRow(
 				reportFg = pal.Accent
 				reportBg = pal.AccentDim
 			}
-			repBtn := ui.ButtonBase(c.Key(cardKey+"-report-back")).Size(24, 24).Radius(pal.RSM).
-				Center().Cursor(ui.CursorPointer).Shrink(0).Label(tr.DispatchReportBack()).Tooltip(reportTip)
-			if repBtn.Hovered() && !st.ReportBack {
-				reportBg = pal.Elevated
-				reportFg = pal.Ink
+			repBtn := ui.ButtonBase(c.Key(cardKey+"-report-back")).Size(26, 26).Radius(pal.RBtn).
+				Center().Shrink(0).Label(tr.DispatchReportBack()).Tooltip(reportTip).Disabled(disabled)
+			if !disabled {
+				repBtn.Cursor(ui.CursorPointer)
+				if repBtn.Hovered() {
+					if st.ReportBack {
+						reportBg = pal.Accent.Alpha(0.15)
+					} else {
+						reportBg = pal.Elevated
+						reportFg = pal.Ink
+					}
+				}
 			}
 			pal.Hover(repBtn.Background(reportBg))
 			repBtn.Children(func() {
-				ui.Icon(c, icons.CornerDownLeft).Size(14, 14).TextColor(reportFg)
+				ui.Icon(c, icons.CornerDownLeft).Size(16, 16).TextColor(reportFg)
 			})
-			repBtn.OnClick(func() {
-				st.ReportBack = !st.ReportBack
-				c.Invalidate()
-			})
+			if !disabled {
+				repBtn.OnClick(func() {
+					st.ReportBack = !st.ReportBack
+					c.Invalidate()
+				})
+			}
 
-			// 模型选择按钮
-			mdlBtn := ui.ButtonBase(c.Key(cardKey+"-model-select")).Height(24).Padding(0, theme.Space6).
-				Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
-				Label(modelDisplay).Tooltip(tr.DispatchModelLabel()).Bind(&st.ModelBtnHandle)
+			// 模型选择按钮（对齐 Electron ui.ModelControls：厂商标 + Ink 字色 + 下拉箭头）
+			mdlInfo, hasMdl := p.resolveDispatchModelInfo(st.ModelID)
+			mdlBtn := ui.ButtonBase(c.Key(cardKey+"-model-select")).Height(26).Padding(0, 6).
+				Radius(pal.RBtn).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+				Label(modelDisplay).Tooltip(tr.DispatchModelLabel()).Disabled(disabled).Bind(&st.ModelBtnHandle)
 			mdlBg := ui.Transparent
-			if st.ModelMenuOpen || mdlBtn.Hovered() {
-				mdlBg = pal.Elevated
-			}
-			pal.Hover(mdlBtn.Background(mdlBg))
-			mdlBtn.Children(func() {
-				ui.Text(c, modelDisplay).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().MaxWidth(96)
-			})
-			mdlBtn.OnClick(func() {
-				st.ModelMenuOpen = !st.ModelMenuOpen
-				if st.ModelMenuOpen {
-					st.EffortMenuOpen = false
+			if !disabled {
+				mdlBtn.Cursor(ui.CursorPointer)
+				if st.ModelMenuOpen || mdlBtn.Hovered() {
+					mdlBg = pal.CardHover
 				}
-				c.Invalidate()
+			}
+			pal.Hover(mdlBtn.Background(mdlBg)).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(3).MinWidth(0).Children(func() {
+					if hasMdl {
+						kit.BuildModelBrandIcon(c, kit.BrandOfModel(mdlInfo.ModelID, mdlInfo.Name), 12, pal)
+					}
+					ui.Text(c, modelDisplay).FontSize(12.5).TextColor(pal.Ink).SingleLine().Ellipsis("…").MaxWidth(96)
+					ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(pal.InkMuted).Shrink(0)
+				})
 			})
+			if !disabled {
+				mdlBtn.OnClick(func() {
+					st.ModelMenuOpen = !st.ModelMenuOpen
+					if st.ModelMenuOpen {
+						st.EffortMenuOpen = false
+					}
+					c.Invalidate()
+				})
+			}
 
-			// 思考档位选择按钮
-			effBtn := ui.ButtonBase(c.Key(cardKey+"-effort-select")).Height(24).Padding(0, theme.Space6).
-				Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
-				Label(effortDisplay).Tooltip(tr.DispatchEffortLabel()).Bind(&st.EffortBtnHandle)
+			// 思考档位选择按钮（对齐 Electron EffortTrigger：Brain 图标 + Ink 字色 + 下拉箭头）
+			effBtn := ui.ButtonBase(c.Key(cardKey+"-effort-select")).Height(26).Padding(0, 6).
+				Radius(pal.RBtn).AlignItems(ui.Center).Shrink(0).
+				Label(effortDisplay).Tooltip(tr.DispatchEffortLabel()).Disabled(disabled).Bind(&st.EffortBtnHandle)
 			effBg := ui.Transparent
-			if st.EffortMenuOpen || effBtn.Hovered() {
-				effBg = pal.Elevated
-			}
-			pal.Hover(effBtn.Background(effBg))
-			effBtn.Children(func() {
-				ui.Text(c, effortDisplay).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().MaxWidth(72)
-			})
-			effBtn.OnClick(func() {
-				st.EffortMenuOpen = !st.EffortMenuOpen
-				if st.EffortMenuOpen {
-					st.ModelMenuOpen = false
+			if !disabled {
+				effBtn.Cursor(ui.CursorPointer)
+				if st.EffortMenuOpen || effBtn.Hovered() {
+					effBg = pal.CardHover
 				}
-				c.Invalidate()
+			}
+			pal.Hover(effBtn.Background(effBg)).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+					ui.Icon(c, icons.Brain).Size(13, 13).TextColor(pal.Ink).Shrink(0)
+					ui.Text(c, effortDisplay).FontSize(12.5).TextColor(pal.Ink).SingleLine().MaxWidth(64)
+					ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(pal.InkMuted).Shrink(0)
+				})
 			})
+			if !disabled {
+				effBtn.OnClick(func() {
+					st.EffortMenuOpen = !st.EffortMenuOpen
+					if st.EffortMenuOpen {
+						st.ModelMenuOpen = false
+					}
+					c.Invalidate()
+				})
+			}
 		})
 	}, func() {
 		p.dispatchToNewSession(payload, st)
@@ -264,7 +308,7 @@ func (p *Plugin) buildResolvedDispatchRow(
 	cardKey, title string,
 	st *dispatchCardUIState,
 ) {
-	ic := icons.CornerUpRight
+	ic := icons.Forward
 	chosenTitle := tr.DispatchDoneMain()
 	switch st.Destination {
 	case "existing":
@@ -282,7 +326,7 @@ func (p *Plugin) buildResolvedDispatchRow(
 		ic = icons.SquarePen
 		chosenTitle = tr.DispatchDoneNew()
 	case "here":
-		ic = icons.MessageSquare
+		ic = icons.MessageCircle
 		chosenTitle = tr.DispatchDoneHere()
 	}
 
@@ -291,79 +335,59 @@ func (p *Plugin) buildResolvedDispatchRow(
 		running, failed, errText = p.inspectDispatchedNewSession(st)
 	}
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
-	icCol := pal.InkMuted
-	titleCol := pal.Ink
-	statusText := ""
-	statusCol := pal.InkMuted
-	if running {
-		icCol = pal.Accent
-		statusText = tr.DispatchStatusRunning()
-		statusCol = pal.Accent
-	} else if failed {
-		ic = icons.TriangleAlert
-		icCol = pal.Danger
-		titleCol = pal.Danger
-		statusText = tr.DispatchStatusFailed()
-		if errText != "" {
-			statusText += " · " + errText
-		}
-		statusCol = pal.Danger
+	trailing := ""
+	if failed {
+		trailing = tr.DispatchStatusFailed()
+	}
+	canJump := st.TargetSessionID != "" && (st.Destination == "new" || st.Destination == "existing")
+
+	renderInner := func(fg ui.Color) {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).MaxWidthPercent(100).Children(func() {
+			ui.Icon(c, ic).Size(13, 13).TextColor(fg).Shrink(0)
+			ui.Text(c, chosenTitle).FontSize(13).TextColor(fg).SingleLine().Shrink(0)
+			if title != "" {
+				ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
+				if running {
+					anim.PlumeGlideText(c, title, 13, pal.InkFaint, pal.Ink, reduced)
+				} else {
+					ui.Text(c, title).FontSize(13).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
+			}
+			if trailing != "" {
+				ui.Text(c, trailing).FontSize(13).TextColor(pal.Danger).Margin(0, 0, 0, 2).SingleLine().Shrink(0)
+			}
+			if canJump {
+				ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(fg.Alpha(0.80)).Shrink(0)
+			}
+		})
 	}
 
-	canJump := st.TargetSessionID != "" && (st.Destination == "new" || st.Destination == "existing")
 	if canJump {
 		targetID := st.TargetSessionID
 		targetLabel := strings.TrimSpace(st.TargetTitle)
 		if targetLabel == "" {
 			targetLabel = title
 		}
-		btn := ui.ButtonBase(c.Key(cardKey+"-jump-"+targetID)).FillWidth().Height(28).
-			Padding(0, theme.Space6).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Label(tr.DispatchOpenSessionTip() + ": " + targetLabel).Clip()
+		btn := ui.ButtonBase(c.Key(cardKey + "-jump-" + targetID)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
+			Padding(0).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Label(tr.DispatchOpenSessionTip() + ": " + targetLabel)
 		if errText != "" {
 			btn.Tooltip(errText)
 		}
-		bg := ui.Transparent
-		if failed {
-			bg = pal.Danger.Alpha(0.10)
-			btn.Border(1, pal.Danger.Alpha(0.45))
-		}
-		if btn.Hovered() {
-			bg = pal.CardHover
-		}
-		pal.Hover(btn.Background(bg))
-		btn.Children(func() {
-			if running {
-				buildRunningShimmerOverlay(c, pal, cardKey+"-shimmer", reduced)
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Icon(c, ic).Size(13, 13).TextColor(icCol).Shrink(0)
-				ui.Text(c, chosenTitle).FontSize(theme.FontSmall).TextColor(titleCol).SingleLine().Shrink(0)
-				ui.Text(c, title).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
-				if statusText != "" {
-					ui.Text(c, statusText).FontSize(theme.FontCaption).TextColor(statusCol).SingleLine().MaxWidth(120)
-				}
-				ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
-			})
+		fg := anim.ChevronHoverColor(pal, btn, "side-dispatch-fg", btn.Hovered() || btn.Focused(), pal.InkFaint, pal.InkMuted)
+		pal.Hover(btn).Children(func() {
+			renderInner(fg)
 		})
 		btn.OnClick(func() { p.openSession(targetID) })
 		return
 	}
 
-	row := ui.Row(c.Key(cardKey+"-done")).FillWidth().Height(26).Padding(0, theme.Space6).
-		Radius(pal.RSM).AlignItems(ui.Center).Gap(theme.Space6)
-	if failed {
-		row.Background(pal.Danger.Alpha(0.10)).Border(1, pal.Danger.Alpha(0.45))
-		if errText != "" {
-			row.Tooltip(errText)
-		}
+	row := ui.Row(c.Key(cardKey + "-done")).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
+		AlignItems(ui.Center)
+	if errText != "" {
+		row.Tooltip(errText)
 	}
 	row.Children(func() {
-		ui.Icon(c, ic).Size(13, 13).TextColor(icCol).Shrink(0)
-		ui.Text(c, chosenTitle).FontSize(theme.FontSmall).TextColor(titleCol).SingleLine().Shrink(0)
-		ui.Text(c, title).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
-		if statusText != "" {
-			ui.Text(c, statusText).FontSize(theme.FontCaption).TextColor(statusCol).SingleLine().MaxWidth(140)
-		}
+		renderInner(pal.InkFaint)
 	})
 }

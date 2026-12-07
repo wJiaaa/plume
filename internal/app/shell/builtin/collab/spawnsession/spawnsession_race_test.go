@@ -123,7 +123,7 @@ func TestBackgroundToolPrefsAndCardStartDispatchRaceFree(t *testing.T) {
 	// 2. startProposalFromCard 在有 Dispatch 时后台执行 StartProposal，失败回写 draft 必须经 dispatchUI 无竞态。
 	var draft *cardDraftState
 	rt.CallUI(context.Background(), func() {
-		draft = p.ensureCardDraft(origin.ID+":tc-1", origin.ID, false)
+		draft = p.ensureCardDraft(origin.ID+":tc-1", false)
 		prop := domain.Proposal{
 			ID:         "prop-fail",
 			ToolCallID: "tc-1",

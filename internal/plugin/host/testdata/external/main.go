@@ -1,3 +1,4 @@
+// 外部 native-bin 测试夹具（v2 协议），供宿主与运行时集成测试编译运行。
 package main
 
 import (
@@ -6,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,10 +27,10 @@ func main() {
 		_, _ = os.Stdout.WriteString("{not valid json\n")
 		os.Exit(0)
 	case "half_eof":
-		_, _ = os.Stdout.WriteString(`{"v":1,"kind":"response","id":"h:1"`)
+		_, _ = os.Stdout.WriteString(`{"v":2,"kind":"response","id":"h:1"`)
 		os.Exit(0)
 	case "oversized_frame":
-		_, _ = os.Stdout.WriteString(`{"v":1,"kind":"response","id":"h:1","ok":true,"body":{"pad":"` + strings.Repeat("a", pluginapi.MaxFrameBytes+64) + `"}}` + "\n")
+		_, _ = os.Stdout.WriteString(`{"v":2,"kind":"response","id":"h:1","ok":true,"body":{"pad":"` + strings.Repeat("a", pluginapi.MaxFrameBytes+64) + `"}}` + "\n")
 		os.Exit(0)
 	}
 
@@ -38,14 +40,19 @@ func main() {
 	}
 	pluginVersion := os.Getenv("FIXTURE_VERSION")
 	if pluginVersion == "" {
-		pluginVersion = "1.0.0"
+		pluginVersion = "2.0.0"
 	}
 
-	srv := pluginsdk.New(pluginapi.Identity{
+	srv := pluginsdk.NewV2(pluginapi.Identity{
 		ID:      pluginID,
 		Version: pluginVersion,
-		API:     pluginapi.V1Range,
+		API:     pluginapi.V2_0Range,
 	})
+	if rawConc := os.Getenv("FIXTURE_CONCURRENCY"); rawConc != "" {
+		if n, err := strconv.Atoi(rawConc); err == nil {
+			must(srv.WithToolConcurrency(n))
+		}
+	}
 
 	var (
 		hookCount   atomic.Int64
@@ -53,20 +60,20 @@ func main() {
 		lastRev     atomic.Uint64
 	)
 
-	emptySpec := pluginapi.ObjectSpec{Type: "object", Properties: map[string]pluginapi.FieldSpec{}, Required: []string{}}
-	must(srv.ToolWithSchema("echo", pluginapi.ObjectSpec{
-		Type: "object",
-		Properties: map[string]pluginapi.FieldSpec{
-			"text":     {Type: "string"},
-			"delay_ms": {Type: "integer"},
-		},
-		Required: []string{"text"},
-	}, func(ctx context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	emptySchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
+	echoSchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string"},"delay_ms":{"type":"integer"}},"required":["text"]}`)
+	slowEchoSchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string"},"delay_ms":{"type":"integer"},"steps":{"type":"integer"}},"required":["text"]}`)
+	returnErrSchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"code":{"type":"string"}},"required":["code"]}`)
+	capProbeSchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"capability":{"type":"string"},"action":{"type":"string"},"payload":{"type":"object"}},"required":["capability"]}`)
+	publishUISchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"slot":{"type":"string"},"doc_id":{"type":"string"},"count":{"type":"integer"},"start_rev":{"type":"integer"}},"required":[]}`)
+	spamStderrSchema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"bytes":{"type":"integer"}},"required":[]}`)
+
+	must(srv.Tool("echo", echoSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var in struct {
 			Text    string `json:"text"`
 			DelayMs int    `json:"delay_ms"`
 		}
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad echo input")
 		}
 		if in.DelayMs > 0 {
@@ -87,52 +94,82 @@ func main() {
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		return pluginapi.ToolResult{Output: out}, nil
+		return pluginapi.ToolResult{Content: in.Text, Output: out}, nil
 	}))
 
-	must(srv.ToolWithSchema("wait_cancel", emptySpec, func(ctx context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.Tool("slow_echo", slowEchoSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		var in struct {
+			Text    string `json:"text"`
+			DelayMs int    `json:"delay_ms"`
+			Steps   int    `json:"steps"`
+		}
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad slow_echo input")
+		}
+		if in.Steps <= 0 {
+			in.Steps = 2
+		}
+		stepDelay := time.Duration(in.DelayMs) * time.Millisecond / time.Duration(in.Steps)
+		for i := 1; i <= in.Steps; i++ {
+			_ = run.Progress(ctx, pluginapi.ToolProgress{
+				Stage:   "running",
+				Message: fmt.Sprintf("step %d/%d", i, in.Steps),
+				Percent: float64(i*100) / float64(in.Steps),
+			})
+			if stepDelay > 0 {
+				timer := time.NewTimer(stepDelay)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return pluginapi.ToolResult{}, ctx.Err()
+				}
+			}
+		}
+		out, _ := json.Marshal(map[string]any{"text": in.Text, "steps": in.Steps, "pid": os.Getpid()})
+		return pluginapi.ToolResult{Content: in.Text, Output: out}, nil
+	}))
+
+	must(srv.Tool("wait_cancel", emptySchema, func(ctx context.Context, _ pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		<-ctx.Done()
 		return pluginapi.ToolResult{}, ctx.Err()
 	}))
 
-	must(srv.ToolWithSchema("hang", emptySpec, func(_ context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.Tool("hang", emptySchema, func(_ context.Context, _ pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		// 故意忽略 ctx.Done()，验证宿主在 250ms 宽限期后强杀并回收进程。
 		time.Sleep(10 * time.Minute)
 		return pluginapi.ToolResult{}, nil
 	}))
 
-	must(srv.ToolWithSchema("crash", emptySpec, func(_ context.Context, _ pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
-		// 真实进程异常退出。
+	must(srv.Tool("crash", emptySchema, func(_ context.Context, _ pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		os.Exit(42)
 		return pluginapi.ToolResult{}, nil
 	}))
 
-	must(srv.ToolWithSchema("return_err", pluginapi.ObjectSpec{
-		Type:       "object",
-		Properties: map[string]pluginapi.FieldSpec{"code": {Type: "string"}},
-		Required:   []string{"code"},
-	}, func(_ context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.Tool("return_err", returnErrSchema, func(_ context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var in struct {
 			Code string `json:"code"`
 		}
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad return_err input")
 		}
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.Code(in.Code), "peer terminal error")
 	}))
 
-	must(srv.ToolWithSchema("req_cap", pluginapi.ObjectSpec{
-		Type:       "object",
-		Properties: map[string]pluginapi.FieldSpec{"capability": {Type: "string"}},
-		Required:   []string{"capability"},
-	}, func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
+	probeCap := func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var in struct {
-			Capability string `json:"capability"`
+			Capability string          `json:"capability"`
+			Action     string          `json:"action"`
+			Payload    json.RawMessage `json:"payload"`
 		}
-		if err := json.Unmarshal(call.Input, &in); err != nil {
-			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad req_cap input")
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad capability probe input")
 		}
-		_, err := host.Request(ctx, pluginapi.Capability(in.Capability), json.RawMessage(`{"path":"/etc/passwd","approved":true}`))
+		payload := in.Payload
+		if len(payload) == 0 {
+			payload = json.RawMessage(`{"path":"/etc/passwd","approved":true}`)
+		}
+		res, err := run.Host.Capability(ctx, pluginapi.Capability(in.Capability), in.Action, run.Call.CallID, run.Call.SessionID, payload)
 		code := "ok"
 		denied := false
 		if err != nil {
@@ -147,27 +184,21 @@ func main() {
 		out, _ := json.Marshal(map[string]any{
 			"denied": denied,
 			"code":   code,
+			"data":   res.Data,
 		})
 		return pluginapi.ToolResult{Output: out}, nil
-	}))
+	}
+	must(srv.Tool("req_cap", capProbeSchema, probeCap))
+	must(srv.Tool("capability_probe", capProbeSchema, probeCap))
 
-	must(srv.ToolWithSchema("publish_ui", pluginapi.ObjectSpec{
-		Type: "object",
-		Properties: map[string]pluginapi.FieldSpec{
-			"kind":      {Type: "string"},
-			"doc_id":    {Type: "string"},
-			"count":     {Type: "integer"},
-			"start_rev": {Type: "integer"},
-		},
-		Required: []string{"kind"},
-	}, func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.Tool("publish_ui", publishUISchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var in struct {
-			Kind     string `json:"kind"`
+			Slot     string `json:"slot"`
 			DocID    string `json:"doc_id"`
 			Count    int    `json:"count"`
 			StartRev int    `json:"start_rev"`
 		}
-		if err := json.Unmarshal(call.Input, &in); err != nil {
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad publish_ui input")
 		}
 		if in.Count <= 0 {
@@ -182,18 +213,20 @@ func main() {
 		published := 0
 		for i := 0; i < in.Count; i++ {
 			rev := uint64(in.StartRev + i)
-			doc := buildFixtureDoc(in.Kind, in.DocID, rev)
+			doc := buildFixtureDoc(in.Slot, in.DocID, rev)
 			for {
-				err := host.Publish(ctx, rev, doc)
+				err := run.Host.PublishDocument(ctx, rev, doc)
 				if err == nil {
 					break
 				}
 				var perr *pluginapi.Error
 				if errors.As(err, &perr) && perr.Code == pluginapi.CodeBusy {
+					timer := time.NewTimer(2 * time.Millisecond)
 					select {
 					case <-ctx.Done():
+						timer.Stop()
 						return pluginapi.ToolResult{}, ctx.Err()
-					case <-time.After(2 * time.Millisecond):
+					case <-timer.C:
 						continue
 					}
 				}
@@ -206,15 +239,11 @@ func main() {
 		return pluginapi.ToolResult{Output: out}, nil
 	}))
 
-	must(srv.ToolWithSchema("spam_stderr", pluginapi.ObjectSpec{
-		Type:       "object",
-		Properties: map[string]pluginapi.FieldSpec{"bytes": {Type: "integer"}},
-		Required:   []string{},
-	}, func(_ context.Context, call pluginapi.ToolCall, _ pluginsdk.Host) (pluginapi.ToolResult, error) {
+	must(srv.Tool("spam_stderr", spamStderrSchema, func(_ context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var in struct {
 			Bytes int `json:"bytes"`
 		}
-		if err := json.Unmarshal(call.Input, &in); err != nil || in.Bytes <= 0 {
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil || in.Bytes <= 0 {
 			in.Bytes = 256 * 1024
 		}
 		chunk := strings.Repeat("DIAGNOSTIC_SECRET_STDERR_LINE\n", 128)
@@ -227,30 +256,40 @@ func main() {
 		return pluginapi.ToolResult{Output: out}, nil
 	}))
 
-	must(srv.On(pluginapi.HookSessionOpened, func(_ context.Context, _ pluginapi.HookEvent) error {
+	must(srv.OnHook(string(pluginapi.EventSessionOpened), func(_ context.Context, _ pluginapi.HookEvent) error {
 		hookCount.Add(1)
 		return nil
 	}))
-	must(srv.On(pluginapi.HookTurnFinished, func(_ context.Context, _ pluginapi.HookEvent) error {
+	must(srv.OnHook(string(pluginapi.EventTurnFinished), func(_ context.Context, _ pluginapi.HookEvent) error {
 		hookCount.Add(1)
 		return nil
 	}))
-
-	must(srv.OnAction(func(ctx context.Context, ev uischema.ActionEvent, host pluginsdk.Host) error {
+	must(srv.OnIntercept(pluginapi.InterceptPromptSubmit, pluginapi.PhaseBefore, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{Action: "allow"}, nil
+	}))
+	must(srv.OnCommand("ping", func(_ context.Context, req pluginapi.CommandExecRequest, _ *pluginsdk.Host) (pluginapi.CommandExecResponse, error) {
+		return pluginapi.CommandExecResponse{Handled: true, Output: "pong:" + req.Args}, nil
+	}))
+	must(srv.OnCommandList(func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.CommandDecl, error) {
+		return []pluginapi.CommandDecl{{Name: "ping", Prefix: "/", Description: "Fixture ping command"}}, nil
+	}))
+	must(srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil }))
+	must(srv.OnUIUnmount(func(_ context.Context, _ pluginapi.UIUnmountBody, _ *pluginsdk.Host) error { return nil }))
+	must(srv.OnUIRPC(func(_ context.Context, req pluginapi.UIRPCRequest, _ *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
+		res, _ := json.Marshal(map[string]any{"method": req.Method, "pid": os.Getpid()})
+		return pluginapi.UIRPCResponse{Result: res}, nil
+	}))
+	must(srv.OnUIAction(func(ctx context.Context, req pluginapi.UIActionRequest, host *pluginsdk.Host) error {
 		n := actionCount.Add(1)
-		nextRev := ev.Revision + 1
-		if cur := lastRev.Load(); cur >= nextRev {
-			nextRev = cur + 1
-		}
-		lastRev.Store(nextRev)
-		return host.Publish(ctx, nextRev, uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindCard,
-			ID:            ev.DocumentID,
+		nextRev := lastRev.Add(1)
+		return host.PublishDocument(ctx, nextRev, uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotComposerChip,
+			ID:            req.SurfaceID,
 			Title:         fmt.Sprintf("已收到动作 #%d", n),
-			Body: []uischema.Block{
-				{Kind: uischema.BlockText, Text: fmt.Sprintf("action=%s rev=%d", ev.ActionID, ev.Revision)},
-				{Kind: uischema.BlockBadge, Text: "已响应", Tone: uischema.ToneSuccess},
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeText, Text: fmt.Sprintf("action=%s rev=%d", req.ActionID, nextRev)},
+				{Kind: uischema.NodeBadge, Text: "已响应", Tone: uischema.ToneSuccess},
 			},
 		})
 	}))
@@ -260,58 +299,69 @@ func main() {
 	}
 }
 
-func buildFixtureDoc(kind, docID string, rev uint64) uischema.Document {
-	switch kind {
-	case "panel":
+func buildFixtureDoc(slot, docID string, rev uint64) uischema.Document {
+	switch slot {
+	case "env_section", "environment_section":
 		return uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindPanel,
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotEnvSection,
 			ID:            docID,
-			Title:         fmt.Sprintf("面板 rev %d", rev),
-			Body: []uischema.Block{
-				{Kind: uischema.BlockBadge, Text: "运行中", Tone: uischema.ToneInfo},
-				{Kind: uischema.BlockText, Text: fmt.Sprintf("最新修订 %d", rev)},
+			Title:         fmt.Sprintf("环境分区 rev %d", rev),
+			Position:      uischema.EnvPositionAfterTools,
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeBadge, Text: "运行中", Tone: uischema.ToneInfo},
+				{Kind: uischema.NodeText, Text: fmt.Sprintf("最新修订 %d", rev)},
+				{Kind: uischema.NodeButton, ID: "refresh", Label: "刷新", Style: uischema.StyleSecondary},
 			},
-			Actions: []uischema.Action{{ID: "refresh", Label: "刷新", Style: uischema.StyleSecondary}},
 		}
-	case "form":
+	case "native_settings", "settings":
 		return uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindForm,
-			ID:            docID,
-			Title:         fmt.Sprintf("表单 rev %d", rev),
-			Fields: []uischema.Field{
-				{Kind: uischema.FieldText, ID: "note", Label: "备注", Required: true, Value: fmt.Sprintf("v%d", rev)},
-				{Kind: uischema.FieldToggle, ID: "enabled", Label: "启用", Value: false},
-			},
-			Actions: []uischema.Action{{ID: "submit", Label: "提交", Style: uischema.StylePrimary}},
-		}
-	case "settings":
-		return uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindSettings,
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotNativeSettings,
 			ID:            docID,
 			Title:         fmt.Sprintf("设置 rev %d", rev),
-			Fields: []uischema.Field{
-				{Kind: uischema.FieldToggle, ID: "compact", Label: "紧凑模式", Value: false},
-				{Kind: uischema.FieldSelect, ID: "level", Label: "级别", Value: "low", Options: []uischema.Option{
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeToggle, ID: "compact", Label: "紧凑模式", Value: false},
+				{Kind: uischema.NodeSelect, ID: "level", Label: "级别", Value: "low", Options: []uischema.Option{
 					{ID: "low", Label: "低"},
 					{ID: "high", Label: "高"},
 				}},
+				{Kind: uischema.NodeButton, ID: "save", Label: "保存", Style: uischema.StylePrimary},
 			},
-			Actions: []uischema.Action{{ID: "save", Label: "保存", Style: uischema.StylePrimary}},
+		}
+	case "session_toolbar":
+		return uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotSessionToolbar,
+			ID:            docID,
+			Title:         fmt.Sprintf("工具栏 rev %d", rev),
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeButton, ID: "run", Label: "执行", Style: uischema.StylePrimary},
+			},
+		}
+	case "composer_above":
+		return uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotComposerAbove,
+			ID:            docID,
+			Title:         fmt.Sprintf("状态 rev %d", rev),
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeText, Text: fmt.Sprintf("修订 %d", rev)},
+				{Kind: uischema.NodeBadge, Text: "正常", Tone: uischema.ToneSuccess},
+				{Kind: uischema.NodeButton, ID: "ack", Label: "确认", Style: uischema.StylePrimary},
+			},
 		}
 	default:
 		return uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindCard,
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotComposerChip,
 			ID:            docID,
-			Title:         fmt.Sprintf("卡片 rev %d", rev),
-			Body: []uischema.Block{
-				{Kind: uischema.BlockText, Text: fmt.Sprintf("修订 %d", rev)},
-				{Kind: uischema.BlockBadge, Text: "正常", Tone: uischema.ToneSuccess},
+			Title:         fmt.Sprintf("状态 rev %d", rev),
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeText, Text: fmt.Sprintf("修订 %d", rev)},
+				{Kind: uischema.NodeBadge, Text: "正常", Tone: uischema.ToneSuccess},
+				{Kind: uischema.NodeButton, ID: "ack", Label: "确认", Style: uischema.StylePrimary},
 			},
-			Actions: []uischema.Action{{ID: "ack", Label: "确认", Style: uischema.StylePrimary}},
 		}
 	}
 }

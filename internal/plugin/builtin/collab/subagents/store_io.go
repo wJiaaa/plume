@@ -372,3 +372,28 @@ func leadingSpaces(s string) int {
 	}
 	return n
 }
+
+// StopTruncatedTasks 在主会话撤回或编辑截断后，停止挂在被截断区间上的运行中/排队中子智能体任务。
+func (r *Registry) StopTruncatedTasks(parentID string, removedToolCallIDs []string, keptRecords int, cutoffMs int64) []TaskRecord {
+	pid := strings.TrimSpace(parentID)
+	if r == nil || pid == "" {
+		return nil
+	}
+	removedSet := make(map[string]bool, len(removedToolCallIDs))
+	for _, cid := range removedToolCallIDs {
+		if trimmed := strings.TrimSpace(cid); trimmed != "" {
+			removedSet[trimmed] = true
+		}
+	}
+	var stopped []TaskRecord
+	for _, t := range r.store.ListTasks(pid) {
+		match := t.State.IsActive() && ((t.ToolCallID != "" && removedSet[t.ToolCallID]) || keptRecords == 0 ||
+			(t.ToolCallID == "" && cutoffMs > 0 && t.CreatedAt >= cutoffMs))
+		if match {
+			if rec, err := r.StopTask(pid, t.ID); err == nil {
+				stopped = append(stopped, rec)
+			}
+		}
+	}
+	return stopped
+}

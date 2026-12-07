@@ -49,6 +49,7 @@ type ContextEstimate struct {
 	Skills       int               `json:"skills,omitempty"`
 	Messages     int               `json:"messages,omitempty"`
 	Overhead     int               `json:"overhead,omitempty"`
+	WindowTokens int               `json:"windowTokens,omitempty"`
 	MemoryFiles  []MemoryFileToken `json:"memoryFiles,omitempty"`
 	At           int64             `json:"at,omitempty"`
 	Compacted    bool              `json:"compacted,omitempty"`

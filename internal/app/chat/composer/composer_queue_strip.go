@@ -34,46 +34,62 @@ type Host struct {
 	Tools     *chattools.Host
 	Cards     *cards.Host
 
-	BuildSetupStatusBar           func(c *ui.Context, p theme.Palette)
-	BuildComposerExtWidgets       func(c *ui.Context, p theme.Palette)
-	BuildComposerWorkspaceBar     func(c *ui.Context, p theme.Palette)
-	EffectivePermissionLabelFor   func(m locales.Messages, cwd string) string
-	AddAttachmentsFromDialogFor   func(cp *pane.ChatPane)
-	AddAttachmentsFromDialog      func()
-	TryPasteClipboardImageFor     func(cp *pane.ChatPane) bool
-	TryPasteClipboardImage        func() bool
-	RemoveQuote                   func(id string)
-	MediaThumbBitmapState         func(path string, maxSide int) (*ui.Bitmap, bool)
-	OpenFilePreview               func(c *ui.Context, path string)
-	CopyImageToClipboard          func(svc ui.Services, path string) error
-	CurrentScopeRoots             func() []string
-	OpenGlobalScreenshot          func()
-	SelectSettingsProvider        func(id string)
-	OpenCommandsSettings          func()
-	DisposeSessionView            func(v *state.SessionView)
-	ShowSession                   func(id string)
-	OpenSession                   func(id string)
-	SyncSessionWindowDraft        func(sessionID string)
-	PushDraftToSessionWindow      func(sessionID, text string)
-	NotifyPopoutWindows           func()
-	SubmitComposer                func(raw string, later bool, setText func(string))
-	SubmitPopoutComposer          func(sessionID, raw string, later bool, setText func(string))
-	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
-	StopSession                   func(sessionID string)
-	StopCurrent                   func()
-	TogglePlanModeFor             func(c *ui.Context, sessionID string)
-	TogglePlanMode                func(c *ui.Context)
-	MoveQueueItem                 func(v *state.SessionView, itemID string, delta int)
-	PromoteQueueItemToSteer       func(v *state.SessionView, itemID string)
-	SendQueueItemNow              func(v *state.SessionView, itemID string)
-	RemoveQueueItem               func(v *state.SessionView, itemID string)
-	EditQueueItem                 func(c *ui.Context, v *state.SessionView, itemID string)
+	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar func(c *ui.Context, p theme.Palette)
+	EffectivePermissionLabelFor                                             func(m locales.Messages, cwd string) string
+	AddAttachmentsFromDialogFor                                             func(cp *pane.ChatPane)
+	AddAttachmentsFromDialog, OpenGlobalScreenshot, OpenCommandsSettings    func()
+	NotifyPopoutWindows, StopCurrent                                        func()
+	TryPasteClipboardImageFor                                               func(cp *pane.ChatPane) bool
+	TryPasteClipboardImage                                                  func() bool
+	RemoveQuote, SelectSettingsProvider, ShowSession, OpenSession           func(id string)
+	SyncSessionWindowDraft, StopSession                                     func(sessionID string)
+	MediaThumbBitmapState                                                   func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenFilePreview                                                         func(c *ui.Context, path string)
+	CopyImageToClipboard                                                    func(svc ui.Services, path string) error
+	CurrentScopeRoots                                                       func() []string
+	DisposeSessionView                                                      func(v *state.SessionView)
+	PushDraftToSessionWindow                                                func(sessionID, text string)
+	SubmitComposer                                                          func(raw string, later bool, setText func(string))
+	SubmitPopoutComposer                                                    func(sessionID, raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery                                           func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	TogglePlanModeFor                                                       func(c *ui.Context, sessionID string)
+	TogglePlanMode                                                          func(c *ui.Context)
+	MoveQueueItem                                                           func(v *state.SessionView, itemID string, delta int)
+	PromoteQueueItemToSteer, SendQueueItemNow, RemoveQueueItem              func(v *state.SessionView, itemID string)
+	EditQueueItem                                                           func(c *ui.Context, v *state.SessionView, itemID string)
+	EngineSlashCommands                                                     func(providerID, managedBy string) []commands.Entry
 }
 
 func (h *Host) sendMessage(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) {
 	if h.SendMessageToViewWithDelivery != nil {
 		h.SendMessageToViewWithDelivery(v, allowCreate, raw, atts, qs, deliver, later)
 	}
+}
+func (h *Host) disposeView(v *state.SessionView) {
+	if h.DisposeSessionView != nil {
+		h.DisposeSessionView(v)
+	}
+}
+func (h *Host) showSession(id string) {
+	if h.ShowSession != nil {
+		h.ShowSession(id)
+	}
+}
+func (h *Host) openSession(id string) {
+	if h.OpenSession != nil {
+		h.OpenSession(id)
+	}
+}
+func (h *Host) openCommandsSettings() {
+	if h.OpenCommandsSettings != nil {
+		h.OpenCommandsSettings()
+	}
+}
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
 }
 
 // buildQueueStripFor 复刻现代极简排队卡片：独立圆角浮层白卡 + 可折叠顶栏（排队消息 + 计数徽标 + 自动发送说明）+ 极净消息列表与右侧深色操作图标。

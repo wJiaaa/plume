@@ -54,25 +54,34 @@ func (c *gitlabClient) Verify(ctx context.Context) (Identity, error) {
 }
 
 type gitlabMRItem struct {
-	IID          int    `json:"iid"`
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	State        string `json:"state"`
-	Draft        bool   `json:"draft"`
-	WorkInProg   bool   `json:"work_in_progress"`
-	SourceBranch string `json:"source_branch"`
-	TargetBranch string `json:"target_branch"`
-	SHA          string `json:"sha"`
-	WebURL       string `json:"web_url"`
-	UpdatedAt    string `json:"updated_at"`
-	UserNotesCnt int    `json:"user_notes_count"`
-	References   struct {
+	IID                 int      `json:"iid"`
+	Title               string   `json:"title"`
+	Description         string   `json:"description"`
+	State               string   `json:"state"`
+	Draft               bool     `json:"draft"`
+	WorkInProg          bool     `json:"work_in_progress"`
+	SourceBranch        string   `json:"source_branch"`
+	TargetBranch        string   `json:"target_branch"`
+	SHA                 string   `json:"sha"`
+	WebURL              string   `json:"web_url"`
+	CreatedAt           string   `json:"created_at"`
+	UpdatedAt           string   `json:"updated_at"`
+	UserNotesCnt        int      `json:"user_notes_count"`
+	ChangesCount        string   `json:"changes_count"`
+	MergeStatus         string   `json:"merge_status"`
+	DetailedMergeStatus string   `json:"detailed_merge_status"`
+	HasConflicts        bool     `json:"has_conflicts"`
+	Labels              []string `json:"labels"`
+	References          struct {
 		Full string `json:"full"`
 	} `json:"references"`
 	Author struct {
 		Username  string `json:"username"`
 		AvatarURL string `json:"avatar_url"`
 	} `json:"author"`
+	Reviewers []struct {
+		Username string `json:"username"`
+	} `json:"reviewers"`
 	HeadPipeline *struct {
 		Status string `json:"status"`
 		WebURL string `json:"web_url"`
@@ -138,6 +147,13 @@ func (c *gitlabClient) toPRSummary(it gitlabMRItem, repo string) PRSummary {
 	if state == "opened" {
 		state = "open"
 	}
+	mergeable := ""
+	switch {
+	case it.HasConflicts:
+		mergeable = "CONFLICTING"
+	case it.DetailedMergeStatus == "mergeable" || it.MergeStatus == "can_be_merged":
+		mergeable = "MERGEABLE"
+	}
 	return PRSummary{
 		AccountID:    c.account.ID,
 		AccountLabel: c.account.DisplayTitle(),
@@ -154,8 +170,11 @@ func (c *gitlabClient) toPRSummary(it gitlabMRItem, repo string) PRSummary {
 		BaseBranch:   it.TargetBranch,
 		HeadSHA:      it.SHA,
 		WebURL:       it.WebURL,
+		CreatedAt:    parseTimeFlexible(it.CreatedAt),
 		UpdatedAt:    parseTimeFlexible(it.UpdatedAt),
 		Checks:       chk,
+		Mergeable:    mergeable,
+		Labels:       append([]string(nil), it.Labels...),
 		CommentCount: it.UserNotesCnt,
 	}
 }
@@ -187,6 +206,11 @@ func (c *gitlabClient) GetDetail(ctx context.Context, repo string, number int, i
 		Body:    c.http.sanitizeString(it.Description),
 		Checks:  checks,
 	}
+	for _, r := range it.Reviewers {
+		if u := strings.TrimSpace(r.Username); u != "" {
+			det.Reviewers = append(det.Reviewers, PRReviewer{Login: u, State: "REQUESTED"})
+		}
+	}
 
 	if includeComments {
 		var notes []struct {
@@ -199,19 +223,59 @@ func (c *gitlabClient) GetDetail(ctx context.Context, repo string, number int, i
 				AvatarURL string `json:"avatar_url"`
 			} `json:"author"`
 		}
-		if _, err := c.http.doJSON(ctx, "GET", mrBase+"/notes?per_page=100", c.headers(), nil, &notes); err == nil {
+		if _, err := c.http.doJSON(ctx, "GET", mrBase+"/notes?per_page=100&sort=asc&order_by=created_at", c.headers(), nil, &notes); err == nil {
 			for _, n := range notes {
-				kind := "comment"
+				// 过滤 GitLab system notes（含原始 HTML 列表与内部 diff 比较链接），与旧版 Electron 保持一致。
 				if n.System {
-					kind = "system"
+					continue
 				}
 				det.Comments = append(det.Comments, PRComment{
-					ID:           fmt.Sprintf("%d", n.ID),
-					Author:       n.Author.Username,
-					AuthorAvatar: n.Author.AvatarURL,
-					Body:         c.http.sanitizeString(n.Body),
-					CreatedAt:    parseTimeFlexible(n.CreatedAt),
-					Kind:         kind,
+					ID: fmt.Sprintf("%d", n.ID), Author: n.Author.Username, AuthorAvatar: n.Author.AvatarURL,
+					Body: c.http.sanitizeString(n.Body), CreatedAt: parseTimeFlexible(n.CreatedAt), Kind: "comment",
+				})
+			}
+			det.Summary.CommentCount = len(det.Comments)
+		}
+
+		// 可选拉取审批人与提交列表（社区版/无权限时 404 静默降级）。
+		var approvals struct {
+			Approved   bool `json:"approved"`
+			ApprovedBy []struct {
+				User struct {
+					Username string `json:"username"`
+				} `json:"user"`
+			} `json:"approved_by"`
+		}
+		if _, err := c.http.doJSON(ctx, "GET", mrBase+"/approvals", c.headers(), nil, &approvals); err == nil {
+			if approvals.Approved {
+				det.Summary.ReviewState = "APPROVED"
+			}
+			for _, ab := range approvals.ApprovedBy {
+				if u := strings.TrimSpace(ab.User.Username); u != "" {
+					det.Reviewers = append(det.Reviewers, PRReviewer{Login: u, State: "APPROVED"})
+				}
+			}
+		}
+
+		var commits []struct {
+			ID         string `json:"id"`
+			ShortID    string `json:"short_id"`
+			Title      string `json:"title"`
+			AuthorName string `json:"author_name"`
+			CreatedAt  string `json:"created_at"`
+		}
+		if _, err := c.http.doJSON(ctx, "GET", mrBase+"/commits?per_page=100", c.headers(), nil, &commits); err == nil {
+			for _, cm := range commits {
+				sha := strings.TrimSpace(cm.ShortID)
+				if sha == "" {
+					sha = strings.TrimSpace(cm.ID)
+				}
+				if len(sha) > 7 {
+					sha = sha[:7]
+				}
+				det.Commits = append(det.Commits, PRCommit{
+					SHA: sha, Headline: c.http.sanitizeString(cm.Title),
+					Author: cm.AuthorName, CreatedAt: parseTimeFlexible(cm.CreatedAt),
 				})
 			}
 		}

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -330,20 +331,64 @@ func (a *view) isHumanCardPaneActive(c *ui.Context, cp *state.ChatPane) bool {
 // canConsumeHumanCardShortcutForPane 焦点与激活窗格守卫：双分屏同时存在卡片时仅激活屏消费快捷键，
 // 同时避免模态、非模态 Popover、输入框或右侧面板/终端聚焦时抢键。
 func (a *view) canConsumeHumanCardShortcutForPane(c *ui.Context, cp *state.ChatPane) bool {
-	if !a.isHumanCardPaneActive(c, cp) {
-		return false
-	}
-	if a.hasAnyBlockingModalForAsk() {
-		return false
-	}
-	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
-		return false
-	}
-	if a.Composer.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) {
-		return false
-	}
-	if a.host.PanelFocusWithin != nil && a.host.PanelFocusWithin(c) {
+	if !a.isHumanCardPaneActive(c, cp) || a.hasAnyBlockingModalForAsk() ||
+		(a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()) ||
+		a.Composer.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) ||
+		(a.host.PanelFocusWithin != nil && a.host.PanelFocusWithin(c)) {
 		return false
 	}
 	return true
+}
+
+// ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案（供运行行展示）。
+func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statewf.HumanRequestKind, string) {
+	if a == nil {
+		return "", ""
+	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
+			kind := pa.Kind
+			if kind == "" {
+				kind = statewf.RequestKindApproval
+			}
+			return kind, strings.TrimSpace(pa.WaitingText)
+		}
+	}
+	return "", ""
+}
+
+// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划 / 另开会话询问），供主窗与独立会话窗隔离使用。
+func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.HumanRequestKind {
+	kind, _ := ActiveHumanRequestWaitingForSession(a, sessionID)
+	return kind
+}
+
+// ActiveHumanRequestKindForCurrent 返回当前会话队首待响应请求类型（审批 / 问答 / 计划），无则返回空串。
+func ActiveHumanRequestKindForCurrent(a *state.App) statewf.HumanRequestKind {
+	if a == nil {
+		return ""
+	}
+	return ActiveHumanRequestKindForSession(a, a.CurrentID)
+}
+
+// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan 或活跃的 MCP Elicitation 交互卡（阻止全局 Esc 抢跑停机）。
+func HasActiveHumanCardForCurrent(a *state.App) bool {
+	if a == nil {
+		return false
+	}
+	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
+		return true
+	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
+			if pa.Kind == statewf.RequestKindPlan {
+				return true
+			}
+			if pa.Req.ID != "" && pa.Req.ID == a.Overlays.CollapsedApprovalID {
+				return false
+			}
+			return pa.Kind == statewf.RequestKindQuestion
+		}
+	}
+	return false
 }

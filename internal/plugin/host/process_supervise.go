@@ -1,14 +1,165 @@
-// 存活插件实例的心跳探活、空闲回收与钩子事件串行派发循环。
+// 存活插件实例的四通道并发信号量、心跳探活、空闲回收、异常退出清理、常驻插件预热与异步事件派发循环。
 package pluginhost
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"sort"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
+
+func clampToolConcurrency(n int) int {
+	if n <= 0 {
+		return pluginapi.DefaultToolConcurrency
+	}
+	if n < pluginapi.MinToolConcurrency {
+		return pluginapi.MinToolConcurrency
+	}
+	if n > pluginapi.MaxToolConcurrency {
+		return pluginapi.MaxToolConcurrency
+	}
+	return n
+}
+
+// setToolConcurrency 仅在 hello 握手完成、实例发布为 Ready 之前调用以应用协商后的工具并发上限。
+func (inst *runningInstance) setToolConcurrency(n int) {
+	n = clampToolConcurrency(n)
+	inst.toolLimit = n
+	inst.toolSem = make(chan struct{}, n)
+}
+
+func (inst *runningInstance) tryAcquireTool() bool {
+	select {
+	case inst.toolSem <- struct{}{}:
+		inst.mu.Lock()
+		inst.inflightBusiness++
+		inst.mu.Unlock()
+		return true
+	default:
+		return false
+	}
+}
+
+func (inst *runningInstance) releaseTool(touchActivity bool) {
+	<-inst.toolSem
+	inst.finishBusinessOp(touchActivity)
+}
+
+func (inst *runningInstance) acquireChannelSem(ctx context.Context, sem chan struct{}) error {
+	select {
+	case sem <- struct{}{}:
+		inst.mu.Lock()
+		inst.inflightBusiness++
+		inst.mu.Unlock()
+		return nil
+	default:
+	}
+	select {
+	case sem <- struct{}{}:
+		inst.mu.Lock()
+		inst.inflightBusiness++
+		inst.mu.Unlock()
+		return nil
+	case <-inst.stopSupervisor:
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance is stopping")
+	case <-inst.waitDone:
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin process exited")
+	case <-ctx.Done():
+		return mapContextErr(ctx)
+	}
+}
+
+func (inst *runningInstance) acquireHook(ctx context.Context) error {
+	return inst.acquireChannelSem(ctx, inst.hookSem)
+}
+
+func (inst *runningInstance) releaseHook(touchActivity bool) {
+	<-inst.hookSem
+	inst.finishBusinessOp(touchActivity)
+}
+
+func (inst *runningInstance) acquireUIEvent(ctx context.Context) error {
+	return inst.acquireChannelSem(ctx, inst.uiEventSem)
+}
+
+func (inst *runningInstance) releaseUIEvent(touchActivity bool) {
+	<-inst.uiEventSem
+	inst.finishBusinessOp(touchActivity)
+}
+
+func (inst *runningInstance) finishBusinessOp(touchActivity bool) {
+	now := inst.host.clock.Now()
+	inst.mu.Lock()
+	if inst.inflightBusiness > 0 {
+		inst.inflightBusiness--
+	}
+	if touchActivity {
+		inst.lastBusinessAt = now
+	}
+	inst.mu.Unlock()
+}
+
+func (inst *runningInstance) isBusyLocked() bool {
+	return inst.inflightBusiness > 0
+}
+
+func (inst *runningInstance) markSurfaceMounted(surfaceID string, mounted bool) {
+	if surfaceID == "" {
+		return
+	}
+	now := inst.host.clock.Now()
+	inst.mu.Lock()
+	if mounted {
+		inst.mountedSurfaces[surfaceID] = struct{}{}
+	} else {
+		delete(inst.mountedSurfaces, surfaceID)
+	}
+	inst.lastBusinessAt = now
+	inst.mu.Unlock()
+}
+
+func (inst *runningInstance) handleTransportFatal(_ error, protocolFault bool) {
+	inst.mu.Lock()
+	stopping := inst.stopping
+	inst.mu.Unlock()
+	if stopping {
+		return
+	}
+	go inst.crashAndCleanup(protocolFault, "")
+}
+
+func (inst *runningInstance) handleChildExited() {
+	// 子进程已退出时，先有界等待 readStdoutLoop 读完管道并结算精确协议错误码。
+	drainTimer := time.NewTimer(200 * time.Millisecond)
+	select {
+	case <-inst.transport.ReadDone():
+	case <-inst.forceKillCh:
+	case <-drainTimer.C:
+	}
+	drainTimer.Stop()
+
+	inst.mu.Lock()
+	stopping := inst.stopping
+	inst.mu.Unlock()
+	if stopping {
+		return
+	}
+	go inst.crashAndCleanup(false, "")
+}
+
+func (inst *runningInstance) crashAndCleanup(protocolFault bool, explicitToken string) {
+	tok := explicitToken
+	if tok == "" {
+		tok = inst.instanceFailToken
+	}
+	_ = inst.terminate(false, 0)
+	if inst.failRecorded.CompareAndSwap(false, true) {
+		inst.plugin.onInstanceFailure(inst, tok, protocolFault)
+	} else {
+		inst.plugin.detachInstance(inst)
+	}
+}
 
 func (inst *runningInstance) superviseLoop() {
 	defer close(inst.supervisorDone)
@@ -27,6 +178,7 @@ func (inst *runningInstance) superviseLoop() {
 
 	missedPings := 0
 	lastPingAt := inst.host.clock.Now()
+	isStartupResident := inst.manifest.Activation.EffectiveMode() == pluginapi.ActivationOnStartup
 
 	for {
 		select {
@@ -38,7 +190,8 @@ func (inst *runningInstance) superviseLoop() {
 			now := inst.host.clock.Now()
 			inst.mu.Lock()
 			stopping := inst.stopping
-			busy := inst.activeBusiness || inst.inflightBusiness > 0
+			busy := inst.isBusyLocked()
+			hasUI := len(inst.mountedSurfaces) > 0
 			lastBiz := inst.lastBusinessAt
 			retired := inst.retired
 			inst.mu.Unlock()
@@ -52,17 +205,17 @@ func (inst *runningInstance) superviseLoop() {
 				return
 			}
 
-			// 空闲超时检查（心跳绝不刷新 lastBusinessAt）。
-			if !busy && now.Sub(lastBiz) >= idleTimeout {
+			// onDemand 插件在无在途业务且无活跃挂载 UI 时按空闲超时优雅回收（心跳绝不刷新 lastBusinessAt）。
+			if !isStartupResident && !busy && !hasUI && now.Sub(lastBiz) >= idleTimeout {
 				inst.gracefulRecycle()
 				return
 			}
 
-			// 空闲探活心跳：每 HeartbeatInterval 发一次 ping（HeartbeatTimeout 截止），连续 2 次失败即失联。
+			// 控制通道空闲探活心跳：每 HeartbeatInterval 发一次 ping（HeartbeatTimeout 截止），连续 2 次失联即隔离回收。
 			if now.Sub(lastPingAt) >= hbInterval {
 				lastPingAt = now
 				pctx, cancel := context.WithTimeout(context.Background(), inst.host.cfg.HeartbeatTimeout)
-				_, _, err := inst.transport.Request(pctx, pluginapi.OpPing, json.RawMessage(`{}`), int(inst.host.cfg.HeartbeatTimeout/time.Millisecond), true, nil, nil)
+				err := inst.transport.Ping(pctx)
 				cancel()
 				if err != nil {
 					inst.mu.Lock()
@@ -99,6 +252,15 @@ func (inst *runningInstance) enqueueHook(ev pluginapi.HookEvent) bool {
 	case inst.hookQueue <- ev:
 		return true
 	default:
+		// 队列满时按有界策略丢弃最旧一条并写入最新事件，调用方计数。
+		select {
+		case <-inst.hookQueue:
+		default:
+		}
+		select {
+		case inst.hookQueue <- ev:
+		default:
+		}
 		return false
 	}
 }
@@ -112,46 +274,124 @@ func (inst *runningInstance) hookDispatchLoop() {
 		case <-inst.waitDone:
 			return
 		case ev := <-inst.hookQueue:
-			// 在 500ms 预算内等待单并发业务槽空闲，避免与刚结束的调用竞争丢失；队列满 32 才丢弃。
-			if !inst.waitAndAcquireHookSlot(time.Duration(defaultHookTimeoutMs) * time.Millisecond) {
+			hctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
+			if err := inst.acquireUIEvent(hctx); err != nil {
+				cancel()
 				inst.host.droppedHooks.Add(1)
 				continue
 			}
-			body, err := json.Marshal(ev)
-			if err != nil {
-				inst.plugin.releaseSlot(inst, false)
-				continue
-			}
-			hctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-			_, _, _ = inst.transport.Request(hctx, pluginapi.OpHookEvent, body, defaultHookTimeoutMs, false, nil, func() {
-				go inst.crashAndCleanup(false, fmt.Sprintf("hook-timeout:%s:%d", inst.plugin.id, inst.host.clock.Now().UnixNano()))
-			})
+			_ = inst.transport.SendHookEvent(hctx, ev)
 			cancel()
-			inst.plugin.releaseSlot(inst, true)
+			inst.releaseUIEvent(true)
 		}
 	}
 }
 
-func (inst *runningInstance) waitAndAcquireHookSlot(budget time.Duration) bool {
-	if inst.plugin.tryAcquireHookSlot(inst) {
-		return true
+func (inst *runningInstance) enqueueSessionEvent(ev pluginapi.SessionEventBody) bool {
+	select {
+	case <-inst.stopSupervisor:
+		return false
+	default:
 	}
-	deadline := time.NewTimer(budget)
-	defer deadline.Stop()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
+	select {
+	case inst.sessionEventQueue <- ev:
+		return true
+	default:
+		select {
+		case <-inst.sessionEventQueue:
+		default:
+		}
+		select {
+		case inst.sessionEventQueue <- ev:
+		default:
+		}
+		return false
+	}
+}
+
+func (inst *runningInstance) sessionEventDispatchLoop() {
+	defer close(inst.sessionLoopDone)
 	for {
 		select {
 		case <-inst.stopSupervisor:
-			return false
+			return
 		case <-inst.waitDone:
-			return false
-		case <-deadline.C:
-			return false
-		case <-ticker.C:
-			if inst.plugin.tryAcquireHookSlot(inst) {
-				return true
+			return
+		case ev := <-inst.sessionEventQueue:
+			sctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
+			if err := inst.acquireUIEvent(sctx); err != nil {
+				cancel()
+				inst.host.droppedHooks.Add(1)
+				continue
 			}
+			_ = inst.transport.SendSessionEvent(sctx, ev)
+			cancel()
+			inst.releaseUIEvent(false)
 		}
 	}
+}
+
+// StartAutoPlugins 按插件 ID 确定性顺序预热拉起所有处于启用态、未等待依赖且声明 ActivationOnStartup 的未运行常驻插件，
+// 严格受 MaxRunning 与熔断器约束，单插件失败仅记录诊断而不影响其余插件或阻塞宿主刷新。
+func (h *Host) StartAutoPlugins(ctx context.Context) {
+	if h == nil || h.closed.Load() || !h.launcher.Available() {
+		return
+	}
+	if ctx == nil {
+		ctx = h.lifeCtx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	h.mu.RLock()
+	if h.closed.Load() {
+		h.mu.RUnlock()
+		return
+	}
+	ids := make([]string, 0, len(h.externals))
+	for id, ep := range h.externals {
+		ep.mu.Lock()
+		eligible := ep.isAutoStartCandidateLocked()
+		ep.mu.Unlock()
+		if eligible {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	targets := make([]*externalPlugin, 0, len(ids))
+	for _, id := range ids {
+		if ep := h.externals[id]; ep != nil {
+			targets = append(targets, ep)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, ep := range targets {
+		if ctx.Err() != nil || h.closed.Load() {
+			return
+		}
+		if h.countRunningProcesses() >= h.cfg.MaxRunning {
+			h.reportDiagnostic("auto_start", ep.id, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached"))
+			return
+		}
+		if err := h.startAutoPlugin(ctx, ep); err != nil {
+			h.reportDiagnostic("auto_start", ep.id, err)
+		}
+	}
+}
+
+// CancelEngineTurn 向当前活跃引擎插件发送回合取消通知，插件未运行时静默返回 nil。
+func (h *Host) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error {
+	if h == nil || h.closed.Load() {
+		return nil
+	}
+	inst, err := h.activePluginInst(pluginID, "", false, false)
+	if err != nil || inst == nil {
+		return err
+	}
+	if err := checkEngineDecl(inst.manifest.Engines, ""); err != nil {
+		return err
+	}
+	return inst.transport.CancelEngineTurn(body)
 }

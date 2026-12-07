@@ -44,7 +44,7 @@ func (p *Plugin) buildLeftHostsColumn(c *ui.Context, pal theme.Palette, m locale
 			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
 			ui.Icon(c, icons.Server).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
 			ui.Text(c, m.SshHostsTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
-				TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+				TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
 			action.IconButton(c, pal, action.IconSpec{
 				Key:      "ssh-add-host-btn",
 				Icon:     icons.Plus,
@@ -191,7 +191,7 @@ func (p *Plugin) buildHostRow(c *ui.Context, pal theme.Palette, m locales.Messag
 			}
 			ui.Box(c).Size(7, 7).Radius(4).Background(dotCol).Shrink(0)
 			ui.Text(c, item.Name).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+				TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
 			starIcon := icons.Star
 			if item.Favorite {
 				starIcon = icons.StarFilled
@@ -235,7 +235,7 @@ func (p *Plugin) buildHostRow(c *ui.Context, pal theme.Palette, m locales.Messag
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 			ui.Text(c, fmt.Sprintf("%s@%s", item.User, item.Endpoint())).
-				FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).NoWrap().Clip()
+				FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).SingleLine()
 			action.Button(c, pal, action.ButtonSpec{
 				Key:   "ssh-conn-" + item.ID,
 				Label: m.SshHostConnect(),

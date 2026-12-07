@@ -37,6 +37,8 @@ func sidebarGroupsSignature(sessions []session.Summary, projects []project.Proje
 		h = kit.FnvMixString(h, s.ProjectID)
 		h = kit.FnvMixString(h, s.ForkedFrom)
 		h = kit.FnvMixString(h, s.SpawnedFrom)
+		h = kit.FnvMixString(h, s.SpawnOriginID())
+		h = kit.FnvMixString(h, s.ParentSessionID)
 		h = kit.FnvMixString(h, s.Kind)
 		h = kit.FnvMixBool(h, s.Pinned)
 		h = kit.FnvMixBool(h, s.Archived)

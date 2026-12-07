@@ -2,10 +2,14 @@
 package shell
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
+	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 func assertAllHostFieldsWired(t *testing.T, label string, v reflect.Value, seen map[uintptr]bool) {
@@ -90,4 +94,118 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "chat.transcript.Host", reflect.ValueOf(a.chat.transcript))
 	assertAllFuncFieldsWired(t, "turnhost.Host", reflect.ValueOf(a.turnHost))
 	assertAllFuncFieldsWired(t, "builtin.Host", reflect.ValueOf(a.builtinHost))
+}
+
+type fakePluginEngineBackend struct {
+	lastPluginID string
+	lastInput    pluginruntime.EngineTurnInput
+	clearedIDs   []string
+	boundMCP     bool
+	unboundMCP   bool
+	emitEvents   []pluginruntime.EngineTurnEvent
+}
+
+func (f *fakePluginEngineBackend) ResolveEngineProvider(p, m string) (string, string, bool) {
+	return "plug." + p, "eng." + m, true
+}
+func (f *fakePluginEngineBackend) BindTurnToolContext(string, *agent.ToolContext) {}
+func (f *fakePluginEngineBackend) UnbindTurnToolContext(string)                   {}
+func (f *fakePluginEngineBackend) RunEngineTurn(_ context.Context, pid string, in pluginruntime.EngineTurnInput, onEv func(pluginruntime.EngineTurnEvent)) (pluginruntime.EngineTurnOutput, error) {
+	f.lastPluginID = pid
+	f.lastInput = in
+	for _, ev := range f.emitEvents {
+		if onEv != nil {
+			onEv(ev)
+		}
+	}
+	return pluginruntime.EngineTurnOutput{StopReason: "done", Text: "forwarded"}, nil
+}
+func (f *fakePluginEngineBackend) SteerEngineTurn(context.Context, string, pluginruntime.EngineTurnSteerInput) (bool, string, error) {
+	return true, "ok", nil
+}
+func (f *fakePluginEngineBackend) CancelEngineTurn(string, string, string, string) error { return nil }
+func (f *fakePluginEngineBackend) BindTurnMCPBridge(string, string, bool, bool, *agent.ToolContext) (pluginruntime.EngineMCPServer, bool, error) {
+	f.boundMCP = true
+	return pluginruntime.EngineMCPServer{Name: "host", URL: "http://127.0.0.1:1234/mcp"}, true, nil
+}
+func (f *fakePluginEngineBackend) UnbindTurnMCPBridge(string, string) { f.unboundMCP = true }
+func (f *fakePluginEngineBackend) ClearPluginSessionStore(_ context.Context, sid string) error {
+	f.clearedIDs = append(f.clearedIDs, sid)
+	return nil
+}
+
+func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
+	backend := &fakePluginEngineBackend{
+		emitEvents: []pluginruntime.EngineTurnEvent{
+			{
+				Kind: "tool_done", ToolCallID: "c1", ToolName: "edit", ToolOutput: "ok",
+				DiffPath: "a.go", DiffOld: "old", DiffNew: "new",
+			},
+			{Kind: "context_estimate", UsedTokens: 1024, WindowTokens: 1048576},
+		},
+	}
+	var runner turnctl.EngineRunner = &pluginEngineRunner{rt: backend}
+	actionRunner, ok := runner.(turnctl.EngineActionRunner)
+	if !ok {
+		t.Fatal("pluginEngineRunner 必须实现 turnctl.EngineActionRunner")
+	}
+	resetter, ok := runner.(turnctl.EngineSessionResetter)
+	if !ok {
+		t.Fatal("pluginEngineRunner 必须实现 turnctl.EngineSessionResetter")
+	}
+	mcpBridge, ok := runner.(turnctl.EngineMCPBridge)
+	if !ok {
+		t.Fatal("pluginEngineRunner 必须实现 turnctl.EngineMCPBridge")
+	}
+
+	var gotEvents []turnctl.EngineTurnEvent
+	res, err := actionRunner.RunEngineActionTurn(context.Background(), "demo.plug", turnctl.EngineTurnRequest{
+		TurnID: "t1", SessionID: "s1", EngineID: "e1", ModelID: "m1",
+		Text: "/compact", SystemPromptAppend: "sys", Briefing: "brief",
+		Attachments: []turnctl.EngineMediaRef{{Ref: "/tmp/a.png", MediaURI: "media://_session/a.png"}},
+		MCPServers:  []turnctl.EngineMCPServer{{Name: "host", URL: "http://127.0.0.1:9999"}},
+	}, "compact", true, func(ev turnctl.EngineTurnEvent) {
+		gotEvents = append(gotEvents, ev)
+	})
+	if err != nil || res.Text != "forwarded" {
+		t.Fatalf("RunEngineActionTurn 转发失败: res=%+v err=%v", res, err)
+	}
+	if backend.lastPluginID != "demo.plug" || backend.lastInput.Action != "compact" || !backend.lastInput.ResetSession {
+		t.Fatalf("Action 或 ResetSession 未正确透传: pid=%q in=%+v", backend.lastPluginID, backend.lastInput)
+	}
+	if backend.lastInput.SystemPromptAppend != "sys" || backend.lastInput.Briefing != "brief" || len(backend.lastInput.Attachments) != 1 || len(backend.lastInput.MCPServers) != 1 {
+		t.Fatalf("侧边会话扩展上下文未保留: in=%+v", backend.lastInput)
+	}
+	if len(gotEvents) != 2 || gotEvents[0].DiffPath != "a.go" || gotEvents[0].DiffOld != "old" || gotEvents[0].DiffNew != "new" || gotEvents[1].WindowTokens != 1048576 {
+		t.Fatalf("事件回调未完整透传 Diff 与 WindowTokens: %+v", gotEvents)
+	}
+
+	if err := resetter.ClearPluginSessionStore(context.Background(), "s1"); err != nil {
+		t.Fatalf("ClearPluginSessionStore 失败: %v", err)
+	}
+	if len(backend.clearedIDs) != 1 || backend.clearedIDs[0] != "s1" {
+		t.Fatalf("ClearPluginSessionStore 未转发 sessionID: %v", backend.clearedIDs)
+	}
+	if srv, ok, err := mcpBridge.BindTurnMCPBridge("s1", "t1", true, false, nil); err != nil || !ok || srv.URL == "" {
+		t.Fatalf("BindTurnMCPBridge 转发异常: srv=%+v ok=%v err=%v", srv, ok, err)
+	}
+	mcpBridge.UnbindTurnMCPBridge("s1", "t1")
+	if !backend.boundMCP || !backend.unboundMCP {
+		t.Fatalf("MCP Bridge 绑定/解绑未转发: bound=%v unbound=%v", backend.boundMCP, backend.unboundMCP)
+	}
+
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+	if a.chat.composer.EngineSlashCommands == nil {
+		t.Fatal("composer.Host.EngineSlashCommands 未装配")
+	}
+	if got := a.chat.composer.EngineSlashCommands("prov", "plug"); len(got) != 0 {
+		t.Fatalf("无 pluginRT 时 EngineSlashCommands 应返回空切片，got=%+v", got)
+	}
+	mapped := mapEngineSlashCommands([]pluginruntime.EngineSlashCommand{
+		{EngineID: "e1", Name: "review", Description: "Code review", ArgumentHint: "<path>"},
+	})
+	if len(mapped) != 1 || mapped[0].Name != "review" || mapped[0].Description != "Code review" || mapped[0].ArgumentHint != "<path>" {
+		t.Fatalf("mapEngineSlashCommands 字段映射异常: %+v", mapped)
+	}
 }

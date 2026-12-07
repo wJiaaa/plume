@@ -1,5 +1,4 @@
-// tools.go 定义 plume.spawn-session 提供的 4 个仅顶层会话可用的原生 agent.Tool：
-// spawn_session、hand_off_to_session、dismiss_task 与 archive_session。
+// tools.go 定义 plume.spawn-session 的核心原生工具 spawn_session（三模式 initiation 与 proposal_id 续跑）。
 package spawnsession
 
 import (
@@ -8,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -47,25 +47,9 @@ func (*spawnSessionTool) ReadOnly() bool     { return false }
 
 func (*spawnSessionTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
-		Name: ToolSpawnSession,
-		Description: "Spawn or propose a new top-level session. Modes: 'user_asked' (start now when requested), " +
-			"'offer' (ask user above composer), 'own_initiative' (suggestion card, max 3 per turn). " +
-			"Automatic modes ('offer'/'user_asked') require a direct human-initiated turn.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"initiation":   map[string]any{"type": "string", "enum": []string{string(InitiationOffer), string(InitiationUserAsked), string(InitiationOwnInitiative)}},
-				"title":        map[string]any{"type": "string"},
-				"prompt":       map[string]any{"type": "string"},
-				"background":   map[string]any{"type": "string"},
-				"summary":      map[string]any{"type": "string"},
-				"context":      map[string]any{"type": "string", "enum": []string{string(ContextFresh), string(ContextFork)}},
-				"name":         map[string]any{"type": "string"},
-				"use_worktree": map[string]any{"type": "boolean"},
-				"proposal_id":  map[string]any{"type": "string"},
-			},
-			"required": []string{"initiation", "title"},
-		},
+		Name:        ToolSpawnSession,
+		Description: spawnSessionDescription,
+		InputSchema: spawnSessionSchema(),
 	}
 }
 
@@ -74,7 +58,7 @@ func (t *spawnSessionTool) Execute(ctx context.Context, tc *agent.ToolContext, r
 		return toolErr("spawn_session service unavailable", false)
 	}
 	if tc == nil || !tc.IsTopLevel {
-		return toolErr("spawn_session is only available in top-level sessions.", false)
+		return toolErr("Only a main conversation can start sessions; a sub-agent, side chat or plugin-owned session cannot.", false)
 	}
 	var in spawnSessionInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -89,40 +73,181 @@ func (t *spawnSessionTool) Execute(ctx context.Context, tc *agent.ToolContext, r
 	if in.Context == "" {
 		in.Context = ContextFresh
 	}
-	if in.Title == "" {
-		return toolErr("title is required", true)
-	}
 	if in.Context != ContextFresh && in.Context != ContextFork {
-		return toolErr("context must be 'fresh' or 'fork'", true)
+		return toolErr(`context must be "fresh" or "fork".`, true)
 	}
 	if in.Name != "" && !session.IsValidSpawnName(in.Name) {
-		return toolErr("name must match ^[a-z0-9][a-z0-9-]{0,23}$", true)
+		return toolErr("name must be lowercase letters, digits and hyphens, at most 24 characters.", true)
+	}
+	if errOut, ok := validateSpawnLengths(in); ok {
+		return errOut
+	}
+	if in.Initiation != InitiationOffer && in.Initiation != InitiationUserAsked && in.Initiation != InitiationOwnInitiative {
+		return toolErr(`initiation must be "offer", "user_asked" or "own_initiative".`, true)
+	}
+	// 带 proposal_id 启动旧提议或补填已同意的 offer 简报（允许省略 title）；
+	// 仅当 proposal_id 不属于当前会话且以 own_initiative + title 发起时才回落为新建建议卡（防跨会话 ID 碰撞冒充）。
+	if in.ProposalID != "" && (in.Initiation != InitiationOwnInitiative || in.Title == "" || t.hasOwnedProposal(ctx, tc.SessionID, in.ProposalID)) {
+		return t.execProposal(ctx, tc, in)
+	}
+	if in.Title == "" {
+		return toolErr("title is required and must be non-empty text.", true)
 	}
 	switch in.Initiation {
 	case InitiationOwnInitiative:
 		return t.execOwnInitiative(ctx, tc, in)
 	case InitiationUserAsked:
 		return t.execUserAsked(ctx, tc, in)
-	case InitiationOffer:
-		return t.execOffer(ctx, tc, in)
 	default:
-		return toolErr("initiation must be 'offer', 'user_asked', or 'own_initiative'", true)
+		return t.execOffer(ctx, tc, in)
 	}
 }
 
+func validateSpawnLengths(in spawnSessionInput) (agent.ToolOutput, bool) {
+	if n := utf8.RuneCountInString(in.Title); n > TitleMax {
+		return toolErr(fmt.Sprintf("title is %d characters; keep it to %d.", n, TitleMax), true), true
+	}
+	if n := utf8.RuneCountInString(in.Summary); n > SummaryMax {
+		return toolErr(fmt.Sprintf("summary is %d characters; keep it to %d.", n, SummaryMax), true), true
+	}
+	if n := utf8.RuneCountInString(in.Prompt); n > PromptMax {
+		return toolErr(fmt.Sprintf("prompt is %d characters; keep it to %d.", n, PromptMax), true), true
+	}
+	if n := utf8.RuneCountInString(in.Background); n > PromptMax {
+		return toolErr(fmt.Sprintf("background is %d characters; keep it to %d.", n, PromptMax), true), true
+	}
+	return agent.ToolOutput{}, false
+}
+
+func validateBriefing(in spawnSessionInput, requireSummary bool) (agent.ToolOutput, bool) {
+	if in.Prompt == "" {
+		return toolErr("prompt is required and must be non-empty text.", true), true
+	}
+	if requireSummary && in.Summary == "" {
+		return toolErr("summary is required and must be non-empty text.", true), true
+	}
+	if in.Context != ContextFork {
+		if in.Background == "" {
+			return toolErr(`background is required with context "fresh": the goal, decisions and constraints so far, and where this piece fits.`, true), true
+		}
+		if utf8.RuneCountInString(in.Background) < BackgroundMin {
+			return toolErr(fmt.Sprintf("background is too short to act on; give at least %d characters of context.", BackgroundMin), true), true
+		}
+	}
+	return agent.ToolOutput{}, false
+}
+
+func (t *spawnSessionTool) hasOwnedProposal(ctx context.Context, sessionID, pid string) bool {
+	if pid == "" {
+		return false
+	}
+	if _, ok := t.svc.peekAcceptedOffer(sessionID, pid); ok {
+		return true
+	}
+	_, found := t.lookupProposal(ctx, sessionID, pid)
+	return found
+}
+
+func (t *spawnSessionTool) execProposal(ctx context.Context, tc *agent.ToolContext, in spawnSessionInput) agent.ToolOutput {
+	if !t.svc.CanAutoSpawn(tc.SessionID) {
+		return toolErr("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.", false)
+	}
+	if sid := t.svc.StartedSessionForProposal(in.ProposalID); sid != "" {
+		return agent.ToolOutput{Content: fmt.Sprintf("Already started as %s.", sid)}
+	}
+	if _, ok := t.svc.peekAcceptedOffer(tc.SessionID, in.ProposalID); ok {
+		if in.Prompt == "" {
+			return toolErr(`That offer has no brief yet: call again with proposal_id plus prompt and background (or context "fork").`, true)
+		}
+		if errOut, bad := validateBriefing(in, false); bad {
+			return errOut
+		}
+		acc, ok := t.svc.consumeAcceptedOffer(tc.SessionID, in.ProposalID)
+		if !ok {
+			return toolErr("That proposal is no longer available.", false)
+		}
+		in.Title = firstNonEmpty(in.Title, acc.Title)
+		useWT := in.UseWorktree
+		if acc.HasWorktreeSet {
+			useWT = acc.UseWorktree
+		}
+		return t.launchAndFormat(ctx, tc, in, acc.Model, acc.ThinkingEffort, useWT)
+	}
+	prop, found := t.lookupProposal(ctx, tc.SessionID, in.ProposalID)
+	if !found {
+		if in.Initiation == InitiationUserAsked && in.Title != "" && in.Prompt != "" {
+			if errOut, bad := validateBriefing(in, false); bad {
+				return errOut
+			}
+			return t.launchAndFormat(ctx, tc, in, "", "", in.UseWorktree)
+		}
+		return toolErr("That proposal is no longer available.", false)
+	}
+	switch prop.Status {
+	case ProposalStarted:
+		return agent.ToolOutput{Content: fmt.Sprintf("Already started as %s.", formatSessionHandle(prop.Name, prop.StartedSessionID))}
+	case ProposalPending:
+		in.Title = firstNonEmpty(in.Title, prop.Title)
+		in.Prompt = firstNonEmpty(in.Prompt, prop.Prompt, prop.Background, prop.Summary, prop.Title)
+		in.Background = firstNonEmpty(in.Background, prop.Background)
+		in.Summary = firstNonEmpty(in.Summary, prop.Summary)
+		if in.Name == "" {
+			in.Name = prop.Name
+		}
+		if prop.Context != "" {
+			in.Context = prop.Context
+		}
+		return t.launchAndFormat(ctx, tc, in, prop.Model, prop.ThinkingEffort, in.UseWorktree || prop.UseWorktree)
+	case ProposalOfferAccepted:
+		if in.Prompt == "" {
+			return toolErr(`That offer has no brief yet: call again with proposal_id plus prompt and background (or context "fork").`, true)
+		}
+		if errOut, bad := validateBriefing(in, false); bad {
+			return errOut
+		}
+		in.Title = firstNonEmpty(in.Title, prop.Title)
+		return t.launchAndFormat(ctx, tc, in, prop.Model, prop.ThinkingEffort, in.UseWorktree || prop.UseWorktree)
+	default:
+		return toolErr(fmt.Sprintf("That proposal is closed (%s).", prop.Status), false)
+	}
+}
+
+func (t *spawnSessionTool) lookupProposal(ctx context.Context, sessionID, pid string) (Proposal, bool) {
+	if t.svc == nil || t.svc.host == nil || t.svc.host.Store() == nil {
+		return Proposal{}, false
+	}
+	store := t.svc.host.Store()
+	curSum, err := store.Get(ctx, sessionID)
+	if err != nil {
+		return Proposal{}, false
+	}
+	recs, err := store.Records(ctx, sessionID)
+	if err != nil {
+		return Proposal{}, false
+	}
+	all, _ := store.List(ctx)
+	states := DeriveProposalStates(curSum, recs, all, t.svc.Dismissed(), t.svc.Now())
+	prop, ok := states[pid]
+	return prop, ok
+}
+
 func (t *spawnSessionTool) execOwnInitiative(ctx context.Context, tc *agent.ToolContext, in spawnSessionInput) agent.ToolOutput {
+	if errOut, bad := validateBriefing(in, true); bad {
+		return errOut
+	}
 	if err := t.svc.reserveOwnInitiativeSlot(ctx, tc.SessionID, tc.TurnID); err != nil {
-		return toolErr("At most 3 own_initiative session proposals are allowed per turn.", false)
+		return toolErr(fmt.Sprintf("You already suggested %d sessions this turn. Mention any further ideas in your reply instead.", MaxProposalsPerTurn), false)
 	}
 	// 绝不信任模型传入的 proposal_id 作为新建议卡主键，防跨会话 ID 碰撞与远程撤回。
 	pid := firstNonEmpty(tc.CallID, newShortID("prop"))
+	name := DeriveSpawnName(in.Name, in.Title)
 	detRaw, _ := json.Marshal(SpawnToolDetails{
 		ProposalID: pid, Initiation: InitiationOwnInitiative, Title: in.Title, Prompt: in.Prompt,
-		Background: in.Background, Summary: in.Summary, Context: in.Context, Name: in.Name,
+		Background: in.Background, Summary: in.Summary, Context: in.Context, Name: name,
 		UseWorktree: in.UseWorktree, OriginSessionID: tc.SessionID, CreatedAt: t.svc.Now().UnixMilli(), Status: string(ProposalPending),
 	})
 	return agent.ToolOutput{
-		Content: fmt.Sprintf("Proposed new session %q (proposal_id: %s). Wait for the user to start or dismiss it.", in.Title, pid),
+		Content: fmt.Sprintf(`Suggested %q (proposal_id: %s). Nothing has started: a card is waiting, and the session begins only if the person clicks Start or asks you to start it. Carry on with the current task.`, in.Title, pid),
 		Summary: "建议新会话：" + in.Title,
 		Details: detRaw,
 	}
@@ -130,38 +255,22 @@ func (t *spawnSessionTool) execOwnInitiative(ctx context.Context, tc *agent.Tool
 
 func (t *spawnSessionTool) execUserAsked(ctx context.Context, tc *agent.ToolContext, in spawnSessionInput) agent.ToolOutput {
 	if !t.svc.CanAutoSpawn(tc.SessionID) {
-		return toolErr("Cannot auto-spawn with initiation='user_asked' outside a direct human-initiated turn. Use initiation='own_initiative' instead.", false)
+		return toolErr("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.", false)
 	}
-	if in.Prompt == "" {
-		return toolErr("prompt is required when initiation='user_asked'", true)
+	if errOut, bad := validateBriefing(in, false); bad {
+		return errOut
 	}
-	model, effort, useWT := "", "", in.UseWorktree
-	if acc, ok := t.svc.consumeAcceptedOffer(tc.SessionID, in.ProposalID); ok {
-		model, effort = acc.Model, acc.ThinkingEffort
-		if acc.HasWorktreeSet {
-			useWT = acc.UseWorktree
-		}
-	}
-	return t.launchAndFormat(ctx, tc, in, model, effort, useWT)
+	return t.launchAndFormat(ctx, tc, in, "", "", in.UseWorktree)
 }
 
 func (t *spawnSessionTool) execOffer(ctx context.Context, tc *agent.ToolContext, in spawnSessionInput) agent.ToolOutput {
 	if !t.svc.CanAutoSpawn(tc.SessionID) {
-		return toolErr("Cannot open an offer dialog outside a direct human-initiated turn. Use initiation='own_initiative' instead.", false)
+		return toolErr("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.", false)
 	}
-	if in.ProposalID != "" && in.Prompt != "" {
-		if acc, ok := t.svc.consumeAcceptedOffer(tc.SessionID, in.ProposalID); ok {
-			useWT := in.UseWorktree
-			if acc.HasWorktreeSet {
-				useWT = acc.UseWorktree
-			}
-			return t.launchAndFormat(ctx, tc, in, acc.Model, acc.ThinkingEffort, useWT)
-		}
-	}
-	// 创建新挂起 Offer 时绝不采用模型指定的 proposal_id，防覆盖其他会话的 pending/accepted Offer。
 	offerID := firstNonEmpty(tc.CallID, newShortID("offer"))
 	if t.svc.host != nil && !t.svc.host.OffersEnabled() {
-		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(), "User disabled session-spawn offers. Handle this task in the current session.", "已关闭另开会话询问")
+		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(),
+			fmt.Sprintf(`The person was not asked: they turned these offers off. Do %q here.`, in.Title), "已关闭另开会话询问")
 	}
 	dec, err := t.svc.AwaitOffer(ctx, PendingOffer{
 		ID: offerID, ToolCallID: tc.CallID, SessionID: tc.SessionID, Title: in.Title, Prompt: in.Prompt,
@@ -169,18 +278,24 @@ func (t *spawnSessionTool) execOffer(ctx context.Context, tc *agent.ToolContext,
 		UseWorktree: in.UseWorktree, CreatedAt: t.svc.Now().UnixMilli(),
 	})
 	if err != nil {
-		status := "stopped"
-		if !errors.Is(err, context.Canceled) {
-			status = "unanswered"
+		status := "unanswered"
+		if errors.Is(err, context.Canceled) {
+			status = "stopped"
 		}
-		return agent.ToolOutput{Content: "Session offer was canceled.", Status: status, Summary: "已取消询问"}
+		return agent.ToolOutput{
+			Content: fmt.Sprintf(`The person did not choose: the card was dismissed or expired with nobody at the keyboard. Nothing was started. Do %q here, and say in your reply that you asked and got no answer.`, in.Title),
+			Status:  status,
+			IsError: true,
+			Summary: "已取消询问",
+		}
 	}
 	switch dec.Action {
 	case OfferNeverAsk:
 		if t.svc.host != nil {
 			t.svc.host.SetOffersEnabled(false)
 		}
-		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(), "User chose to stay here and disabled future session-spawn offers.", "在此会话继续（不再询问）")
+		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(),
+			fmt.Sprintf(`The person does not want to be asked about separate sessions. Do %q here.`, in.Title), "在此会话继续（不再询问）")
 	case OfferAccept:
 		useWT, hasWT := in.UseWorktree, dec.UseWorktree != nil
 		if hasWT {
@@ -195,16 +310,17 @@ func (t *spawnSessionTool) execOffer(ctx context.Context, tc *agent.ToolContext,
 		})
 		detRaw, _ := json.Marshal(SpawnToolDetails{
 			ProposalID: offerID, Initiation: InitiationOffer, Title: in.Title, Background: in.Background, Summary: in.Summary,
-			Context: in.Context, Name: in.Name, UseWorktree: useWT, OriginSessionID: tc.SessionID,
-			CreatedAt: t.svc.Now().UnixMilli(), Status: "accepted",
+			Context: in.Context, Name: in.Name, UseWorktree: useWT, Model: dec.Model, ThinkingEffort: dec.ThinkingEffort,
+			OriginSessionID: tc.SessionID, CreatedAt: t.svc.Now().UnixMilli(), Status: "accepted",
 		})
 		return agent.ToolOutput{
-			Content: fmt.Sprintf("User agreed to open a new session (proposal_id: %s). Call spawn_session again with initiation='user_asked', proposal_id=%q, and the full prompt.", offerID, offerID),
+			Content: fmt.Sprintf(`The person wants %q in a new session. Call spawn_session now with proposal_id %q, prompt and background (or context "fork"), then tell them in one line and end your turn.`, in.Title, offerID),
 			Summary: "用户同意开新会话",
 			Details: detRaw,
 		}
 	default:
-		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(), "User chose to handle this task in the current session.", "在当前会话继续")
+		return offerDeclinedOutput(offerID, tc.SessionID, in.Title, t.svc.Now().UnixMilli(),
+			fmt.Sprintf(`The person wants %q done here. Do it in this conversation.`, in.Title), "在当前会话继续")
 	}
 }
 
@@ -217,9 +333,14 @@ func offerDeclinedOutput(offerID, sid, title string, createdAt int64, content, s
 }
 
 func (t *spawnSessionTool) launchAndFormat(ctx context.Context, tc *agent.ToolContext, in spawnSessionInput, model, effort string, useWT bool) agent.ToolOutput {
+	name := DeriveSpawnName(in.Name, in.Title)
+	promptText := in.Prompt
+	if in.Context != ContextFork && in.Background != "" {
+		promptText = FreshMessage(in.Background, in.Prompt)
+	}
 	res, err := t.svc.LaunchNewSession(ctx, LaunchParams{
-		OriginSessionID: tc.SessionID, ToolCallID: tc.CallID, ProposalID: in.ProposalID,
-		Title: in.Title, Prompt: in.Prompt, Context: in.Context, Name: in.Name,
+		OriginSessionID: tc.SessionID, ToolCallID: firstNonEmpty(in.ProposalID, tc.CallID), ProposalID: in.ProposalID,
+		Title: in.Title, Prompt: promptText, Context: in.Context, Name: name,
 		UseWorktree: useWT, Model: model, ThinkingEffort: effort, ReportBack: true,
 	})
 	if err != nil {
@@ -227,163 +348,14 @@ func (t *spawnSessionTool) launchAndFormat(ctx context.Context, tc *agent.ToolCo
 	}
 	detRaw, _ := json.Marshal(SpawnToolDetails{
 		ProposalID: firstNonEmpty(in.ProposalID, tc.CallID), Initiation: in.Initiation, Title: res.Session.Title,
-		Prompt: in.Prompt, Background: in.Background, Summary: in.Summary, Context: in.Context, Name: in.Name,
+		Prompt: in.Prompt, Background: in.Background, Summary: in.Summary, Context: in.Context, Name: name,
 		UseWorktree: useWT, OriginSessionID: tc.SessionID, StartedSessionID: res.Session.ID,
 		WorktreePath: res.WorktreePath, WorktreeBranch: res.WorktreeBranch, CreatedAt: res.Session.CreatedAt,
 		Status: string(ProposalStarted),
 	})
 	return agent.ToolOutput{
-		Content: fmt.Sprintf("Started new top-level session %q (id: %s). Updates will report back automatically.", res.Session.Title, res.Session.ID),
+		Content: fmt.Sprintf(`Started %q as %s. It reports back here when a turn of it ends; do not wait for it or poll. Tell the person in one line.`, res.Session.Title, formatSessionHandle(name, res.Session.ID)),
 		Summary: "已开启新会话：" + res.Session.Title,
 		Details: detRaw,
 	}
-}
-
-type handOffToSessionTool struct{ svc *Service }
-
-func (*handOffToSessionTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolHandOffToSession, Plugin: PluginID, Builtin: true}
-}
-func (*handOffToSessionTool) TopLevelOnly() bool { return true }
-func (*handOffToSessionTool) ReadOnly() bool     { return false }
-
-func (*handOffToSessionTool) Definition() llm.ToolDefinition {
-	return llm.ToolDefinition{
-		Name:        ToolHandOffToSession,
-		Description: "Hand off in-progress work to a forked top-level session (requires direct human-initiated turn).",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"title":        map[string]any{"type": "string"},
-				"prompt":       map[string]any{"type": "string"},
-				"name":         map[string]any{"type": "string"},
-				"use_worktree": map[string]any{"type": "boolean"},
-			},
-			"required": []string{"title", "prompt"},
-		},
-	}
-}
-
-func (t *handOffToSessionTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
-	if t.svc == nil {
-		return toolErr("hand_off_to_session service unavailable", false)
-	}
-	if tc == nil || !tc.IsTopLevel {
-		return toolErr("hand_off_to_session is only available in top-level sessions.", false)
-	}
-	if !t.svc.CanAutoSpawn(tc.SessionID) {
-		return toolErr("hand_off_to_session requires a direct human-initiated turn. Use spawn_session with initiation='own_initiative' instead.", false)
-	}
-	var in struct {
-		Title       string `json:"title"`
-		Prompt      string `json:"prompt"`
-		Name        string `json:"name,omitempty"`
-		UseWorktree bool   `json:"use_worktree,omitempty"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return toolErr("invalid hand_off_to_session arguments: "+err.Error(), true)
-	}
-	in.Title, in.Prompt, in.Name = strings.TrimSpace(in.Title), strings.TrimSpace(in.Prompt), strings.TrimSpace(in.Name)
-	if in.Title == "" || in.Prompt == "" {
-		return toolErr("title and prompt are required", true)
-	}
-	if in.Name != "" && !session.IsValidSpawnName(in.Name) {
-		return toolErr("name must match ^[a-z0-9][a-z0-9-]{0,23}$", true)
-	}
-	res, err := t.svc.LaunchNewSession(ctx, LaunchParams{
-		OriginSessionID: tc.SessionID, ToolCallID: tc.CallID, Title: in.Title, Prompt: in.Prompt,
-		Context: ContextFork, Name: in.Name, UseWorktree: in.UseWorktree, ReportBack: true,
-	})
-	if err != nil {
-		return toolErr("failed to hand off session: "+err.Error(), false)
-	}
-	detRaw, _ := json.Marshal(HandOffToolDetails{
-		Title: res.Session.Title, Prompt: in.Prompt, Name: in.Name, UseWorktree: in.UseWorktree,
-		OriginSessionID: tc.SessionID, StartedSessionID: res.Session.ID,
-		WorktreePath: res.WorktreePath, WorktreeBranch: res.WorktreeBranch, CreatedAt: res.Session.CreatedAt,
-	})
-	return agent.ToolOutput{
-		Content: fmt.Sprintf("Handed off in-progress work to forked session %q (id: %s).", res.Session.Title, res.Session.ID),
-		Summary: "已移交至新会话：" + res.Session.Title,
-		Details: detRaw,
-	}
-}
-
-type dismissTaskTool struct{ svc *Service }
-
-func (*dismissTaskTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolDismissTask, Plugin: PluginID, Builtin: true}
-}
-func (*dismissTaskTool) TopLevelOnly() bool { return true }
-func (*dismissTaskTool) ReadOnly() bool     { return false }
-
-func (*dismissTaskTool) Definition() llm.ToolDefinition {
-	return llm.ToolDefinition{
-		Name:        ToolDismissTask,
-		Description: "Dismiss a previously proposed, not-yet-started session suggestion card.",
-		InputSchema: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"proposal_id": map[string]any{"type": "string"}},
-			"required":   []string{"proposal_id"},
-		},
-	}
-}
-
-func (t *dismissTaskTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
-	if t.svc == nil || tc == nil || !tc.IsTopLevel {
-		return toolErr("dismiss_task is only available in top-level sessions.", false)
-	}
-	var in struct {
-		ProposalID string `json:"proposal_id"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return toolErr("invalid dismiss_task arguments: "+err.Error(), true)
-	}
-	pid := strings.TrimSpace(in.ProposalID)
-	if pid == "" {
-		return toolErr("proposal_id is required", true)
-	}
-	if err := t.svc.verifyDismissOwnership(ctx, tc.SessionID, pid); err != nil {
-		return toolErr(err.Error(), false)
-	}
-	t.svc.Dismissed().Add(pid)
-	if t.svc.host != nil {
-		t.svc.host.OnStateChanged()
-	}
-	detRaw, _ := json.Marshal(map[string]any{"proposalId": pid, "dismissed": true})
-	return agent.ToolOutput{Content: fmt.Sprintf("Dismissed session proposal %q.", pid), Summary: "已撤回建议卡", Details: detRaw}
-}
-
-type archiveSessionTool struct{ svc *Service }
-
-func (*archiveSessionTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolArchiveSession, Plugin: PluginID, Builtin: true}
-}
-func (*archiveSessionTool) TopLevelOnly() bool { return true }
-func (*archiveSessionTool) ReadOnly() bool     { return false }
-
-func (*archiveSessionTool) Definition() llm.ToolDefinition {
-	return llm.ToolDefinition{
-		Name:        ToolArchiveSession,
-		Description: "Archive the current top-level session once this turn finishes normally.",
-		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-	}
-}
-
-func (t *archiveSessionTool) Execute(_ context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
-	if t.svc == nil || tc == nil || !tc.IsTopLevel {
-		return toolErr("archive_session is only available in top-level sessions.", false)
-	}
-	t.svc.MarkPendingArchive(tc.SessionID)
-	detRaw, _ := json.Marshal(map[string]any{"sessionId": tc.SessionID, "pendingArchive": true})
-	return agent.ToolOutput{
-		Content:   "Scheduled this session to be archived once the current turn finishes cleanly.",
-		Summary:   "本轮结束后自动归档",
-		Terminate: "done",
-		Details:   detRaw,
-	}
-}
-
-func toolErr(msg string, skipRepetition bool) agent.ToolOutput {
-	return agent.ToolOutput{Content: msg, IsError: true, SkipRepetition: skipRepetition}
 }

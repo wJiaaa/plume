@@ -122,6 +122,12 @@ func (s *Controller) focusOtherSplitPane(target *pane.ChatPane, sessionID string
 	deskwin.SaveCurrentSessionPanelState(a)
 	a.Composer.Panes.SetActive(target.ID)
 	a.CurrentID = sessionID
+	if a.RT != nil {
+		a.RT.SetCurrentSessionID(sessionID)
+	}
+	if s.OnSessionChanged != nil {
+		s.OnSessionChanged(sessionID)
+	}
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
 	deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
 	if s.SyncOpenPanels != nil {
@@ -142,6 +148,12 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 	s.SaveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(a)
 	a.CurrentID = sessionID
+	if a.RT != nil {
+		a.RT.SetCurrentSessionID(sessionID)
+	}
+	if s.OnSessionChanged != nil {
+		s.OnSessionChanged(sessionID)
+	}
 	if inSplit {
 		if ap := a.Composer.Panes.Active(); ap != nil {
 			ap.SessionID = sessionID
@@ -295,7 +307,7 @@ func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionVie
 	}
 	for i := 0; i < len(records); i++ {
 		rec := records[i]
-		if rec.Message.Synthetic {
+		if rec.Message.Synthetic && rec.Delivery == nil && rec.Peer == nil {
 			continue
 		}
 		if rec.Message.IsToolResultOnly() {
@@ -349,6 +361,9 @@ func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionVie
 	}
 	if len(a.Panels.SessionWindows) > 0 {
 		deskwin.NotifyPopoutWindows(a)
+	}
+	if s.OnSessionLoaded != nil {
+		s.OnSessionLoaded(sessionID)
 	}
 }
 

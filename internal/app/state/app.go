@@ -37,6 +37,8 @@ type App struct {
 	MagpieFallback      providers.MagpieFallbackTracker
 	Providers           []llm.ProviderConfig
 	ChatgptProviders    []llm.ProviderConfig
+	PluginProviders     []llm.ProviderConfig
+	ProviderRegistry    *providers.Registry
 	ChatgptAccountLabel string
 	ProviderStore       *providers.Store
 	ChatgptSource       *providers.ChatGPTSource
@@ -361,9 +363,7 @@ func (a *App) OpenImageLightbox(images []LightboxImage, index int) {
 }
 
 // CloseImageLightbox 关闭当前图片灯箱。
-func (a *App) CloseImageLightbox() {
-	a.Overlays.Lightbox = nil
-}
+func (a *App) CloseImageLightbox() { a.Overlays.Lightbox = nil }
 
 type popoutWindowBinding struct{ sw *SessionPopoutWindow }
 type popoutWindowCtxKey struct{}

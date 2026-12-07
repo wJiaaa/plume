@@ -37,10 +37,14 @@
   window.confirm = function (msg) {
     if (agentMode) {
       dialogLog.push({ type: "confirm", message: String(msg ?? "") });
-      return true;
+      return false;
     }
     return nativeConfirm(msg);
   };
+  function drainDialogs() {
+    if (!dialogLog.length) return [];
+    return dialogLog.splice(0, dialogLog.length);
+  }
   window.prompt = function (msg, defVal) {
     if (agentMode) {
       dialogLog.push({ type: "prompt", message: String(msg ?? "") });
@@ -201,45 +205,55 @@
       nextOffset,
       fallbackFullPage,
       elements,
+      dialogs: drainDialogs(),
       wallSignals: collectWallSignals(),
     });
   }
 
   function performAct(req) {
+    const out = performActInner(req);
+    const dialogs = drainDialogs();
+    if (dialogs.length > 0) {
+      out.dialogs = dialogs;
+    }
+    return stringifyJSON(out);
+  }
+
+  function performActInner(req) {
     const action = (req && req.action) || "";
     if (action === "click" || action === "hover" || action === "type") {
       let el = null;
       let cx = req.x || 0, cy = req.y || 0;
       if (req.selector) {
         el = document.querySelector(req.selector);
-        if (!el) return stringifyJSON({ ok: false, message: "element not found: " + req.selector });
+        if (!el) return { ok: false, message: "element not found: " + req.selector };
         el.scrollIntoView({ block: "center", inline: "center" });
         const r = el.getBoundingClientRect();
         cx = Math.round(r.left + r.width / 2);
         cy = Math.round(r.top + r.height / 2);
       } else {
         el = document.elementFromPoint(cx, cy);
-        if (!el) return stringifyJSON({ ok: false, message: "no element at point" });
+        if (!el) return { ok: false, message: "no element at point" };
       }
       if (action === "click") {
         const hit = document.elementFromPoint(cx, cy);
         if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
-          return stringifyJSON({
+          return {
             ok: false,
             occluded: true,
             occludedBy: hit.tagName.toLowerCase() + (hit.className ? "." + String(hit.className).trim().split(/\s+/).join(".") : ""),
             occludedSelector: cssPath(hit),
-          });
+          };
         }
         showVirtualClick(cx, cy);
         el.focus && el.focus();
         el.click();
-        return stringifyJSON({ ok: true, message: "clicked " + cssPath(el) });
+        return { ok: true, message: "clicked " + cssPath(el) };
       }
       if (action === "hover") {
         el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: cx, clientY: cy }));
         el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true, clientX: cx, clientY: cy }));
-        return stringifyJSON({ ok: true, message: "hovered " + cssPath(el) });
+        return { ok: true, message: "hovered " + cssPath(el) };
       }
       if (action === "type") {
         el.focus && el.focus();
@@ -248,32 +262,32 @@
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
         }
-        return stringifyJSON({ ok: true, message: "typed into " + cssPath(el) });
+        return { ok: true, message: "typed into " + cssPath(el) };
       }
     }
     if (action === "scroll") {
       window.scrollBy(req.dx || 0, req.dy || 0);
-      return stringifyJSON({ ok: true, message: "scrolled" });
+      return { ok: true, message: "scrolled" };
     }
     if (action === "press") {
       const target = document.activeElement || document.body;
       const key = req.key || "Enter";
       target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
       target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
-      return stringifyJSON({ ok: true, message: "pressed " + key });
+      return { ok: true, message: "pressed " + key };
     }
     if (action === "eval") {
       if (!agentMode) {
-        return stringifyJSON({ ok: false, message: "eval disabled outside approved agent mode" });
+        return { ok: false, message: "eval disabled outside approved agent mode" };
       }
       try {
         const val = (0, eval)(String(req.script || ""));
-        return stringifyJSON({ ok: true, value: val });
+        return { ok: true, value: val };
       } catch (err) {
-        return stringifyJSON({ ok: false, message: String(err) });
+        return { ok: false, message: String(err) };
       }
     }
-    return stringifyJSON({ ok: false, message: "unsupported action: " + action });
+    return { ok: false, message: "unsupported action: " + action };
   }
 
   let hoverBox = null;
@@ -349,4 +363,5 @@
   lockBridgeProp("__plumeAct", performAct);
   lockBridgeProp("__plumeSetInspect", setInspect);
   lockBridgeProp("__plumePopInspect", popInspect);
+  lockBridgeProp("__plumeDrainDialogs", function () { return stringifyJSON(drainDialogs()); });
 })();

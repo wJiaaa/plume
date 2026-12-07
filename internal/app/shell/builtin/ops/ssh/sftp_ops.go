@@ -14,20 +14,27 @@ import (
 	domain "plume/internal/plugin/builtin/ops/ssh"
 )
 
+type pendingSFTPDelete struct {
+	sessionID string
+	client    *domain.SFTPClient
+	entry     domain.SFTPEntry
+}
+
 type sftpUIState struct {
-	sessionID    string
-	client       *domain.SFTPClient
-	cwd          string
-	entries      []domain.SFTPEntry
-	selectedPath string
-	renamingPath string
-	renameDraft  string
-	renameH      ui.Handle
-	busy         bool
-	transferring bool
-	errText      string
-	opCancel     context.CancelFunc
-	opGen        uint64
+	sessionID     string
+	client        *domain.SFTPClient
+	cwd           string
+	entries       []domain.SFTPEntry
+	selectedPath  string
+	renamingPath  string
+	renameDraft   string
+	renameH       ui.Handle
+	pendingDelete *pendingSFTPDelete
+	busy          bool
+	transferring  bool
+	errText       string
+	opCancel      context.CancelFunc
+	opGen         uint64
 }
 
 const sftpTransferTimeout = 30 * time.Minute
@@ -69,6 +76,7 @@ func (p *Plugin) closeSFTPClient() {
 	p.sftpState.selectedPath = ""
 	p.sftpState.renamingPath = ""
 	p.sftpState.renameDraft = ""
+	p.sftpState.pendingDelete = nil
 	p.sftpState.busy = false
 	p.sftpState.errText = ""
 }
@@ -256,11 +264,11 @@ func (p *Plugin) commitSFTPRename(ent domain.SFTPEntry) {
 	}()
 }
 
-func (p *Plugin) deleteSFTPEntryAsync(ent domain.SFTPEntry) {
-	cli, cwd := p.sftpState.client, p.sftpState.cwd
-	if cli == nil {
+func (p *Plugin) deleteSFTPEntryAsync(sid string, cli *domain.SFTPClient, ent domain.SFTPEntry) {
+	if cli == nil || p.sftpState.sessionID != sid || p.sftpState.client != cli {
 		return
 	}
+	cwd := p.sftpState.cwd
 	baseCtx := p.pluginBaseCtx()
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
@@ -269,6 +277,10 @@ func (p *Plugin) deleteSFTPEntryAsync(ent domain.SFTPEntry) {
 			p.notifyToast(err.Error(), true)
 			return
 		}
-		p.dispatchUI(func() { p.refreshSFTPDir(cwd) })
+		p.dispatchUI(func() {
+			if p.sftpState.sessionID == sid && p.sftpState.client == cli {
+				p.refreshSFTPDir(cwd)
+			}
+		})
 	}()
 }

@@ -159,18 +159,22 @@ func cleanPatchHeaderPath(raw string) string {
 	return s
 }
 
-// PatchToOldNewTexts 将单文件 unified patch 拆解为旧/新两段近似文本，供 editor.NewDiffState 渲染高亮差异。
+// PatchToOldNewTexts 将单文件 unified patch 拆解为旧/新两段近似文本，供 editor.DiffState 渲染高亮差异。
 func PatchToOldNewTexts(patch string) (oldText, newText string) {
 	if strings.TrimSpace(patch) == "" {
 		return "", ""
 	}
 	var oldLines, newLines []string
+	hunkCount := 0
 	for _, line := range strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n") {
 		switch {
 		case strings.HasPrefix(line, "@@"):
-			// 保留 hunk 分隔提示便于阅读多处改动。
-			oldLines = append(oldLines, line)
-			newLines = append(newLines, line)
+			hunkCount++
+			// 仅在多处 hunk 之间保留分隔，避免单 hunk 首行出现多余的 @@ 代码行。
+			if hunkCount > 1 {
+				oldLines = append(oldLines, line)
+				newLines = append(newLines, line)
+			}
 		case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
 			newLines = append(newLines, line[1:])
 		case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
@@ -188,7 +192,13 @@ func PatchToOldNewTexts(patch string) (oldText, newText string) {
 			}
 		}
 	}
-	return strings.Join(oldLines, "\n"), strings.Join(newLines, "\n")
+	if len(oldLines) > 0 {
+		oldText = strings.Join(oldLines, "\n") + "\n"
+	}
+	if len(newLines) > 0 {
+		newText = strings.Join(newLines, "\n") + "\n"
+	}
+	return oldText, newText
 }
 
 // MergePRGroups 按确定顺序合并去重分组（waiting_review → authored → reviewed）。

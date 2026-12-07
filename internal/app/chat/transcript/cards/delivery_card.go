@@ -358,6 +358,10 @@ func collectTurnChangeRefs(turnMsgs []*state.ChatMessage, rev int) ([]*llm.FileC
 		if m == nil {
 			continue
 		}
+		if m.FileChanges != nil {
+			refs = append(refs, m.FileChanges)
+			parts = append(parts, strings.Join(m.FileChanges.IDs, "+"), m.FileChanges.Warning)
+		}
 		for _, tc := range m.ToolCalls {
 			if tc == nil || tc.Changes == nil {
 				continue

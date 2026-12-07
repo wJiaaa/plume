@@ -48,13 +48,14 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 		if outerW <= 0 {
 			outerW = pc.paneHandle.Bounds(c).W
 		}
-		padX, padB := float32(12), float32(12)
+		// 子会话输入框窄栏左右 16px、底 19px 铺满，展开宽屏时按 ChatMaxWidth 居中收束，与上方消息流对齐且不过宽。
+		padX, padB := float32(16), float32(19)
 		if isPopout {
 			padX, padB = 16, 14
 		}
 		outer.Padding(0, padX, padB, padX)
 		if outerW > 0 {
-			cardW = max(0, outerW-2*padX)
+			cardW = min(maxW, max(0, outerW-2*padX))
 		}
 	case centered:
 		maxW = kit.WelcomeMaxWidth
@@ -82,17 +83,21 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 	a.applyComposerDockFlight(c, outer, pc, centered, isChild || isPopout)
 
 	outer.Children(func() {
-		stack := ui.Column(pc.key(c, "composer-stack")).Grow(1).MinWidth(0).Gap(8)
-		if !isChild && !isPopout {
-			stack.MaxWidth(maxW)
-		}
+		stack := ui.Column(pc.key(c, "composer-stack")).Grow(1).MinWidth(0).MaxWidth(maxW).Gap(8)
 		stack.Children(func() {
 			if !centered && view != nil {
-				colW := stageW
-				if colW <= 0 {
-					colW = outer.Bounds().W
+				if !isChild {
+					cards.BuildHandedOffStripForSession(a.App, a.host.Cards, c, p, m, pc.cp.ID, pc.sid)
 				}
-				cards.BuildInlineTodoCard(a.App, a.host.Cards, c, view, colW, p)
+				cards.BuildInlineTodoCard(a.App, a.host.Cards, c, view, composerColWidth(stageW, outer), p)
+			}
+			if !isChild && !isPopout && a.IsActivePane(pc.cp) {
+				if a.host.BuildSetupStatusBar != nil {
+					a.host.BuildSetupStatusBar(c, p)
+				}
+				if a.host.BuildComposerExtWidgets != nil {
+					a.host.BuildComposerExtWidgets(c, p)
+				}
 			}
 			if a.RT != nil && a.RT.Plugins != nil {
 				a.RT.Plugins.BuildComposerAbove(c, p, m, stateplugins.ComposerAboveReq{
@@ -103,14 +108,6 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 					Focused:   a.IsActivePane(pc.cp) || pc.compHandle.FocusWithin(c),
 					IsChild:   isChild,
 				})
-			}
-			if !isChild && !isPopout && a.IsActivePane(pc.cp) {
-				if a.host.BuildSetupStatusBar != nil {
-					a.host.BuildSetupStatusBar(c, p)
-				}
-				if a.host.BuildComposerExtWidgets != nil {
-					a.host.BuildComposerExtWidgets(c, p)
-				}
 			}
 			chattools.BuildApprovalBannerFor(a.App, a.host.Tools, c, p, pc.cp)
 			if view != nil && len(view.Queue) > 0 {
@@ -142,9 +139,6 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 					}
 				}
 
-				if len(pc.draft.Quotes) > 0 {
-					a.buildQuoteStripFor(c, pc, p)
-				}
 				a.syncAttachmentLocaleOnChangeFor(c, pc, innerCardW, p)
 				if hasImageAttachments(pc.draft.Attachments) {
 					a.buildAttachmentStripFor(c, pc, innerCardW, p)
@@ -152,14 +146,15 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 
 				placeholder := composerPlaceholderFor(m, running, pc.cp)
 				availW, fontSize, lineH := a.composerChipMetrics(innerCardW)
-				chips := a.buildInlineAttachmentChipsFor(pc.draft, m, p)
+				chips := a.buildComposerInlineChipsFor(pc.draft, m, p)
 				prevSynced := pc.draft.ComposerField.LastSyncedMD
 				userTypedThisFrame := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fontSize, lineH)
 				if userTypedThisFrame {
 					a.reconcileAttachmentsFromEditorFor(c, pc, innerCardW, p)
-					chips = a.buildInlineAttachmentChipsFor(pc.draft, m, p)
+					a.reconcileQuotesFromEditorFor(pc)
+					chips = a.buildComposerInlineChipsFor(pc.draft, m, p)
 				} else if pc.draft.ComposerField.LastSyncedMD != prevSynced {
-					// 外部主动改写 Input（如切会话或测试直接写 Input）时刷新已落位芯片集合，不误删 unplaced 附件。
+					// 外部主动改写 Input（如切会话或测试直接写 Input）时刷新已落位芯片集合，不误删未落位条目。
 					syncInsertedChipSetFor(pc.draft)
 				}
 				if pc.draft.PendingDraft != "" || pc.draft.PendingDraftSet {
@@ -184,6 +179,9 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 				} else if userTypedThisFrame {
 					a.syncDraftCrossWindow(pc)
 				}
+				if a.materializePendingQuotesFor(pc, innerCardW) || (!userTypedThisFrame && a.pruneRemovedQuoteChipsFor(pc, innerCardW, m, p)) {
+					chips = a.buildComposerInlineChipsFor(pc.draft, m, p)
+				}
 				if pc.ac.PendingCursor >= 0 {
 					pc.draft.ComposerField.SetCaret(pc.ac.PendingCursor)
 					pc.ac.PendingCursor = -1
@@ -207,91 +205,113 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 				tokensVersion := (pc.ac.ExtCacheGen << 20) ^ (len(pc.ac.Commands) << 10) ^ len(pc.ac.Skills)
 
 				prevAfterSync := pc.draft.Input
-				input := richinput.View(c, &pc.draft.ComposerField, &pc.draft.Input, p, richinput.Options{
-					Key:             pc.scoped("composer-input"),
-					Label:           m.ChatComposerLabel(),
-					Placeholder:     placeholder,
-					GhostSuggestion: a.activeFollowupSuggestionFor(view, &pc, running),
-					GhostHint:       m.FollowupTabHint(),
-					FontSize:        fontSize,
-					LineHeight:      lineH,
-					CodeFont:        a.ResolvedCodeFont(),
-					CodeFontSize:    a.Prefs.CodeFontSizeValue(),
-					MinLines:        1,
-					MaxLines:        8,
-					MaxHeight:       maxHeight,
-					PadTop:          14,
-					PadRight:        18,
-					PadBottom:       8,
-					PadLeft:         18,
-					AutoFocus:       centered,
-					Handle:          pc.inputHandle,
-					TokensVersion:   tokensVersion,
-					Chips:           chips,
-					ChipsVersion:    pc.draft.AttachmentChips.Version,
-					OnChipClick: func(id string, _ ui.Rect) {
-						if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
-							a.openAttachmentTargetFor(c, pc, att)
-						}
-					},
-					OnChipContextMenu: func(id string, menu *ui.Menu) {
-						if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
-							a.buildAttachmentContextMenuFor(c, pc, innerCardW, p, att, menu)
-						}
-					},
-					TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
-						return kit.MatchComposerCommandTokens(m, pc.ac.Commands, skillNames, paraIndex, style, text)
-					},
-					OnPasteImage: func() bool { return a.tryPasteClipboardImageFor(pc) },
-					OnSubmit: func(later bool) {
-						a.submitComposerForPane(pc, view, later)
-					},
-					OnKey: func(key ui.Key, mods ui.Modifiers) bool {
-						if a.handleAutocompleteKeyFor(pc, key, mods) {
-							return true
-						}
-						return a.handleComposerHistoryKeyFor(pc, view, key, mods)
-					},
-				})
-				if pc.isLegacy {
-					input.Bind(&pc.cp.Composer.InputHandle)
+				if pc.cp.Child.ComposerDisabled {
+					a.buildDisabledComposerInput(c, p, pc, placeholder, fontSize, lineH)
+				} else {
+					input := richinput.View(c, &pc.draft.ComposerField, &pc.draft.Input, p, richinput.Options{
+						Key:             pc.scoped("composer-input"),
+						Label:           m.ChatComposerLabel(),
+						Placeholder:     placeholder,
+						GhostSuggestion: a.activeFollowupSuggestionFor(view, &pc, running),
+						GhostHint:       m.FollowupTabHint(),
+						FontSize:        fontSize,
+						LineHeight:      lineH,
+						CodeFont:        a.ResolvedCodeFont(),
+						CodeFontSize:    a.Prefs.CodeFontSizeValue(),
+						MinLines:        1,
+						MaxLines:        8,
+						MaxHeight:       maxHeight,
+						PadTop:          14,
+						PadRight:        18,
+						PadBottom:       8,
+						PadLeft:         18,
+						AutoFocus:       centered,
+						Handle:          pc.inputHandle,
+						TokensVersion:   tokensVersion,
+						Chips:           chips,
+						ChipsVersion:    pc.draft.AttachmentChips.Version ^ (pc.draft.QuoteChips.Version << 10),
+						OnChipClick: func(id string, rect ui.Rect) {
+							if qid, ok := pane.ParseQuoteChipID(id); ok {
+								a.toggleQuotePreviewFor(pc, qid, rect)
+								return
+							}
+							if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
+								a.openAttachmentTargetFor(c, pc, att)
+							}
+						},
+						OnChipContextMenu: func(id string, menu *ui.Menu) {
+							if qid, ok := pane.ParseQuoteChipID(id); ok {
+								if q, found := pc.draft.FindQuoteByID(qid); found {
+									a.buildQuoteChipContextMenuFor(c, pc, innerCardW, p, q, menu)
+								}
+								return
+							}
+							if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
+								a.buildAttachmentContextMenuFor(c, pc, innerCardW, p, att, menu)
+							}
+						},
+						TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
+							return kit.MatchComposerCommandTokens(m, pc.ac.Commands, skillNames, paraIndex, style, text)
+						},
+						OnPasteImage: func() bool { return a.tryPasteClipboardImageFor(pc) },
+						OnSubmit: func(later bool) {
+							if pc.cp.Child.SteerMode {
+								later = false
+							}
+							a.submitComposerForPane(pc, view, later)
+						},
+						OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+							if a.handleAutocompleteKeyFor(pc, key, mods) {
+								return true
+							}
+							return a.handleComposerHistoryKeyFor(pc, view, key, mods)
+						},
+					})
+					if pc.isLegacy {
+						input.Bind(&pc.cp.Composer.InputHandle)
+					}
+					if !isChild && a.IsActivePane(pc.cp) {
+						a.Overlays.ComposerFocusedLast = input.Focused()
+					}
+					if input.Focused() {
+						cardFocused = true
+					}
+					if pc.draft.PendingFocus {
+						pc.inputHandle.Focus(c)
+						pc.draft.PendingFocus = false
+					}
+					editedAfterView := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fontSize, lineH)
+					if editedAfterView {
+						a.reconcileAttachmentsFromEditorFor(c, pc, innerCardW, p)
+						a.reconcileQuotesFromEditorFor(pc)
+					}
+					if editedAfterView || pc.draft.Input != prevAfterSync {
+						a.syncDraftCrossWindow(pc)
+					}
+					a.syncComposerAutocompleteFor(c, pc)
 				}
-				if !isChild && a.IsActivePane(pc.cp) {
-					a.Overlays.ComposerFocusedLast = input.Focused()
-				}
-				if input.Focused() {
-					cardFocused = true
-				}
-				if pc.draft.PendingFocus {
-					pc.inputHandle.Focus(c)
-					pc.draft.PendingFocus = false
-				}
-				editedAfterView := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fontSize, lineH)
-				if editedAfterView {
-					a.reconcileAttachmentsFromEditorFor(c, pc, innerCardW, p)
-				}
-				if editedAfterView || pc.draft.Input != prevAfterSync {
-					a.syncDraftCrossWindow(pc)
-				}
-				a.syncComposerAutocompleteFor(c, pc)
 
-				if hintName, argHint, ok := a.activeCommandArgHintFor(m, pc); ok {
-					kit.BuildCommandArgHintRow(c, p, pc.scoped("composer-arg-hint"), 18, hintName, argHint)
+				if !pc.cp.Child.ComposerDisabled {
+					if hintName, argHint, ok := a.activeCommandArgHintFor(m, pc); ok {
+						kit.BuildCommandArgHintRow(c, p, pc.scoped("composer-arg-hint"), 18, hintName, argHint)
+					}
+					a.buildExternalComposerHintFor(c, p, pc)
 				}
 
 				trimmedInput := strings.TrimSpace(pc.draft.Input)
 				isBuiltinCmd := kit.IsOfflineExecutableCommand(trimmedInput)
 				hasPayload := trimmedInput != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
 				popoutReady := !isPopout || (view != nil && !view.Disposed && !view.Truncating)
-				canSend := isBuiltinCmd || (!loading && popoutReady && hasModel && a.RT != nil && a.RT.Agent != nil && hasPayload)
-				submit := func() {
-					a.submitComposerForPane(pc, view, false)
-				}
+				canSend := !pc.cp.Child.ComposerDisabled && (isBuiltinCmd || (!loading && popoutReady && hasModel && a.RT != nil && a.RT.Agent != nil && hasPayload))
+				submit := func() { a.submitComposerForPane(pc, view, false) }
 
 				a.buildComposerToolbarFor(c, p, pc, innerCardW, hasModel, running, canSend, submit)
 			})
 			d := p.DarkMix
 			borderCol := p.Ink.Alpha(theme.Lerp(0.13, 0.16, d))
+			if pc.cp.Child.ComposerDisabled {
+				borderCol = p.Ink.Alpha(0.08)
+			}
 			contactAlpha := theme.Lerp(0.08, 0.34, d)
 			ambientAlpha := theme.Lerp(0.11, 0.48, d)
 			ambientBlur, ambientY := float32(28), float32(10)
@@ -313,16 +333,6 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 }
 
 // clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
-func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane) string {
-	if running {
-		return "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）"
-	}
-	if cp != nil && cp.Composer.PlaceholderOverride != "" {
-		return cp.Composer.PlaceholderOverride
-	}
-	return m.ChatComposerPlaceholder()
-}
-
 func (a *view) clearComposerTextOnly(setText func(string)) {
 	pc := a.composerBinding(a.ActivePane())
 	if setText != nil {
@@ -365,9 +375,25 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 
 func (a *view) clearComposerDraft(setText func(string)) {
 	pc := a.composerBinding(a.ActivePane())
-	pc.draft.Attachments = nil
+	pc.draft.Attachments, pc.draft.Quotes, pc.draft.QuotePreviewID = nil, nil, ""
 	pc.draft.AttachmentChips.Reset()
-	pc.draft.Quotes = nil
-	pc.draft.QuotePreviewID = ""
+	pc.draft.QuoteChips.Reset()
 	a.clearComposerTextOnly(setText)
+}
+
+// HasPluginDollarCommand 检查是否存在由外部插件注册的 `$name` 命令（用于提交时免模型放行）。
+func HasPluginDollarCommand(a *state.App, name string) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || strings.TrimSpace(name) == "" {
+		return false
+	}
+	for _, cc := range a.RT.Plugins.CommandContributors() {
+		if dc, ok := cc.(dollarCommandContributor); ok {
+			for _, e := range dc.DollarCommands(locales.Messages{}) {
+				if strings.EqualFold(e.Name, name) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

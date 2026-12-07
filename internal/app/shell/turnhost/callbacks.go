@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	chattools "plume/internal/app/chat/tools"
@@ -131,11 +132,11 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			user.Done = true
 			user.SentAt = now
 			d.View.Messages = append(d.View.Messages, user)
-			d.View.Returning = false
-			d.View.UnreadWhileAway = 0
-			d.View.Slack = 0
-			d.View.HoldUntil = time.Time{}
-			d.View.ListState.ScrollToEnd()
+			if d.App != nil {
+				d.App.ResetTranscriptToLatestForSession(d.View)
+			} else {
+				d.View.ResetToLatest()
+			}
 			// 气泡已落库并推入转录流后再撤排队条，彻底消除排队条消失的真空闪烁。
 			if d.OnSteeredRemoveItem != nil && copied.ID != "" {
 				d.OnSteeredRemoveItem(copied.ID)
@@ -147,6 +148,26 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		case <-done:
 		case <-timer.C:
 		}
+	}
+	cb.OnDelivery = func(text string, meta *session.RecordDeliveryMeta, seq int) {
+		if meta == nil {
+			return
+		}
+		metaCopy := *meta
+		d.UpdateAndNotify(func() {
+			now := time.Now()
+			if cur := *d.CurReply; cur != nil && !cur.Done {
+				state.CloseThinkingTimer(cur)
+				cur.Done = true
+				cur.Retry = nil
+				cur.FinishedAt = now
+			}
+			msg := d.NewMessage(true, text, now)
+			msg.Seq = seq
+			msg.Delivery = &metaCopy
+			msg.Done = true
+			d.View.Messages = append(d.View.Messages, msg)
+		})
 	}
 	cb.OnReset = func() {
 		d.UpdateAndNotify(func() {
@@ -160,6 +181,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnText = func(delta string) {
+		if delta != "" && d.Host != nil && d.Host.OnAssistantDelta != nil && d.SessionID != "" {
+			d.Host.OnAssistantDelta(d.SessionID, delta)
+		}
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply
 			cur.Retry = nil
@@ -241,6 +265,15 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
+			// 在工具开始时即更新当前步（不改写 LastToolFinishedAt），用与转录一致的「动词 + 对象」供 HandedOffStrip 实时展示。
+			d.View.LastToolName = cCopy.Name
+			d.View.LastToolSummary = chattools.SummarizeToolInput(cCopy.Name, cCopy.Input)
+			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input}, true, d.ScopeCWD)
+			if stepLbl.Subject != "" {
+				d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb + " " + stepLbl.Subject)
+			} else {
+				d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb)
+			}
 			started := time.Now()
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
@@ -263,13 +296,8 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	}
 	cb.OnToolOutputDelta = func(id, chunk string) {
 		d.UpdateAndNotify(func() {
-			for _, tc := range (*d.CurReply).ToolCalls {
-				if tc.Id == id {
-					if len(tc.LiveOutput) < 24*1024 {
-						tc.LiveOutput += chunk
-					}
-					return
-				}
+			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, id); tc != nil && len(tc.LiveOutput) < 24*1024 {
+				tc.LiveOutput += chunk
 			}
 		})
 	}
@@ -281,22 +309,22 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 
 func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	cur := *d.CurReply
-	var target *state.ToolCallEntry
-	for _, tc := range cur.ToolCalls {
-		if tc.Id == call.ID {
-			target = tc
-			break
-		}
-	}
+	owner, target := sessionops.FindTurnToolCall(d.View, cur, call.ID)
 	if target == nil {
+		owner = cur
 		target = &state.ToolCallEntry{Id: call.ID, Name: call.Name, Input: call.Input}
 		cur.ToolCalls = append(cur.ToolCalls, target)
+	}
+	if len(call.Input) > 0 {
+		target.Input = call.Input
+	}
+	if call.Name != "" {
+		target.Name = call.Name
 	}
 	target.Pending, target.Done, target.FinishedAt = false, true, time.Now()
 	target.Summary, target.Result, target.IsError, target.Status, target.DurationMs = tr.Summary, tr.Result, tr.IsError, tr.Status, tr.DurationMs
 	target.DiffPath, target.DiffOld, target.DiffNew = tr.DiffPath, tr.DiffOld, tr.DiffNew
-	target.Changes = tr.Changes
-	target.Details = tr.Details
+	target.Changes, target.Details = tr.Changes, tr.Details
 	if tr.Changes != nil {
 		d.App.AgentRuntime.Workflow.EnsureInit()
 		d.App.AgentRuntime.Workflow.Delivery.Bump()
@@ -304,13 +332,13 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
 		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
 	}
-	if len(tr.Images) > 0 {
-		cur.ToolImages = append(cur.ToolImages, tr.Images...)
+	if len(tr.Images) > 0 && owner != nil {
+		owner.ToolImages = append(owner.ToolImages, tr.Images...)
 	}
 	d.View.LastToolName, d.View.LastToolSummary, d.View.LastToolFinishedAt = call.Name, chattools.SummarizeToolInput(call.Name, call.Input), target.FinishedAt
 	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
 
-	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash") {
+	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0)) {
 		touchedPath := tr.DiffPath
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {
 			touchedPath = chattools.ExtractToolJSONString(call.Input, "path")

@@ -1,262 +1,332 @@
-// 声明式 UI 区块、表单字段、选项与动作按钮的节点解码器与文案/色调校验。
+// decode_nodes.go 实现 12 类原生轻槽位声明式节点的严格递归 JSON 解码器与深度/数量上限保护。
 package uischema
 
 import (
 	"fmt"
-	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-func decodeBlockNode(n *jsonNode) (Block, error) {
-	if n.kind != jObject {
-		return Block{}, fmt.Errorf("block must be an object")
-	}
-	allowed := map[string]bool{"kind": false, "text": false, "tone": false}
-	for _, f := range n.fields {
-		if _, ok := allowed[f.key]; !ok {
-			return Block{}, fmt.Errorf("unknown block field %q", f.key)
-		}
-		if f.val.kind == jNull {
-			return Block{}, fmt.Errorf("block field %q must not be null", f.key)
-		}
-		allowed[f.key] = true
-	}
-	if !allowed["kind"] || !allowed["text"] {
-		return Block{}, fmt.Errorf("block requires kind and text")
-	}
-	kindStr, err := n.get("kind").asString()
-	if err != nil {
-		return Block{}, fmt.Errorf("block kind must be string")
-	}
-	textStr, err := n.get("text").asString()
-	if err != nil {
-		return Block{}, fmt.Errorf("block text must be string")
-	}
-	blk := Block{Kind: BlockKind(kindStr), Text: textStr}
-	if allowed["tone"] {
-		if blk.Kind == BlockText {
-			return Block{}, fmt.Errorf("text block must not contain tone")
-		}
-		toneStr, err := n.get("tone").asString()
-		if err != nil {
-			return Block{}, fmt.Errorf("block tone must be string")
-		}
-		blk.Tone = Tone(toneStr)
-	} else if blk.Kind == BlockBadge {
-		blk.Tone = ToneNeutral
-	}
-	return blk, nil
+type nodeDecodeState struct {
+	count int
 }
 
-func decodeFieldNode(n *jsonNode) (Field, error) {
-	if n.kind != jObject {
-		return Field{}, fmt.Errorf("field must be an object")
+var nodeAllowedFields = map[NodeKind]map[string]bool{
+	NodeText:     {"kind": true, "text": true, "tone": true, "muted": true, "mono": true, "href": true, "tooltip": true},
+	NodeBadge:    {"kind": true, "text": true, "tone": true, "icon": true, "tooltip": true},
+	NodeButton:   {"kind": true, "id": true, "label": true, "style": true, "icon": true, "tooltip": true, "disabled": true, "href": true, "requiresGesture": true},
+	NodeToggle:   {"kind": true, "id": true, "label": true, "value": true, "required": true, "disabled": true, "tooltip": true},
+	NodeInput:    {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "required": true, "disabled": true, "multiline": true, "secret": true, "tooltip": true},
+	NodeSelect:   {"kind": true, "id": true, "label": true, "value": true, "options": true, "required": true, "disabled": true, "tooltip": true},
+	NodeRow:      {"kind": true, "gap": true, "align": true, "wrap": true, "children": true},
+	NodeStack:    {"kind": true, "gap": true, "align": true, "children": true},
+	NodeProgress: {"kind": true, "label": true, "value": true, "max": true, "tone": true, "indeterminate": true, "tooltip": true},
+	NodeCallout:  {"kind": true, "title": true, "text": true, "tone": true, "icon": true, "children": true},
+	NodeDivider:  {"kind": true, "label": true},
+	NodeKV:       {"kind": true, "key": true, "value": true, "tone": true, "mono": true, "icon": true, "href": true, "tooltip": true},
+}
+
+func decodeNodeList(arr *strictjson.Node, depth int, st *nodeDecodeState) ([]Node, error) {
+	if arr.Kind != strictjson.KindArray {
+		return nil, fmt.Errorf("nodes must be an array")
 	}
-	allowed := map[string]bool{
-		"kind": false, "id": false, "label": false,
-		"required": false, "value": false, "options": false,
+	if depth > MaxNodeDepth {
+		return nil, fmt.Errorf("node nesting depth exceeds %d", MaxNodeDepth)
 	}
-	for _, f := range n.fields {
-		if _, ok := allowed[f.key]; !ok {
-			return Field{}, fmt.Errorf("unknown field property %q", f.key)
-		}
-		if f.val.kind == jNull {
-			return Field{}, fmt.Errorf("field property %q must not be null", f.key)
-		}
-		allowed[f.key] = true
+	if st.count+len(arr.Elems) > MaxNodes {
+		return nil, fmt.Errorf("total node count exceeds %d", MaxNodes)
 	}
-	for _, k := range []string{"kind", "id", "label", "value"} {
-		if !allowed[k] {
-			return Field{}, fmt.Errorf("field missing required property %q", k)
-		}
-	}
-	kindStr, err := n.get("kind").asString()
-	if err != nil {
-		return Field{}, fmt.Errorf("field kind must be string")
-	}
-	idStr, err := n.get("id").asString()
-	if err != nil {
-		return Field{}, fmt.Errorf("field id must be string")
-	}
-	labelStr, err := n.get("label").asString()
-	if err != nil {
-		return Field{}, fmt.Errorf("field label must be string")
-	}
-	fld := Field{
-		Kind:  FieldKind(kindStr),
-		ID:    idStr,
-		Label: labelStr,
-	}
-	if rn := n.get("required"); rn != nil {
-		reqVal, err := rn.asBool()
+	out := make([]Node, len(arr.Elems))
+	for i, elem := range arr.Elems {
+		nd, err := decodeNode(elem, depth, st)
 		if err != nil {
-			return Field{}, fmt.Errorf("field required must be boolean")
+			return nil, fmt.Errorf("[%d]: %w", i, err)
 		}
-		fld.Required = reqVal
+		out[i] = nd
+	}
+	return out, nil
+}
+
+func decodeNode(n *strictjson.Node, depth int, st *nodeDecodeState) (Node, error) {
+	if depth > MaxNodeDepth {
+		return Node{}, fmt.Errorf("node nesting depth exceeds %d", MaxNodeDepth)
+	}
+	if st.count >= MaxNodes {
+		return Node{}, fmt.Errorf("total node count exceeds %d", MaxNodes)
+	}
+	st.count++
+
+	if n.Kind != strictjson.KindObject {
+		return Node{}, fmt.Errorf("node must be an object")
+	}
+	kindNode := n.Get("kind")
+	if kindNode == nil {
+		return Node{}, fmt.Errorf("node missing required property \"kind\"")
+	}
+	kindStr, err := kindNode.AsString()
+	if err != nil {
+		return Node{}, fmt.Errorf("node kind must be string")
+	}
+	kind := NodeKind(kindStr)
+	allowed, ok := nodeAllowedFields[kind]
+	if !ok {
+		return Node{}, fmt.Errorf("unsupported node kind %q", kind)
+	}
+	for _, f := range n.Fields {
+		if !allowed[f.Key] {
+			return Node{}, fmt.Errorf("%s node does not allow property %q", kind, f.Key)
+		}
+		if f.Value.Kind == strictjson.KindNull {
+			return Node{}, fmt.Errorf("%s node property %q must not be null", kind, f.Key)
+		}
 	}
 
-	valNode := n.get("value")
-	switch fld.Kind {
-	case FieldText:
-		if allowed["options"] {
-			return Field{}, fmt.Errorf("text field must not specify options")
-		}
-		s, err := valNode.asString()
-		if err != nil {
-			return Field{}, fmt.Errorf("text field value must be string")
-		}
-		fld.Value = s
-	case FieldToggle:
-		if allowed["options"] {
-			return Field{}, fmt.Errorf("toggle field must not specify options")
-		}
-		b, err := valNode.asBool()
-		if err != nil {
-			return Field{}, fmt.Errorf("toggle field value must be boolean")
-		}
-		fld.Value = b
-	case FieldSelect:
-		if !allowed["options"] {
-			return Field{}, fmt.Errorf("select field requires options")
-		}
-		s, err := valNode.asString()
-		if err != nil {
-			return Field{}, fmt.Errorf("select field value must be string")
-		}
-		fld.Value = s
-		optNode := n.get("options")
-		if optNode.kind != jArray {
-			return Field{}, fmt.Errorf("select options must be an array")
-		}
-		if len(optNode.elems) < 1 || len(optNode.elems) > MaxOptions {
-			return Field{}, fmt.Errorf("select options must contain 1..%d items", MaxOptions)
-		}
-		fld.Options = make([]Option, len(optNode.elems))
-		for i, oe := range optNode.elems {
-			opt, err := decodeOptionNode(oe)
-			if err != nil {
-				return Field{}, fmt.Errorf("options[%d]: %w", i, err)
-			}
-			fld.Options[i] = opt
-		}
+	nd := Node{Kind: kind}
+	switch kind {
+	case NodeText, NodeBadge, NodeDivider, NodeKV, NodeProgress:
+		return decodeDisplayNode(n, nd)
+	case NodeButton, NodeToggle, NodeInput, NodeSelect:
+		return decodeControlNode(n, nd)
+	case NodeRow, NodeStack, NodeCallout:
+		return decodeContainerNode(n, nd, depth, st)
 	default:
-		return Field{}, fmt.Errorf("unsupported field kind %q", fld.Kind)
+		return Node{}, fmt.Errorf("unsupported node kind %q", kind)
 	}
-	return fld, nil
 }
 
-func decodeOptionNode(n *jsonNode) (Option, error) {
-	if n.kind != jObject {
+func decodeDisplayNode(n *strictjson.Node, nd Node) (Node, error) {
+	if err := decodeCommonStringProps(n, &nd); err != nil {
+		return Node{}, err
+	}
+	if err := decodeCommonBoolProps(n, &nd); err != nil {
+		return Node{}, err
+	}
+	switch nd.Kind {
+	case NodeText, NodeBadge:
+		if n.Get("text") == nil {
+			return Node{}, fmt.Errorf("%s node requires \"text\"", nd.Kind)
+		}
+	case NodeKV:
+		if n.Get("key") == nil || n.Get("value") == nil {
+			return Node{}, fmt.Errorf("kv node requires \"key\" and \"value\"")
+		}
+		valStr, err := n.Get("value").AsString()
+		if err != nil {
+			return Node{}, fmt.Errorf("kv node value must be string")
+		}
+		nd.Value = valStr
+	case NodeProgress:
+		if mn := n.Get("max"); mn != nil {
+			mv, err := mn.AsFloat64()
+			if err != nil || mv <= 0 || mv > MaxProgressMax {
+				return Node{}, fmt.Errorf("progress max must be in (0..%d]", MaxProgressMax)
+			}
+			nd.Max = mv
+		}
+		if vn := n.Get("value"); vn != nil {
+			vv, err := vn.AsFloat64()
+			if err != nil {
+				return Node{}, fmt.Errorf("progress value must be number")
+			}
+			nd.Value = vv
+		} else if !nd.Indeterminate {
+			return Node{}, fmt.Errorf("progress node requires \"value\" unless indeterminate is true")
+		}
+	}
+	return nd, nil
+}
+
+func decodeControlNode(n *strictjson.Node, nd Node) (Node, error) {
+	if n.Get("id") == nil || n.Get("label") == nil {
+		return Node{}, fmt.Errorf("%s node requires \"id\" and \"label\"", nd.Kind)
+	}
+	if err := decodeCommonStringProps(n, &nd); err != nil {
+		return Node{}, err
+	}
+	if err := decodeCommonBoolProps(n, &nd); err != nil {
+		return Node{}, err
+	}
+	switch nd.Kind {
+	case NodeToggle:
+		vn := n.Get("value")
+		if vn == nil {
+			return Node{}, fmt.Errorf("toggle node requires boolean \"value\"")
+		}
+		bv, err := vn.AsBool()
+		if err != nil {
+			return Node{}, fmt.Errorf("toggle value must be boolean")
+		}
+		nd.Value = bv
+	case NodeInput:
+		if vn := n.Get("value"); vn != nil {
+			sv, err := vn.AsString()
+			if err != nil {
+				return Node{}, fmt.Errorf("input value must be string")
+			}
+			nd.Value = sv
+		} else {
+			nd.Value = ""
+		}
+	case NodeSelect:
+		vn := n.Get("value")
+		if vn == nil {
+			return Node{}, fmt.Errorf("select node requires \"value\"")
+		}
+		sv, err := vn.AsString()
+		if err != nil {
+			return Node{}, fmt.Errorf("select value must be string")
+		}
+		nd.Value = sv
+		optNode := n.Get("options")
+		if optNode == nil {
+			return Node{}, fmt.Errorf("select node requires \"options\"")
+		}
+		opts, err := decodeOptionList(optNode)
+		if err != nil {
+			return Node{}, err
+		}
+		nd.Options = opts
+	}
+	return nd, nil
+}
+
+func decodeContainerNode(n *strictjson.Node, nd Node, depth int, st *nodeDecodeState) (Node, error) {
+	if err := decodeCommonStringProps(n, &nd); err != nil {
+		return Node{}, err
+	}
+	if err := decodeCommonBoolProps(n, &nd); err != nil {
+		return Node{}, err
+	}
+	if gn := n.Get("gap"); gn != nil {
+		gv, err := gn.AsInt64()
+		if err != nil || gv < 0 || gv > MaxGapPx {
+			return Node{}, fmt.Errorf("%s gap must be integer in [0..%d]", nd.Kind, MaxGapPx)
+		}
+		nd.Gap = int(gv)
+	}
+	if cn := n.Get("children"); cn != nil {
+		children, err := decodeNodeList(cn, depth+1, st)
+		if err != nil {
+			return Node{}, fmt.Errorf("%s children: %w", nd.Kind, err)
+		}
+		nd.Children = children
+	} else if nd.Kind == NodeRow || nd.Kind == NodeStack {
+		return Node{}, fmt.Errorf("%s node requires \"children\"", nd.Kind)
+	}
+	return nd, nil
+}
+
+func decodeOptionList(optNode *strictjson.Node) ([]Option, error) {
+	if optNode.Kind != strictjson.KindArray {
+		return nil, fmt.Errorf("select options must be an array")
+	}
+	if len(optNode.Elems) < 1 || len(optNode.Elems) > MaxOptions {
+		return nil, fmt.Errorf("select options must contain 1..%d items", MaxOptions)
+	}
+	opts := make([]Option, len(optNode.Elems))
+	for i, elem := range optNode.Elems {
+		opt, err := decodeOptionNode(elem)
+		if err != nil {
+			return nil, fmt.Errorf("options[%d]: %w", i, err)
+		}
+		opts[i] = opt
+	}
+	return opts, nil
+}
+
+func decodeOptionNode(n *strictjson.Node) (Option, error) {
+	if n.Kind != strictjson.KindObject {
 		return Option{}, fmt.Errorf("option must be an object")
 	}
 	req := map[string]bool{"id": false, "label": false}
-	for _, f := range n.fields {
-		if _, ok := req[f.key]; !ok {
-			return Option{}, fmt.Errorf("unknown option field %q", f.key)
+	for _, f := range n.Fields {
+		if _, ok := req[f.Key]; !ok {
+			return Option{}, fmt.Errorf("unknown option field %q", f.Key)
 		}
-		if f.val.kind == jNull {
-			return Option{}, fmt.Errorf("option field %q must not be null", f.key)
+		if f.Value.Kind == strictjson.KindNull {
+			return Option{}, fmt.Errorf("option field %q must not be null", f.Key)
 		}
-		req[f.key] = true
+		req[f.Key] = true
 	}
 	if !req["id"] || !req["label"] {
 		return Option{}, fmt.Errorf("option requires id and label")
 	}
-	idStr, err := n.get("id").asString()
+	idStr, err := n.Get("id").AsString()
 	if err != nil {
 		return Option{}, fmt.Errorf("option id must be string")
 	}
-	labelStr, err := n.get("label").asString()
+	labelStr, err := n.Get("label").AsString()
 	if err != nil {
 		return Option{}, fmt.Errorf("option label must be string")
 	}
 	return Option{ID: idStr, Label: labelStr}, nil
 }
 
-func decodeActionNode(n *jsonNode) (Action, error) {
-	if n.kind != jObject {
-		return Action{}, fmt.Errorf("action must be an object")
+func decodeCommonStringProps(n *strictjson.Node, nd *Node) error {
+	pairs := []struct {
+		key string
+		dst *string
+	}{
+		{"id", &nd.ID},
+		{"label", &nd.Label},
+		{"key", &nd.Key},
+		{"title", &nd.Title},
+		{"text", &nd.Text},
+		{"placeholder", &nd.Placeholder},
+		{"tooltip", &nd.Tooltip},
+		{"icon", &nd.Icon},
+		{"href", &nd.Href},
+		{"align", &nd.Align},
 	}
-	allowed := map[string]bool{"id": false, "label": false, "style": false}
-	for _, f := range n.fields {
-		if _, ok := allowed[f.key]; !ok {
-			return Action{}, fmt.Errorf("unknown action field %q", f.key)
+	for _, p := range pairs {
+		if f := n.Get(p.key); f != nil {
+			s, err := f.AsString()
+			if err != nil {
+				return fmt.Errorf("%s property %q must be string", nd.Kind, p.key)
+			}
+			*p.dst = s
 		}
-		if f.val.kind == jNull {
-			return Action{}, fmt.Errorf("action field %q must not be null", f.key)
-		}
-		allowed[f.key] = true
 	}
-	if !allowed["id"] || !allowed["label"] {
-		return Action{}, fmt.Errorf("action requires id and label")
-	}
-	idStr, err := n.get("id").asString()
-	if err != nil {
-		return Action{}, fmt.Errorf("action id must be string")
-	}
-	labelStr, err := n.get("label").asString()
-	if err != nil {
-		return Action{}, fmt.Errorf("action label must be string")
-	}
-	act := Action{ID: idStr, Label: labelStr, Style: StyleSecondary}
-	if sn := n.get("style"); sn != nil {
-		styleStr, err := sn.asString()
+	if tn := n.Get("tone"); tn != nil {
+		s, err := tn.AsString()
 		if err != nil {
-			return Action{}, fmt.Errorf("action style must be string")
+			return fmt.Errorf("%s property \"tone\" must be string", nd.Kind)
 		}
-		act.Style = ActionStyle(styleStr)
+		nd.Tone = Tone(s)
 	}
-	return act, nil
+	if sn := n.Get("style"); sn != nil {
+		s, err := sn.AsString()
+		if err != nil {
+			return fmt.Errorf("%s property \"style\" must be string", nd.Kind)
+		}
+		nd.Style = ActionStyle(s)
+	}
+	return nil
 }
 
-func isValidID(s string) bool {
-	if len(s) == 0 || len(s) > MaxIDLen {
-		return false
+func decodeCommonBoolProps(n *strictjson.Node, nd *Node) error {
+	pairs := []struct {
+		key string
+		dst *bool
+	}{
+		{"required", &nd.Required},
+		{"disabled", &nd.Disabled},
+		{"muted", &nd.Muted},
+		{"mono", &nd.Mono},
+		{"multiline", &nd.Multiline},
+		{"secret", &nd.Secret},
+		{"indeterminate", &nd.Indeterminate},
+		{"requiresGesture", &nd.RequiresGesture},
+		{"wrap", &nd.Wrap},
 	}
-	if s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
-			return false
+	for _, p := range pairs {
+		if f := n.Get(p.key); f != nil {
+			b, err := f.AsBool()
+			if err != nil {
+				return fmt.Errorf("%s property %q must be boolean", nd.Kind, p.key)
+			}
+			*p.dst = b
 		}
 	}
-	return true
-}
-
-func isValidLabel(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	n := 0
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-		n++
-	}
-	return n >= 1 && n <= MaxLabelRunes
-}
-
-func isValidText(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	n := 0
-	for _, r := range s {
-		if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f {
-			return false
-		}
-		n++
-	}
-	return n <= MaxTextRunes
-}
-
-func isValidTone(t Tone) bool {
-	switch t {
-	case ToneNeutral, ToneInfo, ToneSuccess, ToneWarning:
-		return true
-	default:
-		return false
-	}
+	return nil
 }

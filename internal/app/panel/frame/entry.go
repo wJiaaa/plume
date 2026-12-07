@@ -43,28 +43,28 @@ func AddTerminalTab(a *state.App, h *Host, c *ui.Context) {
 	(&view{App: a, host: h.orEmpty()}).addTerminalTab(c)
 }
 
-func BuildPanel(a *state.App, h *Host, c *ui.Context, p theme.Palette, innerPanelW, panelProgress float32, inCardHeader, maximized, compact bool, toggleRightPad float32) {
-	(&view{App: a, host: h.orEmpty()}).buildPanel(c, p, innerPanelW, panelProgress, inCardHeader, maximized, compact, toggleRightPad)
+func BuildPanel(a *state.App, h *Host, c *ui.Context, p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
+	(&view{App: a, host: h.orEmpty()}).buildPanel(c, p, innerPanelW, panelProgress, maxProgress, inCardHeader, compact, toggleRightPad)
 }
 
 func BuildPanelAddMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildPanelAddMenu(c, p)
 }
 
-func BuildPanelResizer(a *state.App, h *Host, c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
-	return (&view{App: a, host: h.orEmpty()}).buildPanelResizer(c, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset)
+func BuildPanelResizer(a *state.App, h *Host, c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32) (width float32, active bool) {
+	return (&view{App: a, host: h.orEmpty()}).buildPanelResizer(c, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset)
 }
 
 func BuildPanelToggle(a *state.App, h *Host, c *ui.Context, p theme.Palette, top, right float32) {
 	(&view{App: a, host: h.orEmpty()}).buildPanelToggle(c, p, top, right)
 }
 
-func BuildPanelTopRow(a *state.App, h *Host, c *ui.Context, p theme.Palette, panelW, panelProgress, leftPad, rightPad float32, maximized, compact bool) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelTopRow(c, p, panelW, panelProgress, leftPad, rightPad, maximized, compact)
+func BuildPanelTopRow(a *state.App, h *Host, c *ui.Context, p theme.Palette, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelTopRow(c, p, panelW, panelProgress, maxProgress, leftPad, rightPad, compact)
 }
 
 func BuildSinglePanelTabContent(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenTermW float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSinglePanelTabContent(c, tab, p, frozenTermW)
+	(&view{App: a, host: h.orEmpty()}).buildSinglePanelTabContent(c, tab, p, 0, frozenTermW)
 }
 
 func CleanupPanelTab(a *state.App, tab *state.PanelTab) {

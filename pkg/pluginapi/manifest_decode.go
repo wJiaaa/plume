@@ -1,223 +1,330 @@
-// 基于严格 JSON AST 的版本范围、构建产物、工具定义与 ObjectSpec 节点解码器。
+// 基于严格 JSON AST 的 Manifest v2 子节点与声明集合解码器。
 package pluginapi
 
 import (
 	"fmt"
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-func decodeVersionRangeNode(n *jsonNode) (VersionRange, error) {
-	if n.kind != jObject {
-		return VersionRange{}, fmt.Errorf("must be an object")
+func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
+	artNode := root.Get("artifacts")
+	if artNode.Kind != strictjson.KindObject {
+		return fmt.Errorf("manifest artifacts must be an object")
 	}
-	req := map[string]bool{"major": false, "minMinor": false, "maxMinor": false}
-	for _, f := range n.fields {
-		if _, ok := req[f.key]; !ok {
-			return VersionRange{}, fmt.Errorf("unknown field %q", f.key)
+	m.Artifacts = make(map[string]Artifact, len(artNode.Fields))
+	for _, af := range artNode.Fields {
+		art, err := decodeArtifactNode(af.Value)
+		if err != nil {
+			return fmt.Errorf("manifest artifact %q: %w", af.Key, err)
 		}
-		if f.val.kind == jNull {
-			return VersionRange{}, fmt.Errorf("field %q must not be null", f.key)
-		}
-		req[f.key] = true
+		m.Artifacts[af.Key] = art
 	}
-	for k, seen := range req {
-		if !seen {
-			return VersionRange{}, fmt.Errorf("missing required field %q", k)
+	r := strictjson.FieldReader{Node: root}
+	m.Observe = StewardObserveScope(r.OptStr("observe"))
+	m.Manage = StewardManageScope(r.OptStr("manage"))
+	m.Inject = r.OptStrs("inject")
+	m.Providers = r.OptBool("providers")
+	evs := r.OptStrs("events")
+	if r.Err != nil {
+		return r.Err
+	}
+	if evs != nil {
+		m.Events = make([]EventHook, len(evs))
+		for i, s := range evs {
+			m.Events[i] = EventHook(s)
 		}
 	}
-	maj, err := n.get("major").asExactUint16()
+	var err error
+	if m.UIAssets, err = strictjson.DecodeArrayField(root, "uiAssets", decodeAssetDigestNode); err != nil {
+		return err
+	}
+	if n := root.Get("activation"); n != nil {
+		if m.Activation, err = decodeActivationNode(n); err != nil {
+			return fmt.Errorf("manifest activation: %w", err)
+		}
+	}
+	if m.Provides, err = strictjson.DecodeArrayField(root, "provides", decodeServiceDeclNode); err != nil {
+		return err
+	}
+	if m.Tools, err = strictjson.DecodeArrayField(root, "tools", decodeToolDefNode); err != nil {
+		return err
+	}
+	if m.Interceptors, err = strictjson.DecodeArrayField(root, "interceptors", decodeInterceptorNode); err != nil {
+		return err
+	}
+	if m.Commands, err = strictjson.DecodeArrayField(root, "commands", decodeCommandDeclNode); err != nil {
+		return err
+	}
+	if m.Resources, err = strictjson.DecodeArrayField(root, "resources", decodeResourceSchemeNode); err != nil {
+		return err
+	}
+	if m.Engines, err = strictjson.DecodeArrayField(root, "engines", decodeEngineDeclNode); err != nil {
+		return err
+	}
+	if m.Capabilities, err = strictjson.DecodeArrayField(root, "capabilities", decodeCapabilityGrantNode); err != nil {
+		return err
+	}
+	if m.UISlots, err = strictjson.DecodeArrayField(root, "uiSlots", decodeUISlotNode); err != nil {
+		return err
+	}
+	if n := root.Get("limits"); n != nil {
+		if m.Limits, err = decodeLimitsNode(n); err != nil {
+			return fmt.Errorf("manifest limits: %w", err)
+		}
+	}
+	return nil
+}
+
+func decodeVersionRangeNode(n *strictjson.Node) (VersionRange, error) {
+	if err := n.CheckObjectFields([]string{"major", "minMinor", "maxMinor"}, nil); err != nil {
+		return VersionRange{}, err
+	}
+	maj, err := n.Get("major").AsUint16()
 	if err != nil {
 		return VersionRange{}, fmt.Errorf("major: %w", err)
 	}
-	minM, err := n.get("minMinor").asExactUint16()
+	minM, err := n.Get("minMinor").AsUint16()
 	if err != nil {
 		return VersionRange{}, fmt.Errorf("minMinor: %w", err)
 	}
-	maxM, err := n.get("maxMinor").asExactUint16()
+	maxM, err := n.Get("maxMinor").AsUint16()
 	if err != nil {
 		return VersionRange{}, fmt.Errorf("maxMinor: %w", err)
 	}
 	return VersionRange{Major: maj, MinMinor: minM, MaxMinor: maxM}, nil
 }
 
-func decodeVersionNode(n *jsonNode) (Version, error) {
-	if n.kind != jObject {
-		return Version{}, fmt.Errorf("must be an object")
+func decodeVersionNode(n *strictjson.Node) (Version, error) {
+	if err := n.CheckObjectFields([]string{"major", "minor"}, nil); err != nil {
+		return Version{}, err
 	}
-	req := map[string]bool{"major": false, "minor": false}
-	for _, f := range n.fields {
-		if _, ok := req[f.key]; !ok {
-			return Version{}, fmt.Errorf("unknown field %q", f.key)
-		}
-		if f.val.kind == jNull {
-			return Version{}, fmt.Errorf("field %q must not be null", f.key)
-		}
-		req[f.key] = true
-	}
-	for k, seen := range req {
-		if !seen {
-			return Version{}, fmt.Errorf("missing required field %q", k)
-		}
-	}
-	maj, err := n.get("major").asExactUint16()
+	maj, err := n.Get("major").AsUint16()
 	if err != nil {
 		return Version{}, fmt.Errorf("major: %w", err)
 	}
-	minV, err := n.get("minor").asExactUint16()
+	minV, err := n.Get("minor").AsUint16()
 	if err != nil {
 		return Version{}, fmt.Errorf("minor: %w", err)
 	}
 	return Version{Major: maj, Minor: minV}, nil
 }
 
-func decodeArtifactNode(n *jsonNode) (Artifact, error) {
-	if n.kind != jObject {
-		return Artifact{}, fmt.Errorf("must be an object")
+func decodeArtifactNode(n *strictjson.Node) (Artifact, error) {
+	if err := n.CheckObjectFields([]string{"path", "sha256"}, []string{"size"}); err != nil {
+		return Artifact{}, err
 	}
-	req := map[string]bool{"path": false, "sha256": false}
-	for _, f := range n.fields {
-		if _, ok := req[f.key]; !ok {
-			return Artifact{}, fmt.Errorf("unknown field %q", f.key)
-		}
-		if f.val.kind == jNull {
-			return Artifact{}, fmt.Errorf("field %q must not be null", f.key)
-		}
-		req[f.key] = true
+	r := strictjson.FieldReader{Node: n}
+	art := Artifact{Path: r.ReqStr("path"), SHA256: r.ReqStr("sha256")}
+	if r.Err != nil {
+		return Artifact{}, r.Err
 	}
-	for k, seen := range req {
-		if !seen {
-			return Artifact{}, fmt.Errorf("missing required field %q", k)
-		}
+	sz, _, err := n.OptInt64("size")
+	if err != nil || sz < 0 {
+		return Artifact{}, fmt.Errorf("size must be a non-negative integer")
 	}
-	p, err := n.get("path").asString()
-	if err != nil {
-		return Artifact{}, fmt.Errorf("path must be a string")
-	}
-	sum, err := n.get("sha256").asString()
-	if err != nil {
-		return Artifact{}, fmt.Errorf("sha256 must be a string")
-	}
-	return Artifact{Path: p, SHA256: sum}, nil
+	art.Size = sz
+	return art, nil
 }
 
-func decodeToolDefNode(n *jsonNode) (ToolDef, error) {
-	if n.kind != jObject {
-		return ToolDef{}, fmt.Errorf("must be an object")
+func decodeAssetDigestNode(n *strictjson.Node) (AssetDigest, error) {
+	art, err := decodeArtifactNode(n)
+	if err != nil {
+		return AssetDigest{}, err
 	}
-	allowed := map[string]bool{
-		"name":         false,
-		"title":        false,
-		"description":  false,
-		"inputSchema":  false,
-		"outputSchema": false,
-		"timeoutMs":    false,
+	return AssetDigest{Path: art.Path, SHA256: art.SHA256, Size: art.Size}, nil
+}
+
+func decodeActivationNode(n *strictjson.Node) (ActivationSpec, error) {
+	if err := n.CheckObjectFields(nil, []string{"mode", "reason"}); err != nil {
+		return ActivationSpec{}, err
 	}
-	for _, f := range n.fields {
-		if _, ok := allowed[f.key]; !ok {
-			return ToolDef{}, fmt.Errorf("unknown field %q", f.key)
-		}
-		if f.val.kind == jNull {
-			return ToolDef{}, fmt.Errorf("field %q must not be null", f.key)
-		}
-		allowed[f.key] = true
+	r := strictjson.FieldReader{Node: n}
+	spec := ActivationSpec{Mode: ActivationMode(r.OptStr("mode")), Reason: r.OptStr("reason")}
+	return spec, r.Err
+}
+
+func decodeServiceDeclNode(n *strictjson.Node) (ServiceDecl, error) {
+	if err := n.CheckObjectFields([]string{"name"}, []string{"version", "description"}); err != nil {
+		return ServiceDecl{}, err
 	}
-	for _, k := range []string{"name", "title", "description", "inputSchema", "outputSchema"} {
-		if !allowed[k] {
-			return ToolDef{}, fmt.Errorf("missing required field %q", k)
-		}
+	r := strictjson.FieldReader{Node: n}
+	svc := ServiceDecl{Name: r.ReqStr("name"), Version: r.OptStr("version"), Description: r.OptStr("description")}
+	return svc, r.Err
+}
+
+func decodeToolDefNode(n *strictjson.Node) (ToolDef, error) {
+	req := []string{"name", "description", "inputSchema"}
+	opt := []string{"title", "kind", "category", "aliases", "readOnly", "topLevelOnly", "dangerous", "timeoutMs"}
+	if err := n.CheckObjectFields(req, opt); err != nil {
+		return ToolDef{}, err
 	}
-	var td ToolDef
-	var err error
-	if td.Name, err = n.get("name").asString(); err != nil {
-		return ToolDef{}, fmt.Errorf("name must be a string")
+	r := strictjson.FieldReader{Node: n}
+	td := ToolDef{
+		Name:         r.ReqStr("name"),
+		Description:  r.ReqStr("description"),
+		Title:        r.OptStr("title"),
+		Kind:         r.OptStr("kind"),
+		Category:     r.OptStr("category"),
+		Aliases:      r.OptStrs("aliases"),
+		ReadOnly:     r.OptBool("readOnly"),
+		TopLevelOnly: r.OptBool("topLevelOnly"),
+		Dangerous:    r.OptBool("dangerous"),
+		InputSchema:  r.RawMax("inputSchema", true, true, MaxPayloadBytes),
 	}
-	if td.Title, err = n.get("title").asString(); err != nil {
-		return ToolDef{}, fmt.Errorf("title must be a string")
+	if r.Err != nil {
+		return ToolDef{}, r.Err
 	}
-	if td.Description, err = n.get("description").asString(); err != nil {
-		return ToolDef{}, fmt.Errorf("description must be a string")
-	}
-	if td.InputSchema, err = decodeObjectSpecNode(n.get("inputSchema")); err != nil {
-		return ToolDef{}, fmt.Errorf("inputSchema: %w", err)
-	}
-	if td.OutputSchema, err = decodeObjectSpecNode(n.get("outputSchema")); err != nil {
-		return ToolDef{}, fmt.Errorf("outputSchema: %w", err)
-	}
-	if tn := n.get("timeoutMs"); tn != nil {
-		v, err := tn.asExactInt64()
-		if err != nil || v < MinToolTimeoutMs || v > MaxTimeoutMs {
-			return ToolDef{}, fmt.Errorf("timeoutMs must be integer in 50..30000")
+	if v, ok, err := n.OptInt64("timeoutMs"); err != nil {
+		return ToolDef{}, err
+	} else if ok {
+		if v < MinToolTimeoutMs || v > MaxTimeoutMs {
+			return ToolDef{}, fmt.Errorf("timeoutMs must be integer in %d..%d", MinToolTimeoutMs, MaxTimeoutMs)
 		}
 		td.TimeoutMs = int(v)
 	}
 	return td, nil
 }
 
-func decodeObjectSpecNode(n *jsonNode) (ObjectSpec, error) {
-	if n.kind != jObject {
-		return ObjectSpec{}, fmt.Errorf("must be an object")
+func decodeInterceptorNode(n *strictjson.Node) (InterceptorDecl, error) {
+	if err := n.CheckObjectFields([]string{"hook", "phase"}, []string{"order"}); err != nil {
+		return InterceptorDecl{}, err
 	}
-	req := map[string]bool{
-		"type":                 false,
-		"properties":           false,
-		"required":             false,
-		"additionalProperties": false,
+	r := strictjson.FieldReader{Node: n}
+	ic := InterceptorDecl{Hook: InterceptorHook(r.ReqStr("hook")), Phase: InterceptorPhase(r.ReqStr("phase"))}
+	if r.Err != nil {
+		return InterceptorDecl{}, r.Err
 	}
-	for _, f := range n.fields {
-		if _, ok := req[f.key]; !ok {
-			return ObjectSpec{}, fmt.Errorf("unknown field %q", f.key)
+	order, _, err := n.OptInt64("order")
+	if err != nil || order < -10000 || order > 10000 {
+		return InterceptorDecl{}, fmt.Errorf("order must be integer in -10000..10000")
+	}
+	ic.Order = int(order)
+	return ic, nil
+}
+
+func decodeCommandDeclNode(n *strictjson.Node) (CommandDecl, error) {
+	if err := n.CheckObjectFields([]string{"name", "description"}, []string{"prefix", "title", "usage"}); err != nil {
+		return CommandDecl{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	c := CommandDecl{
+		Name:        r.ReqStr("name"),
+		Description: r.ReqStr("description"),
+		Prefix:      r.OptStr("prefix"),
+		Title:       r.OptStr("title"),
+		Usage:       r.OptStr("usage"),
+	}
+	return c, r.Err
+}
+
+func decodeResourceSchemeNode(n *strictjson.Node) (ResourceSchemeDecl, error) {
+	if err := n.CheckObjectFields([]string{"scheme"}, []string{"description", "readOnly"}); err != nil {
+		return ResourceSchemeDecl{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	res := ResourceSchemeDecl{Scheme: r.ReqStr("scheme"), Description: r.OptStr("description"), ReadOnly: r.OptBool("readOnly")}
+	return res, r.Err
+}
+
+func decodeEngineDeclNode(n *strictjson.Node) (EngineDecl, error) {
+	if err := n.CheckObjectFields([]string{"id", "displayName"}, []string{"description"}); err != nil {
+		return EngineDecl{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	eng := EngineDecl{
+		ID:          r.ReqStr("id"),
+		DisplayName: r.ReqStr("displayName"),
+		Description: r.OptStr("description"),
+	}
+	return eng, r.Err
+}
+
+func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
+	if err := n.CheckObjectFields([]string{"name"}, []string{"scope", "domains", "binaries", "reason"}); err != nil {
+		return CapabilityGrant{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	cg := CapabilityGrant{
+		Name:     Capability(r.ReqStr("name")),
+		Scope:    r.OptStr("scope"),
+		Domains:  r.OptStrs("domains"),
+		Binaries: r.OptStrs("binaries"),
+		Reason:   r.OptStr("reason"),
+	}
+	return cg, r.Err
+}
+
+func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
+	req := []string{"kind", "id"}
+	opt := []string{"title", "entry", "icon", "extensions", "languages", "tools", "order", "multiInstance", "toolbar", "toolLine", "skin", "replyTransform"}
+	if err := n.CheckObjectFields(req, opt); err != nil {
+		return UISlotDecl{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	s := UISlotDecl{
+		Kind:           UISlotKind(r.ReqStr("kind")),
+		ID:             r.ReqStr("id"),
+		Title:          r.OptStr("title"),
+		Entry:          r.OptStr("entry"),
+		Icon:           r.OptStr("icon"),
+		Extensions:     r.OptStrs("extensions"),
+		Languages:      r.OptStrs("languages"),
+		Tools:          r.OptStrs("tools"),
+		MultiInstance:  r.OptBool("multiInstance"),
+		Toolbar:        r.OptBool("toolbar"),
+		ToolLine:       r.RawMax("toolLine", false, true, MaxPayloadBytes),
+		Skin:           r.RawMax("skin", false, true, MaxPayloadBytes),
+		ReplyTransform: r.RawMax("replyTransform", false, true, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return UISlotDecl{}, r.Err
+	}
+	if ord, _, err := n.OptInt64("order"); err != nil || ord < -10000 || ord > 10000 {
+		return UISlotDecl{}, fmt.Errorf("order must be integer in -10000..10000")
+	} else {
+		s.Order = int(ord)
+	}
+	return s, nil
+}
+
+func decodeLimitsNode(n *strictjson.Node) (*ResourceLimits, error) {
+	if err := n.CheckObjectFields(nil, []string{"maxToolConcurrency", "maxMemoryMB"}); err != nil {
+		return nil, err
+	}
+	lim := &ResourceLimits{}
+	if v, ok, err := n.OptInt64("maxToolConcurrency"); err != nil {
+		return nil, err
+	} else if ok {
+		if v < MinToolConcurrency || v > MaxToolConcurrency {
+			return nil, fmt.Errorf("maxToolConcurrency must be in %d..%d", MinToolConcurrency, MaxToolConcurrency)
 		}
-		if f.val.kind == jNull {
-			return ObjectSpec{}, fmt.Errorf("field %q must not be null", f.key)
+		lim.MaxToolConcurrency = int(v)
+	}
+	if v, ok, err := n.OptInt64("maxMemoryMB"); err != nil {
+		return nil, err
+	} else if ok {
+		if v < 1 || v > MaxMemoryMB {
+			return nil, fmt.Errorf("maxMemoryMB must be in 1..%d", MaxMemoryMB)
 		}
-		req[f.key] = true
+		lim.MaxMemoryMB = int(v)
 	}
-	for k, seen := range req {
-		if !seen {
-			return ObjectSpec{}, fmt.Errorf("missing required field %q", k)
-		}
+	return lim, nil
+}
+
+func isSupportedTarget(target string) bool {
+	switch target {
+	case "darwin-arm64", "darwin-amd64", "windows-amd64", "windows-arm64", "linux-amd64", "linux-arm64":
+		return true
+	default:
+		return false
 	}
-	tp, err := n.get("type").asString()
-	if err != nil || tp != "object" {
-		return ObjectSpec{}, fmt.Errorf("type must be \"object\"")
+}
+
+func expectedArtifactPath(target string) string {
+	if strings.HasPrefix(target, "windows-") {
+		return "bin/" + target + "/plugin.exe"
 	}
-	ap, err := n.get("additionalProperties").asBool()
-	if err != nil || ap {
-		return ObjectSpec{}, fmt.Errorf("additionalProperties must be false")
-	}
-	propsNode := n.get("properties")
-	if propsNode.kind != jObject {
-		return ObjectSpec{}, fmt.Errorf("properties must be an object")
-	}
-	props := make(map[string]FieldSpec, len(propsNode.fields))
-	for _, pf := range propsNode.fields {
-		if pf.val.kind != jObject {
-			return ObjectSpec{}, fmt.Errorf("property %q spec must be an object", pf.key)
-		}
-		if len(pf.val.fields) != 1 || pf.val.fields[0].key != "type" {
-			return ObjectSpec{}, fmt.Errorf("property %q spec must only contain \"type\"", pf.key)
-		}
-		ft, err := pf.val.fields[0].val.asString()
-		if err != nil {
-			return ObjectSpec{}, fmt.Errorf("property %q type must be a string", pf.key)
-		}
-		props[pf.key] = FieldSpec{Type: ft}
-	}
-	reqNode := n.get("required")
-	if reqNode.kind != jArray {
-		return ObjectSpec{}, fmt.Errorf("required must be an array")
-	}
-	required := make([]string, len(reqNode.elems))
-	for i, elem := range reqNode.elems {
-		rs, err := elem.asString()
-		if err != nil {
-			return ObjectSpec{}, fmt.Errorf("required[%d] must be a string", i)
-		}
-		required[i] = rs
-	}
-	return ObjectSpec{
-		Type:                 tp,
-		Properties:           props,
-		Required:             required,
-		AdditionalProperties: ap,
-	}, nil
+	return "bin/" + target + "/plugin"
 }

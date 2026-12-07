@@ -34,27 +34,30 @@ func (a *view) buildPanelToggle(c *ui.Context, p theme.Palette, top, right float
 }
 
 // buildPanelTopRow 画 macOS 顶行里右侧面板上方的那一段：
-// 常规并排时左端画 20px 竖向分隔线与下方卡片内 1px 分隔线对齐；全屏模式时撑满工作区顶行并按 leftPad 避让左上角红绿灯与导航按钮。
-func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelProgress, leftPad, rightPad float32, maximized, compact bool) {
+// 常规并排时左端画 20px 竖向分隔线与下方卡片内 1px 分隔线对齐；全屏展开/还原期间按 maxProgress 平滑插值宽度与分隔线透明度，
+// 完全落位全屏态时撑满工作区顶行并按 leftPad 避让左上角红绿灯与导航按钮。
+func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
 	fadeBg := p.WindowOuterColor(c.Vibrancy())
-	if maximized {
+	fullyMaximized := maxProgress >= 1 && panelProgress >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+	if fullyMaximized {
 		topRow := ui.Row(c.Key("panel-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch).Clip()
 		topRow.Children(func() {
 			inner := ui.Row(c.Key("panel-top-inner")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).
 				Padding(0, rightPad, 0, leftPad).DragWindow()
 			inner.Children(func() {
-				a.buildPanelHeaderControls(c, p, compact, fadeBg)
+				a.buildPanelHeaderControls(c, p, compact, fadeBg, false)
 			})
 		})
 		return
 	}
+	fullInnerW := kit.SplitShellWidth(max(float32(0), panelW-1), 1)
 	innerW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
 	if innerW < 0.5 && !a.Panels.PanelOpen {
 		ui.Box(c.Key("panel-top-row")).Width(0).Shrink(0).FillHeight().Clip()
 		return
 	}
 	topRow := ui.Row(c.Key("panel-top-row")).Width(1 + innerW).Shrink(0).FillHeight().AlignItems(ui.Stretch).Clip()
-	fadeEnd := min(panelW-1, rightPad+48)
+	fadeEnd := min(fullInnerW, rightPad+48)
 	var dividerAlpha float32
 	if innerW > rightPad {
 		if span := fadeEnd - rightPad; span > 0 {
@@ -63,14 +66,16 @@ func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelPro
 			dividerAlpha = 1
 		}
 	}
+	dividerAlpha *= max(float32(0), 1-maxProgress)
 	if dividerAlpha > 0.005 {
 		dividerColor := p.LineFloat.Alpha(dividerAlpha)
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, dividerColor, 0)
 		})
 	}
+	maxMoving := maxProgress > 0
 	topRow.Children(func() {
-		inner := ui.Row(c.Key("panel-top-inner")).Width(panelW).Shrink(0).FillHeight().AlignItems(ui.Center).
+		inner := ui.Row(c.Key("panel-top-inner")).Width(1+fullInnerW).Shrink(0).FillHeight().AlignItems(ui.Center).
 			Padding(0, rightPad, 0, leftPad).DragWindow()
 		// 避免整行 Opacity 触发离屏组纹理重建：非毛玻璃外框用同色 DrawOver 遮罩淡入，毛玻璃外框直接依赖外层裁剪滑出。
 		if !c.Vibrancy() && panelProgress < 0.999 {
@@ -83,7 +88,7 @@ func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelPro
 			inner.IgnoreInput(true)
 		}
 		inner.Children(func() {
-			a.buildPanelHeaderControls(c, p, compact, fadeBg)
+			a.buildPanelHeaderControls(c, p, compact, fadeBg, maxMoving)
 		})
 	})
 }
@@ -99,7 +104,7 @@ func (a *view) hasAddablePanel(m locales.Messages) bool {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact bool, fadeBg ui.Color) {
+func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact bool, fadeBg ui.Color, maxMoving bool) {
 	m := locales.In(c.Locale())
 	active := a.ActivePanelTab()
 	activeID := 0
@@ -113,7 +118,8 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 		len(a.Panels.PanelTabs) != a.Panels.PanelHeader.LastTabCount ||
 		activeLabel != a.Panels.PanelHeader.LastActiveLabel ||
 		(a.Panels.PanelOpen && !a.Panels.PanelHeader.LastPanelOpen) ||
-		a.Panels.PanelHeader.Maximized != a.Panels.PanelHeader.LastMaximized
+		a.Panels.PanelHeader.Maximized != a.Panels.PanelHeader.LastMaximized ||
+		(a.Panels.PanelHeader.LastMaxMoving && !maxMoving)
 	if a.Panels.PanelOpen {
 		a.Panels.PanelHeader.RevealActiveTab = false
 		a.Panels.PanelHeader.LastActiveTabID = activeID
@@ -121,8 +127,10 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 		a.Panels.PanelHeader.LastActiveLabel = activeLabel
 		a.Panels.PanelHeader.LastPanelOpen = true
 		a.Panels.PanelHeader.LastMaximized = a.Panels.PanelHeader.Maximized
+		a.Panels.PanelHeader.LastMaxMoving = maxMoving
 	} else {
 		a.Panels.PanelHeader.LastPanelOpen = false
+		a.Panels.PanelHeader.LastMaxMoving = false
 	}
 
 	reduced := a.ReduceMotion(c)

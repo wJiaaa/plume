@@ -75,12 +75,12 @@ func (m *SkillManager) List(workspaceDir string) (SkillLoadResult, error) {
 		MagpieSkillDir: m.MagpieSkillDir,
 		Plugins:        plugins,
 	})
-	return LoadSkills(sources, LoadOptions{
+	return loadSkillsWithEmbedded(sources, LoadOptions{
 		Preferred:           settings.Preferred,
 		DisabledPaths:       sliceToPathSet(settings.Disabled),
 		DisabledCollections: sliceToStringSet(settings.DisabledCollections),
 		AllowSymlinks:       m.AllowSymlinks,
-	}), nil
+	}, builtinFallbackCandidates()), nil
 }
 
 // EnabledFor 返回当前工作区全部已启用（含内置常驻）的技能列表。
@@ -207,7 +207,7 @@ func (m *SkillManager) SetPreferred(workspaceDir, skillName, chosenPath string) 
 	})
 }
 
-// DeleteSkill 将指定技能的整个目录移至废纸篓；严格拒绝删除未加载路径及插件/内置/Magpie 只读技能。
+// DeleteSkill 将指定技能的整个目录移至废纸篓；严格拒绝删除未加载路径及插件/内置/Magpie/符号链接只读技能。
 func (m *SkillManager) DeleteSkill(workspaceDir, skillMDPath string) error {
 	if m.Trash == nil {
 		return ErrTrashFuncMissing

@@ -89,7 +89,7 @@ type locatedAgent struct {
 	raw    string
 }
 
-// DefinitionsManager 串行化管理 ~/.plume/agents/*.md 与 <workspace>/.plume/agents/*.md 的读写与安全校验。
+// DefinitionsManager 串行化管理 ~/.plume-mygo/agents/*.md 与 <workspace>/.plume/agents/*.md 的读写与安全校验。
 type DefinitionsManager struct {
 	mu      sync.Mutex
 	homeDir string

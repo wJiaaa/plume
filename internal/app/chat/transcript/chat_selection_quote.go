@@ -2,15 +2,21 @@
 package transcript
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -193,7 +199,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 				qBtn.Background(p.CardHover)
 			}
 			qBtn.Children(func() {
-				ui.Icon(c, icons.ClipboardPen).Size(12.5, 12.5).TextColor(p.InkMuted)
+				ui.Icon(c, icons.QuoteOpen).Size(12.5, 12.5).TextColor(p.InkMuted)
 				ui.Text(c, m.ChatQuoteToComposer()).FontSize(12).FontWeight(500).TextColor(p.Ink).SingleLine()
 			})
 			qBtn.OnClick(func() {
@@ -232,4 +238,146 @@ func (a *view) buildSelectionQuotePopoverFor(
 			q.CardWidth = w
 		}
 	})
+}
+
+func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessage) map[int]*nativeui.BlockState {
+	if view == nil || m == nil {
+		return nil
+	}
+	msgPrefix := fmt.Sprintf("msg:%d:idx:", m.Id)
+	seqPrefix := ""
+	if m.Seq >= 0 {
+		seqPrefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
+	}
+	matchPrefix := func(k string) (int, bool) {
+		if seqPrefix != "" {
+			if idx, ok := parseNativeUIKeyIndex(k, seqPrefix); ok {
+				return idx, true
+			}
+		}
+		if m.Id > 0 {
+			if idx, ok := parseNativeUIKeyIndex(k, msgPrefix); ok {
+				return idx, true
+			}
+		}
+		return 0, false
+	}
+	states := map[int]*nativeui.BlockState{}
+	for k, raw := range view.NativeUI.Raw {
+		if idx, ok := matchPrefix(k); ok && len(raw) > 0 {
+			states[idx] = nativeui.UnmarshalState(raw)
+		}
+	}
+	for k, raw := range view.NativeUI.Live {
+		if idx, ok := matchPrefix(k); ok {
+			if st, ok := raw.(*nativeui.BlockState); ok && st != nil {
+				states[idx] = st
+			}
+		}
+	}
+	if len(states) == 0 {
+		return nil
+	}
+	return states
+}
+
+func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
+	if !strings.HasPrefix(key, prefix) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(key, prefix))
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、赞、踩）。
+func (a *view) buildArcReplyCoreControlsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, sid string, userSeq int, isLastRound, sessionRunning bool, metaTip string, p theme.Palette) {
+	msgs := locales.In(c.Locale())
+	reduced := a.ReduceMotion(c)
+	if active, total := view.TurnVersionInfo(userSeq); total >= 2 {
+		verBtn := func(key string, icon *ui.SVG, label string, disabled bool, delta int) {
+			kit.IconButton(c, p, kit.IconButtonSpec{
+				Key: key, Icon: icon, Label: label, Tooltip: label,
+				Size: 26, IconSize: 13.5, Radius: p.RSM, Disabled: disabled,
+				OnClick: func() {
+					if view.SwitchTurnVersion(userSeq, delta) {
+						c.Invalidate()
+					}
+				},
+			})
+		}
+		ui.Row(paneKey(cp, c, fmt.Sprintf("versions-%d-%d", userSeq, m.Id))).Height(30).Gap(2).AlignItems(ui.Center).
+			Label(msgs.ChatVersionStatus(active+1, total)).Children(func() {
+			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, msgs.ChatVersionPrev(), sessionRunning || active <= 0, -1)
+			ui.Text(c, fmt.Sprintf("%d / %d", active+1, total)).FontSize(12).TextColor(p.InkMuted).
+				FontFeatures("tnum").Padding(0, 4).SingleLine().Unselectable()
+			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, msgs.ChatVersionNext(), sessionRunning || active >= total-1, +1)
+		})
+	}
+	a.copyMiniButtonWithTipFor(c, view, cp, m, metaTip, p)
+	hasTailStopRow := m.Stopped || m.Failed != "" ||
+		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
+	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
+		kit.IconButton(c, p, kit.IconButtonSpec{
+			Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw,
+			Label: msgs.RetryConfirmButton(), Tooltip: msgs.ChatRegenerateTooltip(),
+			Size: 30, IconSize: 15, Radius: p.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) },
+		})
+	}
+	feedbackBtn := func(suffix string, active bool, offIcon, onIcon *ui.SVG, label string, val int) {
+		ic := offIcon
+		if active {
+			ic = onIcon
+		}
+		btn := kit.IconButton(c, p, kit.IconButtonSpec{
+			Key: paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)), Icon: ic,
+			Label: label, Tooltip: label, Size: 30, IconSize: 15, Radius: p.RBtn, Emphasis: active,
+			OnClick: func() {
+				if m.Feedback == val {
+					m.Feedback = 0
+				} else {
+					m.Feedback = val
+				}
+			},
+		})
+		if !reduced {
+			prev := ui.Local(btn, "fb-prev", func() bool { return active })
+			if active && !*prev {
+				btn.Scale(1.22, 1.22)
+				c.AnimationFrame()
+			}
+			*prev = active
+		}
+	}
+	feedbackBtn("up", m.Feedback > 0, icons.ThumbsUp, icons.ThumbsUpFilled, msgs.ChatGoodResponse(), 1)
+	feedbackBtn("down", m.Feedback < 0, icons.ThumbsDown, icons.ThumbsDownFilled, msgs.ChatBadResponse(), -1)
+}
+
+func formatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {
+	return formatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)
+}
+
+func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (badge, tip string) {
+	if stats == nil || stats.TotalDuration <= 0 {
+		return "", ""
+	}
+	decode := stats.DecodeDuration
+	if decode <= 0 {
+		decode = stats.TotalDuration
+	}
+	if stats.OutputTokens > 0 && decode > 0 {
+		badge = fmt.Sprintf("%s · %.1f tok/s", kit.FormatSpan(stats.TotalDuration), float64(stats.OutputTokens)/decode.Seconds())
+	} else {
+		badge = kit.FormatSpan(stats.TotalDuration)
+	}
+	var lines []string
+	if stats.ModelDuration > 0 && stats.RequestCount > 0 {
+		lines = append(lines, m.ChatTurnMetaSummary(kit.FormatSpan(stats.TotalDuration), kit.FormatSpan(stats.ModelDuration), stats.RequestCount))
+	}
+	if stats.OutputTokens > 0 && decode > 0 {
+		lines = append(lines, m.ChatTurnMetaDecode(stats.OutputTokens, kit.FormatSpan(decode)))
+	}
+	return badge, strings.Join(lines, "\n")
 }

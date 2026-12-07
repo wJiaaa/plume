@@ -3,7 +3,10 @@ package transcript
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -21,6 +24,13 @@ import (
 
 // CardsHost 复用 cards.Host 契约（经 transcript 转发，满足 shell 导入白名单）。
 type CardsHost = cards.Host
+
+// VisiblePluginCards 汇总单帧虚拟列表视口内可见的外部插件卡片标识，供壳层驱动离屏 WebView 回收。
+type VisiblePluginCards struct {
+	CallIDs             map[string]struct{}
+	DeliverySeqs        map[int]struct{}
+	ConversationCardIDs map[string]struct{}
+}
 
 // Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
 type Host struct {
@@ -54,6 +64,7 @@ type Host struct {
 	SubmitInlineEdit        func(m *state.ChatMessage)
 	CancelInlineEdit        func(m *state.ChatMessage)
 	StopSteward             func()
+	SyncVisiblePluginCards  func(paneID, sessionID string, visible VisiblePluginCards)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -182,9 +193,10 @@ func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from s
 	}
 	cp.Composer.NextQuoteID++
 	cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{
-		Id:   fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID),
-		Text: text,
-		From: from,
+		Id:            fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID),
+		Text:          text,
+		From:          from,
+		PendingInsert: true,
 	})
 	if c != nil {
 		cp.Composer.InputHandle.Focus(c)
@@ -220,4 +232,168 @@ func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
 	dst.CodeBlock = src.CodeBlock
 	dst.Block = src.Block
 	dst.BlockKinds = src.BlockKinds
+}
+
+const userBubbleBudgetCapRunes = 600
+
+// transcriptRoundWeights 计算每个回合的有效展示字符权重，供双上限动态窗口在长文会话里自动收紧默认轮数。
+func transcriptRoundWeights(messages []*state.ChatMessage) []int {
+	if len(messages) == 0 {
+		return nil
+	}
+	var weights []int
+	for roundStart := 0; roundStart < len(messages); {
+		roundEnd := roundStart + 1
+		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
+			roundEnd++
+		}
+		w := 0
+		for k := roundStart; k < roundEnd; k++ {
+			m := messages[k]
+			if m == nil {
+				continue
+			}
+			if m.Mine {
+				r := utf8.RuneCountInString(m.SpokenText())
+				if !m.BubbleExpanded && r > userBubbleBudgetCapRunes {
+					r = userBubbleBudgetCapRunes
+				}
+				w += r
+				continue
+			}
+			w += utf8.RuneCountInString(m.Text)
+		}
+		weights = append(weights, w)
+		roundStart = roundEnd
+	}
+	return weights
+}
+
+func isRegularUserMsg(m *state.ChatMessage) bool {
+	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && !cards.IsBackgroundCommandDelivery(m) && !cards.IsSpawnedReportDelivery(m)
+}
+
+func isHumanUserMsg(m *state.ChatMessage) bool {
+	return isRegularUserMsg(m) && m.Delivery == nil && m.Peer == nil
+}
+
+// countTranscriptRounds 按与 buildTranscriptItemsInternal 一致的切轮规则统计会话总回合数。
+func countTranscriptRounds(messages []*state.ChatMessage) int {
+	rounds := 0
+	for roundStart := 0; roundStart < len(messages); {
+		roundEnd := roundStart + 1
+		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
+			roundEnd++
+		}
+		rounds++
+		roundStart = roundEnd
+	}
+	return rounds
+}
+
+// skipTranscriptRound 在跳过窗外前置回合时轻量同步时间分隔、模型切换基准与已消费压缩行，不触发 Markdown 拆块解析。
+func skipTranscriptRound(roundMsgs []*state.ChatMessage, compactionRuns []session.CompactionRun, emittedRun []bool, prevMsgTime *time.Time, lastCompletedModel *string) {
+	maxSeq := -1
+	for _, m := range roundMsgs {
+		if m == nil {
+			continue
+		}
+		if !m.CreatedAt.IsZero() {
+			*prevMsgTime = m.CreatedAt
+		}
+		if !m.Mine && m.Done && m.ModelID != "" {
+			*lastCompletedModel = m.ModelID
+		}
+		if m.Seq < 0 {
+			maxSeq = math.MaxInt
+		} else if m.Seq > maxSeq {
+			maxSeq = m.Seq
+		}
+	}
+	if maxSeq < 0 {
+		return
+	}
+	for rIdx := range compactionRuns {
+		if !emittedRun[rIdx] && compactionRuns[rIdx].AfterSeq >= 0 && compactionRuns[rIdx].AfterSeq <= maxSeq {
+			emittedRun[rIdx] = true
+		}
+	}
+}
+
+// appendTranscriptTailIfNeeded 仅在窗口触及末尾时挂载运行行或停机/失败续写槽。
+func appendTranscriptTailIfNeeded(items []state.TranscriptItem, messages []*state.ChatMessage, running, hasStopTail, hasIncompleteTodos bool) []state.TranscriptItem {
+	var lastTurn []*state.ChatMessage
+	for j := len(messages) - 1; j >= 0; j-- {
+		if messages[j].Mine {
+			if isRegularUserMsg(messages[j]) {
+				break
+			}
+			continue
+		}
+		lastTurn = append([]*state.ChatMessage{messages[j]}, lastTurn...)
+	}
+	var lastReply *state.ChatMessage
+	if len(lastTurn) > 0 {
+		lastReply = lastTurn[len(lastTurn)-1]
+	}
+	needTail := running || hasStopTail || hasIncompleteTodos || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
+	if !needTail {
+		return items
+	}
+	if running && !hasStopTail && lastReply != nil && lastReply.Failed == "" && !lastReply.Stopped {
+		if promoted, ok := promoteRunningTailAboveRoundTools(items, lastTurn, lastReply); ok {
+			return promoted
+		}
+	}
+	return appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
+}
+
+func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {
+	if len(items) > 0 {
+		switch items[len(items)-1].Kind {
+		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
+			last := &items[len(items)-1]
+			last.HasTail = true
+			last.TurnMessages = lastTurn
+			last.LastReplyMsg = lastReply
+			last.SessionActive = running
+			return items
+		}
+	}
+	return append(items, state.TranscriptItem{
+		Kind:          state.ItemTail,
+		Key:           "transcript-tail",
+		TopGap:        6,
+		RoundIdx:      -1,
+		TurnMessages:  lastTurn,
+		LastReplyMsg:  lastReply,
+		SessionActive: running,
+	})
+}
+
+func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *state.SessionView, out *VisiblePluginCards) {
+	switch it.Kind {
+	case state.ItemToolGroup:
+		for _, tc := range it.GroupMembers {
+			if tc.Call != nil && tc.Call.Id != "" {
+				out.CallIDs[tc.Call.Id] = struct{}{}
+			}
+		}
+	case state.ItemUser:
+		if it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
+			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
+		}
+	case state.ItemReply:
+		if it.ReplyChunkIdx == 0 && it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
+			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
+		}
+	case state.ItemConversationCard:
+		cardID := sessionID
+		if cardID == "" && sv != nil {
+			cardID = sv.UiKey()
+		}
+		if cardID != "" {
+			out.ConversationCardIDs[cardID] = struct{}{}
+		}
+	}
 }

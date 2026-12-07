@@ -2,6 +2,8 @@
 package shell
 
 import (
+	"context"
+	"errors"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -24,6 +26,7 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -78,9 +81,10 @@ func (a *app) wireChatHosts() {
 		StartTurn:             a.turns.StartTurn,
 	}
 	a.chat.markdown = chatmd.Host{
-		FileLink:              &a.chat.filelink,
-		DismissChoiceCard:     func(sid, cardKey string) { turnhost.DismissChoiceCard(s, sid, cardKey) },
-		OpenFilePreviewAtLine: openFilePreviewAtLine,
+		FileLink:                  &a.chat.filelink,
+		DismissChoiceCard:         func(sid, cardKey string) { turnhost.DismissChoiceCard(s, sid, cardKey) },
+		OpenFilePreviewAtLine:     openFilePreviewAtLine,
+		OnPluginCodeBlockRendered: a.recordVisiblePluginCodeBlock,
 		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
 			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
 		},
@@ -102,6 +106,9 @@ func (a *app) wireChatHosts() {
 		},
 	}
 	a.chat.cards = chattranscript.CardsHost{
+		BuildMarkdown: func(c *ui.Context, key, text, docDir string, p theme.Palette) {
+			chatmd.BuildDocumentMarkdown(s, &a.chat.markdown, c, key, text, docDir, p)
+		},
 		CarryOnSession:        a.turns.CarryOnSession,
 		ContinueCurrent:       continueCurrent,
 		ContinueSession:       continueSession,
@@ -182,6 +189,7 @@ func (a *app) wireChatHosts() {
 		OpenGlobalScreenshot:     func() { shellbuiltin.OpenGlobalScreenshot(s) },
 		SelectSettingsProvider:   bind1(s, setproviders.SelectSettingsProvider),
 		OpenCommandsSettings:     bind0(s, setdialog.OpenCommandsSettings),
+		EngineSlashCommands:      a.engineSlashCommands,
 		DisposeSessionView:       a.sessions.DisposeSessionView,
 		ShowSession:              a.sessions.ShowSession,
 		OpenSession:              a.sessions.OpenSession,
@@ -247,10 +255,132 @@ func (a *app) wireChatHosts() {
 				a.stopStewardFn()
 			}
 		},
+		SyncVisiblePluginCards: a.syncVisiblePluginCards,
 	}
 	a.sessions.ChatComposer = &a.chat.composer
 	a.sessions.ChatModelMenu = &a.chat.modelmenu
 	a.turns.ChatComposer = &a.chat.composer
 	a.turns.ChatModelMenu = &a.chat.modelmenu
 	a.turns.TurnHost = &a.turnHost
+}
+
+func (a *app) approveLocalTrust(ctx context.Context, pluginID string, devMode bool) error {
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.ApproveLocalTrust(ctx, pluginID, devMode)
+	}
+	return errors.New("plugin runtime unavailable")
+}
+
+func (a *app) revokeLocalTrust(ctx context.Context, pluginID string) error {
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.RevokeLocalTrust(ctx, pluginID)
+	}
+	return errors.New("plugin runtime unavailable")
+}
+
+func (a *app) refreshPlugins(ctx context.Context) error {
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.RefreshAndSync(ctx)
+	}
+	return nil
+}
+
+func (a *app) onPluginUninstalled(pluginID string) {
+	if a == nil || a.pluginUIMgr == nil || pluginID == "" {
+		return
+	}
+	if a.RT != nil && a.RT.HasDispatch() {
+		a.RT.Dispatch(func() { a.pluginUIMgr.UnmountPlugin(pluginID) })
+		return
+	}
+	a.pluginUIMgr.UnmountPlugin(pluginID)
+}
+
+func (a *app) onAssistantDelta(sessionID, delta string) {
+	if rt := a.pluginRT.Load(); rt != nil && sessionID != "" && delta != "" {
+		rt.PublishObservationEvent("assistant.delta", sessionID, delta, true)
+	}
+}
+
+func (a *app) onActiveSessionChanged(sessionID string) {
+	if a.pluginUIMgr != nil {
+		a.pluginUIMgr.NotifySessionChanged(sessionID)
+	}
+}
+
+func (a *app) recordVisiblePluginCodeBlock(paneID, blockID string) {
+	if a == nil || blockID == "" {
+		return
+	}
+	paneKey := paneID
+	if paneKey == "" {
+		paneKey = "primary"
+	}
+	if a.frameVisibleCodeBlocks == nil {
+		a.frameVisibleCodeBlocks = map[string]map[string]struct{}{}
+	}
+	set := a.frameVisibleCodeBlocks[paneKey]
+	if set == nil {
+		set = map[string]struct{}{}
+		a.frameVisibleCodeBlocks[paneKey] = set
+	}
+	set[blockID] = struct{}{}
+}
+
+// syncVisiblePluginCards 根据本帧对话流虚拟列表实际渲染的调用、投递、对话富卡与代码块集合同步卡片 WebView 视口可见态，驱动离屏回收。
+func (a *app) syncVisiblePluginCards(paneID, sessionID string, visible chattranscript.VisiblePluginCards) {
+	if a.pluginUIMgr == nil {
+		return
+	}
+	paneKey := paneID
+	if paneKey == "" {
+		paneKey = "primary"
+	}
+	var codeBlocks map[string]struct{}
+	if a.frameVisibleCodeBlocks != nil {
+		codeBlocks = a.frameVisibleCodeBlocks[paneKey]
+		delete(a.frameVisibleCodeBlocks, paneKey)
+	}
+	hasAny := len(visible.CallIDs) > 0 || len(visible.DeliverySeqs) > 0 || len(visible.ConversationCardIDs) > 0 || len(codeBlocks) > 0
+	cur := map[string]struct{}{}
+	if rt := a.pluginRT.Load(); rt != nil && hasAny {
+		for _, e := range rt.CatalogSnapshot() {
+			if e.Status != "enabled" {
+				continue
+			}
+			pluginui.CollectVisibleCardSurfaceIDs(e.ID, e.UISlots, sessionID, visible.CallIDs, visible.DeliverySeqs, visible.ConversationCardIDs, codeBlocks, cur)
+		}
+	}
+	for sid := range cur {
+		a.pluginUIMgr.MarkCardVisible(sid, true)
+	}
+	if a.visiblePluginCards == nil {
+		if len(cur) == 0 {
+			return
+		}
+		a.visiblePluginCards = map[string]map[string]struct{}{}
+	}
+	prev := a.visiblePluginCards[paneKey]
+	if len(cur) == 0 {
+		delete(a.visiblePluginCards, paneKey)
+	} else {
+		a.visiblePluginCards[paneKey] = cur
+	}
+	for oldID := range prev {
+		if _, still := cur[oldID]; still {
+			continue
+		}
+		visibleElsewhere := false
+		for otherPane, set := range a.visiblePluginCards {
+			if otherPane != paneKey {
+				if _, ok := set[oldID]; ok {
+					visibleElsewhere = true
+					break
+				}
+			}
+		}
+		if !visibleElsewhere {
+			a.pluginUIMgr.MarkCardVisible(oldID, false)
+		}
+	}
 }

@@ -45,7 +45,7 @@ func (a *view) confirmModelSwitchAndResend() {
 	var resend *state.PendingModelResend
 	for i := len(view.Messages) - 1; i >= 0; i-- {
 		msg := view.Messages[i]
-		if msg.Mine && (strings.TrimSpace(msg.Text) != "" || len(msg.Images) > 0) {
+		if msg.Mine && (strings.TrimSpace(msg.Text) != "" || len(msg.Images) > 0 || len(msg.FileRefs) > 0) {
 			resend = &state.PendingModelResend{
 				MsgID:   msg.Id,
 				Seq:     msg.Seq,
@@ -84,16 +84,18 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 	if !ok {
 		return
 	}
-	// 刷新最新 seq：连接/重试期确认时 user.seq 可能还是 -1，待旧轮取消收尾后 app_turn.go 已把真实 UserSeq 回填到该消息。
-	if req.Seq < 0 {
-		for i := len(view.Messages) - 1; i >= 0; i-- {
-			msg := view.Messages[i]
-			if (req.MsgID != 0 && msg.Id == req.MsgID) || (req.MsgID == 0 && msg.Mine) {
-				if msg.Seq >= 0 {
-					req.Seq = msg.Seq
-				}
-				break
+	// 刷新最新 seq 并同步提取文件附件元数据：在截断 view.Messages 前完成拷贝，避免丢失纯文件或混合附件。
+	var fileRefs []llm.FileAttachment
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		msg := view.Messages[i]
+		if (req.MsgID != 0 && msg.Id == req.MsgID) || (req.MsgID == 0 && msg.Mine) {
+			if req.Seq < 0 && msg.Seq >= 0 {
+				req.Seq = msg.Seq
 			}
+			if len(msg.FileRefs) > 0 {
+				fileRefs = append([]llm.FileAttachment(nil), msg.FileRefs...)
+			}
+			break
 		}
 	}
 	// 截断内存中旧轮用户消息及后续回复的辅助动作（仅在无持久化或 SQLite 截断成功后执行，避免失败时丢失内存状态）。
@@ -110,7 +112,7 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 	}
 	if view.Id == "" || (a.RT == nil || a.RT.Store == nil) || req.Seq < 0 {
 		trimLastUserTurn()
-		a.host.StartTurn(view, req.Text, req.Images, false, model)
+		a.host.StartTurn(view, req.Text, req.Images, false, model, fileRefs...)
 		return
 	}
 	view.Truncating = true
@@ -119,12 +121,15 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 	}
 	rt := a.RT
 	store, update, sid, seq := rt.Store, rt.DispatchFn(), view.Id, req.Seq
-	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	presets, lifeCtx, onTruncated := rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
 	rt.Spawn(func() {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
+		if err == nil && onTruncated != nil && sid != "" {
+			onTruncated(sid)
+		}
 		ctxRec, ctxErr := store.Context(context.Background(), sid)
 		if err == nil && updated.MessageCount == 0 && presets != nil {
 			presets.Forget(sid)
@@ -152,7 +157,7 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 				if a.host.NotifyPopoutWindows != nil {
 					a.host.NotifyPopoutWindows()
 				}
-				a.host.StartTurn(view, req.Text, req.Images, false, model)
+				a.host.StartTurn(view, req.Text, req.Images, false, model, fileRefs...)
 			})
 		}
 	})

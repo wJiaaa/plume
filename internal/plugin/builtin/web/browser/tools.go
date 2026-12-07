@@ -231,11 +231,15 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 			msg = fmt.Sprintf("browser_act(%s) failed", action)
 		}
 		t.sc.RecordFailure(tc, msg)
-		payload, _ := json.Marshal(map[string]any{
+		payloadMap := map[string]any{
 			"tabId": info.ID, "action": action, "ok": false,
 			"occluded": outcome.Occluded, "occludedBy": outcome.OccludedBy,
 			"occludedSelector": outcome.OccludedSelector, "error": msg,
-		})
+		}
+		if len(outcome.Dialogs) > 0 {
+			payloadMap["dialogs"] = outcome.Dialogs
+		}
+		payload, _ := json.Marshal(payloadMap)
 		return agent.ToolOutput{Content: string(payload), IsError: true, Summary: msg}
 	}
 	if in.Read {
@@ -252,6 +256,9 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 	}
 	if outcome.Value != nil {
 		res["value"] = outcome.Value
+	}
+	if len(outcome.Dialogs) > 0 {
+		res["dialogs"] = outcome.Dialogs
 	}
 	rawOut, _ := json.Marshal(res)
 	return agent.ToolOutput{Content: string(rawOut), Summary: fmt.Sprintf("browser_act(%s)", action)}

@@ -60,7 +60,7 @@ func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Mes
 	nameRightPad := float32(10)
 	if reveal {
 		actionsW := float32(20)
-		if !skin.Builtin {
+		if !skin.IsReadOnly() {
 			actionsW = 44
 		}
 		nameRightPad = 10 + actionsW + 6
@@ -73,7 +73,12 @@ func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Mes
 		choice.Children(func() {
 			ui.Column(c).FillWidth().Children(func() {
 				buildSkinThumb(c, "skin-thumb-"+skin.ID, skin.ToSkin(), skinStudioThumbHeight)
-				ui.Row(c).FillWidth().MinHeight(skinStudioNameHeight).Padding(6, nameRightPad, 6, 10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(skinStudioNameHeight).Padding(6, nameRightPad, 6, 10).Gap(5).AlignItems(ui.Center).Children(func() {
+					if skin.PluginID != "" {
+						ui.Box(c.Key("skin-plugin-badge-" + skin.ID)).Shrink(0).Tooltip(skin.PluginID).Children(func() {
+							ui.Icon(c, icons.Puzzle).Size(12, 12).TextColor(p.InkFaint)
+						})
+					}
 					ui.Text(c, name).FontSize(theme.FontControl).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				})
 			})
@@ -114,7 +119,7 @@ func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Mes
 				ShrinkZero: true,
 				OnClick:    func() { a.copySkinStudioJSON(m, skin) },
 			})
-			if !skin.Builtin {
+			if !skin.IsReadOnly() {
 				target := skin.Clone()
 				kit.IconButton(c, p, kit.IconButtonSpec{
 					Key:        "skin-del-" + skin.ID,

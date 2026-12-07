@@ -178,6 +178,7 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 					rt.reportError("hot-reload", err)
 					continue
 				}
+				rt.SyncAgentTools()
 				if onRefreshed != nil {
 					onRefreshed()
 				}

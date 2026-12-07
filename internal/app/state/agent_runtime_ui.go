@@ -2,16 +2,19 @@
 package state
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
 	statediag "plume/internal/app/state/diagnostics"
 	envreg "plume/internal/app/state/environment/registry"
 	stateext "plume/internal/app/state/extensions"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
@@ -134,6 +137,25 @@ func (r *Runtime) Config() RuntimeConfig {
 // RetryPolicy 返回当前生效的全局重试策略快照。
 func (r *Runtime) RetryPolicy() llm.RetryPolicy {
 	return r.Config().RetryPolicy
+}
+
+// SetCurrentSessionID 由主线程在打开或切换会话时原子发布当前活跃会话 ID，供后台协程无锁安全读取。
+func (r *Runtime) SetCurrentSessionID(id string) {
+	if r == nil {
+		return
+	}
+	r.currentSessionID.Store(id)
+}
+
+// CurrentSessionID 无锁读取最近一次由主线程发布的当前活跃会话 ID；未设置或零值 Runtime 返回空串。
+func (r *Runtime) CurrentSessionID() string {
+	if r == nil {
+		return ""
+	}
+	if v, ok := r.currentSessionID.Load().(string); ok {
+		return v
+	}
+	return ""
 }
 
 // Spawn 在受 Runtime 生命周期追踪的后台协程中执行 fn。
@@ -271,3 +293,104 @@ func (a *App) ResolveDesktopNotifySessionID(sessionID string) (string, bool) {
 func (a *App) DrawActionSpinner(c *ui.Context, size float32, col ui.Color) {
 	anim.DrawActionSpinner(c, size, col, a.ReduceMotion(c))
 }
+
+// WrapWebViewFactory 将返回 (*mygo.WebView, error) 的宿主工厂统一包装为外部插件槽位所需的无错工厂。
+func WrapWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
+	if fn == nil {
+		return nil
+	}
+	return func(opts mygo.WebViewOptions) *mygo.WebView {
+		wv, err := fn(opts)
+		if err != nil {
+			return nil
+		}
+		return wv
+	}
+}
+
+// ExtractPopoutWebViewFactory 从独立弹出窗口句柄中提取兼容两类签名的 WebView 构造工厂。
+func ExtractPopoutWebViewFactory(win PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
+	if win == nil {
+		return nil
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) *mygo.WebView
+	}); ok {
+		return f.NewWebView
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+	}); ok {
+		return WrapWebViewFactory(f.NewWebView)
+	}
+	return nil
+}
+
+// ResolveSessionWebViewTarget 解析当前对话流/审批/代码块所属窗口（主窗或独立会话弹出窗）及其 WebView 构造工厂。
+func ResolveSessionWebViewTarget(a *App, c *ui.Context, cp *ChatPane) (popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
+	windowID = "main"
+	if sw := WindowPopout(c); sw != nil {
+		return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+	}
+	if a != nil {
+		for _, cand := range []*ChatPane{a.Overlays.RenderPane, cp} {
+			if cand == nil || !cand.IsPopout() {
+				continue
+			}
+			if sw := a.PopoutWindowForPane(cand.ID); sw != nil {
+				return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+			}
+			if cand.SessionID != "" {
+				if sw := a.Panels.SessionWindows[cand.SessionID]; sw != nil {
+					return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+				}
+				return true, "session-" + cand.SessionID, nil
+			}
+			return true, "session-", nil
+		}
+		newWV = WrapWebViewFactory(a.Host.NewWebView)
+	}
+	return false, windowID, newWV
+}
+
+// ResolvePanelWebViewTarget 解析右侧面板或独立弹出面板窗所属窗口、归属会话与 WebView 构造工厂。
+func ResolvePanelWebViewTarget(a *App, tab *PanelTab, override func(mygo.WebViewOptions) (*mygo.WebView, error)) (popout bool, windowID, sessionID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
+	windowID = "main"
+	if a != nil {
+		sessionID = a.CurrentID
+	}
+	rawFactory := override
+	if a != nil && tab != nil {
+		for _, pw := range a.Panels.PanelWindows {
+			if pw != nil && pw.Tab == tab {
+				popout = true
+				windowID = fmt.Sprintf("panel-%d", tab.Id)
+				if pw.OwnerSessionID != "" {
+					sessionID = pw.OwnerSessionID
+				}
+				if rawFactory != nil {
+					return popout, windowID, sessionID, WrapWebViewFactory(rawFactory)
+				}
+				return popout, windowID, sessionID, ExtractPopoutWebViewFactory(pw.Win)
+			}
+		}
+		if rawFactory == nil {
+			rawFactory = a.Host.NewWebView
+		}
+	}
+	return popout, windowID, sessionID, WrapWebViewFactory(rawFactory)
+}
+
+// RailMeterPopoverState 记录侧栏环形配额指示器的悬停详情卡状态（主线程独占，零锁）。
+type RailMeterPopoverState struct {
+	HoveredID, ShownID, Suppressed string
+	HoverSince, LeaveSince         time.Time
+	Handles                        map[string]ui.Handle
+}
+
+// 侧栏环形指标纯值类型别名，供 sidebar/rail 域直接消费而无需引用插件扩展注册表包。
+type (
+	RailMeterRing = stateplugins.RailMeterRing
+	RailMeterKV   = stateplugins.RailMeterKV
+	RailMeterItem = stateplugins.RailMeterItem
+)

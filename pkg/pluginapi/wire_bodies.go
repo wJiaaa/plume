@@ -1,266 +1,118 @@
-// 线协议各操作体（hello / tool / hook / cancel / capability / ui.publish）的严格解码器。
+// Plume v2 线协议各通道载荷的严格解码与边界校验器。
 package pluginapi
 
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-// --- 线协议 Body 严格解码辅助函数，供宿主与 SDK 共享一致边界校验 ---
+func parseWireObject(raw json.RawMessage, errCode Code, label string, req, opt []string) (*strictjson.Node, error) {
+	if len(raw) == 0 || len(raw) > MaxFrameBytes {
+		return nil, NewError(errCode, "invalid "+label+" payload")
+	}
+	root, err := strictjson.Parse(raw, MaxJSONDepth)
+	if err != nil {
+		return nil, NewError(errCode, label+": "+err.Error())
+	}
+	if err := root.CheckObjectFields(req, opt); err != nil {
+		return nil, NewError(errCode, label+": "+err.Error())
+	}
+	return root, nil
+}
 
 // DecodeEmptyObject 确认 raw 是严格空 JSON 对象 {}。
 func DecodeEmptyObject(raw json.RawMessage) error {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return NewError(CodeProtocolError, "invalid empty object payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject || len(root.fields) != 0 {
-		return NewError(CodeProtocolError, "expected empty JSON object {}")
-	}
-	return nil
+	_, err := parseWireObject(raw, CodeProtocolError, "empty object", nil, nil)
+	return err
 }
 
-// DecodeHelloRequest 严格解码并校验 hello 请求载荷。
+type helloCommon struct {
+	pid, pver, sha, nonce string
+	concurrency           int
+	features              []string
+}
+
+func decodeHelloCommon(root *strictjson.Node) (helloCommon, error) {
+	r := strictjson.FieldReader{Node: root}
+	h := helloCommon{
+		pid: r.ReqStr("pluginId"), pver: r.ReqStr("pluginVersion"),
+		sha: r.ReqStr("manifestSha256"), nonce: r.ReqStr("nonce"),
+		features: r.OptStrs("features"),
+	}
+	if r.Err != nil {
+		return helloCommon{}, NewError(CodeProtocolError, "hello: "+r.Err.Error())
+	}
+	if !isValidPluginID(h.pid) || !isValidSemverRelease(h.pver) || !isLowerHex(h.sha, 64) || !isLowerHex(h.nonce, 32) {
+		return helloCommon{}, NewError(CodeProtocolError, "invalid hello identity or nonce fields")
+	}
+	if v, ok, err := root.OptInt64("concurrency"); err != nil || (ok && (v < MinToolConcurrency || v > MaxToolConcurrency)) {
+		return helloCommon{}, NewError(CodeProtocolError, "hello concurrency must be in 1..8")
+	} else if ok {
+		h.concurrency = int(v)
+	}
+	if len(h.features) > 32 {
+		return helloCommon{}, NewError(CodeProtocolError, "hello features exceeds 32 items")
+	}
+	for _, f := range h.features {
+		if !isValidDisplayText(f, 1, 64) {
+			return helloCommon{}, NewError(CodeProtocolError, "invalid hello feature entry")
+		}
+	}
+	return h, nil
+}
+
+// DecodeHelloRequest 严格解码并校验 v2 hello 请求载荷。
 func DecodeHelloRequest(raw json.RawMessage) (HelloRequest, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello request payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return HelloRequest{}, NewError(CodeProtocolError, "hello request must be a JSON object")
-	}
-	req := map[string]bool{
-		"pluginId": false, "pluginVersion": false, "manifestSha256": false,
-		"api": false, "nonce": false,
-	}
-	for _, f := range root.fields {
-		if _, ok := req[f.key]; !ok || f.val.kind == jNull {
-			return HelloRequest{}, NewError(CodeProtocolError, fmt.Sprintf("invalid hello request field %q", f.key))
-		}
-		req[f.key] = true
-	}
-	for k, seen := range req {
-		if !seen {
-			return HelloRequest{}, NewError(CodeProtocolError, fmt.Sprintf("missing hello request field %q", k))
-		}
-	}
-	pid, err := root.get("pluginId").asString()
-	if err != nil || !isValidPluginID(pid) {
-		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello pluginId")
-	}
-	pver, err := root.get("pluginVersion").asString()
-	if err != nil || !isValidSemverRelease(pver) {
-		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello pluginVersion")
-	}
-	sha, err := root.get("manifestSha256").asString()
-	if err != nil || !isLowerHex(sha, 64) {
-		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello manifestSha256")
-	}
-	apiRange, err := decodeVersionRangeNode(root.get("api"))
+	req := []string{"pluginId", "pluginVersion", "manifestSha256", "api", "nonce"}
+	root, err := parseWireObject(raw, CodeProtocolError, "hello request", req, []string{"concurrency", "features"})
 	if err != nil {
-		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello api: "+err.Error())
+		return HelloRequest{}, err
 	}
-	nonce, err := root.get("nonce").asString()
-	if err != nil || !isLowerHex(nonce, 32) {
-		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello nonce")
+	h, err := decodeHelloCommon(root)
+	if err != nil {
+		return HelloRequest{}, err
+	}
+	apiRange, err := decodeVersionRangeNode(root.Get("api"))
+	if err != nil || apiRange.Validate() != nil {
+		return HelloRequest{}, NewError(CodeIncompatible, "hello api must be valid v2 version range")
 	}
 	return HelloRequest{
-		PluginID:       pid,
-		PluginVersion:  pver,
-		ManifestSHA256: sha,
-		API:            apiRange,
-		Nonce:          nonce,
+		PluginID: h.pid, PluginVersion: h.pver, ManifestSHA256: h.sha,
+		API: apiRange, Nonce: h.nonce, Concurrency: h.concurrency, Features: h.features,
 	}, nil
 }
 
-// DecodeHelloResponse 严格解码并校验 hello 应答载荷。
+// DecodeHelloResponse 严格解码并校验 v2 hello 应答载荷。
 func DecodeHelloResponse(raw json.RawMessage) (HelloResponse, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return HelloResponse{}, NewError(CodeProtocolError, "invalid hello response payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return HelloResponse{}, NewError(CodeProtocolError, "hello response must be a JSON object")
-	}
-	req := map[string]bool{
-		"pluginId": false, "pluginVersion": false, "manifestSha256": false,
-		"selected": false, "nonce": false,
-	}
-	for _, f := range root.fields {
-		if _, ok := req[f.key]; !ok || f.val.kind == jNull {
-			return HelloResponse{}, NewError(CodeProtocolError, fmt.Sprintf("invalid hello response field %q", f.key))
-		}
-		req[f.key] = true
-	}
-	for k, seen := range req {
-		if !seen {
-			return HelloResponse{}, NewError(CodeProtocolError, fmt.Sprintf("missing hello response field %q", k))
-		}
-	}
-	pid, err := root.get("pluginId").asString()
-	if err != nil || !isValidPluginID(pid) {
-		return HelloResponse{}, NewError(CodeProtocolError, "invalid hello response pluginId")
-	}
-	pver, err := root.get("pluginVersion").asString()
-	if err != nil || !isValidSemverRelease(pver) {
-		return HelloResponse{}, NewError(CodeProtocolError, "invalid hello response pluginVersion")
-	}
-	sha, err := root.get("manifestSha256").asString()
-	if err != nil || !isLowerHex(sha, 64) {
-		return HelloResponse{}, NewError(CodeProtocolError, "invalid hello response manifestSha256")
-	}
-	sel, err := decodeVersionNode(root.get("selected"))
+	req := []string{"pluginId", "pluginVersion", "manifestSha256", "selected", "nonce"}
+	root, err := parseWireObject(raw, CodeProtocolError, "hello response", req, []string{"concurrency", "features"})
 	if err != nil {
-		return HelloResponse{}, NewError(CodeProtocolError, "invalid hello response selected: "+err.Error())
+		return HelloResponse{}, err
 	}
-	nonce, err := root.get("nonce").asString()
-	if err != nil || !isLowerHex(nonce, 32) {
-		return HelloResponse{}, NewError(CodeProtocolError, "invalid hello response nonce")
+	h, err := decodeHelloCommon(root)
+	if err != nil {
+		return HelloResponse{}, err
+	}
+	sel, err := decodeVersionNode(root.Get("selected"))
+	if err != nil || sel.Major != ProtocolVersion {
+		return HelloResponse{}, NewError(CodeIncompatible, "hello response selected major must be 2")
 	}
 	return HelloResponse{
-		PluginID:       pid,
-		PluginVersion:  pver,
-		ManifestSHA256: sha,
-		Selected:       sel,
-		Nonce:          nonce,
+		PluginID: h.pid, PluginVersion: h.pver, ManifestSHA256: h.sha,
+		Selected: sel, Nonce: h.nonce, Concurrency: h.concurrency, Features: h.features,
 	}, nil
-}
-
-// DecodeToolCall 严格解码 tool.call 请求载荷。
-func DecodeToolCall(raw json.RawMessage) (ToolCall, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return ToolCall{}, NewError(CodeProtocolError, "invalid tool.call payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return ToolCall{}, NewError(CodeProtocolError, "tool.call body must be a JSON object")
-	}
-	req := map[string]bool{"callId": false, "tool": false, "input": false}
-	for _, f := range root.fields {
-		if _, ok := req[f.key]; !ok || f.val.kind == jNull {
-			return ToolCall{}, NewError(CodeProtocolError, fmt.Sprintf("invalid tool.call field %q", f.key))
-		}
-		req[f.key] = true
-	}
-	for k, seen := range req {
-		if !seen {
-			return ToolCall{}, NewError(CodeProtocolError, fmt.Sprintf("missing tool.call field %q", k))
-		}
-	}
-	callID, err := root.get("callId").asString()
-	if err != nil {
-		return ToolCall{}, NewError(CodeProtocolError, "tool.call callId must be a string")
-	}
-	if _, _, ok := ParseRequestID(callID); !ok {
-		return ToolCall{}, NewError(CodeProtocolError, "invalid tool.call callId")
-	}
-	tool, err := root.get("tool").asString()
-	if err != nil || !IsValidLocalName(tool) {
-		return ToolCall{}, NewError(CodeInvalidArgument, "invalid tool local name")
-	}
-	inNode := root.get("input")
-	if inNode.kind != jObject {
-		return ToolCall{}, NewError(CodeInvalidArgument, "tool.call input must be a JSON object")
-	}
-	if len(inNode.raw) > MaxToolPayloadBytes {
-		return ToolCall{}, NewError(CodeInvalidArgument, "tool.call input exceeds 64 KiB limit")
-	}
-	return ToolCall{
-		CallID: callID,
-		Tool:   tool,
-		Input:  cloneBytes(inNode.raw),
-	}, nil
-}
-
-// DecodeToolResult 严格解码 tool.call 响应载荷。
-func DecodeToolResult(raw json.RawMessage) (ToolResult, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return ToolResult{}, NewError(CodeInvalidResult, "invalid tool result payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return ToolResult{}, NewError(CodeInvalidResult, "tool result body must be a JSON object")
-	}
-	if len(root.fields) != 1 || root.fields[0].key != "output" || root.fields[0].val.kind != jObject {
-		return ToolResult{}, NewError(CodeInvalidResult, "tool result must contain only object field \"output\"")
-	}
-	outRaw := root.fields[0].val.raw
-	if len(outRaw) > MaxToolPayloadBytes {
-		return ToolResult{}, NewError(CodeInvalidResult, "tool output exceeds 64 KiB limit")
-	}
-	return ToolResult{Output: cloneBytes(outRaw)}, nil
-}
-
-// DecodeHookEvent 严格解码并校验 hook.event 载荷。
-func DecodeHookEvent(raw json.RawMessage) (HookEvent, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return HookEvent{}, NewError(CodeInvalidArgument, "invalid hook.event payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return HookEvent{}, NewError(CodeInvalidArgument, "hook.event body must be a JSON object")
-	}
-	allowed := map[string]bool{
-		"name": false, "eventId": false, "sessionRef": false,
-		"turnRef": false, "outcome": false,
-	}
-	for _, f := range root.fields {
-		if _, ok := allowed[f.key]; !ok || f.val.kind == jNull {
-			return HookEvent{}, NewError(CodeInvalidArgument, fmt.Sprintf("invalid hook.event field %q", f.key))
-		}
-		allowed[f.key] = true
-	}
-	for _, k := range []string{"name", "eventId", "sessionRef"} {
-		if !allowed[k] {
-			return HookEvent{}, NewError(CodeInvalidArgument, fmt.Sprintf("missing hook.event field %q", k))
-		}
-	}
-	var ev HookEvent
-	name, err := root.get("name").asString()
-	if err != nil {
-		return HookEvent{}, NewError(CodeInvalidArgument, "hook.event name must be a string")
-	}
-	ev.Name = Hook(name)
-	ev.EventID, err = root.get("eventId").asString()
-	if err != nil {
-		return HookEvent{}, NewError(CodeInvalidArgument, "hook.event eventId must be a string")
-	}
-	ev.SessionRef, err = root.get("sessionRef").asString()
-	if err != nil {
-		return HookEvent{}, NewError(CodeInvalidArgument, "hook.event sessionRef must be a string")
-	}
-	if tn := root.get("turnRef"); tn != nil {
-		ev.TurnRef, err = tn.asString()
-		if err != nil {
-			return HookEvent{}, NewError(CodeInvalidArgument, "hook.event turnRef must be a string")
-		}
-	}
-	if on := root.get("outcome"); on != nil {
-		oc, err := on.asString()
-		if err != nil {
-			return HookEvent{}, NewError(CodeInvalidArgument, "hook.event outcome must be a string")
-		}
-		ev.Outcome = HookOutcome(oc)
-	}
-	if err := ev.Validate(); err != nil {
-		return HookEvent{}, err
-	}
-	return ev, nil
 }
 
 // DecodeCancelBody 严格解码 cancel 通知载荷。
 func DecodeCancelBody(raw json.RawMessage) (CancelBody, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return CancelBody{}, NewError(CodeProtocolError, "invalid cancel payload")
+	root, err := parseWireObject(raw, CodeProtocolError, "cancel", []string{"requestId"}, nil)
+	if err != nil {
+		return CancelBody{}, err
 	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return CancelBody{}, NewError(CodeProtocolError, "cancel body must be a JSON object")
-	}
-	if len(root.fields) != 1 || root.fields[0].key != "requestId" {
-		return CancelBody{}, NewError(CodeProtocolError, "cancel body must contain only requestId")
-	}
-	reqID, err := root.fields[0].val.asString()
+	reqID, err := root.ReqString("requestId")
 	if err != nil {
 		return CancelBody{}, NewError(CodeProtocolError, "cancel requestId must be a string")
 	}
@@ -270,113 +122,271 @@ func DecodeCancelBody(raw json.RawMessage) (CancelBody, error) {
 	return CancelBody{RequestID: reqID}, nil
 }
 
-// DecodeCapabilityRequest 严格解码 capability.request 载荷。
+// DecodeStateSyncBody 严格解码 state.sync 通知载荷。
+func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
+	root, err := parseWireObject(raw, CodeProtocolError, "state.sync", []string{"scope", "data"}, []string{"sessionId", "revision"})
+	if err != nil {
+		return StateSyncBody{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := StateSyncBody{
+		Scope:     r.ReqStr("scope"),
+		SessionID: r.OptStr("sessionId"),
+		Data:      r.RawMax("data", true, false, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return StateSyncBody{}, NewError(CodeInvalidArgument, "state.sync: "+r.Err.Error())
+	}
+	if (out.Scope != "settings" && out.Scope != "store" && out.Scope != "sessionStore") || (out.SessionID != "" && !isValidOpaqueRef(out.SessionID)) {
+		return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync scope or sessionId")
+	}
+	if rn := root.Get("revision"); rn != nil {
+		rev, err := rn.AsUint64()
+		if err != nil || rev > uint64(MaxSafeInt) {
+			return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync revision")
+		}
+		out.Revision = rev
+	}
+	return out, nil
+}
+
+// DecodeToolCall 严格解码 v2 tool.call 请求载荷。
+func DecodeToolCall(raw json.RawMessage) (ToolCall, error) {
+	req := []string{"callId", "tool", "input"}
+	opt := []string{"sessionId", "cwd", "readOnly", "permissionMode", "shell"}
+	root, err := parseWireObject(raw, CodeProtocolError, "tool.call", req, opt)
+	if err != nil {
+		return ToolCall{}, err
+	}
+	callID, err := root.ReqString("callId")
+	if err != nil || !isValidOpaqueRef(callID) {
+		return ToolCall{}, NewError(CodeProtocolError, "invalid tool.call callId")
+	}
+	r := strictjson.FieldReader{Node: root}
+	tc := ToolCall{
+		CallID: callID, Tool: r.ReqStr("tool"), SessionID: r.OptStr("sessionId"),
+		CWD: r.OptStr("cwd"), ReadOnly: r.OptBool("readOnly"),
+		PermissionMode: r.OptStr("permissionMode"), Shell: r.OptStr("shell"),
+		Input: r.RawMax("input", true, true, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return ToolCall{}, NewError(CodeInvalidArgument, "tool.call: "+r.Err.Error())
+	}
+	if !IsValidLocalName(tc.Tool) {
+		return ToolCall{}, NewError(CodeInvalidArgument, "invalid tool local name")
+	}
+	return tc, nil
+}
+
+// DecodeToolProgress 严格解码 tool.progress 通知载荷。
+func DecodeToolProgress(raw json.RawMessage) (ToolProgress, error) {
+	opt := []string{"message", "stage", "percent", "stream", "chunk"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "tool.progress", []string{"callId"}, opt)
+	if err != nil {
+		return ToolProgress{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	tp := ToolProgress{
+		CallID: r.ReqStr("callId"), Message: r.OptStr("message"), Stage: r.OptStr("stage"),
+		Stream: r.OptStr("stream"), Chunk: r.OptStr("chunk"),
+	}
+	if r.Err != nil {
+		return ToolProgress{}, NewError(CodeInvalidArgument, "tool.progress: "+r.Err.Error())
+	}
+	if !isValidOpaqueRef(tp.CallID) || (tp.Stream != "" && tp.Stream != "stdout" && tp.Stream != "stderr") || len(tp.Chunk) > MaxPayloadBytes {
+		return ToolProgress{}, NewError(CodeInvalidArgument, "invalid tool.progress callId, stream, or chunk")
+	}
+	if pn := root.Get("percent"); pn != nil {
+		pct, err := pn.AsFloat64()
+		if err != nil || pct < 0 || pct > 100 {
+			return ToolProgress{}, NewError(CodeInvalidArgument, "tool.progress percent must be in 0..100")
+		}
+		tp.Percent = pct
+	}
+	return tp, nil
+}
+
+// DecodeToolsSync 严格解码 tools.sync 动态工具列表通知载荷。
+func DecodeToolsSync(raw json.RawMessage) (ToolsSyncBody, error) {
+	root, err := parseWireObject(raw, CodeInvalidArgument, "tools.sync", []string{"tools"}, nil)
+	if err != nil {
+		return ToolsSyncBody{}, err
+	}
+	tools, err := strictjson.DecodeArrayField(root, "tools", decodeToolDefNode)
+	if err != nil {
+		return ToolsSyncBody{}, NewError(CodeInvalidArgument, err.Error())
+	}
+	if err := validateManifestTools(tools); err != nil {
+		return ToolsSyncBody{}, NewError(CodeInvalidArgument, err.Error())
+	}
+	return ToolsSyncBody{Tools: tools}, nil
+}
+
+// DecodeToolResult 严格解码 v2 富工具结果 ToolResult。
+func DecodeToolResult(raw json.RawMessage) (ToolResult, error) {
+	opt := []string{"content", "output", "images", "shownImages", "summary", "details", "terminate", "uneventful", "instructions", "isError"}
+	root, err := parseWireObject(raw, CodeInvalidResult, "tool result", nil, opt)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	tr := ToolResult{
+		Content: r.OptStr("content"), Output: r.RawMax("output", false, false, MaxPayloadBytes),
+		Summary: r.OptStr("summary"), Details: r.RawMax("details", false, true, MaxPayloadBytes),
+		Terminate: r.OptStr("terminate"), Uneventful: r.OptBool("uneventful"),
+		Instructions: r.OptStr("instructions"), IsError: r.OptBool("isError"),
+	}
+	if r.Err != nil {
+		return ToolResult{}, NewError(CodeInvalidResult, "tool result: "+r.Err.Error())
+	}
+	if len(tr.Content) > MaxPayloadBytes || (tr.Terminate != "" && tr.Terminate != "done" && tr.Terminate != "stop") {
+		return ToolResult{}, NewError(CodeInvalidResult, "invalid tool result content or terminate value")
+	}
+	if tr.Images, err = strictjson.DecodeArrayField(root, "images", decodeMediaRefNode); err != nil || len(tr.Images) > 16 {
+		return ToolResult{}, NewError(CodeInvalidResult, "invalid tool result images")
+	}
+	if tr.ShownImages, err = strictjson.DecodeArrayField(root, "shownImages", decodeMediaRefNode); err != nil || len(tr.ShownImages) > 16 {
+		return ToolResult{}, NewError(CodeInvalidResult, "invalid tool result shownImages")
+	}
+	return tr, nil
+}
+
+func decodeMediaRefNode(n *strictjson.Node) (MediaRef, error) {
+	if err := n.CheckObjectFields([]string{"uri"}, []string{"mediaUri", "mimeType", "alt"}); err != nil {
+		return MediaRef{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	m := MediaRef{URI: r.ReqStr("uri"), MediaURI: r.OptStr("mediaUri"), MimeType: r.OptStr("mimeType"), Alt: r.OptStr("alt")}
+	if r.Err != nil || !isValidDisplayText(m.URI, 1, 512) {
+		return MediaRef{}, fmt.Errorf("invalid media ref")
+	}
+	if m.MediaURI != "" && (!strings.HasPrefix(m.MediaURI, "media://") || len(m.MediaURI) > 512 || !IsSafeRelativePath(strings.TrimPrefix(m.MediaURI, "media://"))) {
+		return MediaRef{}, fmt.Errorf("invalid media ref mediaUri")
+	}
+	return m, nil
+}
+
+// DecodeHookEvent 严格解码并校验 v2 hook.event 通知载荷。
+func DecodeHookEvent(raw json.RawMessage) (HookEvent, error) {
+	root, err := parseWireObject(raw, CodeInvalidArgument, "hook.event", []string{"name", "eventId", "sessionId"}, []string{"turnId", "outcome", "payload"})
+	if err != nil {
+		return HookEvent{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	ev := HookEvent{
+		Name: EventHook(r.ReqStr("name")), EventID: r.ReqStr("eventId"), SessionID: r.ReqStr("sessionId"),
+		TurnID: r.OptStr("turnId"), Outcome: HookOutcome(r.OptStr("outcome")),
+		Payload: r.RawMax("payload", false, false, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return HookEvent{}, NewError(CodeInvalidArgument, "hook.event: "+r.Err.Error())
+	}
+	if err := ev.Validate(); err != nil {
+		return HookEvent{}, err
+	}
+	return ev, nil
+}
+
+// DecodeHookInterceptRequest 严格解码 hook.intercept 请求载荷。
+func DecodeHookInterceptRequest(raw json.RawMessage) (HookInterceptRequest, error) {
+	root, err := parseWireObject(raw, CodeInvalidArgument, "hook.intercept", []string{"hook", "phase", "payload"}, []string{"sessionId"})
+	if err != nil {
+		return HookInterceptRequest{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := HookInterceptRequest{
+		Hook: InterceptorHook(r.ReqStr("hook")), Phase: InterceptorPhase(r.ReqStr("phase")),
+		SessionID: r.OptStr("sessionId"), Payload: r.RawMax("payload", true, true, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "hook.intercept: "+r.Err.Error())
+	}
+	if !ValidInterceptorHook(out.Hook) || (out.Phase != PhaseBefore && out.Phase != PhaseAfter) {
+		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "invalid hook.intercept hook or phase")
+	}
+	return out, nil
+}
+
+// DecodeHookInterceptResponse 严格解码 hook.intercept 响应载荷。
+func DecodeHookInterceptResponse(raw json.RawMessage) (HookInterceptResponse, error) {
+	root, err := parseWireObject(raw, CodeInvalidResult, "hook.intercept response", nil, []string{"action", "patch", "block", "reason", "shortCircuit"})
+	if err != nil {
+		return HookInterceptResponse{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	res := HookInterceptResponse{
+		Action: r.OptStr("action"), Patch: r.RawMax("patch", false, false, MaxPayloadBytes),
+		Block: r.OptBool("block"), Reason: r.OptStr("reason"),
+		ShortCircuit: r.RawMax("shortCircuit", false, false, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return HookInterceptResponse{}, NewError(CodeInvalidResult, "hook.intercept response: "+r.Err.Error())
+	}
+	return res, nil
+}
+
+// DecodeCapabilityRequest 严格解码 v2 capability.request 载荷。
 func DecodeCapabilityRequest(raw json.RawMessage) (CapabilityRequest, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return CapabilityRequest{}, NewError(CodeProtocolError, "invalid capability.request payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return CapabilityRequest{}, NewError(CodeProtocolError, "capability.request body must be a JSON object")
-	}
-	req := map[string]bool{"parentId": false, "capability": false, "arguments": false}
-	for _, f := range root.fields {
-		if _, ok := req[f.key]; !ok || f.val.kind == jNull {
-			return CapabilityRequest{}, NewError(CodeProtocolError, fmt.Sprintf("invalid capability.request field %q", f.key))
-		}
-		req[f.key] = true
-	}
-	for k, seen := range req {
-		if !seen {
-			return CapabilityRequest{}, NewError(CodeProtocolError, fmt.Sprintf("missing capability.request field %q", k))
-		}
-	}
-	parentID, err := root.get("parentId").asString()
+	root, err := parseWireObject(raw, CodeProtocolError, "capability.request", []string{"capability", "payload"}, []string{"action", "callId", "sessionId"})
 	if err != nil {
-		return CapabilityRequest{}, NewError(CodeProtocolError, "capability.request parentId must be a string")
+		return CapabilityRequest{}, err
 	}
-	if _, _, ok := ParseRequestID(parentID); !ok {
-		return CapabilityRequest{}, NewError(CodeProtocolError, "invalid capability.request parentId")
+	r := strictjson.FieldReader{Node: root}
+	out := CapabilityRequest{
+		Capability: Capability(r.ReqStr("capability")), Action: r.OptStr("action"),
+		CallID: r.OptStr("callId"), SessionID: r.OptStr("sessionId"),
+		Payload: r.RawMax("payload", true, true, MaxPayloadBytes),
 	}
-	capStr, err := root.get("capability").asString()
-	if err != nil {
-		return CapabilityRequest{}, NewError(CodeInvalidArgument, "capability must be a string")
+	if r.Err != nil {
+		return CapabilityRequest{}, NewError(CodeInvalidArgument, "capability.request: "+r.Err.Error())
 	}
-	argsNode := root.get("arguments")
-	if argsNode.kind != jObject {
-		return CapabilityRequest{}, NewError(CodeInvalidArgument, "capability arguments must be a JSON object")
+	if out.Capability == "" || (out.CallID != "" && !isValidOpaqueRef(out.CallID)) || (out.SessionID != "" && !isValidOpaqueRef(out.SessionID)) {
+		return CapabilityRequest{}, NewError(CodeInvalidArgument, "invalid capability.request identity fields")
 	}
-	if len(argsNode.raw) > MaxToolPayloadBytes {
-		return CapabilityRequest{}, NewError(CodeInvalidArgument, "capability arguments exceeds 64 KiB limit")
-	}
-	return CapabilityRequest{
-		ParentID:   parentID,
-		Capability: Capability(capStr),
-		Arguments:  cloneBytes(argsNode.raw),
-	}, nil
+	return out, nil
 }
 
 // DecodeCapabilityResult 严格解码 capability.request 响应载荷。
 func DecodeCapabilityResult(raw json.RawMessage) (CapabilityResult, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return CapabilityResult{}, NewError(CodeProtocolError, "invalid capability result payload")
+	root, err := parseWireObject(raw, CodeProtocolError, "capability result", []string{"data"}, nil)
+	if err != nil {
+		return CapabilityResult{}, err
 	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return CapabilityResult{}, NewError(CodeProtocolError, "capability result body must be a JSON object")
+	r := strictjson.FieldReader{Node: root}
+	data := r.RawMax("data", true, false, MaxPayloadBytes)
+	if r.Err != nil {
+		return CapabilityResult{}, NewError(CodeProtocolError, "capability result: "+r.Err.Error())
 	}
-	if len(root.fields) != 1 || root.fields[0].key != "value" || root.fields[0].val.kind != jObject {
-		return CapabilityResult{}, NewError(CodeProtocolError, "capability result must contain only object field \"value\"")
-	}
-	valRaw := root.fields[0].val.raw
-	if len(valRaw) > MaxToolPayloadBytes {
-		return CapabilityResult{}, NewError(CodeProtocolError, "capability result value exceeds 64 KiB limit")
-	}
-	return CapabilityResult{Value: cloneBytes(valRaw)}, nil
+	return CapabilityResult{Data: data}, nil
 }
 
-// DecodeUIPublishBody 严格解码 ui.publish 通知载荷。
+// DecodeUIPublishBody 严格解码 v2 ui.publish 通知载荷。
 func DecodeUIPublishBody(raw json.RawMessage) (UIPublishBody, error) {
-	if len(raw) == 0 || len(raw) > MaxFrameBytes {
-		return UIPublishBody{}, NewError(CodeProtocolError, "invalid ui.publish payload")
-	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
-	if err != nil || root.kind != jObject {
-		return UIPublishBody{}, NewError(CodeProtocolError, "ui.publish body must be a JSON object")
-	}
-	req := map[string]bool{"parentId": false, "revision": false, "document": false}
-	for _, f := range root.fields {
-		if _, ok := req[f.key]; !ok || f.val.kind == jNull {
-			return UIPublishBody{}, NewError(CodeProtocolError, fmt.Sprintf("invalid ui.publish field %q", f.key))
-		}
-		req[f.key] = true
-	}
-	for k, seen := range req {
-		if !seen {
-			return UIPublishBody{}, NewError(CodeProtocolError, fmt.Sprintf("missing ui.publish field %q", k))
-		}
-	}
-	parentID, err := root.get("parentId").asString()
+	root, err := parseWireObject(raw, CodeProtocolError, "ui.publish", []string{"surfaceId"}, []string{"slotId", "revision", "document", "event", "payload"})
 	if err != nil {
-		return UIPublishBody{}, NewError(CodeProtocolError, "ui.publish parentId must be a string")
+		return UIPublishBody{}, err
 	}
-	if _, _, ok := ParseRequestID(parentID); !ok {
-		return UIPublishBody{}, NewError(CodeProtocolError, "invalid ui.publish parentId")
+	r := strictjson.FieldReader{Node: root}
+	out := UIPublishBody{
+		SurfaceID: r.ReqStr("surfaceId"), SlotID: r.OptStr("slotId"),
+		Document: r.RawMax("document", false, true, MaxPayloadBytes),
+		Event:    r.OptStr("event"), Payload: r.RawMax("payload", false, false, MaxPayloadBytes),
 	}
-	rev, err := root.get("revision").asExactUint64()
-	if err != nil || rev < 1 || rev > uint64(MaxSafeInt) {
-		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish revision must be integer 1..2^53-1")
+	if r.Err != nil {
+		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish: "+r.Err.Error())
 	}
-	docNode := root.get("document")
-	if docNode.kind != jObject {
-		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish document must be a JSON object")
+	if !isValidOpaqueRef(out.SurfaceID) || (len(out.Document) == 0 && out.Event == "") {
+		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish requires valid surfaceId and document or event")
 	}
-	if len(docNode.raw) > MaxManifestBytes {
-		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish document exceeds 64 KiB limit")
+	if rn := root.Get("revision"); rn != nil {
+		rev, err := rn.AsUint64()
+		if err != nil || rev < 1 || rev > uint64(MaxSafeInt) {
+			return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish revision must be in 1..2^53-1")
+		}
+		out.Revision = rev
 	}
-	return UIPublishBody{
-		ParentID: parentID,
-		Revision: rev,
-		Document: cloneBytes(docNode.raw),
-	}, nil
+	if len(out.Document) > 0 && out.Revision == 0 {
+		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish document requires revision >= 1")
+	}
+	return out, nil
 }

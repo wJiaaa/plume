@@ -6333,6 +6333,38 @@ func (msgs Messages) ChatScrollBottomLabel() string {
 	return Catalog.Format(msgs.locale, "chatScrollBottomLabel", nil)
 }
 
+// ChatShowEarlier says "显示更早的 {step} 轮（共 {total} 轮）"
+// in the language the app shows.
+func ChatShowEarlier(step int, total int) string {
+	return In(i18n.Locale()).ChatShowEarlier(step, total)
+}
+
+// ChatShowEarlier says "显示更早的 {step} 轮（共 {total} 轮）"
+// in the language of msgs.
+func (msgs Messages) ChatShowEarlier(step int, total int) string {
+	return Catalog.Format(msgs.locale, "chatShowEarlier", map[string]any{"step": step, "total": total})
+}
+
+// ChatShowEarlierRest says "显示更早的 {count} 轮"
+// in the language the app shows.
+func ChatShowEarlierRest(count int) string { return In(i18n.Locale()).ChatShowEarlierRest(count) }
+
+// ChatShowEarlierRest says "显示更早的 {count} 轮"
+// in the language of msgs.
+func (msgs Messages) ChatShowEarlierRest(count int) string {
+	return Catalog.Format(msgs.locale, "chatShowEarlierRest", map[string]any{"count": count})
+}
+
+// ChatShowLater says "显示后面的 {count} 轮"
+// in the language the app shows.
+func ChatShowLater(count int) string { return In(i18n.Locale()).ChatShowLater(count) }
+
+// ChatShowLater says "显示后面的 {count} 轮"
+// in the language of msgs.
+func (msgs Messages) ChatShowLater(count int) string {
+	return Catalog.Format(msgs.locale, "chatShowLater", map[string]any{"count": count})
+}
+
 // ChatQuoteSelectionLabel says "引用选中内容"
 // in the language the app shows.
 func ChatQuoteSelectionLabel() string { return In(i18n.Locale()).ChatQuoteSelectionLabel() }
@@ -19455,16 +19487,6 @@ func (msgs Messages) SettingsPluginsAlwaysOn() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsAlwaysOn", nil)
 }
 
-// SettingsPluginsReadOnly says "只读"
-// in the language the app shows.
-func SettingsPluginsReadOnly() string { return In(i18n.Locale()).SettingsPluginsReadOnly() }
-
-// SettingsPluginsReadOnly says "只读"
-// in the language of msgs.
-func (msgs Messages) SettingsPluginsReadOnly() string {
-	return Catalog.Format(msgs.locale, "settingsPluginsReadOnly", nil)
-}
-
 // SettingsPluginsToolCount says "{count} 个工具"
 // in the language the app shows.
 //
@@ -24423,6 +24445,404 @@ func PrCmdOpenSub() string { return In(i18n.Locale()).PrCmdOpenSub() }
 // in the language of msgs.
 func (msgs Messages) PrCmdOpenSub() string {
 	return Catalog.Format(msgs.locale, "prCmdOpenSub", nil)
+}
+
+// PrFilterAll says "全部"
+// in the language the app shows.
+func PrFilterAll() string { return In(i18n.Locale()).PrFilterAll() }
+
+// PrFilterAll says "全部"
+// in the language of msgs.
+func (msgs Messages) PrFilterAll() string {
+	return Catalog.Format(msgs.locale, "prFilterAll", nil)
+}
+
+// PrFilterReviewing says "正在审查"
+// in the language the app shows.
+func PrFilterReviewing() string { return In(i18n.Locale()).PrFilterReviewing() }
+
+// PrFilterReviewing says "正在审查"
+// in the language of msgs.
+func (msgs Messages) PrFilterReviewing() string {
+	return Catalog.Format(msgs.locale, "prFilterReviewing", nil)
+}
+
+// PrTabCode says "代码"
+// in the language the app shows.
+func PrTabCode() string { return In(i18n.Locale()).PrTabCode() }
+
+// PrTabCode says "代码"
+// in the language of msgs.
+func (msgs Messages) PrTabCode() string {
+	return Catalog.Format(msgs.locale, "prTabCode", nil)
+}
+
+// PrReload says "重新读取"
+// in the language the app shows.
+func PrReload() string { return In(i18n.Locale()).PrReload() }
+
+// PrReload says "重新读取"
+// in the language of msgs.
+func (msgs Messages) PrReload() string {
+	return Catalog.Format(msgs.locale, "prReload", nil)
+}
+
+// PrShowList says "显示列表"
+// in the language the app shows.
+func PrShowList() string { return In(i18n.Locale()).PrShowList() }
+
+// PrShowList says "显示列表"
+// in the language of msgs.
+func (msgs Messages) PrShowList() string {
+	return Catalog.Format(msgs.locale, "prShowList", nil)
+}
+
+// PrFillWidth says "展开占满"
+// in the language the app shows.
+func PrFillWidth() string { return In(i18n.Locale()).PrFillWidth() }
+
+// PrFillWidth says "展开占满"
+// in the language of msgs.
+func (msgs Messages) PrFillWidth() string {
+	return Catalog.Format(msgs.locale, "prFillWidth", nil)
+}
+
+// PrAllInBrowser says "在浏览器中查看全部"
+// in the language the app shows.
+func PrAllInBrowser() string { return In(i18n.Locale()).PrAllInBrowser() }
+
+// PrAllInBrowser says "在浏览器中查看全部"
+// in the language of msgs.
+func (msgs Messages) PrAllInBrowser() string {
+	return Catalog.Format(msgs.locale, "prAllInBrowser", nil)
+}
+
+// PrSectionDescription says "描述"
+// in the language the app shows.
+func PrSectionDescription() string { return In(i18n.Locale()).PrSectionDescription() }
+
+// PrSectionDescription says "描述"
+// in the language of msgs.
+func (msgs Messages) PrSectionDescription() string {
+	return Catalog.Format(msgs.locale, "prSectionDescription", nil)
+}
+
+// PrMetaBranch says "分支"
+// in the language the app shows.
+func PrMetaBranch() string { return In(i18n.Locale()).PrMetaBranch() }
+
+// PrMetaBranch says "分支"
+// in the language of msgs.
+func (msgs Messages) PrMetaBranch() string {
+	return Catalog.Format(msgs.locale, "prMetaBranch", nil)
+}
+
+// PrMetaReviewers says "审查者"
+// in the language the app shows.
+func PrMetaReviewers() string { return In(i18n.Locale()).PrMetaReviewers() }
+
+// PrMetaReviewers says "审查者"
+// in the language of msgs.
+func (msgs Messages) PrMetaReviewers() string {
+	return Catalog.Format(msgs.locale, "prMetaReviewers", nil)
+}
+
+// PrMetaNoReviewers says "还没有人"
+// in the language the app shows.
+func PrMetaNoReviewers() string { return In(i18n.Locale()).PrMetaNoReviewers() }
+
+// PrMetaNoReviewers says "还没有人"
+// in the language of msgs.
+func (msgs Messages) PrMetaNoReviewers() string {
+	return Catalog.Format(msgs.locale, "prMetaNoReviewers", nil)
+}
+
+// PrMetaComments says "评论"
+// in the language the app shows.
+func PrMetaComments() string { return In(i18n.Locale()).PrMetaComments() }
+
+// PrMetaComments says "评论"
+// in the language of msgs.
+func (msgs Messages) PrMetaComments() string {
+	return Catalog.Format(msgs.locale, "prMetaComments", nil)
+}
+
+// PrMetaCommentCount says "{n} 条评论"
+// in the language the app shows.
+//
+// Comment count shown in pull request metadata.
+func PrMetaCommentCount(n int) string { return In(i18n.Locale()).PrMetaCommentCount(n) }
+
+// PrMetaCommentCount says "{n} 条评论"
+// in the language of msgs.
+//
+// Comment count shown in pull request metadata.
+func (msgs Messages) PrMetaCommentCount(n int) string {
+	return Catalog.Format(msgs.locale, "prMetaCommentCount", map[string]any{"n": n})
+}
+
+// PrMetaFiles says "{n} 个文件"
+// in the language the app shows.
+//
+// Changed file count shown in pull request metadata and code tab.
+func PrMetaFiles(n int) string { return In(i18n.Locale()).PrMetaFiles(n) }
+
+// PrMetaFiles says "{n} 个文件"
+// in the language of msgs.
+//
+// Changed file count shown in pull request metadata and code tab.
+func (msgs Messages) PrMetaFiles(n int) string {
+	return Catalog.Format(msgs.locale, "prMetaFiles", map[string]any{"n": n})
+}
+
+// PrMetaStatus says "状态"
+// in the language the app shows.
+func PrMetaStatus() string { return In(i18n.Locale()).PrMetaStatus() }
+
+// PrMetaStatus says "状态"
+// in the language of msgs.
+func (msgs Messages) PrMetaStatus() string {
+	return Catalog.Format(msgs.locale, "prMetaStatus", nil)
+}
+
+// PrChecksFailedSummary says "{failed} 项失败 · 共 {total} 项"
+// in the language the app shows.
+//
+// Summary of failed checks in pull request metadata.
+func PrChecksFailedSummary(failed int, total int) string {
+	return In(i18n.Locale()).PrChecksFailedSummary(failed, total)
+}
+
+// PrChecksFailedSummary says "{failed} 项失败 · 共 {total} 项"
+// in the language of msgs.
+//
+// Summary of failed checks in pull request metadata.
+func (msgs Messages) PrChecksFailedSummary(failed int, total int) string {
+	return Catalog.Format(msgs.locale, "prChecksFailedSummary", map[string]any{"failed": failed, "total": total})
+}
+
+// PrChecksRunningSummary says "{running} 项进行中 · 共 {total} 项"
+// in the language the app shows.
+//
+// Summary of running checks in pull request metadata.
+func PrChecksRunningSummary(running int, total int) string {
+	return In(i18n.Locale()).PrChecksRunningSummary(running, total)
+}
+
+// PrChecksRunningSummary says "{running} 项进行中 · 共 {total} 项"
+// in the language of msgs.
+//
+// Summary of running checks in pull request metadata.
+func (msgs Messages) PrChecksRunningSummary(running int, total int) string {
+	return Catalog.Format(msgs.locale, "prChecksRunningSummary", map[string]any{"running": running, "total": total})
+}
+
+// PrChecksPassedSummary says "{n} 项全部通过"
+// in the language the app shows.
+//
+// Summary when all checks pass in pull request metadata.
+func PrChecksPassedSummary(n int) string { return In(i18n.Locale()).PrChecksPassedSummary(n) }
+
+// PrChecksPassedSummary says "{n} 项全部通过"
+// in the language of msgs.
+//
+// Summary when all checks pass in pull request metadata.
+func (msgs Messages) PrChecksPassedSummary(n int) string {
+	return Catalog.Format(msgs.locale, "prChecksPassedSummary", map[string]any{"n": n})
+}
+
+// PrStateOpen says "开放中"
+// in the language the app shows.
+func PrStateOpen() string { return In(i18n.Locale()).PrStateOpen() }
+
+// PrStateOpen says "开放中"
+// in the language of msgs.
+func (msgs Messages) PrStateOpen() string {
+	return Catalog.Format(msgs.locale, "prStateOpen", nil)
+}
+
+// PrStateMerged says "已合并"
+// in the language the app shows.
+func PrStateMerged() string { return In(i18n.Locale()).PrStateMerged() }
+
+// PrStateMerged says "已合并"
+// in the language of msgs.
+func (msgs Messages) PrStateMerged() string {
+	return Catalog.Format(msgs.locale, "prStateMerged", nil)
+}
+
+// PrStateClosed says "已关闭"
+// in the language the app shows.
+func PrStateClosed() string { return In(i18n.Locale()).PrStateClosed() }
+
+// PrStateClosed says "已关闭"
+// in the language of msgs.
+func (msgs Messages) PrStateClosed() string {
+	return Catalog.Format(msgs.locale, "prStateClosed", nil)
+}
+
+// PrStateDraft says "草稿"
+// in the language the app shows.
+func PrStateDraft() string { return In(i18n.Locale()).PrStateDraft() }
+
+// PrStateDraft says "草稿"
+// in the language of msgs.
+func (msgs Messages) PrStateDraft() string {
+	return Catalog.Format(msgs.locale, "prStateDraft", nil)
+}
+
+// PrStateConflicted says "有冲突，不能合并"
+// in the language the app shows.
+func PrStateConflicted() string { return In(i18n.Locale()).PrStateConflicted() }
+
+// PrStateConflicted says "有冲突，不能合并"
+// in the language of msgs.
+func (msgs Messages) PrStateConflicted() string {
+	return Catalog.Format(msgs.locale, "prStateConflicted", nil)
+}
+
+// PrStateReviewable says "可供审查"
+// in the language the app shows.
+func PrStateReviewable() string { return In(i18n.Locale()).PrStateReviewable() }
+
+// PrStateReviewable says "可供审查"
+// in the language of msgs.
+func (msgs Messages) PrStateReviewable() string {
+	return Catalog.Format(msgs.locale, "prStateReviewable", nil)
+}
+
+// PrVerdictApproved says "已批准"
+// in the language the app shows.
+func PrVerdictApproved() string { return In(i18n.Locale()).PrVerdictApproved() }
+
+// PrVerdictApproved says "已批准"
+// in the language of msgs.
+func (msgs Messages) PrVerdictApproved() string {
+	return Catalog.Format(msgs.locale, "prVerdictApproved", nil)
+}
+
+// PrVerdictRequested says "待审查"
+// in the language the app shows.
+func PrVerdictRequested() string { return In(i18n.Locale()).PrVerdictRequested() }
+
+// PrVerdictRequested says "待审查"
+// in the language of msgs.
+func (msgs Messages) PrVerdictRequested() string {
+	return Catalog.Format(msgs.locale, "prVerdictRequested", nil)
+}
+
+// PrVerdictDismissed says "已忽略"
+// in the language the app shows.
+func PrVerdictDismissed() string { return In(i18n.Locale()).PrVerdictDismissed() }
+
+// PrVerdictDismissed says "已忽略"
+// in the language of msgs.
+func (msgs Messages) PrVerdictDismissed() string {
+	return Catalog.Format(msgs.locale, "prVerdictDismissed", nil)
+}
+
+// PrVerdictCommented says "已评论"
+// in the language the app shows.
+func PrVerdictCommented() string { return In(i18n.Locale()).PrVerdictCommented() }
+
+// PrVerdictCommented says "已评论"
+// in the language of msgs.
+func (msgs Messages) PrVerdictCommented() string {
+	return Catalog.Format(msgs.locale, "prVerdictCommented", nil)
+}
+
+// PrCheckPassed says "已通过"
+// in the language the app shows.
+func PrCheckPassed() string { return In(i18n.Locale()).PrCheckPassed() }
+
+// PrCheckPassed says "已通过"
+// in the language of msgs.
+func (msgs Messages) PrCheckPassed() string {
+	return Catalog.Format(msgs.locale, "prCheckPassed", nil)
+}
+
+// PrCheckFailed says "失败"
+// in the language the app shows.
+func PrCheckFailed() string { return In(i18n.Locale()).PrCheckFailed() }
+
+// PrCheckFailed says "失败"
+// in the language of msgs.
+func (msgs Messages) PrCheckFailed() string {
+	return Catalog.Format(msgs.locale, "prCheckFailed", nil)
+}
+
+// PrCheckPending says "进行中"
+// in the language the app shows.
+func PrCheckPending() string { return In(i18n.Locale()).PrCheckPending() }
+
+// PrCheckPending says "进行中"
+// in the language of msgs.
+func (msgs Messages) PrCheckPending() string {
+	return Catalog.Format(msgs.locale, "prCheckPending", nil)
+}
+
+// PrActivityOpened says "{author} 打开了此 Pull Request"
+// in the language the app shows.
+//
+// Timeline event for opening a pull request.
+func PrActivityOpened(author string) string { return In(i18n.Locale()).PrActivityOpened(author) }
+
+// PrActivityOpened says "{author} 打开了此 Pull Request"
+// in the language of msgs.
+//
+// Timeline event for opening a pull request.
+func (msgs Messages) PrActivityOpened(author string) string {
+	return Catalog.Format(msgs.locale, "prActivityOpened", map[string]any{"author": author})
+}
+
+// PrActivityNoText says "（没有留下文字）"
+// in the language the app shows.
+func PrActivityNoText() string { return In(i18n.Locale()).PrActivityNoText() }
+
+// PrActivityNoText says "（没有留下文字）"
+// in the language of msgs.
+func (msgs Messages) PrActivityNoText() string {
+	return Catalog.Format(msgs.locale, "prActivityNoText", nil)
+}
+
+// PrEmptyAddAccount says "添加账号"
+// in the language the app shows.
+func PrEmptyAddAccount() string { return In(i18n.Locale()).PrEmptyAddAccount() }
+
+// PrEmptyAddAccount says "添加账号"
+// in the language of msgs.
+func (msgs Messages) PrEmptyAddAccount() string {
+	return Catalog.Format(msgs.locale, "prEmptyAddAccount", nil)
+}
+
+// PrHostsSupported says "支持 GitHub、GitLab、Gitee、Gitea"
+// in the language the app shows.
+func PrHostsSupported() string { return In(i18n.Locale()).PrHostsSupported() }
+
+// PrHostsSupported says "支持 GitHub、GitLab、Gitee、Gitea"
+// in the language of msgs.
+func (msgs Messages) PrHostsSupported() string {
+	return Catalog.Format(msgs.locale, "prHostsSupported", nil)
+}
+
+// PrActionPostComment says "发表评论"
+// in the language the app shows.
+func PrActionPostComment() string { return In(i18n.Locale()).PrActionPostComment() }
+
+// PrActionPostComment says "发表评论"
+// in the language of msgs.
+func (msgs Messages) PrActionPostComment() string {
+	return Catalog.Format(msgs.locale, "prActionPostComment", nil)
+}
+
+// PrRequestChangesTip says "请求修改，需要写明理由"
+// in the language the app shows.
+func PrRequestChangesTip() string { return In(i18n.Locale()).PrRequestChangesTip() }
+
+// PrRequestChangesTip says "请求修改，需要写明理由"
+// in the language of msgs.
+func (msgs Messages) PrRequestChangesTip() string {
+	return Catalog.Format(msgs.locale, "prRequestChangesTip", nil)
 }
 
 // BackdropCardTitle says "首页背景与质感"

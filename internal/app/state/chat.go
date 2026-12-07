@@ -2,6 +2,8 @@
 package state
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
@@ -358,16 +360,38 @@ func (a *App) closePopoutTransientPopovers() {
 	}
 }
 
-// OpenImageLightboxFor 在指定窗格所属窗口中打开全屏图片灯箱并关闭所有临时弹层。
-func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index int) {
-	if len(images) == 0 {
-		return
+// ResolveMessageModel 解析指定消息或当前会话实际使用的模型 ID 与展示名，供思考/运行行动态展示对应厂商微动效图标。
+func (a *App) ResolveMessageModel(cp *ChatPane, view *SessionView, msgs ...*ChatMessage) (modelID, displayName string) {
+	pick := func(id string) (string, string) {
+		if id = strings.TrimSpace(id); id != "" && a != nil {
+			if idx := a.ModelIndexByID(id); idx >= 0 {
+				return id, a.Models[idx].Name
+			}
+		}
+		return id, ""
 	}
-	if index < 0 || index >= len(images) {
-		index = 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i] != nil && strings.TrimSpace(msgs[i].ModelID) != "" {
+			return pick(msgs[i].ModelID)
+		}
 	}
-	a.CloseTransientPopovers()
-	cp := make([]LightboxImage, len(images))
-	copy(cp, images)
-	a.Overlays.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
+	if cp != nil && strings.TrimSpace(cp.Composer.DraftModelID) != "" {
+		return pick(cp.Composer.DraftModelID)
+	}
+	if a != nil {
+		if m, ok := a.ActiveModel(); ok && strings.TrimSpace(m.Id) != "" {
+			return m.Id, m.Name
+		}
+		if strings.TrimSpace(a.Prefs.Model) != "" {
+			return pick(a.Prefs.Model)
+		}
+	}
+	if view != nil {
+		for i := len(view.Messages) - 1; i >= 0; i-- {
+			if m := view.Messages[i]; m != nil && strings.TrimSpace(m.ModelID) != "" {
+				return pick(m.ModelID)
+			}
+		}
+	}
+	return "", ""
 }

@@ -1,0 +1,344 @@
+// adapter_p0_test.go 覆盖 P0 回归测试：静态槽位 slot.invoke RPC 与错误 Toast、ResolveRequestFn 缺省 unsupported、
+// 手势令牌限频与跨表面隔离、新增 Contributor 接口（LinkOpener/DeleteNote/ComposerChip/PanelTabMeta/CloseGuard）、
+// 缺失 HTML 与原生轻槽位入口、副窗 NewWebView 工厂、BuildToolCard 载荷透传与回退及按 SlotKind 缓存。
+package pluginui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
+
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestResolveRequestUnsupportedAndGestureRateLimit(t *testing.T) {
+	mgr, _, _ := newTestHarness(t) // ResolveRequestFn == nil
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	mgr.nowFn = func() time.Time { return now }
+
+	instA, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.demo.req", SurfaceID: "req-a", Slot: uischema.SlotRequestCard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instB, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.demo.req", SurfaceID: "req-b", Slot: uischema.SlotRequestCard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 跨表面令牌必须被拒绝且不消耗目标令牌。
+	tokA, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.HandleBridgeCall(context.Background(), "com.demo.req", "req-b", instB.Page(), BridgeRequest{
+		Kind: "request.answer", RequestID: "r1", GestureToken: tokA,
+	}); err == nil {
+		t.Fatal("cross-surface gestureToken must be rejected")
+	}
+
+	// 2. ResolveRequestFn == nil 时消费合法令牌并返回 CodeUnsupported。
+	_, err = mgr.HandleBridgeCall(context.Background(), "com.demo.req", "req-a", instA.Page(), BridgeRequest{
+		Kind: "request.answer", RequestID: "r1", GestureToken: tokA,
+	})
+	var apiErr *pluginapi.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeUnsupported {
+		t.Fatalf("expected CodeUnsupported when ResolveRequestFn is nil, got %v", err)
+	}
+
+	// 3. 单表面限频防刷：超过 maxGesturesPerWindow 返回 CodeQuotaExceeded。
+	for i := 1; i < maxGesturesPerWindow; i++ {
+		if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click"); err != nil {
+			t.Fatalf("issue #%d unexpectedly failed: %v", i, err)
+		}
+	}
+	if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click"); !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeQuotaExceeded {
+		t.Fatalf("expected CodeQuotaExceeded after rate limit, got %v", err)
+	}
+}
+
+func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
+	var toastMu sync.Mutex
+	var toasts []string
+	rpcCh := make(chan pluginapi.UIRPCRequest, 8)
+	var failNext atomic.Bool
+	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+		cfg.OnErrorToast = func(msg string) {
+			toastMu.Lock()
+			toasts = append(toasts, msg)
+			toastMu.Unlock()
+		}
+	})
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		rpcCh <- req
+		if failNext.Load() {
+			return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeHandlerError, "boom")
+		}
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+	}
+
+	legacyCalled := false
+	slots := []ExternalSlotEntry{
+		{PluginID: "com.demo.act", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotSessionMenuItem, ID: "export", Title: "Export"}},
+		{PluginID: "com.demo.act", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQuoteAction, ID: "ask", Title: "Ask"}},
+		{PluginID: "com.demo.act", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQueueAction, ID: "prio", Title: "Prioritize"}},
+		{PluginID: "com.demo.act", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerItem, ID: "quick", Title: "Quick"}},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager: mgr,
+		CatalogFn: func() []ExternalSlotEntry {
+			return slots
+		},
+		OnSlotAction: func(_, _, _, _ string, _ map[string]any) {
+			legacyCalled = true
+		},
+	})
+	m := locales.Messages{}
+
+	menuItems := adapter.SessionMenuItems(stateplugins.SidebarSessionReq{SessionID: "s1"}, m)
+	quoteItems := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hello"}, m)
+	queueItems := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "s1", ItemID: "q1", ItemText: "task"}, m)
+	cmdkItems := adapter.CmdKEntries("s1", m)
+	if len(menuItems) != 1 || len(quoteItems) != 1 || len(queueItems) != 1 || len(cmdkItems) < 2 {
+		t.Fatalf("unexpected static slot items: menu=%d quote=%d queue=%d cmdk=%d", len(menuItems), len(quoteItems), len(queueItems), len(cmdkItems))
+	}
+
+	menuItems[0].OnClick(nil)
+	quoteItems[0].OnClick(nil)
+	queueItems[0].OnClick(nil)
+	cmdkItems[0].Run(nil)
+
+	for i := 0; i < 4; i++ {
+		select {
+		case req := <-rpcCh:
+			if req.Method != "slot.invoke" || req.SurfaceID == "" {
+				t.Fatalf("expected ui.rpc slot.invoke, got %+v", req)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for slot.invoke #%d", i)
+		}
+	}
+	if legacyCalled {
+		t.Fatal("static manifest slot click must route via ui.rpc slot.invoke rather than legacy OnSlotAction")
+	}
+
+	failNext.Store(true)
+	if _, err := mgr.InvokeStaticSlotSync(context.Background(), "com.demo.act", "ActPlugin", "export", pluginapi.UISlotSessionMenuItem, "click", "s1", nil); err == nil {
+		t.Fatal("expected error from failing slot.invoke")
+	}
+	toastMu.Lock()
+	defer toastMu.Unlock()
+	if len(toasts) == 0 || !strings.Contains(toasts[0], "boom") {
+		t.Fatalf("expected OnErrorToast on failure, got %v", toasts)
+	}
+}
+
+func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		switch req.Method {
+		case "panel.beforeClose":
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"preventClose":true,"message":"unsaved"}`)}, nil
+		case "link.open":
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"handled":true}`)}, nil
+		default:
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+		}
+	}
+	surfState := pluginsurface.NewState(nil)
+	surfState.SetSurfaces([]pluginsurface.Surface{
+		{
+			Owner: "com.demo.ext", OwnerName: "Ext", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotDeleteNote, ID: "dn1", Title: "Active Worker", Subtitle: "Still syncing"},
+		},
+		{
+			Owner: "com.demo.ext", OwnerName: "Ext", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotWelcomeLine, ID: "wl1", Title: "Stay curious"},
+		},
+	})
+
+	var catalogCalls atomic.Int32
+	var catalogVer atomic.Uint64
+	catalogVer.Store(1)
+	slots := []ExternalSlotEntry{
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "home", Title: "Home", Entry: "ui/index.html"}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "inspect", Title: "Inspect", Entry: "ui/panel.html", MultiInstance: true}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotLinkOpener, ID: "opener"}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "approval", Entry: "ui/req.html", Tools: []string{"bash"}}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotCodeBlock, ID: "mermaid", Entry: "ui/code.html", Languages: []string{"mermaid"}}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotDocumentViewer, ID: "pdf", Entry: "ui/doc.html", Extensions: []string{".pdf"}}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotConversationCard, ID: "summary", Entry: "ui/conv.html"}},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager: mgr, Surfaces: surfState,
+		CatalogVersionFn: func() uint64 { return catalogVer.Load() },
+		CatalogFn: func() []ExternalSlotEntry {
+			catalogCalls.Add(1)
+			return slots
+		},
+	})
+	m := locales.Messages{}
+
+	// 1. CatalogVersionFn 命中缓存，多次查询零重复扫描。
+	_ = adapter.RailPages(m)
+	_ = adapter.PanelSpecs(m)
+	_ = adapter.MatchCodeBlock(stateplugins.CodeBlockReq{Language: "MERMAID"})
+	if catalogCalls.Load() != 1 {
+		t.Fatalf("expected cached single CatalogFn scan, got %d", catalogCalls.Load())
+	}
+
+	// 2. 动态 Badge/Title/Unread 穿透 RailPages 与 PanelTabMeta。
+	mgr.SetSlotBadge("com.demo.ext", "home", 9)
+	if pages := adapter.RailPages(m); len(pages) != 1 || pages[0].BadgeCount != 9 {
+		t.Fatalf("expected live BadgeCount=9 in RailPages, got %+v", pages)
+	}
+	panelKind := externalSlotKey("com.demo.ext", "inspect")
+	mgr.SetSlotTitle("com.demo.ext", panelSurfaceID(panelKind, 4, true), "Inspect (4)")
+	mgr.SetSlotUnread("com.demo.ext", panelSurfaceID(panelKind, 4, true), true)
+	if meta, ok := adapter.PanelTabMeta(4, panelKind, m); !ok || meta.Title != "Inspect (4)" || !meta.Unread {
+		t.Fatalf("unexpected PanelTabMeta: ok=%v meta=%+v", ok, meta)
+	}
+
+	// 3. PanelTabCloseGuard 触发 ui.rpc panel.beforeClose 并接管关闭。
+	panelSID := panelSurfaceID(panelKind, 4, true)
+	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.demo.ext", SurfaceID: panelSID, Slot: uischema.SlotPanel, Entry: "ui/panel.html",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !adapter.InterceptClosePanelTab(nil, 4, panelKind, func(*ui.Context) {}) {
+		t.Fatal("expected PanelTabCloseGuard to intercept close when panel.beforeClose prevents close")
+	}
+	if !adapter.PanelConsumesEscape(nil, 4, panelKind) {
+		t.Fatal("expected PanelConsumesEscape true while close confirmation is pending")
+	}
+	adapter.CleanupPanelTab(4, panelKind)
+	if adapter.PanelConsumesEscape(nil, 4, panelKind) {
+		t.Fatal("CleanupPanelTab must clear pending close prompt")
+	}
+
+	// 4. LinkOpenerContributor（forceExternal=true 让渡系统浏览器，false 由外部插件接管）。
+	if handled, err := adapter.OpenLink("https://example.com", "s1", true); handled || err != nil {
+		t.Fatalf("forceExternal link must not be hijacked: handled=%v err=%v", handled, err)
+	}
+	if handled, err := adapter.OpenLink("https://example.com", "s1", false); !handled || err != nil {
+		t.Fatalf("expected link_opener plugin to handle link: handled=%v err=%v", handled, err)
+	}
+
+	// 5. DeleteNoteContributor 与 WelcomeLineContributor。
+	if note, ok := adapter.SessionDeleteNote("s1"); !ok || note.Title != "Active Worker" || note.Detail != "Still syncing" {
+		t.Fatalf("unexpected SessionDeleteNote: ok=%v note=%+v", ok, note)
+	}
+	if !adapter.HasWelcomeLine() {
+		t.Fatal("expected HasWelcomeLine true")
+	}
+	if text, ready := adapter.CurrentWelcomeLine("zh-Hans"); !ready || text != "Stay curious" {
+		t.Fatalf("unexpected CurrentWelcomeLine: text=%q ready=%v", text, ready)
+	}
+
+	// 6. 新增 HTML 槽位匹配（request_card/code_block/document_viewer/conversation_card）。
+	if !adapter.MatchRequestCard(stateplugins.RequestCardReq{ToolName: "bash"}) ||
+		!adapter.MatchCodeBlock(stateplugins.CodeBlockReq{Language: "mermaid"}) ||
+		!adapter.MatchDocumentViewer(stateplugins.DocumentViewerReq{FilePath: "/tmp/spec.PDF"}) ||
+		!adapter.MatchConversationCard(stateplugins.ConversationCardReq{}) {
+		t.Fatal("expected all extra HTML slots to match declared manifests")
+	}
+}
+
+func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+
+	// 1. 副窗挂载尊重 req.NewWebView 且绝不误用主窗工厂。
+	popoutCalled := false
+	var gotPopoutOpts mygo.WebViewOptions
+	_, err := mgr.EnsureMounted(new(mygo.Window), SurfaceDescriptor{
+		PluginID: "com.demo.pop", SurfaceID: "ext:com.demo.pop:p:1", Slot: uischema.SlotPanel,
+		Popout: true, WindowID: "win-pop-1",
+		NewWebView: func(opts mygo.WebViewOptions) *mygo.WebView {
+			popoutCalled = true
+			gotPopoutOpts = opts
+			return nil
+		},
+	})
+	if !popoutCalled || !errors.Is(err, ErrWebViewUnavailable) {
+		t.Fatalf("expected popout NewWebView invoked without main-window fallback: called=%v err=%v", popoutCalled, err)
+	}
+	if !gotPopoutOpts.Page.Untrusted || gotPopoutOpts.Page.Session == nil || gotPopoutOpts.Page.DevTools != mygo.DevToolsDisabled {
+		t.Fatalf("popout WebViewOptions violated isolation: %+v", gotPopoutOpts.Page)
+	}
+
+	// 2. BuildToolCard 透传 Input/Result/Details/Status 至 MountUI 初始载荷，无可用 WebView 时回退 BuildFallback。
+	slots := []ExternalSlotEntry{
+		{PluginID: "com.demo.tool", DisplayName: "ToolUI", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotToolCard, ID: "jira", Title: "Jira", Entry: "ui/card.html", Tools: []string{"jira_issue"}}},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+	req := stateplugins.ToolCardReq{
+		SessionID: "s1", CallID: "call-42", ToolName: "jira_issue",
+		Input:   json.RawMessage(`{"key":"PLM-1"}`),
+		Result:  "resolved",
+		Details: json.RawMessage(`{"priority":"P0"}`),
+		Status:  "done",
+	}
+	ctxBytes := buildToolCardContext(req)
+	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.demo.tool", SurfaceID: "ext:com.demo.tool:jira:call-42", SlotID: "jira",
+		Slot: uischema.SlotToolCard, SessionID: "s1", InitialContext: ctxBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case mReq := <-rt.mountCh:
+		var parsed map[string]any
+		if err := json.Unmarshal(mReq.Context, &parsed); err != nil {
+			t.Fatalf("unmarshal MountUI context failed: %v", err)
+		}
+		if parsed["status"] != "done" || parsed["result"] != "resolved" || parsed["input"] == nil || parsed["details"] == nil {
+			t.Fatalf("MountUI missing tool card payload fields: %s", string(mReq.Context))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for MountUI with ToolCard context")
+	}
+
+	// 3. BuildToolCard 在 c==nil 或挂载不可用时触发 req.BuildFallback()。
+	fallbackHit := false
+	req.BuildFallback = func() { fallbackHit = true }
+	adapter.BuildToolCard(nil, theme.Compute(false, ui.Color{}, 0.5), locales.Messages{}, req)
+	if !fallbackHit {
+		t.Fatal("expected BuildToolCard to invoke req.BuildFallback on mount failure")
+	}
+
+	// 4. document_viewer 绑定路径供 ResolveDocumentFile 校验。
+	docFile := filepath.Join(t.TempDir(), "report.pdf")
+	if err := os.WriteFile(docFile, []byte("%PDF-1.7"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.demo.doc", SurfaceID: "ext:com.demo.doc:pdf:v1", Slot: uischema.SlotDocumentViewer, DocumentPath: docFile,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := mgr.ResolveDocumentFile("com.demo.doc", "ext:com.demo.doc:pdf:v1", docFile); !ok || filepath.Base(got) != "report.pdf" {
+		t.Fatalf("expected ResolveDocumentFile to succeed for mounted document_viewer, got %q ok=%v", got, ok)
+	}
+}

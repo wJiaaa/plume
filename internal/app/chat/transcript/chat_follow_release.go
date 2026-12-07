@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/display"
 )
 
@@ -239,8 +240,7 @@ func (st *replyGrowth) outputRate(now time.Time) float64 {
 
 // markIndentedRoundTools 标记本轮紧跟在思考行下方且位于正式回复前的工具胶囊向右缩进对齐文字起点（对齐 Arc 参考图）。
 func markIndentedRoundTools(items []state.TranscriptItem, start int) {
-	seenThought := false
-	seenReply := false
+	seenThought, seenReply := false, false
 	for idx := start; idx < len(items); idx++ {
 		switch items[idx].Kind {
 		case state.ItemThinking:
@@ -282,13 +282,9 @@ func promoteRunningTailAboveRoundTools(items []state.TranscriptItem, lastTurn []
 		return nil, false
 	}
 	tail := state.TranscriptItem{
-		Kind:          state.ItemTail,
-		Key:           "transcript-tail",
-		TopGap:        items[firstTool].TopGap,
-		Turn:          items[firstTool].Turn,
-		TurnMessages:  lastTurn,
-		LastReplyMsg:  lastReply,
-		SessionActive: true,
+		Kind: state.ItemTail, Key: "transcript-tail", TopGap: items[firstTool].TopGap,
+		Turn: items[firstTool].Turn, RoundIdx: items[firstTool].RoundIdx,
+		TurnMessages: lastTurn, LastReplyMsg: lastReply, SessionActive: true,
 	}
 	out := make([]state.TranscriptItem, 0, len(items)+1)
 	out = append(out, items[:firstTool]...)
@@ -307,4 +303,94 @@ func promoteRunningTailAboveRoundTools(items []state.TranscriptItem, lastTurn []
 		out = append(out, it)
 	}
 	return out, true
+}
+
+// firstVisibleTranscriptRound 从列表首个可见下标起查找第一条属于具体回合的 RoundIdx；
+// 若命中末尾非回合项（如 ItemShowLater/ItemTail/ItemSlack），则向前找最近的回合，全部缺失返回 -1。
+func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int {
+	if len(items) == 0 {
+		return -1
+	}
+	if firstVis < 0 {
+		firstVis = 0
+	}
+	for i := firstVis; i < len(items); i++ {
+		if items[i].RoundIdx >= 0 {
+			return items[i].RoundIdx
+		}
+	}
+	for i := min(firstVis-1, len(items)-1); i >= 0; i-- {
+		if items[i].RoundIdx >= 0 {
+			return items[i].RoundIdx
+		}
+	}
+	return -1
+}
+
+// applyTranscriptWindowPendingScroll 在构建虚拟列表前消费跨窗跳转与展开锚定的待定位请求。
+func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem) {
+	if vp == nil {
+		return
+	}
+	if vp.PendingJumpMsgID != 0 {
+		targetID := vp.PendingJumpMsgID
+		vp.PendingJumpMsgID = 0
+		for idx, it := range items {
+			if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
+				vp.PendingAnchorKey = ""
+				vp.Returning = false
+				vp.ListState.HoldPlace()
+				vp.ListState.ScrollTo(idx, ui.Start)
+				return
+			}
+		}
+	}
+	if vp.PendingAnchorKey != "" {
+		targetKey := vp.PendingAnchorKey
+		vp.PendingAnchorKey = ""
+		for idx, it := range items {
+			if it.Key == targetKey {
+				vp.ListState.HoldPlace()
+				vp.ListState.ScrollTo(idx, ui.Start)
+				return
+			}
+		}
+	}
+}
+
+// syncTranscriptWindowTrim 在用户离底超过一屏后再滚回底部时，自动收回视口上方多余的已展开旧回合。
+func syncTranscriptWindowTrim(c *ui.Context, vp *state.TranscriptViewport, items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int, viewH, distanceToBottom float32, holding bool) {
+	if vp == nil {
+		return
+	}
+	hasLater := endRound < totalRounds
+	atBottom := !hasLater && (vp.ListState.AtEnd() || distanceToBottom <= 2)
+	if hasLater || (!vp.ListState.AtEnd() && viewH > 0 && distanceToBottom > viewH) {
+		vp.WindowLeftBottom = true
+	}
+	if !vp.WindowLeftBottom || !atBottom || holding || vp.Returning || vp.ScrollState.Scrolling() {
+		return
+	}
+	minTurns := kit.DefaultTranscriptWindowTurns
+	if len(roundWeights) > 0 {
+		minTurns = kit.DefaultWindowSizeForWeights(roundWeights)
+	}
+	if endRound-startRound <= minTurns {
+		vp.WindowLeftBottom = false
+		return
+	}
+	firstVis, _ := vp.ListState.Visible()
+	visRound := firstVisibleTranscriptRound(items, firstVis)
+	if visRound < 0 || visRound <= startRound+1 {
+		return
+	}
+	safeStart := max(startRound, visRound-1)
+	keepCount := max(minTurns, totalRounds-safeStart)
+	if keepCount < endRound-startRound {
+		vp.Window.KeepLastWithMin(keepCount, minTurns)
+		vp.WindowLeftBottom = false
+		if c != nil {
+			c.AnimationFrame()
+		}
+	}
 }

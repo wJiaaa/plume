@@ -22,6 +22,54 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// BuildStaticMarkdown 使用应用当前的 Markdown 主题渲染一段只读静态 Markdown 正文（供子会话任务简报与报告卡复用）。
+func BuildStaticMarkdown(a *state.App, c *ui.Context, key, text string) {
+	if c == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	opts := &markdown.Options{}
+	if a != nil && a.Composer.MdTheme != nil {
+		opts.Theme = a.Composer.MdTheme
+	}
+	markdown.View(c.Key(key), text, opts)
+}
+
+// isChildFirstUserMsg 判断 m 是否为子会话自定义任务简报钩子应当接管的主 Agent 派发消息（首条或 origin=="parent"）。
+func isChildFirstUserMsg(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+	if cp == nil || cp.Child.RenderFirstUserMsg == nil || m == nil || view == nil || !m.Mine {
+		return false
+	}
+	if m.Origin == "parent" {
+		return true
+	}
+	for _, other := range view.Messages {
+		if other != nil && other.Mine {
+			return other.Id == m.Id
+		}
+	}
+	return false
+}
+
+// isLastAssistantMsg 判断 msgID 是否为当前会话视图中最后一条非用户消息。
+func isLastAssistantMsg(view *state.SessionView, msgID int) bool {
+	if view == nil {
+		return false
+	}
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		if m := view.Messages[i]; m != nil && !m.Mine {
+			return m.Id == msgID
+		}
+	}
+	return false
+}
+
+func isChildSuppressedReply(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
+	if cp == nil || cp.Child.FilterReplyText == nil || m == nil {
+		return false
+	}
+	return strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
+}
+
 // buildUserBubbleFor 为目标 ChatPane 渲染用户消息气泡：
 // - 上方 80×80 正方形缩略图（点击进看图器、右键弹出只读附件菜单）；
 // - 正文使用 SpokenText（绝不泄露发给模型的附件提示块）：命中【label】时走行内富文本交互芯片，未命中时使用目标窗格独占 Markdown 槽位；

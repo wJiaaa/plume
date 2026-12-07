@@ -305,7 +305,7 @@ func (a *view) buildRetryConfirmDialog(c *ui.Context, p theme.Palette) {
 	})
 }
 
-// buildQuotePreviewPopover 对齐旧 Plume QuoteChip.tsx：点开引用签后弹出 6 行完整引文和来源说明。
+// buildQuotePreviewPopover 点开行内引文芯片后在其正上方弹出 6 行完整引文及右上角移除图标按钮。
 func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 	cp := state.AnchorPane(a.App)
 	draft := &a.Composer.ComposerDraftState
@@ -315,27 +315,19 @@ func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 	if draft.QuotePreviewID == "" {
 		return
 	}
-	var current *state.DraftQuote
-	for i := range draft.Quotes {
-		if draft.Quotes[i].Id == draft.QuotePreviewID {
-			current = &draft.Quotes[i]
-			break
-		}
-	}
-	if current == nil {
+	current, ok := draft.FindQuoteByID(draft.QuotePreviewID)
+	if !ok {
 		draft.QuotePreviewID = ""
+		draft.QuoteChips.AnchorRect = ui.Rect{}
 		a.ClearAnchorPane()
 		return
 	}
+	anchorRect := draft.QuoteChipRect(current.Id)
 	m := locales.In(c.Locale())
-	sourceLabel := m.QuoteSourceAssistant()
-	if current.From == "user" {
-		sourceLabel = m.QuoteSourceUser()
-	}
-
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "quote-preview-popover",
 		AnchorHandle: current.Handle,
+		AnchorRect:   anchorRect,
 		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
@@ -346,12 +338,30 @@ func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 		Label:        m.QuotePopoverLabel(),
 		OnClose: func() {
 			draft.QuotePreviewID = ""
+			draft.QuoteChips.AnchorRect = ui.Rect{}
+			draft.QuoteChips.Version++
 			a.ClearAnchorPane()
 		},
 		Body: func(_ ui.Element) {
-			ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Children(func() {
-				ui.Text(c, current.Text).FontSize(13).LineHeight(1.5).TextColor(p.Ink).MaxLines(6).Selectable()
-				ui.Text(c, sourceLabel).FontSize(12).TextColor(p.InkFaint)
+			ui.Row(c).FillWidth().Padding(8, 8, 8, 12).Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Padding(1, 0).Children(func() {
+					ui.Text(c, current.Text).FontSize(13).LineHeight(1.5).TextColor(p.Ink).MaxLines(6).Selectable()
+				})
+				rm := ui.ButtonBase(c.Key("quote-preview-rm")).Size(22, 22).Radius(p.RXS).
+					Center().Shrink(0).Cursor(ui.CursorPointer).Label(m.ChatRemoveQuote()).Tooltip(m.ChatRemoveQuote())
+				p.Hover(rm)
+				rmFg := p.InkFaint
+				if rm.Hovered() {
+					rm.Background(p.CardHover)
+					rmFg = p.Ink
+				}
+				rm.Children(func() {
+					ui.Icon(c, icons.Close).Size(12, 12).TextColor(rmFg)
+				})
+				rm.OnClick(func() {
+					draft.RemoveQuoteByID(current.Id)
+					a.ClearAnchorPane()
+				})
 			})
 		},
 	})

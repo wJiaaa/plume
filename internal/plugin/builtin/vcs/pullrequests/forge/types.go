@@ -125,10 +125,13 @@ type PRSummary struct {
 	BaseBranch   string
 	HeadSHA      string
 	WebURL       string
+	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	Groups       []PRGroup
 	Checks       CheckState
 	ReviewState  string
+	Mergeable    string // "MERGEABLE" | "CONFLICTING" | ""
+	Labels       []string
 	Additions    int
 	Deletions    int
 	ChangedFiles int
@@ -150,6 +153,20 @@ func (p PRSummary) HasGroup(g PRGroup) bool {
 	return false
 }
 
+// PRReviewer 表示拉取请求上的审查人及其当前评审结论。
+type PRReviewer struct {
+	Login string
+	State string // "APPROVED" | "CHANGES_REQUESTED" | "REQUESTED" | "COMMENTED" | "DISMISSED"
+}
+
+// PRCommit 表示拉取请求活动时间线中的单条提交摘要。
+type PRCommit struct {
+	SHA       string
+	Headline  string
+	Author    string
+	CreatedAt time.Time
+}
+
 // PRComment 表示拉取请求上的单条普通评论、审查意见或行级评注。
 type PRComment struct {
 	ID           string
@@ -160,6 +177,7 @@ type PRComment struct {
 	Path         string
 	Line         int
 	Kind         string // "comment" | "review" | "system"
+	ReviewState  string // 可选："APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"
 }
 
 // DiffFile 表示拉取请求变更中的单个文件 Diff 切片。
@@ -181,13 +199,15 @@ type PRDiff struct {
 	TruncatedFiles bool
 }
 
-// PRDetail 聚合单个拉取请求的完整只读详情（正文、检查明细、评论活动与受限代码变更）。
+// PRDetail 聚合单个拉取请求的完整只读详情（正文、检查明细、审查者、提交、评论活动与受限代码变更）。
 type PRDetail struct {
-	Summary  PRSummary
-	Body     string
-	Checks   []CheckItem
-	Comments []PRComment
-	Diff     PRDiff
+	Summary   PRSummary
+	Body      string
+	Checks    []CheckItem
+	Reviewers []PRReviewer
+	Commits   []PRCommit
+	Comments  []PRComment
+	Diff      PRDiff
 }
 
 // ReviewRequest 描述提交评论、批准或请求修改的参数载荷。

@@ -224,30 +224,38 @@ func (a *Agent) compactSession(ctx context.Context, model Model, opt compactSess
 	history, recordSeqs := compaction.ExtractHistoryAndSeqs(records)
 	emit(compaction.ProgressEvent{Stage: compaction.ProgressRunning, Reason: opt.reason})
 	baseCompactions, baseLastAt := compaction.BaseCompactionBaseline(rec)
-	sumFn, forkFn := a.buildCompactionSummarizers(model, opt, history, rec)
-
-	res, err := compaction.Compact(ctx, compaction.CompactRequest{
-		SessionID: opt.sessionID, Manual: opt.manual, IdleOnly: opt.idleOnly, Note: opt.note,
-		WindowTokens: opt.windowTokens, PricingTiers: compaction.PricingTiers(opt.pricing),
-		LastRequestAt: opt.lastReqAt, Now: time.Now(), Messages: history, RecordSeqs: recordSeqs,
-		Record: rec, Summarize: sumFn, ForkSummarize: forkFn, Artifacts: a.artifactStore(), OnProgress: emit,
-	})
+	hooks := a.enabledHooks()
+	res, fromHook := a.tryHookCompaction(ctx, opt, history, recordSeqs, rec, hooks)
+	if !fromHook {
+		sumFn, forkFn := a.buildCompactionSummarizers(model, opt, history, rec)
+		res, err = compaction.Compact(ctx, compaction.CompactRequest{
+			SessionID: opt.sessionID, Manual: opt.manual, IdleOnly: opt.idleOnly, Note: opt.note,
+			WindowTokens: opt.windowTokens, PricingTiers: compaction.PricingTiers(opt.pricing),
+			LastRequestAt: opt.lastReqAt, Now: time.Now(), Messages: history, RecordSeqs: recordSeqs,
+			Record: rec, Summarize: sumFn, ForkSummarize: forkFn, Artifacts: a.artifactStore(), OnProgress: emit,
+		})
+	}
 	if err != nil {
+		a.notifyAfterCompact(ctx, opt, res, fromHook, err, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return res, err
 	}
 	if !res.Compacted {
+		a.notifyAfterCompact(ctx, opt, res, fromHook, nil, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressDone, Reason: "nothing_to_compact"})
 		return res, nil
 	}
 	if ctx.Err() != nil {
+		a.notifyAfterCompact(ctx, opt, compaction.CompactResult{}, fromHook, ctx.Err(), hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressCanceled, Error: ctx.Err().Error()})
 		return compaction.CompactResult{}, ctx.Err()
 	}
 	if err := a.persistCompactionResult(ctx, opt.sessionID, history, baseCompactions, baseLastAt, &res); err != nil {
+		a.notifyAfterCompact(ctx, opt, res, fromHook, err, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
+	a.notifyAfterCompact(ctx, opt, res, fromHook, nil, hooks)
 	if lc := a.turnLifecycle(); lc.OnCompacted != nil {
 		lc.OnCompacted(opt.sessionID)
 	}

@@ -59,6 +59,11 @@ func BuildModelTriggerFor(a *state.App, h *Host, c *ui.Context, p theme.Palette,
 	(&view{App: a, host: h.orEmpty()}).buildModelTriggerFor(c, p, compact, cp)
 }
 
+// BuildReadOnlyModelBadgeFor 为子会话插话输入框渲染只读模型与思考档位徽章（不可切换，悬停提示原因）。
+func BuildReadOnlyModelBadgeFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *state.ChatPane, tip string) {
+	(&view{App: a, host: h.orEmpty()}).buildReadOnlyModelBadgeFor(c, p, cp, tip)
+}
+
 func ChooseModel(a *state.App, h *Host, index int) {
 	(&view{App: a, host: h.orEmpty()}).chooseModel(index)
 }

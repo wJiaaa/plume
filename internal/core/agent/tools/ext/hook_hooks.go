@@ -212,6 +212,12 @@ func (hb *HooksBridge) DispatchPermissionRequest(
 func (hb *HooksBridge) WrapApprover(tc *agent.ToolContext, input map[string]any, base agent.Approver) agent.Approver {
 	return func(ctx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		if ctx != nil {
+			if bypassAsk, _ := ctx.Value(preToolAskBypassKey{}).(bool); bypassAsk {
+				if base == nil {
+					return agent.DecisionDeny, nil
+				}
+				return base(ctx, req)
+			}
 			if dispatched, _ := ctx.Value(permRequestDispatchedKey{}).(bool); dispatched {
 				if base == nil {
 					return agent.DecisionDeny, nil
@@ -230,6 +236,14 @@ func (hb *HooksBridge) WrapApprover(tc *agent.ToolContext, input map[string]any,
 				}
 			}
 			guard := BuildApprovalGuard(tc, req.ToolName, effectiveInput, &req, false)
+			// PreToolUse 已返回 allow 时跳过人工审批与 PermissionRequest，但命中任何不可绕过护栏仍强制落回人工审批。
+			callSessionID := req.SessionID
+			if callSessionID == "" && tc != nil {
+				callSessionID = tc.SessionID
+			}
+			if hb.consumePreToolAllow(callSessionID, firstNonEmptyStr(req.CallID, callIDOf(tc))) && !isGuardLocked(guard) {
+				return agent.DecisionAllowOnce, nil
+			}
 			res, err := hb.DispatchPermissionRequest(ctx, tc, req, effectiveInput, guard.NonApprovalPrompt)
 			if err != nil {
 				hb.bundle.reportError(err)

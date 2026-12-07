@@ -2,6 +2,7 @@
 package shell
 
 import (
+	"context"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -36,9 +37,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -316,6 +319,7 @@ func (a *app) wireSidebarHosts() {
 		HasModalBackdropOpen:          func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },
 		HasUpdateIndicator:            bind0R(s, deskupdater.HasUpdateIndicator),
 		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
+		OpenPluginSettings:            bind1(s, setdialog.OpenPluginSettings),
 		OpenSession:                   a.sessions.OpenSession,
 		OpenSkinStudio:                func(c *ui.Context) { panelskinstudio.OpenSkinStudio(s, &a.panels.skinstudio, c) },
 		OpenUpdateDialog:              bind0(s, deskupdater.OpenUpdateDialog),
@@ -331,6 +335,11 @@ func (a *app) wireSidebarHosts() {
 	a.sessions.SidebarProj = &a.sidebar.projects
 	a.sessions.SidebarSess = &a.sidebar.sessions
 	a.turns.SidebarSess = &a.sidebar.sessions
+	if s.RT != nil {
+		s.RT.OnSessionTruncated = func(sid string) {
+			a.turns.MarkEngineSessionReset(context.Background(), sid)
+		}
+	}
 }
 
 func bindOverlay2[H any](s *state.App, h *H, fn func(*state.App, *H, *ui.Context, theme.Palette)) func(*ui.Context, theme.Palette) {
@@ -339,4 +348,25 @@ func bindOverlay2[H any](s *state.App, h *H, fn func(*state.App, *H, *ui.Context
 
 func bindOverlay3[H any](s *state.App, h *H, fn func(*state.App, *H, *ui.Context, theme.Palette, float32)) func(*ui.Context, theme.Palette, float32) {
 	return func(c *ui.Context, p theme.Palette, v float32) { fn(s, h, c, p, v) }
+}
+
+func (a *app) engineSlashCommands(providerID, managedBy string) []commands.Entry {
+	if a == nil {
+		return nil
+	}
+	if rt := a.pluginRT.Load(); rt != nil {
+		return mapEngineSlashCommands(rt.EngineSlashCommands(providerID, managedBy))
+	}
+	return nil
+}
+
+func mapEngineSlashCommands(raw []pluginruntime.EngineSlashCommand) []commands.Entry {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]commands.Entry, len(raw))
+	for i, c := range raw {
+		out[i] = commands.Entry{Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint}
+	}
+	return out
 }

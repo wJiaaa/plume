@@ -11,14 +11,121 @@ import (
 )
 
 const validSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const validNonce = "0123456789abcdef0123456789abcdef"
 
-func goldenManifestJSON() string {
+func goldenNodeManifestJSON() string {
 	return `{
-  "manifestVersion": 1,
+  "manifestVersion": 2,
+  "id": "com.example.jira",
+  "version": "2.1.0",
+  "displayName": "Jira Workspace",
+  "description": "Manage Jira issues inside Plume.",
+  "api": {"major": 2, "minMinor": 0, "maxMinor": 0},
+  "runtime": "node",
+  "artifacts": {
+    "any": {"path": "dist/index.mjs", "sha256": "` + validSHA + `", "size": 4096}
+  },
+  "uiAssets": [
+    {"path": "ui/panel.html", "sha256": "` + validSHA + `", "size": 1024},
+    {"path": "ui/app.js", "sha256": "` + validSHA + `", "size": 2048}
+  ],
+  "activation": {"mode": "onDemand", "reason": "Activated when Jira tool or panel is opened"},
+  "observe": "all",
+  "manage": "sessions",
+  "inject": ["com.example.auth"],
+  "provides": [{"name": "com.example.jira.service", "version": "1.0.0", "description": "Issue lookup"}],
+  "tools": [
+    {
+      "name": "issue_query",
+      "title": "Query Issues",
+      "description": "Query Jira issues with nested filters.",
+      "kind": "search",
+      "category": "issue-tracker",
+      "aliases": ["jira_find"],
+      "readOnly": true,
+      "topLevelOnly": false,
+      "dangerous": false,
+      "timeoutMs": 15000,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project": {"type": "string", "minLength": 1},
+          "filters": {
+            "type": "object",
+            "properties": {
+              "labels": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+              "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["project"]
+      }
+    }
+  ],
+  "events": ["session.opened", "turn.finished", "context.reset"],
+  "interceptors": [
+    {"hook": "prompt.submit", "phase": "before", "order": 10},
+    {"hook": "tool.execute", "phase": "both", "order": 100}
+  ],
+  "commands": [
+    {"name": "jira", "prefix": "/", "title": "Jira", "description": "Open Jira workflow", "usage": "/jira <key>"}
+  ],
+  "resources": [
+    {"scheme": "jira", "description": "Read-only Jira issue resources", "readOnly": true}
+  ],
+  "providers": true,
+  "capabilities": [
+    {"name": "net.fetch", "scope": "api", "domains": ["api.example.com", "*.atlassian.net"], "reason": "Fetch Jira REST API"},
+    {"name": "secrets.unseal", "reason": "Decrypt stored API token"},
+    {"name": "ui.publish"}
+  ],
+  "uiSlots": [
+    {
+      "kind": "panel",
+      "id": "jira-board",
+      "title": "Jira Board",
+      "entry": "ui/panel.html",
+      "icon": "kanban",
+      "tools": ["issue_query"],
+      "order": 20,
+      "multiInstance": true,
+      "toolbar": true
+    },
+    {
+      "kind": "document_viewer",
+      "id": "jira-export",
+      "title": "Jira JSON Viewer",
+      "entry": "ui/panel.html",
+      "extensions": [".jira", ".json"],
+      "languages": ["json"]
+    },
+    {
+      "kind": "tool_line",
+      "id": "jira-issue-line",
+      "title": "Query issue",
+      "tools": ["issue_query"],
+      "toolLine": {
+        "tool": "issue_query",
+        "verb": "Query issue",
+        "verbByLang": {"zh": "查询工单"},
+        "targetExpr": "args.project"
+      }
+    }
+  ],
+  "limits": {"maxToolConcurrency": 6, "maxMemoryMB": 384}
+}`
+}
+
+func goldenNativeBinManifestJSON() string {
+	return `{
+  "manifestVersion": 2,
   "id": "com.example.outline",
   "version": "1.2.3",
   "displayName": "Outline Tool",
-  "api": {"major": 1, "minMinor": 0, "maxMinor": 0},
+  "api": {"major": 2, "minMinor": 0, "maxMinor": 0},
+  "runtime": "native-bin",
   "artifacts": {
     "darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `"},
     "windows-amd64": {"path": "bin/windows-amd64/plugin.exe", "sha256": "` + validSHA + `"}
@@ -28,85 +135,135 @@ func goldenManifestJSON() string {
       "name": "echo",
       "title": "Echo",
       "description": "Echo back input text.",
-      "timeoutMs": 5000,
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {
-          "text": {"type": "string"},
-          "count": {"type": "integer"},
-          "loud": {"type": "boolean"}
-        },
-        "required": ["text"]
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "text": {"type": "string"}
-        },
+        "properties": {"text": {"type": "string"}},
         "required": ["text"]
       }
     }
   ],
-  "hooks": ["session.opened", "turn.finished"],
-  "capabilities": ["ui.publish"]
+  "capabilities": [{"name": "ui.publish"}]
 }`
 }
 
-func TestParseManifestGolden(t *testing.T) {
-	m, err := ParseManifest([]byte(goldenManifestJSON()))
-	if err != nil {
-		t.Fatalf("ParseManifest golden failed: %v", err)
+func TestV2ConstantsAndSignatureDomain(t *testing.T) {
+	if ManifestVersion != 2 || ProtocolVersion != 2 {
+		t.Fatalf("expected v2 versions, got manifest=%d protocol=%d", ManifestVersion, ProtocolVersion)
 	}
-	if m.ID != "com.example.outline" || m.Version != "1.2.3" || len(m.Tools) != 1 || len(m.Artifacts) != 2 {
-		t.Fatalf("unexpected parsed manifest: %+v", m)
+	if V2_0Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}) ||
+		V2_1Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}) ||
+		HostAPIRange != V2_1Range {
+		t.Fatalf("unexpected v2 ranges: V2_0Range=%+v V2_1Range=%+v HostAPIRange=%+v", V2_0Range, V2_1Range, HostAPIRange)
 	}
-	// 空数组也必须合法。
-	minimal := `{
-		"manifestVersion":1,
-		"id":"fixture.example",
-		"version":"0.0.1",
-		"displayName":"Fixture",
-		"api":{"major":1,"minMinor":0,"maxMinor":0},
-		"artifacts":{"linux-amd64":{"path":"bin/linux-amd64/plugin","sha256":"` + validSHA + `"}},
-		"tools":[],"hooks":[],"capabilities":[]
-	}`
-	if _, err := ParseManifest([]byte(minimal)); err != nil {
-		t.Fatalf("minimal manifest failed: %v", err)
+	if ManifestSignatureDomainV2 != "plume.plugin.manifest.v2\x00" {
+		t.Fatalf("unexpected signature domain: %q", ManifestSignatureDomainV2)
+	}
+	if MaxFrameBytes != 1024*1024 || MaxManifestBytes != 128*1024 || MaxSigBytes != 1024 ||
+		MaxPayloadBytes != 256*1024 || MaxNodeBundleBytes != 32*1024*1024 ||
+		MaxUIAssetsTotalBytes != 32*1024*1024 || MaxBinaryBytes != 256*1024*1024 || MaxJSONDepth != 16 ||
+		MaxTimeoutMs != 1800000 {
+		t.Fatal("v2 size/depth/timeout constants do not match specification")
 	}
 }
 
-func TestParseManifestRejectsInvalidCases(t *testing.T) {
-	base := goldenManifestJSON()
+func TestParseManifestV2GoldenAndRoundtrip(t *testing.T) {
+	mNode, err := ParseManifest([]byte(goldenNodeManifestJSON()))
+	if err != nil {
+		t.Fatalf("ParseManifest node golden failed: %v", err)
+	}
+	if mNode.Runtime != RuntimeNode || len(mNode.UIAssets) != 2 || len(mNode.UISlots) != 3 ||
+		len(mNode.UISlots[2].ToolLine) == 0 ||
+		mNode.Limits == nil || mNode.Limits.MaxToolConcurrency != 6 || mNode.Limits.MaxMemoryMB != 384 {
+		t.Fatalf("unexpected node manifest: %+v", mNode)
+	}
+	marshaled, err := json.Marshal(mNode)
+	if err != nil {
+		t.Fatalf("Marshal node manifest failed: %v", err)
+	}
+	if _, err := ParseManifest(marshaled); err != nil {
+		t.Fatalf("ParseManifest roundtrip failed: %v\nraw=%s", err, string(marshaled))
+	}
+
+	mBin, err := ParseManifest([]byte(goldenNativeBinManifestJSON()))
+	if err != nil {
+		t.Fatalf("ParseManifest native-bin golden failed: %v", err)
+	}
+	if mBin.Runtime != RuntimeNativeBin || len(mBin.Artifacts) != 2 || len(mBin.Tools) != 1 {
+		t.Fatalf("unexpected native-bin manifest: %+v", mBin)
+	}
+
+	minimalNode := `{
+		"manifestVersion":2,"id":"fixture.node","version":"0.0.1","displayName":"Node Minimal",
+		"api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"node",
+		"artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + validSHA + `"}}
+	}`
+	if _, err := ParseManifest([]byte(minimalNode)); err != nil {
+		t.Fatalf("minimal node manifest failed: %v", err)
+	}
+}
+
+func TestParseManifestRejectsV1AndInvalidCases(t *testing.T) {
+	baseNode := goldenNodeManifestJSON()
+	baseBin := goldenNativeBinManifestJSON()
+	v1Manifest := `{
+		"manifestVersion": 1,
+		"id": "com.example.v1",
+		"version": "1.0.0",
+		"displayName": "Old V1",
+		"api": {"major": 1, "minMinor": 0, "maxMinor": 0},
+		"artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `"}},
+		"tools": [], "hooks": [], "capabilities": []
+	}`
+
 	cases := []struct {
 		name string
 		raw  []byte
 	}{
+		{"v1_full_manifest", []byte(v1Manifest)},
+		{"v1_manifest_version", []byte(strings.Replace(baseNode, `"manifestVersion": 2`, `"manifestVersion": 1`, 1))},
+		{"v1_api_major", []byte(strings.Replace(baseNode, `"major": 2`, `"major": 1`, 1))},
 		{"empty", nil},
 		{"too_large", []byte(strings.Repeat(" ", MaxManifestBytes+1))},
-		{"invalid_utf8", []byte("{\"manifestVersion\":1,\"id\":\"\xff\"}")},
-		{"trailing_value", []byte(base + " {}")},
-		{"duplicate_key", []byte(`{"manifestVersion":1,"manifestVersion":1}`)},
-		{"escaped_duplicate_key", []byte(`{"manifestVersion":1,"id":"com.a.b","\u0069d":"com.a.b"}`)},
-		{"unknown_field", []byte(strings.Replace(base, `"hooks":`, `"extra":1,"hooks":`, 1))},
-		{"null_field", []byte(strings.Replace(base, `"hooks": ["session.opened", "turn.finished"]`, `"hooks": null`, 1))},
-		{"float_manifest_version", []byte(strings.Replace(base, `"manifestVersion": 1`, `"manifestVersion": 1.0`, 1))},
-		{"reserved_plume_namespace", []byte(strings.Replace(base, `"com.example.outline"`, `"plume.builtin"`, 1))},
-		{"version_leading_zero", []byte(strings.Replace(base, `"1.2.3"`, `"01.2.3"`, 1))},
-		{"version_prerelease", []byte(strings.Replace(base, `"1.2.3"`, `"1.2.3-alpha.1"`, 1))},
-		{"version_overflow", []byte(strings.Replace(base, `"1.2.3"`, `"2147483648.0.0"`, 1))},
-		{"api_min_gt_max", []byte(strings.Replace(base, `"minMinor": 0, "maxMinor": 0`, `"minMinor": 2, "maxMinor": 1`, 1))},
-		{"artifact_path_target_mismatch", []byte(strings.Replace(base, `"bin/darwin-arm64/plugin"`, `"bin/linux-amd64/plugin"`, 1))},
-		{"non_windows_exe", []byte(strings.Replace(base, `"bin/darwin-arm64/plugin"`, `"bin/darwin-arm64/plugin.exe"`, 1))},
-		{"windows_missing_exe", []byte(strings.Replace(base, `"bin/windows-amd64/plugin.exe"`, `"bin/windows-amd64/plugin"`, 1))},
-		{"uppercase_sha256", []byte(strings.Replace(base, validSHA, strings.ToUpper(validSHA), 1))},
-		{"duplicate_hook", []byte(strings.Replace(base, `"turn.finished"`, `"session.opened"`, 1))},
-		{"duplicate_capability", []byte(strings.Replace(base, `["ui.publish"]`, `["ui.publish","ui.publish"]`, 1))},
-		{"required_not_subset", []byte(strings.Replace(base, `"required": ["text"]`, `"required": ["missing_prop"]`, 1))},
-		{"additional_properties_true", []byte(strings.Replace(base, `"additionalProperties": false`, `"additionalProperties": true`, 1))},
-		{"timeout_too_small", []byte(strings.Replace(base, `"timeoutMs": 5000`, `"timeoutMs": 49`, 1))},
-		{"timeout_too_large", []byte(strings.Replace(base, `"timeoutMs": 5000`, `"timeoutMs": 30001`, 1))},
+		{"invalid_utf8", []byte("{\"manifestVersion\":2,\"id\":\"\xff\"}")},
+		{"trailing_value", []byte(baseNode + " {}")},
+		{"duplicate_key", []byte(`{"manifestVersion":2,"manifestVersion":2}`)},
+		{"escaped_duplicate_key", []byte(`{"manifestVersion":2,"id":"com.a.b","\u0069d":"com.a.b"}`)},
+		{"unknown_field_legacy_hooks", []byte(strings.Replace(baseBin, `"capabilities":`, `"hooks":[],"capabilities":`, 1))},
+		{"null_field", []byte(strings.Replace(baseNode, `"providers": true`, `"providers": null`, 1))},
+		{"float_manifest_version", []byte(strings.Replace(baseNode, `"manifestVersion": 2`, `"manifestVersion": 2.0`, 1))},
+		{"reserved_plume_namespace", []byte(strings.Replace(baseNode, `"com.example.jira"`, `"plume.builtin"`, 1))},
+		{"version_leading_zero", []byte(strings.Replace(baseNode, `"2.1.0"`, `"02.1.0"`, 1))},
+		{"version_prerelease", []byte(strings.Replace(baseNode, `"2.1.0"`, `"2.1.0-alpha.1"`, 1))},
+		{"api_min_gt_max", []byte(strings.Replace(baseNode, `"minMinor": 0, "maxMinor": 0`, `"minMinor": 2, "maxMinor": 1`, 1))},
+		{"unknown_runtime", []byte(strings.Replace(baseNode, `"runtime": "node"`, `"runtime": "python"`, 1))},
+		{"node_wrong_key", []byte(strings.Replace(baseNode, `"any":`, `"darwin-arm64":`, 1))},
+		{"node_path_not_mjs", []byte(strings.Replace(baseNode, `"dist/index.mjs"`, `"dist/index.js"`, 1))},
+		{"node_path_traversal", []byte(strings.Replace(baseNode, `"dist/index.mjs"`, `"dist/../evil.mjs"`, 1))},
+		{"node_size_too_large", []byte(strings.Replace(baseNode, `"size": 4096`, `"size": 33554433`, 1))},
+		{"native_path_target_mismatch", []byte(strings.Replace(baseBin, `"bin/darwin-arm64/plugin"`, `"bin/linux-amd64/plugin"`, 1))},
+		{"native_windows_missing_exe", []byte(strings.Replace(baseBin, `"bin/windows-amd64/plugin.exe"`, `"bin/windows-amd64/plugin"`, 1))},
+		{"uppercase_sha256", []byte(strings.Replace(baseBin, validSHA, strings.ToUpper(validSHA), 1))},
+		{"ui_asset_traversal", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"ui/../secret.js"`, 1))},
+		{"ui_asset_backslash", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"ui\\app.js"`, 1))},
+		{"ui_asset_abs_path", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"/ui/app.js"`, 1))},
+		{"ui_asset_empty_seg", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"ui//app.js"`, 1))},
+		{"ui_asset_total_overflow", []byte(strings.Replace(baseNode, `"size": 2048`, `"size": 33554432`, 1))},
+		{"ui_slot_unlisted_entry", []byte(strings.Replace(baseNode, `"entry": "ui/panel.html"`, `"entry": "ui/missing.html"`, 1))},
+		{"ui_slot_tool_line_not_object", []byte(strings.Replace(baseNode, `"toolLine": {
+        "tool": "issue_query",
+        "verb": "Query issue",
+        "verbByLang": {"zh": "查询工单"},
+        "targetExpr": "args.project"
+      }`, `"toolLine": "bad"`, 1))},
+		{"self_provide_inject", []byte(strings.Replace(baseNode, `"com.example.auth"`, `"com.example.jira.service"`, 1))},
+		{"duplicate_event", []byte(strings.Replace(baseNode, `"context.reset"`, `"session.opened"`, 1))},
+		{"invalid_interceptor_phase", []byte(strings.Replace(baseNode, `"phase": "both"`, `"phase": "around"`, 1))},
+		{"net_fetch_missing_domains", []byte(strings.Replace(baseNode, `"domains": ["api.example.com", "*.atlassian.net"], `, ``, 1))},
+		{"net_fetch_bad_domain", []byte(strings.Replace(baseNode, `"api.example.com"`, `"https://api.example.com"`, 1))},
+		{"non_net_fetch_with_domains", []byte(strings.Replace(baseNode, `{"name": "ui.publish"}`, `{"name": "ui.publish", "domains": ["example.com"]}`, 1))},
+		{"limits_concurrency_high", []byte(strings.Replace(baseNode, `"maxToolConcurrency": 6`, `"maxToolConcurrency": 9`, 1))},
+		{"limits_memory_high", []byte(strings.Replace(baseNode, `"maxMemoryMB": 384`, `"maxMemoryMB": 513`, 1))},
 		{"deep_nesting", []byte(strings.Repeat(`{"a":`, 18) + `1` + strings.Repeat(`}`, 18))},
 	}
 
@@ -124,47 +281,55 @@ func TestParseManifestRejectsInvalidCases(t *testing.T) {
 	}
 }
 
-func TestManifestDuplicateToolsAndBuiltinNamespace(t *testing.T) {
-	spec := ObjectSpec{
-		Type:       "object",
-		Properties: map[string]FieldSpec{"text": {Type: "string"}},
-		Required:   []string{"text"},
-	}
-	m := Manifest{
-		ManifestVersion: 1,
-		ID:              "plume.echo",
-		Version:         "1.0.0",
-		DisplayName:     "Built-in Echo",
-		API:             V1Range,
+func TestManifestReservedNamespaceAndDuplicateTools(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)
+	valid := Manifest{
+		ManifestVersion: ManifestVersion,
+		ID:              "com.example.echo",
+		Version:         "2.0.0",
+		DisplayName:     "Echo Tool",
+		API:             V2_0Range,
+		Runtime:         RuntimeNode,
+		Artifacts: map[string]Artifact{
+			"any": {Path: "dist/index.mjs", SHA256: validSHA, Size: 128},
+		},
 		Tools: []ToolDef{
-			{Name: "echo", Title: "Echo", Description: "Echo", InputSchema: spec, OutputSchema: spec},
+			{Name: "echo", Description: "Echo", InputSchema: schema},
 		},
 	}
-	if err := m.Validate(); err == nil {
-		t.Fatal("external Validate must reject plume.* namespace and empty artifacts")
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid external manifest failed Validate: %v", err)
 	}
-	if err := m.ValidateBuiltin(); err != nil {
-		t.Fatalf("ValidateBuiltin should allow plume.* with empty artifacts: %v", err)
+	reserved := valid
+	reserved.ID = "plume.echo"
+	if err := reserved.Validate(); err == nil {
+		t.Fatal("Validate must reject reserved plume.* namespace")
 	}
-	m.Tools = append(m.Tools, ToolDef{Name: "echo", Title: "Dup", Description: "Dup", InputSchema: spec, OutputSchema: spec})
-	if err := m.ValidateBuiltin(); err == nil {
-		t.Fatal("ValidateBuiltin must reject duplicate tool names")
+	dupAlias := valid
+	dupAlias.Tools = append([]ToolDef{}, valid.Tools...)
+	dupAlias.Tools = append(dupAlias.Tools, ToolDef{Name: "other", Aliases: []string{"echo"}, Description: "Dup alias", InputSchema: schema})
+	if err := dupAlias.Validate(); err == nil {
+		t.Fatal("Validate must reject alias colliding with tool name")
 	}
 }
 
-func TestNegotiate(t *testing.T) {
-	got, err := Negotiate(VersionRange{Major: 1, MinMinor: 0, MaxMinor: 3}, VersionRange{Major: 1, MinMinor: 1, MaxMinor: 5})
-	if err != nil || got != (Version{Major: 1, Minor: 3}) {
-		t.Fatalf("expected 1.3, got %v err=%v", got, err)
+func TestNegotiateV2(t *testing.T) {
+	got, err := Negotiate(VersionRange{Major: 2, MinMinor: 0, MaxMinor: 3}, VersionRange{Major: 2, MinMinor: 1, MaxMinor: 5})
+	if err != nil || got != (Version{Major: 2, Minor: 3}) {
+		t.Fatalf("expected 2.3, got %v err=%v", got, err)
+	}
+	if v, err := Negotiate(HostAPIRange, V2_0Range); err != nil || v.String() != "2.0" {
+		t.Fatalf("expected 2.0, got %v err=%v", v, err)
 	}
 	for _, tc := range []struct {
 		name       string
 		host, peer VersionRange
 	}{
-		{"major_mismatch", VersionRange{1, 0, 0}, VersionRange{2, 0, 0}},
-		{"disjoint_minor", VersionRange{1, 0, 1}, VersionRange{1, 2, 3}},
-		{"invalid_host_range", VersionRange{1, 3, 2}, VersionRange{1, 0, 5}},
-		{"invalid_peer_range", VersionRange{1, 0, 5}, VersionRange{1, 3, 2}},
+		{"v1_peer_rejected", V2_0Range, VersionRange{1, 0, 0}},
+		{"v1_host_rejected", VersionRange{1, 0, 1}, V2_0Range},
+		{"major_3_rejected", V2_0Range, VersionRange{3, 0, 0}},
+		{"disjoint_minor", VersionRange{2, 0, 1}, VersionRange{2, 2, 3}},
+		{"invalid_host_range", VersionRange{2, 3, 2}, VersionRange{2, 0, 5}},
 		{"zero_major", VersionRange{0, 0, 0}, VersionRange{0, 0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,65 +342,16 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
-func TestObjectSpecValidateValue(t *testing.T) {
-	spec := ObjectSpec{
-		Type: "object",
-		Properties: map[string]FieldSpec{
-			"text":  {Type: "string"},
-			"count": {Type: "integer"},
-			"flag":  {Type: "boolean"},
-		},
-		Required: []string{"text"},
-	}
-
-	validCases := []string{
-		`{"text":"hello"}`,
-		`{"text":"hello","count":9007199254740991,"flag":false}`,
-		`{"text":"","count":-9007199254740991,"flag":true}`,
-	}
-	for _, raw := range validCases {
-		if err := spec.ValidateValue(json.RawMessage(raw)); err != nil {
-			t.Fatalf("expected valid for %s, got %v", raw, err)
-		}
-	}
-
-	invalidCases := []struct {
-		name string
-		raw  string
-	}{
-		{"missing_required", `{}`},
-		{"extra_property", `{"text":"ok","unknown":1}`},
-		{"nested_object", `{"text":{"a":1}}`},
-		{"array_value", `{"text":["a"]}`},
-		{"null_value", `{"text":null}`},
-		{"float_for_integer", `{"text":"ok","count":1.0}`},
-		{"exp_for_integer", `{"text":"ok","count":1e2}`},
-		{"int_overflow_safe", `{"text":"ok","count":9007199254740992}`},
-		{"int_underflow_safe", `{"text":"ok","count":-9007199254740992}`},
-		{"string_too_many_runes", `{"text":"` + strings.Repeat("a", MaxStringFieldRunes+1) + `"}`},
-		{"duplicate_key", `{"text":"a","text":"b"}`},
-		{"trailing_value", `{"text":"a"}{}`},
-		{"not_object", `["a"]`},
-		{"too_large", `{"text":"` + strings.Repeat("a", MaxToolPayloadBytes) + `"}`},
-	}
-	for _, tc := range invalidCases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := spec.ValidateValue(json.RawMessage(tc.raw)); err == nil {
-				t.Fatalf("expected error for %s", tc.name)
-			}
-		})
-	}
-}
-
-func TestErrorSemanticsAndWireEncoding(t *testing.T) {
+func TestErrorSemanticsAll18Codes(t *testing.T) {
 	allCodes := []Code{
 		CodeInvalidManifest, CodeIncompatible, CodeUntrusted, CodeIsolationUnavailable,
 		CodePermissionDenied, CodeNotFound, CodeInvalidArgument, CodeInvalidResult,
 		CodeProtocolError, CodeUnsupported, CodeHandlerError, CodeCancelled,
 		CodeDeadlineExceeded, CodeProcessExited, CodeBusy, CodeCircuitOpen,
+		CodeDependencyMissing, CodeQuotaExceeded,
 	}
-	if len(allCodes) != 16 {
-		t.Fatalf("expected 16 codes, got %d", len(allCodes))
+	if len(allCodes) != 18 {
+		t.Fatalf("expected 18 codes, got %d", len(allCodes))
 	}
 	for _, c := range allCodes {
 		if !ValidCode(c) {
@@ -253,59 +369,84 @@ func TestErrorSemanticsAndWireEncoding(t *testing.T) {
 		if !strings.Contains(s, `"retryable":`) {
 			t.Fatalf("wire error must always contain retryable: %s", s)
 		}
-		if c == CodeBusy {
+		switch c {
+		case CodeBusy:
 			if !e.Retryable || e.RetryAfterMs != 100 || !strings.Contains(s, `"retryAfterMs":100`) {
 				t.Fatalf("unexpected busy error: %s", s)
 			}
-		} else if c == CodeCircuitOpen {
+		case CodeCircuitOpen, CodeQuotaExceeded:
 			if !e.Retryable || strings.Contains(s, `"retryAfterMs"`) {
-				t.Fatalf("zero retryAfterMs must be omitted: %s", s)
+				t.Fatalf("zero retryAfterMs must be omitted for %s: %s", c, s)
 			}
-		} else {
+		default:
 			if e.Retryable || strings.Contains(s, `"retryAfterMs"`) {
 				t.Fatalf("code %q must not be retryable: %s", c, s)
 			}
 		}
 	}
-
-	long := strings.Repeat("界", 300)
-	sanitized := SanitizeMessage("line1\n" + long)
+	qe := NewRetryableError(CodeQuotaExceeded, "rate limited", 2500)
+	if err := qe.Validate(); err != nil || !qe.Retryable || qe.RetryAfterMs != 2500 {
+		t.Fatalf("unexpected quota_exceeded error: %+v err=%v", qe, err)
+	}
+	dm := NewRetryableError(CodeDependencyMissing, "waiting for auth service", 500)
+	if dm.Retryable || dm.RetryAfterMs != 0 {
+		t.Fatalf("dependency_missing must remain non-retryable with 0 retryAfterMs: %+v", dm)
+	}
+	sanitized := SanitizeMessage("line1\n" + strings.Repeat("界", 300))
 	if len([]rune(sanitized)) > MaxErrorMessageRunes {
 		t.Fatalf("sanitized message exceeded 256 runes: %d", len([]rune(sanitized)))
 	}
 }
 
-func TestWireReadWriteFrameGoldenAndNegative(t *testing.T) {
-	// 规格第 8 节金样。
-	reqLine := `{"v":1,"kind":"request","id":"h:2","op":"tool.call","timeoutMs":5000,"body":{"callId":"h:2","tool":"echo","input":{"text":"Plume"}}}`
-	respLine := `{"v":1,"kind":"response","id":"h:2","ok":true,"body":{"output":{"text":"Plume"}}}`
-
-	br := bufio.NewReader(strings.NewReader(reqLine + "\n" + respLine + "\n"))
-	env1, err := ReadFrame(br)
-	if err != nil {
-		t.Fatalf("ReadFrame req failed: %v", err)
+func TestWireV2ReadWriteAndBodyDecoders(t *testing.T) {
+	allOps := []Op{
+		OpHello, OpPing, OpShutdown, OpCancel, OpStateSync,
+		OpToolCall, OpToolProgress, OpToolsSync,
+		OpHookEvent, OpHookIntercept, OpCapabilityRequest,
+		OpCommandList, OpCommandExec, OpMentionQuery,
+		OpProviderList, OpProviderSave, OpProviderRemove, OpProviderFailed, OpProviderChanged,
+		OpResourceList, OpResourceRead, OpServiceCall, OpSessionEvent,
+		OpUIMount, OpUIUnmount, OpUIRPC, OpUIPublish, OpUIAction, OpUIHostAction,
 	}
-	if env1.Kind != KindRequest || env1.ID != "h:2" || env1.Op != OpToolCall || env1.TimeoutMs != 5000 {
-		t.Fatalf("unexpected req env: %+v", env1)
+	for _, op := range allOps {
+		if !ValidOp(op) {
+			t.Fatalf("expected ValidOp(%q) == true", op)
+		}
+	}
+
+	reqLine := `{"v":2,"kind":"request","id":"h:2","op":"tool.call","timeoutMs":30000,"body":{"callId":"h:2","tool":"echo","sessionId":"sess-1","cwd":"/tmp","readOnly":true,"permissionMode":"plan","shell":"zsh","input":{"text":"Plume","nested":{"k":1}}}}`
+	progLine := `{"v":2,"kind":"notify","op":"tool.progress","body":{"callId":"h:2","message":"working","stage":"fetch","percent":42.5,"stream":"stdout","chunk":"ok\n"}}`
+	respLine := `{"v":2,"kind":"response","id":"h:2","ok":true,"body":{"content":"Plume","output":{"text":"Plume"},"images":[{"uri":"media://img-1","mimeType":"image/png"}],"shownImages":[{"uri":"media://img-2"}],"summary":"echoed","details":{"kind":"file_view"},"terminate":"done","uneventful":false,"instructions":"keep going","isError":false}}`
+
+	br := bufio.NewReader(strings.NewReader(reqLine + "\n" + progLine + "\n" + respLine + "\n"))
+	env1, err := ReadFrame(br)
+	if err != nil || env1.V != 2 || env1.Op != OpToolCall {
+		t.Fatalf("ReadFrame req failed: %+v err=%v", env1, err)
 	}
 	tc, err := DecodeToolCall(env1.Body)
-	if err != nil || tc.CallID != "h:2" || tc.Tool != "echo" {
-		t.Fatalf("unexpected tool call: %+v err=%v", tc, err)
+	if err != nil || tc.CallID != "h:2" || tc.SessionID != "sess-1" || !tc.ReadOnly || tc.Shell != "zsh" {
+		t.Fatalf("DecodeToolCall failed: %+v err=%v", tc, err)
 	}
 
 	env2, err := ReadFrame(br)
-	if err != nil {
-		t.Fatalf("ReadFrame resp failed: %v", err)
+	if err != nil || env2.Kind != KindNotify || env2.Op != OpToolProgress {
+		t.Fatalf("ReadFrame progress failed: %+v err=%v", env2, err)
 	}
-	if env2.Kind != KindResponse || env2.OK == nil || !*env2.OK {
-		t.Fatalf("unexpected resp env: %+v", env2)
+	tp, err := DecodeToolProgress(env2.Body)
+	if err != nil || tp.Percent != 42.5 || tp.Stream != "stdout" {
+		t.Fatalf("DecodeToolProgress failed: %+v err=%v", tp, err)
 	}
-	tr, err := DecodeToolResult(env2.Body)
-	if err != nil || string(tr.Output) != `{"text":"Plume"}` {
-		t.Fatalf("unexpected tool result: %+v err=%v", tr, err)
+
+	env3, err := ReadFrame(br)
+	if err != nil || env3.Kind != KindResponse || env3.OK == nil || !*env3.OK {
+		t.Fatalf("ReadFrame resp failed: %+v err=%v", env3, err)
+	}
+	tr, err := DecodeToolResult(env3.Body)
+	if err != nil || tr.Content != "Plume" || len(tr.Images) != 1 || tr.Terminate != "done" || tr.Instructions != "keep going" {
+		t.Fatalf("DecodeToolResult failed: %+v err=%v", tr, err)
 	}
 	if _, err := ReadFrame(br); !errors.Is(err, io.EOF) {
-		t.Fatalf("expected io.EOF at stream boundary, got %v", err)
+		t.Fatalf("expected io.EOF, got %v", err)
 	}
 
 	// WriteFrame 往返校验。
@@ -313,42 +454,67 @@ func TestWireReadWriteFrameGoldenAndNegative(t *testing.T) {
 	if err := WriteFrame(&buf, env1); err != nil {
 		t.Fatalf("WriteFrame failed: %v", err)
 	}
-	got, err := ReadFrame(bufio.NewReader(&buf))
-	if err != nil || got.ID != env1.ID || got.Op != env1.Op {
+	if got, err := ReadFrame(bufio.NewReader(&buf)); err != nil || got.ID != env1.ID || got.V != 2 {
 		t.Fatalf("roundtrip failed: %+v err=%v", got, err)
 	}
 
-	// 未知 request op 在帧层面放行，便于分派层返回 unsupported。
-	unknownOpReq := `{"v":1,"kind":"request","id":"h:3","op":"future.op","timeoutMs":1000,"body":{}}` + "\n"
-	if env, err := ReadFrame(bufio.NewReader(strings.NewReader(unknownOpReq))); err != nil || env.Op != "future.op" {
-		t.Fatalf("unknown request op should decode for unsupported dispatch, got %+v err=%v", env, err)
+	// 验证 hello、hook.intercept、capability.request、state.sync 与 ui.publish 解码。
+	helloRaw := json.RawMessage(`{"pluginId":"com.example.jira","pluginVersion":"2.0.0","manifestSha256":"` + validSHA + `","api":{"major":2,"minMinor":0,"maxMinor":0},"nonce":"` + validNonce + `","concurrency":4,"features":["ui.html"]}`)
+	if hr, err := DecodeHelloRequest(helloRaw); err != nil || hr.Concurrency != 4 || len(hr.Features) != 1 {
+		t.Fatalf("DecodeHelloRequest failed: %+v err=%v", hr, err)
 	}
+	v1Hello := json.RawMessage(`{"pluginId":"com.example.jira","pluginVersion":"1.0.0","manifestSha256":"` + validSHA + `","api":{"major":1,"minMinor":0,"maxMinor":0},"nonce":"` + validNonce + `"}`)
+	if _, err := DecodeHelloRequest(v1Hello); err == nil {
+		t.Fatal("DecodeHelloRequest must reject api.major=1")
+	}
+	if ic, err := DecodeHookInterceptRequest(json.RawMessage(`{"hook":"tool.execute","phase":"before","sessionId":"s1","payload":{"tool":"bash"}}`)); err != nil || ic.Hook != InterceptToolExecute {
+		t.Fatalf("DecodeHookInterceptRequest failed: %+v err=%v", ic, err)
+	}
+	if ir, err := DecodeHookInterceptResponse(json.RawMessage(`{"action":"block","block":true,"reason":"denied"}`)); err != nil || !ir.Block {
+		t.Fatalf("DecodeHookInterceptResponse failed: %+v err=%v", ir, err)
+	}
+	if cr, err := DecodeCapabilityRequest(json.RawMessage(`{"capability":"net.fetch","action":"get","callId":"h:2","sessionId":"s1","payload":{"url":"https://api.example.com"}}`)); err != nil || cr.Capability != CapNetFetch {
+		t.Fatalf("DecodeCapabilityRequest failed: %+v err=%v", cr, err)
+	}
+	if cRes, err := DecodeCapabilityResult(json.RawMessage(`{"data":{"status":200}}`)); err != nil || len(cRes.Data) == 0 {
+		t.Fatalf("DecodeCapabilityResult failed: %+v err=%v", cRes, err)
+	}
+	if ss, err := DecodeStateSyncBody(json.RawMessage(`{"scope":"settings","revision":2,"data":{"k":"v"}}`)); err != nil || ss.Scope != "settings" {
+		t.Fatalf("DecodeStateSyncBody failed: %+v err=%v", ss, err)
+	}
+	if up, err := DecodeUIPublishBody(json.RawMessage(`{"surfaceId":"surf-1","event":"refresh","payload":{"n":1}}`)); err != nil || up.Event != "refresh" {
+		t.Fatalf("DecodeUIPublishBody HTML event failed: %+v err=%v", up, err)
+	}
+	if maxTimeoutEnv, err := DecodeFrame([]byte(`{"v":2,"kind":"request","id":"p:1","op":"capability.request","timeoutMs":1800000,"body":{"capability":"human.request","action":"ask","payload":{"question":"ok?"}}}`)); err != nil || maxTimeoutEnv.TimeoutMs != MaxTimeoutMs {
+		t.Fatalf("DecodeFrame 30m human.request timeout failed: %+v err=%v", maxTimeoutEnv, err)
+	}
+}
 
+func TestWireV2NegativeFrames(t *testing.T) {
 	badFrames := []struct {
 		name string
 		raw  string
 	}{
+		{"v1_envelope_rejected", `{"v":1,"kind":"request","id":"h:1","op":"ping","timeoutMs":100,"body":{}}` + "\n"},
 		{"empty_line", "\n"},
-		{"crlf", `{"v":1,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}` + "\r\n"},
-		{"truncated_eof", `{"v":1,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}`},
-		{"batch_array", `[{"v":1,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}]` + "\n"},
-		{"multiline", "{\n\"v\":1\n}\n"},
-		{"oversized_frame", `{"v":1,"kind":"notify","op":"cancel","body":{"x":"` + strings.Repeat("a", MaxFrameBytes) + `"}}` + "\n"},
-		{"leading_zero_id", `{"v":1,"kind":"request","id":"h:01","op":"ping","timeoutMs":100,"body":{}}` + "\n"},
-		{"zero_id", `{"v":1,"kind":"request","id":"h:0","op":"ping","timeoutMs":100,"body":{}}` + "\n"},
-		{"bad_prefix_id", `{"v":1,"kind":"request","id":"x:1","op":"ping","timeoutMs":100,"body":{}}` + "\n"},
-		{"timeout_zero", `{"v":1,"kind":"request","id":"h:1","op":"ping","timeoutMs":0,"body":{}}` + "\n"},
-		{"timeout_too_high", `{"v":1,"kind":"request","id":"h:1","op":"ping","timeoutMs":30001,"body":{}}` + "\n"},
-		{"ok_true_with_error", `{"v":1,"kind":"response","id":"h:1","ok":true,"body":{},"error":{"code":"busy","message":"x","retryable":true}}` + "\n"},
-		{"ok_false_with_body", `{"v":1,"kind":"response","id":"h:1","ok":false,"body":{},"error":{"code":"busy","message":"x","retryable":true}}` + "\n"},
-		{"bad_retryable_flag", `{"v":1,"kind":"response","id":"h:1","ok":false,"error":{"code":"not_found","message":"x","retryable":true}}` + "\n"},
-		{"unknown_notify_op", `{"v":1,"kind":"notify","op":"ping","body":{}}` + "\n"},
-		{"null_system_field", `{"v":1,"kind":"request","id":"h:1","op":"ping","timeoutMs":100,"body":{},"error":null}` + "\n"},
-		{"duplicate_key", `{"v":1,"v":1,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}` + "\n"},
+		{"crlf", `{"v":2,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}` + "\r\n"},
+		{"truncated_eof", `{"v":2,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}`},
+		{"batch_array", `[{"v":2,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}]` + "\n"},
+		{"multiline", "{\n\"v\":2\n}\n"},
+		{"oversized_frame", `{"v":2,"kind":"notify","op":"cancel","body":{"x":"` + strings.Repeat("a", MaxFrameBytes) + `"}}` + "\n"},
+		{"leading_zero_id", `{"v":2,"kind":"request","id":"h:01","op":"ping","timeoutMs":100,"body":{}}` + "\n"},
+		{"bad_prefix_id", `{"v":2,"kind":"request","id":"x:1","op":"ping","timeoutMs":100,"body":{}}` + "\n"},
+		{"timeout_zero", `{"v":2,"kind":"request","id":"h:1","op":"ping","timeoutMs":0,"body":{}}` + "\n"},
+		{"timeout_too_high", `{"v":2,"kind":"request","id":"h:1","op":"ping","timeoutMs":1800001,"body":{}}` + "\n"},
+		{"ok_true_with_error", `{"v":2,"kind":"response","id":"h:1","ok":true,"body":{},"error":{"code":"busy","message":"x","retryable":true}}` + "\n"},
+		{"ok_false_with_body", `{"v":2,"kind":"response","id":"h:1","ok":false,"body":{},"error":{"code":"busy","message":"x","retryable":true}}` + "\n"},
+		{"bad_retryable_flag", `{"v":2,"kind":"response","id":"h:1","ok":false,"error":{"code":"dependency_missing","message":"x","retryable":true}}` + "\n"},
+		{"request_op_in_notify", `{"v":2,"kind":"notify","op":"ping","body":{}}` + "\n"},
+		{"null_system_field", `{"v":2,"kind":"request","id":"h:1","op":"ping","timeoutMs":100,"body":{},"error":null}` + "\n"},
+		{"duplicate_key", `{"v":2,"v":2,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}` + "\n"},
 	}
 	for _, tc := range badFrames {
 		t.Run(tc.name, func(t *testing.T) {
-			// 用小缓冲验证 ReadSlice 分片限长保护。
 			r := bufio.NewReaderSize(strings.NewReader(tc.raw), 64)
 			_, err := ReadFrame(r)
 			var perr *Error

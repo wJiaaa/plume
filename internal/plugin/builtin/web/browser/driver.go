@@ -94,6 +94,30 @@ type PageReadRequest struct {
 	MaxChars int
 }
 
+// DialogRecord 记录 Agent 操作期间被自动拦截的页面 alert/confirm/prompt 弹窗。
+type DialogRecord struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+// MergeDialogs 合并动作阶段与后续读页阶段收集到的弹窗日志。
+func MergeDialogs(a, b []DialogRecord) []DialogRecord {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := make([]DialogRecord, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
 // PageSnapshot 是页面正文、可操作元素与登录/验证墙信号的快照。
 type PageSnapshot struct {
 	URL              string               `json:"url"`
@@ -104,6 +128,7 @@ type PageSnapshot struct {
 	NextOffset       int                  `json:"nextOffset,omitempty"`
 	FallbackFullPage bool                 `json:"fallbackFullPage,omitempty"`
 	Elements         []InteractiveElement `json:"elements,omitempty"`
+	Dialogs          []DialogRecord       `json:"dialogs,omitempty"`
 	WallSignals      WallSignals          `json:"-"`
 }
 
@@ -123,12 +148,13 @@ type ActRequest struct {
 
 // ActOutcome 描述一次交互动作的执行回执。
 type ActOutcome struct {
-	OK               bool   `json:"ok"`
-	Message          string `json:"message,omitempty"`
-	Value            any    `json:"value,omitempty"`
-	Occluded         bool   `json:"occluded,omitempty"`
-	OccludedBy       string `json:"occludedBy,omitempty"`
-	OccludedSelector string `json:"occludedSelector,omitempty"`
+	OK               bool           `json:"ok"`
+	Message          string         `json:"message,omitempty"`
+	Value            any            `json:"value,omitempty"`
+	Occluded         bool           `json:"occluded,omitempty"`
+	OccludedBy       string         `json:"occludedBy,omitempty"`
+	OccludedSelector string         `json:"occludedSelector,omitempty"`
+	Dialogs          []DialogRecord `json:"dialogs,omitempty"`
 }
 
 // ScreenshotResult 描述一次页面截图的 PNG 字节与尺寸。

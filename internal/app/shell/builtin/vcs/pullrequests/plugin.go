@@ -30,7 +30,7 @@ const (
 	railPageOrder         = 25
 	defaultListPaneWidth  = float32(300)
 	minListPaneWidth      = float32(240)
-	maxListPaneWidth      = float32(460)
+	maxListPaneWidth      = float32(520)
 	narrowBreakWidth      = float32(760)
 	visibleRefreshPeriod  = 45 * time.Second
 	staleRefreshThreshold = 45 * time.Second
@@ -142,25 +142,34 @@ type Plugin struct {
 	listResizer    layout.EdgeResizerState
 	listScroll     ui.ScrollState
 	detailScroll   ui.ScrollState
+	codeScroll     ui.ScrollState
+	listFilter     string // "all" | "reviewing" | "authored"
+	detailTab      string // "summary" | "code"
+	expanded       bool   // 展开占满右栏，隐藏左栏
 	filterAccount  string
 	filterQuery    string
 	acctMenuOpen   bool
 	acctMenuAnchor ui.Handle
 	searchHandle   ui.Handle
 
-	groupCollapsed map[forge.PRGroup]bool
-	selectedKey    string
-	narrowInDetail bool
-	details        map[string]*detailCacheEntry
-	detailGen      int
+	groupCollapsed  map[forge.PRGroup]bool
+	selectedKey     string
+	narrowInDetail  bool
+	details         map[string]*detailCacheEntry
+	detailGen       int
+	detailOpenedKey string
 
-	summaryOpen   bool
-	checksOpen    bool
-	activityOpen  bool
-	diffOpenFiles map[string]bool
-	diffStates    map[string]*editor.DiffState
-	diffSplit     bool
-	diffWrap      bool
+	summaryOpen     bool
+	checksOpen      bool
+	activityOpen    bool
+	activityItemExp map[string]bool
+	diffOpenFiles   map[string]bool
+	diffStates      map[string]*editor.DiffState
+	diffSplit       bool
+	diffWrap        bool
+
+	avatarBitmaps map[string]*ui.Bitmap
+	avatarAsked   map[string]bool
 
 	draftsByPR     map[string]*prReviewDraft
 	pendingConfirm *domain.ReviewSubmission
@@ -184,21 +193,14 @@ func New(a *state.App, h *Host) *Plugin {
 		}
 	}
 	return &Plugin{
-		app:            a,
-		shellHost:      h.orEmpty(),
-		dataDir:        dataDir,
-		listWidth:      defaultListPaneWidth,
-		highlightUntil: map[string]time.Time{},
-		groupCollapsed: map[forge.PRGroup]bool{},
-		details:        map[string]*detailCacheEntry{},
-		summaryOpen:    true,
-		checksOpen:     true,
-		activityOpen:   true,
-		diffOpenFiles:  map[string]bool{},
-		diffStates:     map[string]*editor.DiffState{},
-		diffWrap:       true,
-		draftsByPR:     map[string]*prReviewDraft{},
-		envRepoCache:   map[string]*envRepoCacheEntry{},
+		app: a, shellHost: h.orEmpty(), dataDir: dataDir,
+		listWidth: defaultListPaneWidth, listFilter: "all", detailTab: "summary",
+		highlightUntil: map[string]time.Time{}, groupCollapsed: map[forge.PRGroup]bool{},
+		details: map[string]*detailCacheEntry{}, summaryOpen: true,
+		activityItemExp: map[string]bool{}, diffOpenFiles: map[string]bool{},
+		diffStates: map[string]*editor.DiffState{}, diffWrap: true,
+		avatarBitmaps: map[string]*ui.Bitmap{}, avatarAsked: map[string]bool{},
+		draftsByPR: map[string]*prReviewDraft{}, envRepoCache: map[string]*envRepoCacheEntry{},
 	}
 }
 

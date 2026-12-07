@@ -154,9 +154,10 @@ func (p *Plugin) AskSelectionInSideChat(c *ui.Context, sessionID, selectedText, 
 		cp.SessionID = sideID
 		cp.Composer.NextQuoteID++
 		cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{
-			Id:   fmt.Sprintf("scq-%d", cp.Composer.NextQuoteID),
-			Text: quoteText,
-			From: fromLabel,
+			Id:            fmt.Sprintf("scq-%d", cp.Composer.NextQuoteID),
+			Text:          quoteText,
+			From:          fromLabel,
+			PendingInsert: true,
 		})
 		if c != nil {
 			cp.Composer.InputHandle.Focus(c)

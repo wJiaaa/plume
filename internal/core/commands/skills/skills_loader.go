@@ -28,6 +28,10 @@ type skillCandidate struct {
 // LoadSkills 按给定扫描源顺序读取全部技能，支持偏好覆写、单条/合集禁用、
 // 内置隐藏标记与同名遮蔽冲突列表输出。
 func LoadSkills(sources []SkillSource, opts LoadOptions) SkillLoadResult {
+	return loadSkillsWithEmbedded(sources, opts, nil)
+}
+
+func loadSkillsWithEmbedded(sources []SkillSource, opts LoadOptions, extra []skillCandidate) SkillLoadResult {
 	var diagnostics []SkillDiagnostic
 	byName := make(map[string][]skillCandidate)
 	var nameOrder []string
@@ -41,6 +45,12 @@ func LoadSkills(sources []SkillSource, opts LoadOptions) SkillLoadResult {
 			}
 			byName[c.skill.Name] = append(byName[c.skill.Name], c)
 		}
+	}
+	for _, c := range extra {
+		if _, exists := byName[c.skill.Name]; !exists {
+			nameOrder = append(nameOrder, c.skill.Name)
+		}
+		byName[c.skill.Name] = append(byName[c.skill.Name], c)
 	}
 
 	sort.Strings(nameOrder)
@@ -125,10 +135,18 @@ func EnabledSkills(res SkillLoadResult) []Skill {
 	return out
 }
 
+func allowSkillDirSymlink(src SkillSource, allowAll bool) bool {
+	if allowAll {
+		return true
+	}
+	return src.Scope == SkillScopeUser || src.Scope == SkillScopeMagpie
+}
+
 func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []SkillDiagnostic) {
 	if strings.TrimSpace(src.Dir) == "" {
 		return nil, nil
 	}
+	allowDirSymlink := allowSkillDirSymlink(src, allowSymlinks)
 	if !allowSymlinks {
 		if baseDir := skillSourceAncestorBase(src); baseDir != "" {
 			if err := rejectSymlinkParentSegments(baseDir, src.Dir); err != nil {
@@ -143,13 +161,15 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 	if err != nil {
 		return nil, nil
 	}
+	rootSymlink := false
 	if dirInfo.Mode()&os.ModeSymlink != 0 {
-		if !allowSymlinks {
+		if !allowDirSymlink {
 			return nil, []SkillDiagnostic{{Path: src.Dir, Problem: SkillProblemSymlink}}
 		}
 		if st, sErr := os.Stat(src.Dir); sErr != nil || !st.IsDir() {
 			return nil, nil
 		}
+		rootSymlink = true
 	} else if !dirInfo.IsDir() {
 		return nil, nil
 	}
@@ -174,8 +194,9 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 		if lErr != nil {
 			continue
 		}
+		entrySymlink := false
 		if linfo.Mode()&os.ModeSymlink != 0 {
-			if !allowSymlinks {
+			if !allowDirSymlink {
 				diags = append(diags, SkillDiagnostic{Path: dir, Problem: SkillProblemSymlink})
 				continue
 			}
@@ -183,6 +204,7 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 			if sErr != nil || !st.IsDir() {
 				continue
 			}
+			entrySymlink = true
 		} else if !linfo.IsDir() {
 			continue
 		}
@@ -204,6 +226,9 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 
 		cand, fileDiags, ok := parseSkillDocument(src, entryName, dir, skillFile, string(rawBytes))
 		if ok {
+			if rootSymlink || entrySymlink {
+				cand.skill.ReadOnly = true
+			}
 			cands = append(cands, cand)
 		} else {
 			diags = append(diags, fileDiags...)
@@ -335,6 +360,9 @@ func buildCollections(visible []Skill) []CollectionSummary {
 		}
 		col.SkillPaths = append(col.SkillPaths, s.Path)
 		col.Total++
+		if !s.ReadOnly {
+			col.ReadOnly = false
+		}
 		if s.Enabled {
 			col.EnabledCnt++
 		} else {

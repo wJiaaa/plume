@@ -4,6 +4,7 @@ package transcript
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -234,7 +236,8 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	}
 }
 
-// TestChildPaneModeStripsChromeAndMargins 验证 ModeChild 跳过欢迎大卡、问题导航、工作区条、Plan/SkinStudio 按钮与 864px 宽屏留白。
+// TestChildPaneModeStripsChromeAndMargins 验证 ModeChild 跳过欢迎大卡、工作区条与 Plan 按钮，
+// 同时对齐旧版 Electron ChildConversation：保留问题导航、消息流遵循 ChatColumnInsets/MaxWidth，输入框走 16px 左右 / 19px 底距且铺满宽屏。
 func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	a := newWiringTestApp()
 	workspaceBarCalls := 0
@@ -251,10 +254,12 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	child.StageW = 1280
 
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	var composerCardRect ui.Rect
 	// 1. 空会话态：不渲染欢迎大卡片，且不调用工作区条。
 	a.Views["sess-child"] = &state.SessionView{Id: "sess-child"}
 	tester := ui.NewTester(func(c *ui.Context) {
 		BuildChatPaneFor(a, childHost, c, p, child)
+		composerCardRect = child.Composer.ComposerHandle.Bounds(c)
 	}, 1280, 760)
 	tester.Frame()
 	if workspaceBarCalls != 0 {
@@ -267,7 +272,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 		t.Fatalf("空子会话不应出现 QuestionNav")
 	}
 
-	// 2. 多轮对话态：即使 >=3 个用户提问且宽 1280px，也跳过 QuestionNav 并铺满（跳过 864px 居中留白）。
+	// 2. 多轮对话态：1280px 宽屏下保留 QuestionNav、消息流与输入框统一按 864px 居中（底边距 19px）。
 	a.Views["sess-child"].Messages = []*state.ChatMessage{
 		{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true},
 		{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true},
@@ -282,16 +287,120 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	if workspaceBarCalls != 0 {
 		t.Fatalf("ModeChild 对话态同样不应调用工作区条，calls=%d", workspaceBarCalls)
 	}
-	if _, ok := tester.AccessByRole(ui.RoleGroup, locales.In("").ChatQuestionNavLabel()); ok {
-		t.Fatalf("ModeChild 必须跳过 QuestionNav 左侧导航条")
-	}
-	// 输入框卡片宽度在 1280px 下应超过 864px 宽屏上限（1280 - 24 = 1256）。
-	compRect, ok := tester.Find(locales.In("").ChatComposerLabel())
+	navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("").ChatQuestionNavLabel())
 	if !ok {
-		t.Fatalf("未找到子会话输入框，画面=%q", tester.Texts())
+		t.Fatalf("ModeChild >=2 提问时应对齐 Electron 展示 QuestionNav 左侧导航条")
 	}
-	if compRect.W <= 900 {
-		t.Fatalf("ModeChild 应跳过 864px 宽屏居中留白，实际输入框宽度=%.1f", compRect.W)
+	if math.Abs(float64(navInfo.Bounds.X-12)) > 1 {
+		t.Fatalf("1280px 宽子会话下 QuestionNav 应距左 12px，实际 X=%.1f", navInfo.Bounds.X)
+	}
+	// 消息流应按 864px 居中（1280 宽下起于约 208px）。
+	replyRect, ok := tester.Find("第三答")
+	if !ok {
+		t.Fatalf("未找到子会话回复文本，画面=%q", tester.Texts())
+	}
+	if replyRect.X < 200 || replyRect.X > 220 {
+		t.Fatalf("1280px 宽子会话消息流应按 864px 居中，实际回复 X=%.1f", replyRect.X)
+	}
+	// 1280px 宽屏展开态下输入框同样按 864px 居中（X=208, W=864），底边距 19px 与主对话齐平。
+	if math.Abs(float64(composerCardRect.W-kit.ContentMaxWidth)) > 1 {
+		t.Fatalf("1280px 宽子会话输入框应按 ChatMaxWidth(%.0f) 收束居中，实际 rect=%+v", kit.ContentMaxWidth, composerCardRect)
+	}
+	wantCenteredX := (float32(1280) - kit.ContentMaxWidth) / 2
+	if math.Abs(float64(composerCardRect.X-wantCenteredX)) > 1 {
+		t.Fatalf("1280px 宽子会话输入框应水平居中于 X=%.1f，实际 rect=%+v", wantCenteredX, composerCardRect)
+	}
+	if math.Abs(float64(760-(composerCardRect.Y+composerCardRect.H)-19)) > 1 {
+		t.Fatalf("ModeChild 输入框底边距应为 19px（与主对话底边齐平），实际 rect=%+v", composerCardRect)
+	}
+}
+
+// TestChildPaneElectronMarginsNarrowAndWide 验证侧边聊天等 ModeChild 窗格在窄面板（<520px）与中宽面板（>=520px）下的消息流和输入框边距均对齐 Electron。
+func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
+	cases := []struct {
+		name           string
+		width          float32
+		height         float32
+		wantReplyLeft  float32
+		wantBubbleEdge float32 // 面板右边线到用户气泡右沿的间距
+		wantNavLeft    float32
+	}{
+		{
+			name:           "narrow-420",
+			width:          420,
+			height:         640,
+			wantReplyLeft:  28,
+			wantBubbleEdge: 28,
+			wantNavLeft:    0,
+		},
+		{
+			name:           "wide-600",
+			width:          600,
+			height:         640,
+			wantReplyLeft:  48,
+			wantBubbleEdge: 24,
+			wantNavLeft:    12,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newWiringTestApp()
+			a.Sessions = []session.Summary{{ID: "sess-side", Title: "侧边聊天", CWD: "/tmp/proj"}}
+			a.Views["sess-side"] = &state.SessionView{
+				Id: "sess-side",
+				Messages: []*state.ChatMessage{
+					{Id: 1, Seq: 0, Mine: true, Text: "第一句", Done: true},
+					{Id: 2, Seq: 1, Mine: false, Text: "侧边回复第一段", Done: true},
+					{Id: 3, Seq: 2, Mine: true, Text: "第二句", Done: true},
+					{Id: 4, Seq: 3, Mine: false, Text: "侧边回复第二段", Done: true},
+				},
+			}
+			child := pane.NewChatPane("sidechat-panel-1", pane.ModeChild)
+			child.SessionID = "sess-side"
+			child.StageW = tc.width
+			p := theme.Compute(true, ui.RGB(59, 130, 246), 1.0)
+
+			var compRect ui.Rect
+			tester := ui.NewTester(func(c *ui.Context) {
+				BuildChatPaneFor(a, nil, c, p, child)
+				compRect = child.Composer.ComposerHandle.Bounds(c)
+			}, int(tc.width), int(tc.height))
+			tester.Frame()
+			tester.Frame()
+
+			replyRect, ok := tester.Find("侧边回复第二段")
+			if !ok {
+				t.Fatalf("未找到回复文本，画面=%q", tester.Texts())
+			}
+			if math.Abs(float64(replyRect.X-tc.wantReplyLeft)) > 2 {
+				t.Fatalf("消息流左内边距不符：got=%.1f want=%.1f", replyRect.X, tc.wantReplyLeft)
+			}
+			// 用户气泡文本自带右内边距 14px，右沿距面板右边应近似 wantBubbleEdge + 14。
+			userRect, ok := tester.Find("第二句")
+			if !ok {
+				t.Fatalf("未找到用户气泡文本，画面=%q", tester.Texts())
+			}
+			bubbleRightInset := tc.width - (userRect.X + userRect.W)
+			if bubbleRightInset < tc.wantBubbleEdge+10 || bubbleRightInset > tc.wantBubbleEdge+20 {
+				t.Fatalf("用户气泡右留白偏离预期：got=%.1f（期望约 %.1f+气泡内边距14）", bubbleRightInset, tc.wantBubbleEdge)
+			}
+
+			navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("").ChatQuestionNavLabel())
+			if !ok {
+				t.Fatalf("多轮子会话应展示 QuestionNav")
+			}
+			if math.Abs(float64(navInfo.Bounds.X-tc.wantNavLeft)) > 1 {
+				t.Fatalf("QuestionNav 左边距不符：got=%.1f want=%.1f", navInfo.Bounds.X, tc.wantNavLeft)
+			}
+
+			if math.Abs(float64(compRect.X-16)) > 1 || math.Abs(float64(tc.width-(compRect.X+compRect.W)-16)) > 1 {
+				t.Fatalf("输入框左右外边距应为 16px，实际 rect=%+v", compRect)
+			}
+			if math.Abs(float64(tc.height-(compRect.Y+compRect.H)-19)) > 1 {
+				t.Fatalf("输入框底边距应为 19px，实际 rect=%+v", compRect)
+			}
+		})
 	}
 }
 

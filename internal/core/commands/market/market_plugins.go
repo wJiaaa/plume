@@ -1,5 +1,5 @@
-// market_plugins.go 实现 Phase 10 插件市场完整安装能力：
-// 原生插件原子替换（含 Windows 改名重试）、本地上传插件目录（<DataDir>/local-plugins）、
+// market_plugins.go 实现 v2 插件市场完整安装与本地发现能力：
+// v2 插件原子替换（含 Windows 改名重试）、本地上传插件目录（<DataDir>/local-plugins）、
 // 优先级合并（内置 > PLUME_PLUGIN_PATHS > 本地 > 市场）、卸载本地自动恢复市场版本、
 // dist/build.json SDK 版本分级提示（绝不因版本差异拒绝加载）以及 README 相对图片 5MiB 安全读取。
 package market
@@ -52,7 +52,7 @@ func (s *Store) localPluginsDir() string {
 }
 
 func (s *Store) commitPluginInstall(entry Entry, staging string) (InstallResult, error) {
-	// 强核验插件目录含合法且与 entry.ID 匹配的清单（支持原生 manifest.json 或兼容 package.json）。
+	// 强核验插件目录含合法且与 entry.ID 匹配的 v2 manifest.json 清单。
 	if err := validateStagedPluginDir(staging, entry.ID); err != nil {
 		return InstallResult{}, err
 	}
@@ -91,6 +91,9 @@ func (s *Store) InstallLocalPlugin(srcDir string) (ResolvedPluginSource, error) 
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return ResolvedPluginSource{}, errors.New("所选本地插件路径无效或不是真实目录")
 	}
+	if err := validateStagedPluginDir(cleanSrc, ""); err != nil {
+		return ResolvedPluginSource{}, err
+	}
 	pluginID := detectPluginDirID(cleanSrc)
 	if !validEntryID(pluginID) {
 		return ResolvedPluginSource{}, fmt.Errorf("本地插件标识非法：%q", pluginID)
@@ -108,6 +111,9 @@ func (s *Store) InstallLocalPlugin(srcDir string) (ResolvedPluginSource, error) 
 
 	if err := copyDirNoSymlinks(cleanSrc, staging); err != nil {
 		return ResolvedPluginSource{}, fmt.Errorf("复制本地插件目录失败：%w", err)
+	}
+	if err := validateStagedPluginDir(staging, pluginID); err != nil {
+		return ResolvedPluginSource{}, err
 	}
 	dest := filepath.Join(localRoot, pluginID)
 	s.mu.Lock()
@@ -196,7 +202,9 @@ func ResolvePluginSources(dataDir string, envPaths string, builtinIDs []string, 
 			continue
 		}
 		if hasPluginDescriptor(clean) {
-			register(detectPluginDirID(clean), OriginEnvPath, clean)
+			if id := detectPluginDirID(clean); id != "" {
+				register(id, OriginEnvPath, clean)
+			}
 			continue
 		}
 		scanOriginDir(clean, OriginEnvPath, register)
@@ -269,39 +277,32 @@ func scanOriginDir(root string, origin PluginOrigin, register func(id string, or
 		if err != nil || !linfo.IsDir() || linfo.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		register(detectPluginDirID(full), origin, full)
+		if id := detectPluginDirID(full); id != "" {
+			register(id, origin, full)
+		}
 	}
 }
 
 func hasPluginDescriptor(dir string) bool {
-	for _, name := range []string{"manifest.json", "package.json"} {
-		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && !st.IsDir() {
-			return true
-		}
-	}
-	return false
+	st, err := os.Lstat(filepath.Join(dir, "manifest.json"))
+	return err == nil && st.Mode().IsRegular()
 }
 
 func detectPluginDirID(dir string) string {
-	for _, name := range []string{"manifest.json", "package.json"} {
-		raw, err := readBoundedRegularNoSymlink(dir, name, 64*1024)
-		if err != nil {
-			continue
-		}
-		var doc struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(raw, &doc) == nil {
-			if id := strings.TrimSpace(doc.ID); validEntryID(id) {
-				return id
-			}
-			if id := strings.TrimSpace(doc.Name); validEntryID(id) {
-				return id
-			}
-		}
+	raw, err := readBoundedRegularNoSymlink(dir, "manifest.json", maxManifestBytes)
+	if err != nil {
+		return ""
 	}
-	return filepath.Base(dir)
+	var doc struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	if !validEntryID(doc.ID) {
+		return ""
+	}
+	return doc.ID
 }
 
 func copyDirNoSymlinks(srcRoot, dstRoot string) error {

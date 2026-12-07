@@ -3,6 +3,7 @@
 package delivery
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -60,19 +61,36 @@ type ReportItem struct {
 	ChildID   string
 	Title     string
 	Summary   string
+	Kind      string
+	Agent     string
+	Status    string
+	Details   json.RawMessage
 	QueuedAt  time.Time
+}
+
+// DeliverySummary 描述批次中可持久化的投递展示元数据（供上层转为 session.RecordDeliveryMeta）。
+type DeliverySummary struct {
+	Kind          string
+	SourceSession string
+	Status        string
+	Summary       string
+	Details       json.RawMessage
 }
 
 // SpawnedReportItem 表示派生顶层会话向来源会话回传的报告（ReadySpawned）。
 type SpawnedReportItem struct {
-	ID           string
-	OriginID     string
-	SpawnedID    string
-	Title        string
-	Body         string
-	Wake         bool
-	ApprovalTail string
-	QueuedAt     time.Time
+	ID            string
+	OriginID      string
+	SpawnedID     string
+	Name          string
+	Title         string
+	Status        string
+	Incomplete    bool
+	Body          string
+	Wake          bool
+	ApprovalTail  string
+	WaitingLabels []string
+	QueuedAt      time.Time
 }
 
 // ReadyItem 封装三类协作投递来源中的单条待投递项。
@@ -157,6 +175,52 @@ func (b Batch) ChildIDs() []string {
 	return ids
 }
 
+// DeliverySummary 从批次中提取结构化投递元数据（优先合并同批子智能体回报，其次关联会话汇报）。
+func (b Batch) DeliverySummary() (DeliverySummary, bool) {
+	var reports []ReportItem
+	for _, it := range b.Items {
+		if it.Kind == ReadyOther && it.Report != nil && strings.TrimSpace(it.Report.Kind) != "" {
+			reports = append(reports, *it.Report)
+		}
+	}
+	if len(reports) > 0 {
+		first := reports[0]
+		status := strings.TrimSpace(first.Status)
+		entries := make([]json.RawMessage, 0, len(reports))
+		for _, r := range reports {
+			if strings.EqualFold(strings.TrimSpace(r.Status), "failed") {
+				status = "failed"
+			}
+			if len(r.Details) > 0 {
+				entries = append(entries, append(json.RawMessage(nil), r.Details...))
+				continue
+			}
+			raw, err := json.Marshal(map[string]any{
+				"taskId":      r.ID,
+				"sessionId":   r.ChildID,
+				"agent":       r.Agent,
+				"description": r.Title,
+				"status":      r.Status,
+			})
+			if err == nil {
+				entries = append(entries, raw)
+			}
+		}
+		details, _ := json.Marshal(map[string]any{"reports": entries})
+		return DeliverySummary{
+			Kind:          strings.TrimSpace(first.Kind),
+			SourceSession: first.ChildID,
+			Status:        status,
+			Summary:       first.Title,
+			Details:       details,
+		}, true
+	}
+	if ds, ok := spawnedDeliverySummary(b.Items); ok {
+		return ds, true
+	}
+	return DeliverySummary{}, false
+}
+
 // RebuildText 按 ReadyOther > ReadyLetter > ReadySpawned 稳定重排并重建带安全边界头的合成文本。
 func (b *Batch) RebuildText() {
 	b.HasOther, b.HasLetter, b.HasSpawned = false, false, false
@@ -167,8 +231,7 @@ func (b *Batch) RebuildText() {
 	sort.SliceStable(b.Items, func(i, j int) bool { return b.Items[i].Kind < b.Items[j].Kind })
 	b.Primary = b.Items[0].Kind
 
-	var bgLines []string
-	var letterBlocks []string
+	var bgLines, letterBlocks, spawnedBlocks, waitingLabels, legacyTails []string
 	for _, it := range b.Items {
 		switch it.Kind {
 		case ReadyOther:
@@ -190,12 +253,16 @@ func (b *Batch) RebuildText() {
 				continue
 			}
 			b.HasSpawned = true
-			block := FormatReport(it.Spawned.Title, it.Spawned.Body)
-			if tail := strings.TrimSpace(it.Spawned.ApprovalTail); tail != "" {
-				block += "\n" + tail
+			spawnedBlocks = append(spawnedBlocks, FormatSpawnedReport(*it.Spawned))
+			if len(it.Spawned.WaitingLabels) > 0 {
+				waitingLabels = append(waitingLabels, it.Spawned.WaitingLabels...)
+			} else if tail := strings.TrimSpace(it.Spawned.ApprovalTail); tail != "" {
+				legacyTails = append(legacyTails, tail)
 			}
-			bgLines = append(bgLines, block)
 		}
+	}
+	if sec := formatSpawnedBatchSection(spawnedBlocks, waitingLabels, legacyTails); sec != "" {
+		bgLines = append(bgLines, sec)
 	}
 	var sections []string
 	if len(bgLines) > 0 {

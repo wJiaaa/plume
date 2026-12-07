@@ -1,0 +1,85 @@
+// router.go 实现能力网关 Gate，串联鉴权策略、滑动窗口限流、局部 Handler 与下游 Router 转发。
+package capgate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+)
+
+var _ Router = (*Gate)(nil)
+
+// Gate 是宿主传输层与能力实装层之间的统一能力网关，负责鉴权、限流与分发路由。
+type Gate struct {
+	mu         sync.RWMutex
+	handlers   map[pluginapi.Capability]Handler
+	downstream Router
+	limiter    *QuotaLimiter
+}
+
+// NewGate 构造能力网关，按 quota 配置初始化每插件限流器并绑定可选下游路由器。
+func NewGate(downstream Router, quota QuotaConfig) *Gate {
+	return &Gate{
+		handlers:   make(map[pluginapi.Capability]Handler),
+		downstream: downstream,
+		limiter:    NewQuotaLimiter(quota),
+	}
+}
+
+// Register 为单个能力域注册或替换局部处理器；传入 nil 时移除该局部处理器。
+func (g *Gate) Register(cap pluginapi.Capability, h Handler) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	if h == nil {
+		delete(g.handlers, cap)
+	} else {
+		g.handlers[cap] = h
+	}
+	g.mu.Unlock()
+}
+
+// SetDownstream 动态更新未命中局部 Handler 时的下游兜底路由器。
+func (g *Gate) SetDownstream(downstream Router) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.downstream = downstream
+	g.mu.Unlock()
+}
+
+// Invoke 按固定顺序执行鉴权 -> 限流 -> 局部 Handler -> 下游 Router；两者均未注册时返回 CodeUnsupported。
+func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error) {
+	if g == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "capability gate is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := CheckAccess(req.Caller, req.Capability, req.Action, req.Payload); err != nil {
+		return nil, err
+	}
+	if g.limiter != nil {
+		if err := g.limiter.AllowCapability(req.Caller.PluginID, req.Capability, req.Action); err != nil {
+			return nil, err
+		}
+	}
+
+	g.mu.RLock()
+	h := g.handlers[req.Capability]
+	downstream := g.downstream
+	g.mu.RUnlock()
+
+	if h != nil {
+		return h(ctx, req)
+	}
+	if downstream != nil {
+		return downstream.Invoke(ctx, req)
+	}
+	return nil, pluginapi.NewError(pluginapi.CodeUnsupported, fmt.Sprintf("capability %q is not supported", req.Capability))
+}

@@ -11,82 +11,112 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildQuoteStrip 对齐旧 Plume QuoteChip.tsx：
-// 多条引用横向紧凑排列（每枚高 32px、最宽 240px、ClipboardPen 图标 + 首行截断 + 右侧 ×），点击签打开 6 行完整引文预览弹层。
-func (a *view) buildQuoteStripFor(c *ui.Context, pc paneComposer, p theme.Palette) {
-	m := locales.In(c.Locale())
-	ui.Row(pc.key(c, "composer-quotes")).FillWidth().Wrap().Padding(10, 16, 0, 16).Gap(6).Children(func() {
-		for i := range pc.draft.Quotes {
-			q := pc.draft.Quotes[i]
-			firstLine := q.Text
-			for _, line := range strings.Split(q.Text, "\n") {
-				if trimmed := strings.TrimSpace(line); trimmed != "" {
-					firstLine = trimmed
-					break
-				}
-			}
-			isOpen := pc.draft.QuotePreviewID == q.Id
-			chip := ui.Row(pc.key(c, "quote-chip-"+q.Id)).Height(32).MaxWidth(240).Radius(p.RBtn).
-				Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).
-				Bind(&pc.draft.Quotes[i].Handle)
-			p.Motion(chip, motion.TagPop())
-			fg := p.InkMuted
-			if chip.Hovered() || isOpen {
-				fg = p.Ink
-			}
-			chip.Children(func() {
-				openBtn := ui.ButtonBase(pc.key(c, "quote-open-"+q.Id)).FillHeight().Padding(0, 4, 0, 8).
-					Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).
-					Label(m.ChatViewQuoteLabel(firstLine)).Tooltip(quoteHoverExcerpt(q.Text))
-				openBtn.Children(func() {
-					ui.Icon(c, icons.ClipboardPen).Size(12, 12).TextColor(fg).Shrink(0)
-					ui.Text(c, firstLine).FontSize(12).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
-				})
-				openBtn.OnClick(func() {
-					if pc.draft.QuotePreviewID == q.Id {
-						pc.draft.QuotePreviewID = ""
-						a.ClearAnchorPane()
-					} else {
-						a.CloseTransientPopovers()
-						pc.draft.QuotePreviewID = q.Id
-						a.SetAnchorPane(pc.cp)
-					}
-				})
+func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages, p theme.Palette) []richinput.InlineChip {
+	attChips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	quoteChips := draft.InlineQuoteChips(icons.QuoteOpen)
+	if len(quoteChips) == 0 {
+		return attChips
+	}
+	if len(attChips) == 0 {
+		return quoteChips
+	}
+	all := make([]richinput.InlineChip, 0, len(attChips)+len(quoteChips))
+	all = append(all, attChips...)
+	all = append(all, quoteChips...)
+	return all
+}
 
-				rmBtn := ui.ButtonBase(pc.key(c, "quote-clear-"+q.Id)).FillHeight().Padding(0, 6).Center().
-					Cursor(ui.CursorPointer).Shrink(0).Label(m.ChatRemoveQuote()).Tooltip(m.ChatRemoveQuote())
-				rmFg := p.InkFaint
-				if rmBtn.Hovered() {
-					rmFg = p.Ink
-				}
-				rmBtn.Children(func() {
-					ui.Icon(c, icons.Close).Size(12, 12).TextColor(rmFg)
-				})
-				rmBtn.OnClick(func() {
-					if pc.isLegacy && a.host.RemoveQuote != nil {
-						a.host.RemoveQuote(q.Id)
-						return
-					}
-					if pc.draft.QuotePreviewID == q.Id {
-						pc.draft.QuotePreviewID = ""
-					}
-					next := pc.draft.Quotes[:0]
-					for _, item := range pc.draft.Quotes {
-						if item.Id != q.Id {
-							next = append(next, item)
-						}
-					}
-					pc.draft.Quotes = next
-					a.syncDraftCrossWindow(pc)
-				})
-			})
+func (a *view) materializePendingQuotesFor(pc paneComposer, cardW float32) bool {
+	availW, fontSize, lineH := a.composerChipMetrics(cardW)
+	if !pc.draft.MaterializePendingQuotes(icons.QuoteOpen, availW, fontSize, lineH) {
+		return false
+	}
+	a.syncDraftCrossWindow(pc)
+	return true
+}
+
+func (a *view) reconcileQuotesFromEditorFor(pc paneComposer) {
+	changed, closedPreview := pc.draft.ReconcileQuotesFromEditor()
+	if closedPreview {
+		a.ClearAnchorPane()
+	}
+	if changed {
+		a.syncDraftCrossWindow(pc)
+	}
+}
+
+func (a *view) pruneRemovedQuoteChipsFor(pc paneComposer, cardW float32, m locales.Messages, p theme.Palette) bool {
+	availW, fontSize, lineH := a.composerChipMetrics(cardW)
+	chips := a.buildComposerInlineChipsFor(pc.draft, m, p)
+	if !pc.draft.PruneRemovedQuoteChips(chips, availW, fontSize, lineH) {
+		return false
+	}
+	a.syncDraftCrossWindow(pc)
+	return true
+}
+
+func (a *view) toggleQuotePreviewFor(pc paneComposer, quoteID string, rect ui.Rect) {
+	if quoteID == "" {
+		return
+	}
+	if pc.draft.QuotePreviewID == quoteID {
+		pc.draft.QuotePreviewID = ""
+		pc.draft.QuoteChips.AnchorRect = ui.Rect{}
+		pc.draft.QuoteChips.Version++
+		a.ClearAnchorPane()
+		return
+	}
+	a.CloseTransientPopovers()
+	pc.draft.QuotePreviewID = quoteID
+	pc.draft.QuoteChips.AnchorRect = rect
+	pc.draft.QuoteChips.Version++
+	a.SetAnchorPane(pc.cp)
+}
+
+func (a *view) removeQuoteChipFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette, quoteID string) {
+	if quoteID == "" {
+		return
+	}
+	draft := pc.draft
+	if q, ok := draft.FindQuoteByID(quoteID); ok {
+		draft.StashDetachedQuote(q)
+	}
+	if pc.isLegacy && a.host.RemoveQuote != nil {
+		if draft.QuotePreviewID == quoteID {
+			a.ClearAnchorPane()
 		}
-	})
+		a.host.RemoveQuote(quoteID)
+	} else if _, closedPreview := draft.RemoveQuoteByID(quoteID); closedPreview {
+		a.ClearAnchorPane()
+	}
+	availW, fontSize, lineH := a.composerChipMetrics(cardW)
+	chips := a.buildComposerInlineChipsFor(draft, locales.In(c.Locale()), p)
+	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
+	draft.SyncInsertedChips()
+	draft.QuoteChips.Version++
+	a.syncDraftCrossWindow(pc)
+}
+
+func (a *view) buildQuoteChipContextMenuFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette, q state.DraftQuote, menu *ui.Menu) {
+	m := locales.In(c.Locale())
+	if menu.Item(m.QuotePopoverLabel()).Chosen() {
+		a.toggleQuotePreviewFor(pc, q.Id, pc.draft.ComposerField.ChipRect(pane.QuoteChipID(q.Id)))
+	}
+	if menu.Item(m.CommonCopy()).Chosen() {
+		c.Services().WriteClipboard(q.Text)
+		a.PushToast(ui.Toast{Title: m.GalleryCopied(), Type: "success"})
+	}
+	menu.Separator()
+	if menu.Item(m.ChatRemoveQuote()).Danger().Chosen() {
+		a.removeQuoteChipFor(c, pc, cardW, p, q.Id)
+	}
 }
 
 func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette) {
@@ -342,9 +372,7 @@ func (a *view) buildComposerScreenshotButtonFor(c *ui.Context, pc paneComposer, 
 		shotBtn.Background(p.CardHover)
 		fg = p.Ink
 	}
-	shotBtn.Children(func() {
-		ui.Icon(c, icons.Camera).Size(15, 15).TextColor(fg)
-	})
+	shotBtn.Children(func() { ui.Icon(c, icons.Camera).Size(15, 15).TextColor(fg) })
 	shotBtn.OnClick(func() {
 		if a.host.OpenGlobalScreenshot != nil {
 			a.host.OpenGlobalScreenshot()

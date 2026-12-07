@@ -1,4 +1,4 @@
-// ext_hub_plugins.go 渲染插件市场「插件 › 已安装」页（1/2/3 列卡片网格展示已保留 plugins 配置与 Phase 10 说明）
+// ext_hub_plugins.go 渲染插件市场「插件 › 已安装」页（v2 双轨插件来源卡、本地卸载恢复与已保留配置段）
 // 以及 Magpie 资源库接管摘要卡片。
 package extensions
 
@@ -61,17 +61,18 @@ func buildPluginsReserveTab(c *ui.Context, p theme.Palette, st *stateext.HubStat
 			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 					ui.Text(c, lbl.PluginsPhaseTitle).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-					display.Badge(c, p, display.BadgeSpec{Key: "ext-plugins-p10-badge", Text: "OS 沙箱已就绪", Tone: display.BadgeSuccess})
+					display.Badge(c, p, display.BadgeSpec{Key: "ext-plugins-runtime-badge", Text: "OS 沙箱已就绪", Tone: display.BadgeSuccess})
 				})
 				ui.Text(c, lbl.PluginsPhaseDetail).FontSize(theme.FontControl).LineHeight(1.48).TextColor(p.InkMuted)
 			})
 		})
 
-		if len(host.PluginSources) > 0 {
+		sources := filterPluginSources(host.PluginSources, st.PluginsQuery)
+		if len(sources) > 0 {
 			ui.Column(c.Key("ext-plugins-sources-sec")).FillWidth().Children(func() {
-				extmarket.BuildShelfHeader(c, p, "ext-plugins-src-hd", "已安装原生插件", len(host.PluginSources), "", false, nil)
-				extmarket.BuildCardGrid(c, "ext-plugins-src-grid", cols, len(host.PluginSources), func(idx int) {
-					buildInstalledPluginSourceCard(c, p, st, host.PluginSources[idx])
+				extmarket.BuildShelfHeader(c, p, "ext-plugins-src-hd", "已安装 v2 插件", len(sources), "", false, nil)
+				extmarket.BuildCardGrid(c, "ext-plugins-src-grid", cols, len(sources), func(idx int) {
+					extmarket.BuildPluginSourceCard(c, p, st, sources[idx], pluginSourceCardCallbacks(st, host))
 				})
 			})
 		}
@@ -82,7 +83,7 @@ func buildPluginsReserveTab(c *ui.Context, p theme.Palette, st *stateext.HubStat
 			if len(host.Plugins) == 0 {
 				feedback.EmptyState(c, p, feedback.EmptySpec{
 					Key: "ext-plugins-empty", Icon: ic.Plugins, Title: lbl.PluginsSavedEmpty,
-					Subtitle: "后续在 Phase 10 启用外部原生插件沙箱后，原有配置会自动延续生效。",
+					Subtitle: "可切换到「全部分类」从市场安装，或点击右上角「新建插件」让 Agent 生成或从本地目录上传。",
 				})
 				return
 			}
@@ -130,37 +131,40 @@ func buildPluginReserveCard(c *ui.Context, p theme.Palette, st *stateext.HubStat
 	})
 }
 
-func buildInstalledPluginSourceCard(c *ui.Context, p theme.Palette, st *stateext.HubState, src coremarket.ResolvedPluginSource) {
-	originText := "市场"
-	switch src.Origin {
-	case coremarket.OriginLocal:
-		originText = "本地"
-	case coremarket.OriginEnvPath:
-		originText = "开发路径"
-	case coremarket.OriginBuiltin:
-		originText = "内置"
+func filterPluginSources(sources []coremarket.ResolvedPluginSource, query string) []coremarket.ResolvedPluginSource {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return sources
 	}
-	card := ui.Row(c.Key("ext-plugin-src-"+src.ID)).FillWidth().FillHeight().MinHeight(84).
-		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).Radius(p.RCard).AlignItems(ui.Start)
-	bg, border := extmarket.CardSurfaceColors(p, card.Hovered(), false)
-	p.Hover(card.Background(bg).Border(1, border))
-	card.Children(func() {
-		extmarket.BuildEntryIcon(c, p, src.ID, st.Market.IconForEntryOrID(src.ID, src.Dir, ""), 40, p.RBtn, false)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, src.ID).Font("monospace").FontSize(theme.FontTitle).
-					FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-				display.Badge(c, p, display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
-			})
-			detail := src.Dir
-			if src.SDKCompat.Notice != "" {
-				detail = src.SDKCompat.Notice
-			}
-			if detail != "" {
-				ui.Text(c, detail).FontSize(theme.FontControl).TextColor(p.InkFaint).MaxLines(2)
-			}
-		})
-	})
+	out := make([]coremarket.ResolvedPluginSource, 0, len(sources))
+	for _, src := range sources {
+		if strings.Contains(strings.ToLower(src.ID), needle) ||
+			strings.Contains(strings.ToLower(string(src.Origin)), needle) ||
+			strings.Contains(strings.ToLower(src.Dir), needle) {
+			out = append(out, src)
+		}
+	}
+	return out
+}
+
+func applyHubErr(st *stateext.HubState, err error) bool {
+	if err != nil {
+		st.ActionError = err.Error()
+		return false
+	}
+	st.ActionError = ""
+	return true
+}
+
+func hubTabLabel(tab stateext.HubTab, lbl Labels) string {
+	switch tab {
+	case stateext.TabConnectors:
+		return lbl.TabConnectors
+	case stateext.TabPlugins:
+		return lbl.TabPlugins
+	default:
+		return lbl.TabSkills
+	}
 }
 
 // buildConnectorInlineEditorPanel 渲染自定义连接器卡片内就地编辑区（名称、命令/URL、环境变量），支持失焦自动保存与确认保存。

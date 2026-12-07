@@ -31,8 +31,11 @@ type Registry struct {
 	sorted            []*pluginEntry
 	externalProvider  func() []PluginOverview
 	externalEventHook func(ev SessionEvent)
+	externalToggle    func(id string, enabled bool) error
 	nextSubID         uint64
 	eventSubs         []eventSubEntry
+	extContribToken   uint64
+	extContribs       []externalContributorEntry
 	onStateChange     func(pluginID string, enabled bool)
 }
 
@@ -176,9 +179,11 @@ func (r *Registry) ActivateAll(ctxFactory func(pluginID string) HostContext) err
 	return errors.Join(errs...)
 }
 
-// SetEnabled 在运行期热启用或热停用指定内置插件，严格遵守 CanDisable 约束并在锁外调用 Activate/Deactivate。
+// SetEnabled 在运行期热启用或热停用指定内置或外部插件。
+// 内置插件严格遵守 CanDisable 约束并在锁外调用 Activate/Deactivate；
+// 非内置插件在释放内部锁后委托 externalToggle 执行，成功时触发 onStateChange 同步下游状态。
 func (r *Registry) SetEnabled(id string, enabled bool, ctxFactory func(pluginID string) HostContext) error {
-	if r == nil {
+	if r == nil || id == "" {
 		return ErrPluginNotFound
 	}
 	r.opMu.Lock()
@@ -187,8 +192,21 @@ func (r *Registry) SetEnabled(id string, enabled bool, ctxFactory func(pluginID 
 	r.mu.RLock()
 	entry, ok := r.entries[id]
 	if !ok {
+		extToggle := r.externalToggle
 		r.mu.RUnlock()
-		return ErrPluginNotFound
+		if extToggle == nil {
+			return ErrPluginNotFound
+		}
+		if err := extToggle(id, enabled); err != nil {
+			return err
+		}
+		r.mu.RLock()
+		cb := r.onStateChange
+		r.mu.RUnlock()
+		if cb != nil {
+			cb(id, enabled)
+		}
+		return nil
 	}
 	canDisable := entry.manifest.CanDisable
 	curEnabled := entry.enabled

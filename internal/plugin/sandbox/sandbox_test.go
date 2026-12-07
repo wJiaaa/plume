@@ -375,7 +375,7 @@ func TestDarwinSeatbeltEndToEndWithExternalPluginFixture(t *testing.T) {
 				AllowedPrefixes: []string{"com.plume."},
 			}},
 		},
-		HostAPI: pluginapi.V1Range,
+		HostAPI: pluginapi.V2_0Range,
 	})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -189,13 +189,17 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	}, 380, 720)
 	tester.SetLocale("zh-Hans")
 
-	// 1. 浅色模式渲染：包含结论优先报告、按严重度排序发现、来源卡与未完成草稿按钮。
+	// 1. 浅色模式渲染：包含单行顶栏、流内 TaskBrief、结论优先报告、按严重度排序发现（中文化严重度）、单枚「接着跑」与禁用 SteerMode 输入框。
 	tester.Frame()
 	tester.Frame()
-	for _, want := range []string{"@review", "审阅并发锁", "发现 1 处高危锁顺序倒置", "CRITICAL", "双锁死锁风险", "接着跑", "重新派发"} {
+	for _, want := range []string{"@review", "审阅并发锁", "已停止 · 运行了 <1s", "主 Agent 交代的任务", "结论", "发现 1 处高危锁顺序倒置", "发现的问题 · 2", "严重", "低", "双锁死锁风险", "接着跑", "这个子 Agent 已结束"} {
 		if !tester.HasText(want) {
 			t.Fatalf("panel missing expected text %q; actual=%q", want, tester.Texts())
 		}
+	}
+	// Resumable 任务仅展示「接着跑」，不同时堆叠「重新派发」。
+	if tester.HasText("重新派发") {
+		t.Fatalf("resumable task should show only Continue button, not Redispatch; actual=%q", tester.Texts())
 	}
 	// 确认 CRITICAL 排在 LOW 之前。
 	joined := strings.Join(tester.Texts(), "\n")
@@ -203,16 +207,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 		t.Fatalf("expected critical finding before low finding in rendered order: %q", joined)
 	}
 
-	// 2. 点击展开可折叠来源卡，显示原始 Prompt。
-	if err := tester.Click("任务来源与指令"); err != nil {
-		t.Fatalf("click source card toggle failed: %v", err)
-	}
-	tester.Frame()
-	if !tester.HasText("请检查锁顺序与跨线程回调") {
-		t.Fatalf("expanded source card should reveal prompt text; texts=%q", tester.Texts())
-	}
-
-	// 3. 点击「接着跑」：严格仅写入父会话草稿，绝不自动发送（startTurnCalls==0 && submitCalls==0）。
+	// 2. 点击「接着跑」：严格仅写入父会话草稿，绝不自动发送（startTurnCalls==0 && submitCalls==0），并切换为已禁用「已放入输入框」。
 	if err := tester.Click("接着跑"); err != nil {
 		t.Fatalf("click continue button failed: %v", err)
 	}
@@ -223,22 +218,17 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if !h.app.Composer.PendingDraftSet || !strings.Contains(h.app.Composer.PendingDraft, stoppedTask.ID) {
 		t.Fatalf("expected continue draft placed into parent composer: set=%v draft=%q", h.app.Composer.PendingDraftSet, h.app.Composer.PendingDraft)
 	}
+	if !tester.HasText("已放入输入框") {
+		t.Fatalf("clicked WayBack button should flip to drafted state; texts=%q", tester.Texts())
+	}
 
-	// 4. 点击「重新派发」：同样仅写草稿、绝不自动发送。
-	if err := tester.Click("重新派发"); err != nil {
-		t.Fatalf("click redispatch button failed: %v", err)
+	// 3. 点击多任务单行 Header 打开向下 RosterMenu 名单浮层，切换到运行中任务并验证暗色模式与审批不认领。
+	if err := tester.Click("@review 审阅并发锁"); err != nil {
+		t.Fatalf("open header roster menu failed: %v", err)
 	}
 	tester.Frame()
-	if h.startTurnCalls != 0 || h.submitCalls != 0 {
-		t.Fatalf("redispatch button must NEVER auto-send: startTurn=%d submit=%d", h.startTurnCalls, h.submitCalls)
-	}
-	if !strings.Contains(h.app.Composer.PendingDraft, "重新派发") {
-		t.Fatalf("expected redispatch draft text, got %q", h.app.Composer.PendingDraft)
-	}
-
-	// 5. 切换顶部头像到运行中任务并切换暗色主题验证双主题零 panic，且子智能体审批冒泡回主输入框上方（不认领）。
 	if err := tester.Click("@explore 梳理调用链"); err != nil {
-		t.Fatalf("switch to running task failed: %v", err)
+		t.Fatalf("switch to running task via roster menu failed: %v", err)
 	}
 	dark = true
 	tester.Frame()
@@ -276,9 +266,9 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 		t.Fatalf("expected @sec-scan mention, got %+v", mentions)
 	}
 
-	// 2. 验证环境卡片分区（order=20 + Attention 等待审批提示）。
+	// 2. 验证环境卡片分区（place=output, order=20, ShowCount=false + 运行中 Attention 提示）。
 	envSecs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "parent-1", CWD: h.wsDir}, mZH)
-	if len(envSecs) != 1 || envSecs[0].ID != environment.SectionID("subagents") || envSecs[0].Order != 20 || !envSecs[0].Running || envSecs[0].Attention == "" {
+	if len(envSecs) != 1 || envSecs[0].ID != environment.SectionID("subagents") || envSecs[0].Place != environment.PlaceOutput || envSecs[0].Order != 20 || envSecs[0].ShowCount || !envSecs[0].Running || envSecs[0].Attention == "" {
 		t.Fatalf("unexpected environment section: %+v", envSecs)
 	}
 
@@ -318,8 +308,10 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 
 	for _, want := range []string{
 		"梳理调用链",
-		"消息来自 @review · 审阅并发锁",
-		"1 个子 Agent 运行中",
+		"@explore",
+		"在右侧面板查看",
+		"消息来自 @review",
+		"审阅并发锁",
 		"等待审批",
 		"智能体",
 		"内置智能体",
@@ -328,9 +320,12 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 			t.Fatalf("expected UI text %q in slots; actual=%q", want, tester.Texts())
 		}
 	}
+	if tester.HasText(runningTask.ID) {
+		t.Fatalf("TaskCard must NOT expose internal task id %q; actual=%q", runningTask.ID, tester.Texts())
+	}
 
-	// 点击送回行打开子 Agent 面板并定位到 stoppedTask。
-	if err := tester.Click("消息来自 @review · 审阅并发锁"); err != nil {
+	// 点击无框 FlowRow 送回行打开子 Agent 面板并定位到 stoppedTask。
+	if err := tester.Click("审阅并发锁（@review）— 没做完"); err != nil {
 		t.Fatalf("click delivery row failed: %v", err)
 	}
 	if !h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelTabKind(domain.PanelKind)) == nil {
@@ -400,7 +395,7 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 	}, 360, 600)
 	tester.SetLocale("en")
 	tester.Frame()
-	if !tester.HasText("No subagents yet") {
+	if !tester.HasText("No sub-agents yet") {
 		t.Fatalf("expected English empty state text, got %q", tester.Texts())
 	}
 	dark = true
@@ -519,7 +514,7 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	tester.Frame()
 	tester.Frame()
 
-	for _, want := range []string{"2 次工具", "重连中", "未完成的回报", "15s", "1 次工具"} {
+	for _, want := range []string{"2 次调用", "重连中", "未完成的回报", "15s", "1 次调用"} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected metrics/status text %q, actual=%q", want, tester.Texts())
 		}

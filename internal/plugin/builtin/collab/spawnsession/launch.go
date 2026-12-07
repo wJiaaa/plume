@@ -64,6 +64,9 @@ func (s *Service) LaunchNewSession(ctx context.Context, params LaunchParams) (La
 	if title == "" {
 		return LaunchResult{}, errors.New("spawnsession: title is required")
 	}
+	if name == "" {
+		name = DeriveSpawnName("", title)
+	}
 
 	targetCWD := origin.CWD
 	var wtPath, wtBranch string
@@ -96,8 +99,9 @@ func (s *Service) LaunchNewSession(ctx context.Context, params LaunchParams) (La
 		}
 	}
 
-	model := firstNonEmpty(params.Model, origin.Model)
-	effort := firstNonEmpty(params.ThinkingEffort, origin.ThinkingEffort)
+	// 对齐 Electron index.ts:158-159：仅在卡片显式选了模型或思考档位时写入，否则留空走全局/项目默认，不继承父会话覆盖。
+	model := strings.TrimSpace(params.Model)
+	effort := strings.TrimSpace(params.ThinkingEffort)
 	forkedFrom := ""
 	if params.Context == ContextFork {
 		forkedFrom = origin.ID
@@ -184,7 +188,14 @@ func (s *Service) StartProposal(ctx context.Context, originSessionID string, pro
 	if !prop.CanStart() {
 		return LaunchResult{}, fmt.Errorf("%w: status=%s", ErrProposalNotStartable, prop.Status)
 	}
-	promptText := firstNonEmpty(prop.Prompt, prop.Background, prop.Summary, prop.Title)
+	var promptText string
+	if prop.Context == ContextFork {
+		promptText = firstNonEmpty(prop.Prompt, prop.Summary, prop.Title)
+	} else if strings.TrimSpace(prop.Background) != "" && strings.TrimSpace(prop.Prompt) != "" {
+		promptText = FreshMessage(prop.Background, prop.Prompt)
+	} else {
+		promptText = firstNonEmpty(prop.Prompt, prop.Background, prop.Summary, prop.Title)
+	}
 	return s.LaunchNewSession(ctx, LaunchParams{
 		OriginSessionID: originSessionID,
 		ToolCallID:      prop.ToolCallID,
@@ -338,17 +349,6 @@ func spawnedSessionLabel(sum session.Summary) string {
 		return strings.TrimSpace(sum.SpawnedFromMeta.Name)
 	}
 	return firstNonEmpty(sum.Title, sum.ID)
-}
-
-func truncateRunes(s string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= limit {
-		return string(r)
-	}
-	return string(r[:limit])
 }
 
 func newShortID(prefix string) string {

@@ -147,7 +147,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 				BuildSinglePanelTabContent(a, h, c, popoutTab, p, 0)
 				return
 			}
-			BuildPanel(a, h, c, p, 380, 1, true, false, false, 10)
+			BuildPanel(a, h, c, p, 380, 1, 0, true, false, 10)
 		})
 	}, 420, 640)
 	tester.SetLocale("zh-Hans")

@@ -83,35 +83,20 @@ type SessionDeleteState struct {
 }
 
 type SidebarProjectDragState struct {
-	Active   bool
-	Started  bool
-	ProjID   string
-	Title    string
-	From     int
-	To       int
-	StartX   float32
-	StartY   float32
-	DeltaX   float32
-	DeltaY   float32
-	PointerX float32
-	PointerY float32
+	Active, Started                bool
+	ProjID, Title                  string
+	From, To                       int
+	StartX, StartY, DeltaX, DeltaY float32
+	PointerX, PointerY             float32
 }
 
 type SidebarSessionDragState struct {
-	Active    bool
-	Started   bool
-	ProjectID string
-	SessionID string
-	Title     string
-	From      int
-	To        int
-	StartX    float32
-	StartY    float32
-	DeltaX    float32
-	DeltaY    float32
-	PointerX  float32
-	PointerY  float32
-	RootIDs   []string
+	Active, Started                bool
+	ProjectID, SessionID, Title    string
+	From, To                       int
+	StartX, StartY, DeltaX, DeltaY float32
+	PointerX, PointerY             float32
+	RootIDs                        []string
 }
 
 type SessionTreeNode struct {
@@ -154,6 +139,7 @@ type SessionListState struct {
 
 	HoverCard   SidebarHoverCardState
 	Shortcuts   SidebarShortcutsUIState
+	RailMeter   RailMeterPopoverState
 	GroupsCache SidebarGroupsCache
 }
 
@@ -257,6 +243,10 @@ func (a *App) DismissSidebarHoverCard() {
 	hc.Leaving = false
 	hc.LeaveSince = time.Time{}
 	hc.MeasuredH = 0
+	rm := &a.SessionList.RailMeter
+	rm.ShownID = ""
+	rm.HoverSince = time.Time{}
+	rm.LeaveSince = time.Time{}
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。

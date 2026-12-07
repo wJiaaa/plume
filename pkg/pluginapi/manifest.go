@@ -1,246 +1,381 @@
-// 插件清单 Manifest 及工具/参数 Schema 模型定义、JSON 序列化与严格解析入口 ParseManifest。
+// Plume 插件清单 v2 数据模型、JSON 序列化与严格解析入口 ParseManifest。
 package pluginapi
 
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-// Artifact 描述单个目标平台的原生插件可执行文件及其小写 SHA-256 摘要。
+// RuntimeKind 表示 v2 插件后端运行轨道。
+type RuntimeKind string
+
+const (
+	RuntimeNativeBin RuntimeKind = "native-bin"
+	RuntimeNode      RuntimeKind = "node"
+)
+
+// ValidRuntimeKind 报告 r 是否为合法的 v2 运行轨道。
+func ValidRuntimeKind(r RuntimeKind) bool { return r == RuntimeNativeBin || r == RuntimeNode }
+
+// Artifact 描述单个执行产物（Node 单文件 ESM 或平台原生二进制）及其小写 SHA-256 摘要。
 type Artifact struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size,omitempty"`
 }
 
-// FieldSpec 描述封闭平面对象中单个标量属性的类型定义。
-type FieldSpec struct {
-	Type string `json:"type"`
+// AssetDigest 描述 ui/ 下经 SHA-256 校验的前端静态资源白名单条目。
+type AssetDigest struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size,omitempty"`
 }
 
-// ObjectSpec 描述工具入参或出参的封闭平面对象契约。
-type ObjectSpec struct {
-	Type                 string               `json:"type"`
-	Properties           map[string]FieldSpec `json:"properties"`
-	Required             []string             `json:"required"`
-	AdditionalProperties bool                 `json:"additionalProperties"`
+// ActivationMode 表示插件激活策略。
+type ActivationMode string
+
+const (
+	ActivationOnDemand  ActivationMode = "onDemand"
+	ActivationOnStartup ActivationMode = "onStartup"
+)
+
+// ValidActivationMode 报告 m 是否为合法激活策略。
+func ValidActivationMode(m ActivationMode) bool {
+	return m == ActivationOnDemand || m == ActivationOnStartup
 }
 
-// MarshalJSON 确保零值 Properties/Required 序列化为 {} 和 [] 而非 null。
-func (s ObjectSpec) MarshalJSON() ([]byte, error) {
-	props := s.Properties
-	if props == nil {
-		props = map[string]FieldSpec{}
+// ActivationSpec 描述插件激活方式及常驻理由。
+type ActivationSpec struct {
+	Mode   ActivationMode `json:"mode,omitempty"`
+	Reason string         `json:"reason,omitempty"`
+}
+
+// EffectiveMode 返回缺省补齐为 onDemand 的生效激活策略。
+func (a ActivationSpec) EffectiveMode() ActivationMode {
+	if a.Mode == "" {
+		return ActivationOnDemand
 	}
-	req := s.Required
-	if req == nil {
-		req = []string{}
-	}
-	type wireObjectSpec struct {
-		Type                 string               `json:"type"`
-		Properties           map[string]FieldSpec `json:"properties"`
-		Required             []string             `json:"required"`
-		AdditionalProperties bool                 `json:"additionalProperties"`
-	}
-	return json.Marshal(wireObjectSpec{
-		Type:                 s.Type,
-		Properties:           props,
-		Required:             req,
-		AdditionalProperties: s.AdditionalProperties,
-	})
+	return a.Mode
 }
 
-// ToolDef 描述插件声明的单个工具契约。
+// ServiceDecl 描述插件对外提供的命名跨插件服务。
+type ServiceDecl struct {
+	Name        string `json:"name"`
+	Version     string `json:"version,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ToolDef 描述 v2 插件声明的单个工具契约（入参采用标准 JSON Schema）。
 type ToolDef struct {
-	Name         string     `json:"name"`
-	Title        string     `json:"title"`
-	Description  string     `json:"description"`
-	InputSchema  ObjectSpec `json:"inputSchema"`
-	OutputSchema ObjectSpec `json:"outputSchema"`
-	TimeoutMs    int        `json:"timeoutMs,omitempty"`
+	Name         string          `json:"name"`
+	Title        string          `json:"title,omitempty"`
+	Description  string          `json:"description"`
+	Kind         string          `json:"kind,omitempty"`
+	Category     string          `json:"category,omitempty"`
+	Aliases      []string        `json:"aliases,omitempty"`
+	ReadOnly     bool            `json:"readOnly,omitempty"`
+	TopLevelOnly bool            `json:"topLevelOnly,omitempty"`
+	Dangerous    bool            `json:"dangerous,omitempty"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	TimeoutMs    int             `json:"timeoutMs,omitempty"`
 }
 
-// Manifest 描述符合 manifest-v1.schema.json 的原生插件清单。
+// InterceptorDecl 描述清单声明的同步分阶段洋葱拦截器。
+type InterceptorDecl struct {
+	Hook  InterceptorHook  `json:"hook"`
+	Phase InterceptorPhase `json:"phase"`
+	Order int              `json:"order,omitempty"`
+}
+
+// CommandDecl 描述插件声明的 / 或 $ 斜杠命令。
+type CommandDecl struct {
+	Name        string `json:"name"`
+	Prefix      string `json:"prefix,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description"`
+	Usage       string `json:"usage,omitempty"`
+}
+
+// EffectivePrefix 返回缺省补齐为 "/" 的命令前缀。
+func (c CommandDecl) EffectivePrefix() string {
+	if c.Prefix == "" {
+		return "/"
+	}
+	return c.Prefix
+}
+
+// ResourceSchemeDecl 描述插件声明的只读自定义 scheme:// 资源域。
+type ResourceSchemeDecl struct {
+	Scheme      string `json:"scheme"`
+	Description string `json:"description,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+}
+
+// CapabilityGrant 描述插件申请的单个受控宿主能力及作用域约束。
+type CapabilityGrant struct {
+	Name     Capability `json:"name"`
+	Scope    string     `json:"scope,omitempty"`
+	Domains  []string   `json:"domains,omitempty"`
+	Binaries []string   `json:"binaries,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
+}
+
+// UISlotKind 表示 v2 插件可声明的隔离 HTML 槽位与原生轻槽位类型。
+type UISlotKind string
+
+const (
+	// 第一层：隔离 HTML 视图槽位
+	UISlotPage             UISlotKind = "page"
+	UISlotPanel            UISlotKind = "panel"
+	UISlotSettings         UISlotKind = "settings"
+	UISlotToolCard         UISlotKind = "tool_card"
+	UISlotRequestCard      UISlotKind = "request_card"
+	UISlotCodeBlock        UISlotKind = "code_block"
+	UISlotDocumentViewer   UISlotKind = "document_viewer"
+	UISlotAgentDelivery    UISlotKind = "agent_delivery"
+	UISlotConversationCard UISlotKind = "conversation_card"
+
+	// 第二层：原生轻槽位、菜单与接管者
+	UISlotComposerItem       UISlotKind = "composer_item"
+	UISlotComposerChip       UISlotKind = "composer_chip"
+	UISlotComposerAbove      UISlotKind = "composer_above"
+	UISlotSessionToolbar     UISlotKind = "session_toolbar"
+	UISlotTurnFooter         UISlotKind = "turn_footer"
+	UISlotReplyAction        UISlotKind = "reply_action"
+	UISlotEnvironmentSection UISlotKind = "environment_section"
+	UISlotSessionMark        UISlotKind = "session_mark"
+	UISlotWelcomeLine        UISlotKind = "welcome_line"
+	UISlotComposerHint       UISlotKind = "composer_hint"
+	UISlotDeleteNote         UISlotKind = "delete_note"
+	UISlotSessionMenuItem    UISlotKind = "session_menu_item"
+	UISlotQueueAction        UISlotKind = "queue_action"
+	UISlotQuoteAction        UISlotKind = "quote_action"
+	UISlotMentions           UISlotKind = "mentions"
+	UISlotToolLine           UISlotKind = "tool_line"
+	UISlotSkin               UISlotKind = "skin"
+	UISlotReplyTransform     UISlotKind = "reply_transform"
+	UISlotLinkOpener         UISlotKind = "link_opener"
+	UISlotTerminalOpener     UISlotKind = "terminal_opener"
+	UISlotTerminalRunner     UISlotKind = "terminal_runner"
+	UISlotRailMeter          UISlotKind = "rail_meter"
+)
+
+// ValidUISlotKind 报告 k 是否为合法的 v2 界面槽位类型。
+func ValidUISlotKind(k UISlotKind) bool {
+	switch k {
+	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
+		UISlotCodeBlock, UISlotDocumentViewer, UISlotAgentDelivery, UISlotConversationCard,
+		UISlotComposerItem, UISlotComposerChip, UISlotComposerAbove, UISlotSessionToolbar,
+		UISlotTurnFooter, UISlotReplyAction, UISlotEnvironmentSection, UISlotSessionMark,
+		UISlotWelcomeLine, UISlotComposerHint, UISlotDeleteNote, UISlotSessionMenuItem,
+		UISlotQueueAction, UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
+		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner,
+		UISlotRailMeter:
+		return true
+	default:
+		return false
+	}
+}
+
+// UISlotDecl 描述清单中声明的单个 UI 槽位扩展点。
+type UISlotDecl struct {
+	Kind           UISlotKind      `json:"kind"`
+	ID             string          `json:"id"`
+	Title          string          `json:"title,omitempty"`
+	Entry          string          `json:"entry,omitempty"`
+	Icon           string          `json:"icon,omitempty"`
+	Extensions     []string        `json:"extensions,omitempty"`
+	Languages      []string        `json:"languages,omitempty"`
+	Tools          []string        `json:"tools,omitempty"`
+	Order          int             `json:"order,omitempty"`
+	MultiInstance  bool            `json:"multiInstance,omitempty"`
+	Toolbar        bool            `json:"toolbar,omitempty"`
+	ToolLine       json.RawMessage `json:"toolLine,omitempty"`
+	Skin           json.RawMessage `json:"skin,omitempty"`
+	ReplyTransform json.RawMessage `json:"replyTransform,omitempty"`
+}
+
+// ResourceLimits 描述插件申请的并发度（1–8）与内存上限（≤ 512 MiB）。
+type ResourceLimits struct {
+	MaxToolConcurrency int `json:"maxToolConcurrency,omitempty"`
+	MaxMemoryMB        int `json:"maxMemoryMB,omitempty"`
+}
+
+func validateManifestLimits(lim *ResourceLimits) error {
+	if lim == nil {
+		return nil
+	}
+	if lim.MaxToolConcurrency != 0 && (lim.MaxToolConcurrency < MinToolConcurrency || lim.MaxToolConcurrency > MaxToolConcurrency) {
+		return fmt.Errorf("limits.maxToolConcurrency must be in %d..%d", MinToolConcurrency, MaxToolConcurrency)
+	}
+	if lim.MaxMemoryMB != 0 && (lim.MaxMemoryMB < 1 || lim.MaxMemoryMB > MaxMemoryMB) {
+		return fmt.Errorf("limits.maxMemoryMB must be in 1..%d", MaxMemoryMB)
+	}
+	return nil
+}
+
+// Manifest 描述符合 manifest-v2.schema.json 的 Plume v2 插件清单。
 type Manifest struct {
-	ManifestVersion int                 `json:"manifestVersion"`
-	ID              string              `json:"id"`
-	Version         string              `json:"version"`
-	DisplayName     string              `json:"displayName"`
-	API             VersionRange        `json:"api"`
-	Artifacts       map[string]Artifact `json:"artifacts"`
-	Tools           []ToolDef           `json:"tools"`
-	Hooks           []Hook              `json:"hooks"`
-	Capabilities    []Capability        `json:"capabilities"`
+	ManifestVersion int                  `json:"manifestVersion"`
+	ID              string               `json:"id"`
+	Version         string               `json:"version"`
+	DisplayName     string               `json:"displayName"`
+	Description     string               `json:"description,omitempty"`
+	API             VersionRange         `json:"api"`
+	Runtime         RuntimeKind          `json:"runtime"`
+	Artifacts       map[string]Artifact  `json:"artifacts"`
+	UIAssets        []AssetDigest        `json:"uiAssets,omitempty"`
+	Activation      ActivationSpec       `json:"activation,omitempty"`
+	Observe         StewardObserveScope  `json:"observe,omitempty"`
+	Manage          StewardManageScope   `json:"manage,omitempty"`
+	Inject          []string             `json:"inject,omitempty"`
+	Provides        []ServiceDecl        `json:"provides,omitempty"`
+	Tools           []ToolDef            `json:"tools,omitempty"`
+	Events          []EventHook          `json:"events,omitempty"`
+	Interceptors    []InterceptorDecl    `json:"interceptors,omitempty"`
+	Commands        []CommandDecl        `json:"commands,omitempty"`
+	Resources       []ResourceSchemeDecl `json:"resources,omitempty"`
+	Engines         []EngineDecl         `json:"engines,omitempty"`
+	Providers       bool                 `json:"providers,omitempty"`
+	Capabilities    []CapabilityGrant    `json:"capabilities,omitempty"`
+	UISlots         []UISlotDecl         `json:"uiSlots,omitempty"`
+	Limits          *ResourceLimits      `json:"limits,omitempty"`
 }
 
-// MarshalJSON 确保空切片与空映射输出为 [] / {}，符合 v1 schema 非 null 要求。
+// MarshalJSON 确保空映射输出为 {} 且零值 Activation 省略，支持与 ParseManifest 无损往返。
 func (m Manifest) MarshalJSON() ([]byte, error) {
-	artifacts := m.Artifacts
-	if artifacts == nil {
-		artifacts = map[string]Artifact{}
+	type manifestAlias Manifest
+	out := struct {
+		manifestAlias
+		Activation *ActivationSpec `json:"activation,omitempty"`
+	}{manifestAlias: manifestAlias(m)}
+	if out.Artifacts == nil {
+		out.Artifacts = map[string]Artifact{}
 	}
-	tools := m.Tools
-	if tools == nil {
-		tools = []ToolDef{}
+	if m.Activation.Mode != "" || m.Activation.Reason != "" {
+		cp := m.Activation
+		out.Activation = &cp
 	}
-	hooks := m.Hooks
-	if hooks == nil {
-		hooks = []Hook{}
-	}
-	caps := m.Capabilities
-	if caps == nil {
-		caps = []Capability{}
-	}
-	type wireManifest struct {
-		ManifestVersion int                 `json:"manifestVersion"`
-		ID              string              `json:"id"`
-		Version         string              `json:"version"`
-		DisplayName     string              `json:"displayName"`
-		API             VersionRange        `json:"api"`
-		Artifacts       map[string]Artifact `json:"artifacts"`
-		Tools           []ToolDef           `json:"tools"`
-		Hooks           []Hook              `json:"hooks"`
-		Capabilities    []Capability        `json:"capabilities"`
-	}
-	return json.Marshal(wireManifest{
-		ManifestVersion: m.ManifestVersion,
-		ID:              m.ID,
-		Version:         m.Version,
-		DisplayName:     m.DisplayName,
-		API:             m.API,
-		Artifacts:       artifacts,
-		Tools:           tools,
-		Hooks:           hooks,
-		Capabilities:    caps,
-	})
+	return json.Marshal(out)
 }
 
-// ParseManifest 严格解析外部插件的 manifest.json 原始字节，并执行全部结构与语义校验。
+var (
+	manifestRequiredFields = []string{
+		"manifestVersion", "id", "version", "displayName", "api", "runtime", "artifacts",
+	}
+	manifestOptionalFields = []string{
+		"description", "uiAssets", "activation", "observe", "manage",
+		"inject", "provides", "tools", "events", "interceptors",
+		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "limits",
+	}
+)
+
+// ParseManifest 严格解析外部插件的 v2 manifest.json 原始字节，并执行全部结构与语义校验。
 func ParseManifest(raw []byte) (Manifest, error) {
 	if len(raw) == 0 {
 		return Manifest{}, NewError(CodeInvalidManifest, "manifest is empty")
 	}
 	if len(raw) > MaxManifestBytes {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest exceeds 64 KiB limit")
+		return Manifest{}, NewError(CodeInvalidManifest, "manifest exceeds 128 KiB limit")
 	}
-	root, err := parseStrictJSON(raw, MaxJSONDepth)
+	root, err := strictjson.Parse(raw, MaxJSONDepth)
 	if err != nil {
 		return Manifest{}, NewError(CodeInvalidManifest, err.Error())
 	}
-	if root.kind != jObject {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest root must be a JSON object")
+	if err := root.CheckObjectFields(manifestRequiredFields, manifestOptionalFields); err != nil {
+		return Manifest{}, NewError(CodeInvalidManifest, err.Error())
 	}
-
-	requiredTop := map[string]bool{
-		"manifestVersion": false,
-		"id":              false,
-		"version":         false,
-		"displayName":     false,
-		"api":             false,
-		"artifacts":       false,
-		"tools":           false,
-		"hooks":           false,
-		"capabilities":    false,
-	}
-	for _, f := range root.fields {
-		if _, ok := requiredTop[f.key]; !ok {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("unknown manifest field %q", f.key))
-		}
-		if f.val.kind == jNull {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("manifest field %q must not be null", f.key))
-		}
-		requiredTop[f.key] = true
-	}
-	for k, seen := range requiredTop {
-		if !seen {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("missing required manifest field %q", k))
-		}
-	}
-
-	var m Manifest
-	mv, err := root.get("manifestVersion").asExactInt64()
+	mv, err := root.Get("manifestVersion").AsInt64()
 	if err != nil || mv != ManifestVersion {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifestVersion must be integer 1")
+		return Manifest{}, NewError(CodeInvalidManifest, "manifestVersion must be integer 2")
 	}
-	m.ManifestVersion = int(mv)
-
-	id, err := root.get("id").asString()
-	if err != nil {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest id must be a string")
+	r := strictjson.FieldReader{Node: root}
+	m := Manifest{
+		ManifestVersion: int(mv),
+		ID:              r.ReqStr("id"),
+		Version:         r.ReqStr("version"),
+		DisplayName:     r.ReqStr("displayName"),
+		Description:     r.OptStr("description"),
+		Runtime:         RuntimeKind(r.ReqStr("runtime")),
 	}
-	m.ID = id
-
-	ver, err := root.get("version").asString()
-	if err != nil {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest version must be a string")
+	if r.Err != nil {
+		return Manifest{}, NewError(CodeInvalidManifest, r.Err.Error())
 	}
-	m.Version = ver
-
-	dn, err := root.get("displayName").asString()
-	if err != nil {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest displayName must be a string")
-	}
-	m.DisplayName = dn
-
-	apiRange, err := decodeVersionRangeNode(root.get("api"))
-	if err != nil {
+	if m.API, err = decodeVersionRangeNode(root.Get("api")); err != nil {
 		return Manifest{}, NewError(CodeInvalidManifest, "manifest api: "+err.Error())
 	}
-	m.API = apiRange
-
-	artNode := root.get("artifacts")
-	if artNode.kind != jObject {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest artifacts must be an object")
+	if err := decodeManifestBody(root, &m); err != nil {
+		return Manifest{}, NewError(CodeInvalidManifest, err.Error())
 	}
-	m.Artifacts = make(map[string]Artifact, len(artNode.fields))
-	for _, af := range artNode.fields {
-		art, err := decodeArtifactNode(af.val)
-		if err != nil {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("manifest artifact %q: %s", af.key, err.Error()))
-		}
-		m.Artifacts[af.key] = art
-	}
-
-	toolsNode := root.get("tools")
-	if toolsNode.kind != jArray {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest tools must be an array")
-	}
-	m.Tools = make([]ToolDef, len(toolsNode.elems))
-	for i, elem := range toolsNode.elems {
-		td, err := decodeToolDefNode(elem)
-		if err != nil {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("manifest tools[%d]: %s", i, err.Error()))
-		}
-		m.Tools[i] = td
-	}
-
-	hooksNode := root.get("hooks")
-	if hooksNode.kind != jArray {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest hooks must be an array")
-	}
-	m.Hooks = make([]Hook, len(hooksNode.elems))
-	for i, elem := range hooksNode.elems {
-		s, err := elem.asString()
-		if err != nil {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("manifest hooks[%d] must be a string", i))
-		}
-		m.Hooks[i] = Hook(s)
-	}
-
-	capsNode := root.get("capabilities")
-	if capsNode.kind != jArray {
-		return Manifest{}, NewError(CodeInvalidManifest, "manifest capabilities must be an array")
-	}
-	m.Capabilities = make([]Capability, len(capsNode.elems))
-	for i, elem := range capsNode.elems {
-		s, err := elem.asString()
-		if err != nil {
-			return Manifest{}, NewError(CodeInvalidManifest, fmt.Sprintf("manifest capabilities[%d] must be a string", i))
-		}
-		m.Capabilities[i] = Capability(s)
-	}
-
 	if err := m.Validate(); err != nil {
 		return Manifest{}, err
 	}
 	return m, nil
+}
+
+func isValidTagName(s string) bool {
+	if len(s) == 0 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidServiceName(s string) bool {
+	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] == '.' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') || (c == '.' && s[i-1] == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidCustomScheme(s string) bool {
+	if len(s) < 2 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	switch s {
+	case "http", "https", "file", "data", "blob", "javascript", "ws", "wss",
+		"plume", "plume-plugin-ui", "media", "artifact", "scratch":
+		return false
+	default:
+		return true
+	}
+}
+
+func isValidDomainPattern(d string) bool {
+	if len(d) == 0 || len(d) > 253 {
+		return false
+	}
+	host := strings.TrimPrefix(d, "*.")
+	if host == "" || strings.Contains(host, "*") || !strings.Contains(host, ".") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			if c := label[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }

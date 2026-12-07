@@ -90,7 +90,7 @@ type RoleCatalogSummary struct {
 	WorkspaceCount int
 }
 
-// LoadRoles 按 workspace(.plume/agents/*.md) > user(~/.plume/agents/*.md) > builtin 优先级加载全部角色定义。
+// LoadRoles 按 workspace(.plume/agents/*.md) > user(~/.plume-mygo/agents/*.md) > builtin 优先级加载全部角色定义。
 func LoadRoles(workspaceDir, userHomeDir string) []RoleSpec {
 	roles, _ := LoadRolesForTools(workspaceDir, userHomeDir, nil)
 	return roles

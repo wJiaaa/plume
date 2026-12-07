@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 func TestControlledLauncherWaitPreservesBufferedStdoutAfterExit(t *testing.T) {
@@ -24,6 +26,7 @@ func TestControlledLauncherWaitPreservesBufferedStdoutAfterExit(t *testing.T) {
 	img := VerifiedImage{
 		PluginID:     "fixture.waitdrain",
 		Version:      "1.0.0",
+		Runtime:      pluginapi.RuntimeNativeBin,
 		BinarySHA256: binSHA,
 		Generation:   "test-gen",
 		StagedPath:   stagedPath,

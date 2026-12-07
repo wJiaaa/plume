@@ -2,13 +2,17 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 const commitMessageTimeout = 20 * time.Second
@@ -177,4 +181,216 @@ func stripMarkdownFence(text string) string {
 
 func isFenceTagByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+// CompactInput 承载 context.compact before 阶段只读快照，供外部策略提供自定义压缩建议。
+type CompactInput struct {
+	SessionID    string                `json:"sessionId,omitempty"`
+	Manual       bool                  `json:"manual,omitempty"`
+	IdleOnly     bool                  `json:"idleOnly,omitempty"`
+	Note         string                `json:"note,omitempty"`
+	Reason       string                `json:"reason,omitempty"`
+	WindowTokens int                   `json:"windowTokens,omitempty"`
+	Messages     []llm.Message         `json:"messages,omitempty"`
+	Effective    []llm.Message         `json:"effective,omitempty"`
+	PrevKeptFrom int                   `json:"prevKeptFrom,omitempty"`
+	PrevHeadLen  int                   `json:"prevHeadLen,omitempty"`
+	Record       session.ContextRecord `json:"record"`
+}
+
+// CompactSuggestion 描述 context.compact before 钩子的自定义压缩建议；Handled=false 表示交由本体压缩器执行。
+type CompactSuggestion struct {
+	Handled bool
+	Keep    int
+	Summary string
+	Head    []llm.Message
+	Via     string
+	Views   map[string][]string
+}
+
+// CompactOutcome 承载 context.compact after 阶段可观察的最终压缩结论。
+type CompactOutcome struct {
+	SessionID string `json:"sessionId,omitempty"`
+	Manual    bool   `json:"manual,omitempty"`
+	IdleOnly  bool   `json:"idleOnly,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Compacted bool   `json:"compacted"`
+	Via       string `json:"via,omitempty"`
+	KeptFrom  int    `json:"keptFrom,omitempty"`
+	Before    int    `json:"before,omitempty"`
+	After     int    `json:"after,omitempty"`
+	FromHook  bool   `json:"fromHook,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// CloneFileChangeRef 返回 FileChangeRef 的深拷贝，防止外层 AfterTool 钩子通过切片别名篡改本体文件变更记录。
+func CloneFileChangeRef(src *llm.FileChangeRef) *llm.FileChangeRef {
+	if src == nil {
+		return nil
+	}
+	return &llm.FileChangeRef{IDs: slices.Clone(src.IDs), Paths: slices.Clone(src.Paths), Warning: src.Warning}
+}
+
+func sortHooksStable(hooks []Hook) []Hook {
+	if len(hooks) <= 1 {
+		return hooks
+	}
+	sorted := true
+	for i := 1; i < len(hooks); i++ {
+		if hooks[i].Order < hooks[i-1].Order {
+			sorted = false
+			break
+		}
+	}
+	if sorted {
+		return hooks
+	}
+	cp := slices.Clone(hooks)
+	slices.SortStableFunc(cp, func(a, b Hook) int { return cmp.Compare(a.Order, b.Order) })
+	return cp
+}
+
+// ValidateCompactKeep 复核自定义压缩保留边界 keep：严格推进越过上次压缩头，且绝不拆散任何 tool_use/tool_result 配对。
+func ValidateCompactKeep(history []llm.Message, prevKeptFrom, keep int) error {
+	if len(history) == 0 || keep <= 0 || keep >= len(history) {
+		return fmt.Errorf("compact keep %d out of bounds (len=%d)", keep, len(history))
+	}
+	if prevKeptFrom > 0 && keep <= prevKeptFrom {
+		return fmt.Errorf("compact keep %d must be after previous compaction head %d", keep, prevKeptFrom)
+	}
+	if history[keep].IsToolResultOnly() || len(history[keep].ToolResults()) > 0 {
+		return fmt.Errorf("compact keep %d splits tool_result from prior tool_use", keep)
+	}
+	if len(history[keep-1].ToolUses()) > 0 {
+		return fmt.Errorf("compact keep %d splits tool_use from following tool_result", keep)
+	}
+	retiredUses := make(map[string]struct{})
+	for _, m := range history[:keep] {
+		for _, tu := range m.ToolUses() {
+			if tu.ID != "" {
+				retiredUses[tu.ID] = struct{}{}
+			}
+		}
+	}
+	for _, m := range history[keep:] {
+		for _, tr := range m.ToolResults() {
+			if _, split := retiredUses[tr.ToolUseID]; split {
+				return fmt.Errorf("compact keep %d separates tool_use %q from tool_result", keep, tr.ToolUseID)
+			}
+		}
+	}
+	return nil
+}
+
+func activeCompactionBaseline(raw []llm.Message, rec session.ContextRecord) (int, int) {
+	if len(rec.Compactions) == 0 {
+		return 0, 0
+	}
+	latest := rec.Compactions[len(rec.Compactions)-1]
+	if latest.KeptFrom < 0 || latest.KeptFrom > len(raw) {
+		return 0, 0
+	}
+	if latest.KeptFrom < len(raw) && latest.KeptStamp > 0 && raw[latest.KeptFrom].Timestamp != latest.KeptStamp {
+		return 0, 0
+	}
+	return latest.KeptFrom, len(latest.Head)
+}
+
+func (a *Agent) tryHookCompaction(ctx context.Context, opt compactSessionOptions, history []llm.Message, recordSeqs []int, rec session.ContextRecord, hooks []Hook) (compaction.CompactResult, bool) {
+	if len(hooks) == 0 || len(history) == 0 {
+		return compaction.CompactResult{}, false
+	}
+	prevKeptFrom, prevHeadLen := activeCompactionBaseline(history, rec)
+	effective := compaction.EffectiveMessages(history, rec)
+	in := CompactInput{
+		SessionID: opt.sessionID, Manual: opt.manual, IdleOnly: opt.idleOnly, Note: opt.note,
+		Reason: opt.reason, WindowTokens: opt.windowTokens, Messages: cloneLLMMessages(history),
+		Effective: cloneLLMMessages(effective), PrevKeptFrom: prevKeptFrom, PrevHeadLen: prevHeadLen, Record: rec,
+	}
+	for _, h := range sortHooksStable(hooks) {
+		if h.BeforeCompact == nil {
+			continue
+		}
+		sug, err := h.BeforeCompact(ctx, in)
+		if err != nil || !sug.Handled || ValidateCompactKeep(history, prevKeptFrom, sug.Keep) != nil {
+			continue
+		}
+		if res, ok := buildHookCompactResult(opt, history, recordSeqs, effective, rec, prevHeadLen, sug); ok {
+			return res, true
+		}
+	}
+	return compaction.CompactResult{}, false
+}
+
+func buildHookCompactResult(opt compactSessionOptions, history []llm.Message, recordSeqs []int, effective []llm.Message, rec session.ContextRecord, prevHeadLen int, sug CompactSuggestion) (compaction.CompactResult, bool) {
+	now := time.Now()
+	keep := sug.Keep
+	files := compaction.ExtractTouchedFiles(history[:keep])
+	head := cloneLLMMessages(sug.Head)
+	summary := strings.TrimSpace(sug.Summary)
+	if len(head) == 0 {
+		if summary == "" {
+			return compaction.CompactResult{}, false
+		}
+		head = compaction.BuildCompactedHeadForNext(summary, opt.note, files, now, history[keep].Role)
+	} else {
+		for _, m := range head {
+			if (m.Role != llm.RoleUser && m.Role != llm.RoleAssistant) || len(m.Content) == 0 {
+				return compaction.CompactResult{}, false
+			}
+		}
+	}
+	via := strings.TrimSpace(sug.Via)
+	if via == "" {
+		via = "hook"
+	}
+	afterSeq := keep - 1
+	if keep-1 < len(recordSeqs) {
+		afterSeq = recordSeqs[keep-1]
+	}
+	entry := session.CompactionEntry{
+		At: now.UnixMilli(), KeptFrom: keep, KeptStamp: history[keep].Timestamp, RetiredCount: keep,
+		Head: head, Via: via, Summary: summary, ReadFiles: files.ReadFiles, WrittenFiles: files.WrittenFiles, PreviousHeadLen: prevHeadLen,
+	}
+	run := session.CompactionRun{
+		ID: fmt.Sprintf("cmp-%d", now.UnixNano()), At: now.UnixMilli(), AfterSeq: afterSeq,
+		AfterStamp: history[keep-1].Timestamp, Manual: opt.manual, Note: strings.TrimSpace(opt.note),
+		Status: "done", Via: via, BeforeMsgs: len(effective), AfterMsgs: len(head) + (len(history) - keep),
+	}
+	nextRec := rec
+	nextRec.Compactions = append(slices.Clone(rec.Compactions), entry)
+	nextRec.Runs = append(slices.Clone(rec.Runs), run)
+	nextRec.Withheld = nil
+	viewsChanged := false
+	if len(sug.Views) > 0 {
+		merged := make(map[string][]string, len(rec.Views)+len(sug.Views))
+		for k, v := range rec.Views {
+			merged[k] = slices.Clone(v)
+		}
+		for k, v := range sug.Views {
+			merged[k] = slices.Clone(v)
+		}
+		nextRec.Views, nextRec.ViewsAt, viewsChanged = merged, now.UnixMilli(), true
+	}
+	return compaction.CompactResult{Compacted: true, ViewsChanged: viewsChanged, Entry: entry, Run: run, Record: nextRec}, true
+}
+
+func (a *Agent) notifyAfterCompact(ctx context.Context, opt compactSessionOptions, res compaction.CompactResult, fromHook bool, err error, hooks []Hook) {
+	if len(hooks) == 0 {
+		return
+	}
+	out := CompactOutcome{
+		SessionID: opt.sessionID, Manual: opt.manual, IdleOnly: opt.idleOnly, Reason: opt.reason,
+		Compacted: res.Compacted && err == nil, Via: res.Entry.Via, KeptFrom: res.Entry.KeptFrom,
+		Before: res.Run.BeforeMsgs, After: res.Run.AfterMsgs, FromHook: fromHook,
+	}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	ordered := sortHooksStable(hooks)
+	for i := len(ordered) - 1; i >= 0; i-- {
+		if ordered[i].AfterCompact != nil {
+			_ = ordered[i].AfterCompact(ctx, out)
+		}
+	}
 }

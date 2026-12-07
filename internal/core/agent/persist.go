@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -39,6 +40,16 @@ func (a *Agent) sessionRepetitionWatch(sessionID string, reset bool) *guard.Repe
 		w.ResetForNewUserTurn()
 	}
 	return w
+}
+
+// ResetRepetitionWatch 在撤回或截断会话后清除重复调用检测器历史，避免被截断轮次误触发后续熔断。
+func (a *Agent) ResetRepetitionWatch(sessionID string) {
+	if a == nil || sessionID == "" {
+		return
+	}
+	a.alwaysMu.Lock()
+	delete(a.repWatch, sessionID)
+	a.alwaysMu.Unlock()
 }
 
 // ForgetSession 释放指定会话在内存中的重复检测、投递总线、缓存前缀追踪与会话级授权状态。
@@ -374,4 +385,15 @@ func ensureTurnID(id string) string {
 		return id
 	}
 	return newTurnID()
+}
+
+func batchDeliveryMeta(batch delivery.Batch) *session.RecordDeliveryMeta {
+	sum, ok := batch.DeliverySummary()
+	if !ok {
+		return nil
+	}
+	return &session.RecordDeliveryMeta{
+		Kind: sum.Kind, SourceSession: sum.SourceSession,
+		Status: sum.Status, Summary: sum.Summary, Details: sum.Details,
+	}
 }

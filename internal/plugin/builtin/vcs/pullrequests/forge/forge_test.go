@@ -223,7 +223,11 @@ func TestFourPlatformsMockHTTPFlows(t *testing.T) {
 		case strings.HasSuffix(r.URL.RawPath, "/diffs"):
 			return jsonResp(200, `[{"old_path":"a.go","new_path":"a.go","diff":"@@ -1 +1 @@\n-a\n+b"}]`), nil
 		case strings.HasSuffix(r.URL.RawPath, "/notes"):
-			return jsonResp(200, `[]`), nil
+			return jsonResp(200, `[{"id":1,"body":"<ul><li>sys</li></ul>","system":true,"author":{"username":"gluser"}},{"id":2,"body":"LGTM","system":false,"author":{"username":"alice"}}]`), nil
+		case strings.HasSuffix(r.URL.RawPath, "/approvals"):
+			return jsonResp(200, `{"approved":true,"approved_by":[{"user":{"username":"alice"}}]}`), nil
+		case strings.HasSuffix(r.URL.RawPath, "/commits"):
+			return jsonResp(200, `[{"id":"b3201ea012345","short_id":"b3201ea","title":"feat: init","author_name":"gluser","created_at":"2026-12-07T08:00:00Z"}]`), nil
 		default:
 			return jsonResp(404, `{}`), nil
 		}
@@ -240,6 +244,12 @@ func TestFourPlatformsMockHTTPFlows(t *testing.T) {
 	glDet, err := gl.GetDetail(ctx, "org/sub/srv", 7, true, true)
 	if err != nil || len(glDet.Diff.Files) != 1 {
 		t.Fatalf("gitlab detail failed: %+v err=%v", glDet, err)
+	}
+	if len(glDet.Comments) != 1 || glDet.Comments[0].Body != "LGTM" {
+		t.Fatalf("gitlab system notes must be filtered, got comments=%+v", glDet.Comments)
+	}
+	if len(glDet.Commits) != 1 || glDet.Commits[0].SHA != "b3201ea" || len(glDet.Reviewers) != 1 || glDet.Reviewers[0].State != "APPROVED" {
+		t.Fatalf("gitlab commits/approvals mismatch: commits=%+v reviewers=%+v", glDet.Commits, glDet.Reviewers)
 	}
 
 	// 3. Gitee（扫描最近推送最多 20 仓，无 reviewed 组）

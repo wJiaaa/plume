@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -221,29 +220,42 @@ func resolveComposerModel(a *state.App, h *Host, sessionID, want string) (state.
 	return a.ActiveModel()
 }
 
-func (p *Plugin) defaultModelAndEffort(sessionID string) (string, string) {
+func (p *Plugin) defaultModelAndEffort() (string, string) {
 	if p.app == nil {
 		return "", string(llm.ThinkingMedium)
 	}
-	modelID := ""
-	effort := string(p.app.Prefs.ResolvedThinkingEffort())
-	if s, ok := p.app.FindSession(sessionID); ok {
-		if s.Model != "" {
-			modelID = s.Model
-		}
-		if s.ThinkingEffort != "" {
-			effort = s.ThinkingEffort
-		}
+	// 对齐 Electron PluginModelControls：未选择时展示默认模型与默认思考档位，不跟随父会话覆盖。
+	modelID := strings.TrimSpace(p.app.Prefs.Model)
+	if modelID != "" && p.app.ModelIndexByID(modelID) < 0 {
+		modelID = ""
 	}
 	if modelID == "" {
 		if mdl, ok := p.app.ActiveModel(); ok {
 			modelID = mdl.Id
 		}
 	}
+	effort := string(p.app.Prefs.ResolvedThinkingEffort())
 	if effort == "" {
 		effort = string(llm.ThinkingOff)
 	}
 	return modelID, effort
+}
+
+func (p *Plugin) resolveComposerModelInfo(modelID string) (state.ComposerModel, bool) {
+	if p.app == nil {
+		return state.ComposerModel{}, false
+	}
+	if id := strings.TrimSpace(modelID); id != "" {
+		if idx := p.app.ModelIndexByID(id); idx >= 0 {
+			return p.app.Models[idx], true
+		}
+		for _, m := range p.app.Models {
+			if m.ModelID == id {
+				return m, true
+			}
+		}
+	}
+	return p.app.ActiveModel()
 }
 
 func (p *Plugin) modelDisplayName(modelID string, txt uiStrings) string {
@@ -272,15 +284,6 @@ func (p *Plugin) modelDisplayName(modelID string, txt uiStrings) string {
 	return txt.modelDefault
 }
 
-func standardEfforts() []string {
-	return []string{
-		string(llm.ThinkingOff),
-		string(llm.ThinkingLow),
-		string(llm.ThinkingMedium),
-		string(llm.ThinkingHigh),
-	}
-}
-
 func (p *Plugin) spawnedChildrenOf(originID string) []session.Summary {
 	if p.app == nil || strings.TrimSpace(originID) == "" {
 		return nil
@@ -291,7 +294,7 @@ func (p *Plugin) spawnedChildrenOf(originID string) []session.Summary {
 		if s.IsChild() || s.IsSubsession() {
 			continue
 		}
-		if s.SpawnOriginID() == oid {
+		if s.SpawnOriginID() == oid || strings.TrimSpace(s.ForkedFrom) == oid {
 			out = append(out, s)
 		}
 	}
@@ -306,17 +309,18 @@ func (p *Plugin) spawnedChildrenOf(originID string) []session.Summary {
 
 type linkedSessionState struct {
 	summary      session.Summary
-	stripStatus  cards.HandedOffStatus
 	running      bool
 	waiting      bool
+	stopped      bool
 	failed       bool
+	done         bool
 	currentStep  string
 	waitingTitle string
 	elapsed      string
 }
 
 func (p *Plugin) inspectLinkedSession(sum session.Summary, now time.Time) linkedSessionState {
-	st := linkedSessionState{summary: sum, stripStatus: cards.HandedOffDone}
+	st := linkedSessionState{summary: sum}
 	if p.app == nil {
 		return st
 	}
@@ -339,18 +343,26 @@ func (p *Plugin) inspectLinkedSession(sum session.Summary, now time.Time) linked
 			}
 		}
 	}
-	if sum.Stop != nil && sum.Stop.Reason == "error" && !st.running {
-		st.failed = true
+	if !st.running && p.hasSessionBackgroundWork(sum.ID) {
+		st.running = true
 	}
-	switch {
-	case st.waiting:
-		st.stripStatus = cards.HandedOffWaiting
-	case st.running:
-		st.stripStatus = cards.HandedOffRunning
-	case st.failed:
-		st.stripStatus = cards.HandedOffFailed
-	default:
-		st.stripStatus = cards.HandedOffDone
+	if !st.running && sum.Stop != nil {
+		switch strings.ToLower(strings.TrimSpace(string(sum.Stop.Reason))) {
+		case "aborted", "cancelled", "canceled", "interrupted":
+			st.stopped = true
+		case "error", "max_turns", "stalled":
+			st.failed = true
+		case "done", "completed":
+			st.done = true
+		}
+	}
+	if !st.running && !st.stopped && !st.failed && !st.done {
+		switch p.app.SessionActivity(sum.ID) {
+		case state.ActivityFailed:
+			st.failed = true
+		case state.ActivityDone:
+			st.done = true
+		}
 	}
 	st.elapsed = formatLinkedDuration(sum, st.running, now)
 	return st
@@ -365,15 +377,10 @@ func formatLinkedDuration(sum session.Summary, running bool, now time.Time) stri
 	if !running && sum.UpdatedAt > sum.CreatedAt {
 		end = time.UnixMilli(sum.UpdatedAt)
 	}
-	d := end.Sub(start)
-	if d < 0 {
-		d = 0
+	secs := max(0, int(end.Sub(start)/time.Second))
+	mins := secs / 60
+	if mins < 60 {
+		return fmt.Sprintf("%d:%02d", mins, secs%60)
 	}
-	if d < time.Minute {
-		return fmt.Sprintf("%ds", max(1, int(d.Seconds())))
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	}
-	return fmt.Sprintf("%dh", int(d.Hours()))
+	return fmt.Sprintf("%d:%02d", mins/60, mins%60)
 }

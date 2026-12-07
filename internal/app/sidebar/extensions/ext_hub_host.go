@@ -15,7 +15,6 @@ import (
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/skills"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
@@ -59,6 +58,29 @@ func BuildRailNavItems(c *ui.Context, p theme.Palette, nav *stateext.SidebarNavS
 	})
 }
 
+// LocalUploadApproval 转发自 market.LocalUploadApproval，便于宿主接线层直接引用。
+type LocalUploadApproval = extmarket.LocalUploadApproval
+
+// PluginDetailInfo 描述已发现本地/开发/市场插件的展示与权限元数据，
+// 供未收录于在线目录的纯本地插件合成详情页 coremarket.Entry（无磁盘 I/O）。
+type PluginDetailInfo struct {
+	ID                string
+	Name              string
+	Description       string
+	Version           string
+	Author            string
+	Homepage          string
+	License           string
+	Runtime           string
+	ProtocolVersion   int
+	Observe           string
+	Manage            string
+	Permissions       []string
+	Dir               string
+	HasSettings       bool
+	HasInlineSettings bool
+}
+
 // HubHost 向「插件市场」中心页注入全部数据源与业务回调，完全解耦 *state.App。
 type HubHost struct {
 	WorkspaceDir       string
@@ -82,14 +104,27 @@ type HubHost struct {
 	OnWriteSkillWithAgent   func()
 	OnOpenPersonalSkillsDir func()
 
-	OnEnsureMarketCatalog  func(force bool)
-	OnInstallMarketEntry   func(entry coremarket.Entry)
-	OnUninstallMarketEntry func(entry coremarket.Entry)
-	OnLoadMarketReadme     func(entry coremarket.Entry)
-	OnTryMarketPrompt      func(prompt string)
-	OnCreatePluginWithAI   func()
-	OnUpdateAllMarket      func()
-	PluginSources          []coremarket.ResolvedPluginSource
+	OnEnsureMarketCatalog     func(force bool)
+	OnInstallMarketEntry      func(entry coremarket.Entry)
+	OnUninstallMarketEntry    func(entry coremarket.Entry)
+	OnLoadMarketReadme        func(entry coremarket.Entry)
+	OnTryMarketPrompt         func(prompt string)
+	OnCreatePluginWithAI      func()
+	OnPickLocalPluginDir      func(onPicked func(dir string))
+	OnInspectLocalDir         func(dir string)
+	OnConfirmLocalUpload      func(approval LocalUploadApproval) error
+	OnInstallLocalPlugin      func(srcDir string) error // 兼容旧接线，优先使用 OnConfirmLocalUpload
+	OnUninstallLocalPlugin    func(pluginID string) error
+	OnClaimSteward            func(pluginID string) error
+	OnStopSteward             func()
+	OnOpenPluginSettings      func(pluginID string)
+	BuildPluginInlineSettings func(pluginID string, c *ui.Context, p theme.Palette) bool
+	OnUpdateAllMarket         func()
+	PluginSources             []coremarket.ResolvedPluginSource
+	PluginMeta                map[string]stateext.InstalledPluginMeta
+	PluginDetailMeta          func(pluginID string) (PluginDetailInfo, bool)
+	StewardActivePluginID     string
+	StewardDisplayName        string
 
 	OnToggleSkill      func(skillPath string, enabled bool) error
 	OnToggleCollection func(collectionID string, enabled bool) error
@@ -173,17 +208,10 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 			}
 			center.Children(func() {
 				if focusedID := strings.TrimSpace(st.Market.FocusedEntryID); focusedID != "" {
-					if entry, ok := st.Market.Catalog.FindEntry(focusedID); ok {
+					if entry, ok := resolveDetailEntry(st, host, focusedID); ok {
 						buildHubNotices(c, p, st, ic)
-						readme := st.Market.Readmes[entry.ID+"@"+entry.Version]
-						extmarket.BuildDetailView(c, p, st, entry, readme, st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError, "其他", extmarket.DetailCallbacks{
-							OnBack:          st.Market.CloseDetail,
-							OnInstall:       host.OnInstallMarketEntry,
-							OnUninstall:     host.OnUninstallMarketEntry,
-							OnGoToInstalled: func(tab stateext.HubTab) { st.SetTab(tab); st.Market.SetFilter(tab, stateext.FilterInstalled) },
-							OnTryPrompt:     host.OnTryMarketPrompt,
-							OnOpenURL:       host.OnOpenURL,
-						})
+						readme := lookupDetailReadme(st, entry)
+						extmarket.BuildDetailView(c, p, st, entry, readme, st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError, "其他", detailCallbacksFor(st, host, entry))
 						return
 					}
 					st.Market.CloseDetail()
@@ -191,7 +219,7 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 
 				ui.Column(c.Key("ext-hub-container")).FillWidth().MaxWidth(1040).Children(func() {
 					buildMarketKindHeader(c, p, st, host, lbl)
-					buildMarketFilterBar(c, p, st)
+					extmarket.BuildTabFilterBar(c, p, st, "已安装", "全部分类", "更多", "其他")
 					buildHubNotices(c, p, st, ic)
 
 					switch st.ActiveTab {
@@ -258,8 +286,8 @@ func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState
 		ShowProject:        tab == stateext.TabSkills && installed,
 		ShowAddSkill:       tab == stateext.TabSkills && (host.OnWriteSkillWithAgent != nil || host.OnOpenPersonalSkillsDir != nil),
 		ShowAddConn:        tab == stateext.TabConnectors,
-		ShowNewPlugin:      tab == stateext.TabPlugins && host.OnCreatePluginWithAI != nil,
-		OutdatedCount:      countOutdatedMarketEntries(st.Market.Catalog),
+		ShowNewPlugin:      tab == stateext.TabPlugins && (host.OnCreatePluginWithAI != nil || host.OnPickLocalPluginDir != nil),
+		OutdatedCount:      extmarket.CountOutdatedEntries(st.Market.Catalog),
 		OnRefresh: func() {
 			if host.OnRefresh != nil {
 				host.OnRefresh()
@@ -272,7 +300,14 @@ func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState
 		OnWriteSkill:    host.OnWriteSkillWithAgent,
 		OnOpenSkillDir:  host.OnOpenPersonalSkillsDir,
 		OnCreatePlugin:  host.OnCreatePluginWithAI,
-		OnUpdateAll:     host.OnUpdateAllMarket,
+		OnPickLocalPlugin: func() {
+			if host.OnPickLocalPluginDir != nil {
+				host.OnPickLocalPluginDir(func(dir string) {
+					extmarket.StartLocalPluginReview(st, dir, host.OnInspectLocalDir)
+				})
+			}
+		},
+		OnUpdateAll: host.OnUpdateAllMarket,
 		OnAddConnector: func() {
 			st.ActionError = ""
 			st.Market.SetFilter(stateext.TabConnectors, stateext.FilterInstalled)
@@ -281,26 +316,48 @@ func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState
 	})
 }
 
-func buildMarketFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState) {
-	kind := coremarket.KindSkill
-	if st.ActiveTab == stateext.TabConnectors {
-		kind = coremarket.KindConnector
-	} else if st.ActiveTab == stateext.TabPlugins {
-		kind = coremarket.KindPlugin
+func detailCallbacksFor(st *stateext.HubState, host HubHost, entry coremarket.Entry) extmarket.DetailCallbacks {
+	meta := host.PluginMeta[entry.ID]
+	info, _ := lookupPluginDetailInfo(host, entry.ID)
+	src, hasSrc := findPluginSource(host.PluginSources, entry.ID)
+	pluginDir := firstNonEmpty(meta.Dir, info.Dir, src.Dir)
+	hasInlineSettings := meta.HasInlineSettings || info.HasInlineSettings
+	cb := extmarket.DetailCallbacks{
+		OnBack:                st.Market.CloseDetail,
+		OnInstall:             host.OnInstallMarketEntry,
+		OnUninstall:           host.OnUninstallMarketEntry,
+		OnGoToInstalled:       func(tab stateext.HubTab) { st.SetTab(tab); st.Market.SetFilter(tab, stateext.FilterInstalled) },
+		OnTryPrompt:           host.OnTryMarketPrompt,
+		OnOpenURL:             host.OnOpenURL,
+		PluginDir:             pluginDir,
+		Runtime:               firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
+		ObserveScope:          firstNonEmpty(meta.Observe, info.Observe),
+		ManageScope:           firstNonEmpty(meta.Manage, info.Manage),
+		ExtraPermissions:      mergeUniqueStrings(meta.Capabilities, info.Permissions),
+		StewardActivePluginID: host.StewardActivePluginID,
+		StewardDisplayName:    host.StewardDisplayName,
+		HasSettings:           meta.HasSettings || hasInlineSettings || info.HasSettings,
+		OnClaimSteward:        host.OnClaimSteward,
+		OnStopSteward:         host.OnStopSteward,
+		OnOpenPluginSettings:  host.OnOpenPluginSettings,
 	}
-	entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, kind)
-	shelves := coremarket.Shelves(entries)
-	names := make([]string, 0, len(shelves))
-	for _, s := range shelves {
-		names = append(names, s.Category)
+	if hasSrc && src.Origin == coremarket.OriginLocal && host.OnUninstallLocalPlugin != nil {
+		id := entry.ID
+		cb.OnUninstallLocal = func() {
+			if err := host.OnUninstallLocalPlugin(id); err != nil {
+				st.ActionError = err.Error()
+				return
+			}
+			st.Market.CloseDetail()
+		}
 	}
-	maxInline := 5
-	if st.Market.LastWidth > 0 && st.Market.LastWidth < 760 {
-		maxInline = 2
-	} else if st.Market.LastWidth > 0 && st.Market.LastWidth < 960 {
-		maxInline = 4
+	if hasInlineSettings && host.BuildPluginInlineSettings != nil {
+		id := entry.ID
+		cb.BuildInlineSettings = func(ctx *ui.Context, pal theme.Palette) bool {
+			return host.BuildPluginInlineSettings(id, ctx, pal)
+		}
 	}
-	extmarket.BuildFilterBar(c, p, st, st.ActiveTab, names, "已安装", "全部分类", "更多", "其他", maxInline)
+	return cb
 }
 
 func catalogCallbacks(st *stateext.HubState, host HubHost) extmarket.CatalogCallbacks {
@@ -318,70 +375,22 @@ func catalogCallbacks(st *stateext.HubState, host HubHost) extmarket.CatalogCall
 	}
 }
 
-func buildHubNotices(c *ui.Context, p theme.Palette, st *stateext.HubState, ic Icons) {
-	if errMsg := strings.TrimSpace(st.ActionError); errMsg != "" {
-		ui.Box(c.Key("ext-hub-err")).FillWidth().Padding(theme.Space12, 0, 0, 0).Children(func() {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key: "ext-hub-err-banner", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg,
-			})
-		})
+func openPluginDetail(st *stateext.HubState, host HubHost, pluginID string) {
+	id := strings.TrimSpace(pluginID)
+	if st == nil || id == "" {
+		return
 	}
-	if note := strings.TrimSpace(st.ActionNotice); note != "" {
-		ui.Box(c.Key("ext-hub-note")).FillWidth().Padding(theme.Space12, 0, 0, 0).Children(func() {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key: "ext-hub-note-banner", Tone: feedback.BannerInfo, Icon: ic.Check, Detail: note,
-			})
-		})
-	}
-}
-
-func applyHubErr(st *stateext.HubState, err error) bool {
-	if err != nil {
-		st.ActionError = err.Error()
-		return false
-	}
-	st.ActionError = ""
-	return true
-}
-
-func hubTabLabel(tab stateext.HubTab, lbl Labels) string {
-	switch tab {
-	case stateext.TabConnectors:
-		return lbl.TabConnectors
-	case stateext.TabPlugins:
-		return lbl.TabPlugins
-	default:
-		return lbl.TabSkills
-	}
-}
-
-func resolveBreadcrumbLeaf(st *stateext.HubState, host HubHost) string {
-	if focused := strings.TrimSpace(st.Market.FocusedEntryID); focused != "" {
-		if entry, ok := st.Market.Catalog.FindEntry(focused); ok && entry.Name != "" {
-			return entry.Name
-		}
-		return focused
-	}
-	if st.DrillCollectionID != "" {
-		for _, col := range host.SkillResult.Collections {
-			if col.ID == st.DrillCollectionID {
-				if strings.TrimSpace(col.Label) != "" {
-					return col.Label
-				}
-				return col.ID
-			}
-		}
-		return st.DrillCollectionID
-	}
-	return ""
-}
-
-func countOutdatedMarketEntries(snap coremarket.CatalogSnapshot) int {
-	n := 0
-	for _, e := range snap.Entries {
-		if snap.IsOutdated(e) {
-			n++
+	st.Market.OpenDetail(id)
+	if host.OnLoadMarketReadme != nil {
+		if entry, ok := resolveDetailEntry(st, host, id); ok {
+			host.OnLoadMarketReadme(entry)
 		}
 	}
-	return n
+}
+
+func pluginSourceCardCallbacks(st *stateext.HubState, host HubHost) extmarket.PluginSourceCardCallbacks {
+	return extmarket.PluginSourceCardCallbacks{
+		OnOpenDetail:     func(id string) { openPluginDetail(st, host, id) },
+		OnUninstallLocal: host.OnUninstallLocalPlugin,
+	}
 }

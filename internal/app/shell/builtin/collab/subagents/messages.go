@@ -1,68 +1,39 @@
 // Package subagents 实现 plume.subagents 内置插件的 L3 原生 MyGo UI 贡献与宿主运行时集成。
 // 本包严禁反向导入 plume/internal/app/shell，亦严禁直引 internal/plugin/host 或 pkg/pluginsdk。
-// messages.go 提供子智能体插件自包含的中英双语文案与语义角色颜色/状态映射。
+// messages.go 提供子智能体插件自包含的中英双语文案（对齐 Electron messages.ts）与状态/耗时格式化辅助。
 package subagents
 
 import (
 	"fmt"
 	"runtime"
+	"sort"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 type msgBundle struct {
-	en                    bool
-	PluginName            string
-	PluginDesc            string
-	PanelTitle            string
-	PanelDesc             string
-	EmptyTitle            string
-	EmptySubtitle         string
-	SourceCardTitle       string
-	ReportTitle           string
-	FindingsTitle         string
-	WarningsTitle         string
-	ContinueBtn           string
-	RedispatchBtn         string
-	StopBtn               string
-	OpenPanelTip          string
-	DraftFilledToast      string
-	StatusQueued          string
-	StatusRunning         string
-	StatusDone            string
-	StatusFailed          string
-	StatusStopped         string
-	StatusWaitingApproval string
-	EnvSectionTitle       string
-	EnvAttentionApproval  string
-	MentionCategory       string
-	CmdOpenPanel          string
-	CmdStopAll            string
-	SettingsHeader        string
-	SettingsInheritModel  string
-	SettingsThinkingLabel string
-	SettingsModelLabel    string
-	SettingsSourceBuiltin string
-	SettingsSourceUser    string
-	SettingsSourceProject string
-	SettingsMarkdownHint  string
-	DeliveryPrefix        string
-	StoppedActionTitle    string
-	IncompleteHint        string
-	ThinkingInherit       string
-	ThinkingOff           string
-	ThinkingLow           string
-	ThinkingMedium        string
-	ThinkingHigh          string
-	ReconnectingLabel     string
-	IncompleteReportBadge string
-	CopyReportLabel       string
+	en                                                                       bool
+	PluginName, PluginDesc, PanelTitle, PanelDesc, EmptyTitle, EmptySubtitle string
+	NoSessionTitle, NoOutputTitle                                            string
+	TaskBriefHeader, ExpandAll, CollapseText, DefaultTaskTitle               string
+	ReportToParent, ReportIncomplete, ReportUnsent, EmptyValue               string
+	ContinueBtn, RedispatchBtn, DraftedBtn, WayBackTip                       string
+	StopBtn, StopTaskTip, OpenPanelTip, DraftFilledToast                     string
+	StatusQueued, StatusRunning, StatusStarting, StatusDone, StatusFailed    string
+	StatusStopped, StatusWaitingApproval, ReconnectingLabel                  string
+	EnvSectionTitle, MentionCategory, CmdOpenPanel, CmdStopAll               string
+	DeliveryFromOne, DeliveryFromMany, DeliveryFailedOne, DeliveryFailedMany string
+	DeliveryIncomplete                                                       string
+	SteerPlaceholderRunning, SteerPlaceholderFinished, SteerPlaceholderEmpty string
+	SteerPlaceholderQueued, ModelBadgeTip                                    string
+	CopyReportLabel, CopiedLabel, PassedTrue, PassedFalse, BoolYes, BoolNo   string
 }
 
 func isEnglishLocale(c *ui.Context, m locales.Messages) bool {
@@ -77,101 +48,59 @@ func isEnglishLocale(c *ui.Context, m locales.Messages) bool {
 func bundleFor(c *ui.Context, m locales.Messages) msgBundle {
 	if isEnglishLocale(c, m) {
 		return msgBundle{
-			en:                    true,
-			PluginName:            "Subagents",
-			PluginDesc:            "Dispatch specialized background subagents in parallel with role personas, structured handoffs, and live inspection.",
-			PanelTitle:            "Subagents",
-			PanelDesc:             "Inspect background subagent runs, structured findings, and steer active tasks.",
-			EmptyTitle:            "No subagents yet",
-			EmptySubtitle:         "Mention @explore, @review, or ask the assistant to delegate tasks in parallel.",
-			SourceCardTitle:       "Task Prompt & Origin",
-			ReportTitle:           "Conclusion & Report",
-			FindingsTitle:         "Findings",
-			WarningsTitle:         "Validation Warnings",
-			ContinueBtn:           "Continue",
-			RedispatchBtn:         "Re-dispatch",
-			StopBtn:               "Stop",
-			OpenPanelTip:          "Open Subagents panel",
-			DraftFilledToast:      "Draft placed in parent composer (press Enter to send)",
-			StatusQueued:          "Queued",
-			StatusRunning:         "Running",
-			StatusDone:            "Done",
-			StatusFailed:          "Failed",
-			StatusStopped:         "Stopped",
-			StatusWaitingApproval: "Awaiting approval",
-			EnvSectionTitle:       "Subagents",
-			EnvAttentionApproval:  "Subagent awaiting approval",
-			MentionCategory:       "Subagents",
-			CmdOpenPanel:          "Toggle Subagents Panel",
-			CmdStopAll:            "Stop All Running Subagents",
-			SettingsHeader:        "Subagent Roles",
-			SettingsInheritModel:  "Follow session model",
-			SettingsThinkingLabel: "Thinking",
-			SettingsModelLabel:    "Model",
-			SettingsSourceBuiltin: "Built-in",
-			SettingsSourceUser:    "User",
-			SettingsSourceProject: "Project",
-			SettingsMarkdownHint:  "Markdown roles loaded from ~/.plume/agents (%d) and .plume/agents (%d)",
-			DeliveryPrefix:        "Message from @%s · %s",
-			StoppedActionTitle:    "Stopped subagent",
-			IncompleteHint:        "Incomplete run — load a follow-up draft into the main composer:",
-			ThinkingInherit:       "Inherit",
-			ThinkingOff:           "Off",
-			ThinkingLow:           "Low",
-			ThinkingMedium:        "Medium",
-			ThinkingHigh:          "High",
-			ReconnectingLabel:     "Reconnecting",
-			IncompleteReportBadge: "Incomplete report",
-			CopyReportLabel:       "Copy report",
+			en: true, PluginName: "Sub-agents",
+			PluginDesc: "Dispatch specialized background sub-agents in parallel with role personas, structured handoffs, and live inspection.",
+			PanelTitle: "Sub-agents", PanelDesc: "Inspect background sub-agent runs, structured findings, and steer active tasks.",
+			EmptyTitle: "No sub-agents yet", EmptySubtitle: "Mention @explore, @review, or ask the assistant to delegate tasks in parallel.",
+			NoSessionTitle: "Open a conversation first", NoOutputTitle: "No final output",
+			TaskBriefHeader: "Task from the main agent", ExpandAll: "Show all", CollapseText: "Show less", DefaultTaskTitle: "Subtask",
+			ReportToParent: "Reported to the main agent", ReportIncomplete: "Incomplete report",
+			ReportUnsent: "Saved, not delivered to the main agent", EmptyValue: "None",
+			ContinueBtn: "Continue", RedispatchBtn: "Re-dispatch", DraftedBtn: "Placed in composer",
+			WayBackTip: "Places draft in main composer so you can edit before sending",
+			StopBtn:    "Stop", StopTaskTip: "Stop this sub-agent (main chat continues)", OpenPanelTip: "View in panel",
+			DraftFilledToast: "Draft placed in parent composer (press Enter to send)",
+			StatusQueued:     "Queued", StatusRunning: "Working", StatusStarting: "Starting",
+			StatusDone: "Done", StatusFailed: "Failed", StatusStopped: "Stopped",
+			StatusWaitingApproval: "Awaiting approval", ReconnectingLabel: "Reconnecting",
+			EnvSectionTitle: "Sub-agents", MentionCategory: "Sub-agents",
+			CmdOpenPanel: "Toggle Sub-agents Panel", CmdStopAll: "Stop All Running Sub-agents",
+			DeliveryFromOne: "Message from @%s", DeliveryFromMany: "Messages from %d sub-agents",
+			DeliveryFailedOne: "failed", DeliveryFailedMany: "%d failed", DeliveryIncomplete: "incomplete",
+			SteerPlaceholderRunning: "Steer this sub-agent (attachments allowed)",
+			SteerPlaceholderQueued:  "Waiting in queue…", SteerPlaceholderFinished: "This sub-agent has finished",
+			SteerPlaceholderEmpty: "No sub-agents yet",
+			ModelBadgeTip:         "Fixed when dispatched and cannot be changed mid-run. Change defaults in Settings › Agents.",
+			CopyReportLabel:       "Copy report", CopiedLabel: "Copied",
+			PassedTrue: "Passed", PassedFalse: "Failed", BoolYes: "Yes", BoolNo: "No",
 		}
 	}
 	return msgBundle{
-		en:                    false,
-		PluginName:            "子 Agent",
-		PluginDesc:            "后台并行派发专职子智能体（内置 8 种角色、支持自定义 Markdown 角色、检查点护栏与实时插话查看）。",
-		PanelTitle:            "子 Agent",
-		PanelDesc:             "查看后台子智能体运行进度、结构化结论与发现，并在运行中实时插话。",
-		EmptyTitle:            "当前会话暂无子 Agent",
-		EmptySubtitle:         "可在输入框输入 @explore / @review 提及角色，或让助手并行派发后台子任务。",
-		SourceCardTitle:       "任务来源与指令",
-		ReportTitle:           "最终结论与汇报",
-		FindingsTitle:         "发现列表",
-		WarningsTitle:         "结构化校验告警",
-		ContinueBtn:           "接着跑",
-		RedispatchBtn:         "重新派发",
-		StopBtn:               "停止",
-		OpenPanelTip:          "打开子 Agent 面板",
-		DraftFilledToast:      "已写入父会话输入框草稿，确认后手动发送",
-		StatusQueued:          "排队中",
-		StatusRunning:         "运行中",
-		StatusDone:            "已完成",
-		StatusFailed:          "失败",
-		StatusStopped:         "已停止",
-		StatusWaitingApproval: "等待审批",
-		EnvSectionTitle:       "子 Agent",
-		EnvAttentionApproval:  "子 Agent 等待审批",
-		MentionCategory:       "子 Agent 角色",
-		CmdOpenPanel:          "打开 / 收起子 Agent 面板",
-		CmdStopAll:            "停止当前会话全部运行中子 Agent",
-		SettingsHeader:        "子 Agent 角色配置",
-		SettingsInheritModel:  "跟随主会话模型",
-		SettingsThinkingLabel: "思考档位",
-		SettingsModelLabel:    "模型",
-		SettingsSourceBuiltin: "内置",
-		SettingsSourceUser:    "用户",
-		SettingsSourceProject: "项目",
-		SettingsMarkdownHint:  "自定义 Markdown 角色：用户目录 ~/.plume/agents（%d 个）· 项目目录 .plume/agents（%d 个）",
-		DeliveryPrefix:        "消息来自 @%s · %s",
-		StoppedActionTitle:    "已停止子任务",
-		IncompleteHint:        "任务未完成，可将续跑指令填入主输入框草稿（不自动发送）：",
-		ThinkingInherit:       "继承",
-		ThinkingOff:           "关闭",
-		ThinkingLow:           "低",
-		ThinkingMedium:        "中",
-		ThinkingHigh:          "高",
-		ReconnectingLabel:     "重连中",
-		IncompleteReportBadge: "未完成的回报",
-		CopyReportLabel:       "复制报告",
+		en: false, PluginName: "子 Agent",
+		PluginDesc: "后台并行派发专职子智能体（内置 8 种角色、支持自定义 Markdown 角色、检查点护栏与实时插话查看）。",
+		PanelTitle: "子 Agent", PanelDesc: "查看后台子智能体运行进度、结构化结论与发现，并在运行中实时插话。",
+		EmptyTitle: "还没有派出子 Agent", EmptySubtitle: "可在输入框输入 @explore / @review 提及角色，或让助手并行派发后台子任务。",
+		NoSessionTitle: "先打开一个对话", NoOutputTitle: "没有最终回报",
+		TaskBriefHeader: "主 Agent 交代的任务", ExpandAll: "展开全部", CollapseText: "收起", DefaultTaskTitle: "子任务",
+		ReportToParent: "回报给主 Agent", ReportIncomplete: "未完成的回报",
+		ReportUnsent: "已保存，未送达主 Agent", EmptyValue: "无",
+		ContinueBtn: "接着跑", RedispatchBtn: "重新派发", DraftedBtn: "已放入输入框",
+		WayBackTip: "填入主对话输入框，你可以修改后再发",
+		StopBtn:    "停止", StopTaskTip: "停止这个子 Agent（不会影响主对话）", OpenPanelTip: "在右侧面板查看",
+		DraftFilledToast: "已放入父会话输入框，确认后手动发送",
+		StatusQueued:     "排队中", StatusRunning: "进行中", StatusStarting: "正在启动",
+		StatusDone: "已完成", StatusFailed: "失败", StatusStopped: "已停止",
+		StatusWaitingApproval: "等待审批", ReconnectingLabel: "重连中",
+		EnvSectionTitle: "子 Agent", MentionCategory: "子 Agent 角色",
+		CmdOpenPanel: "打开 / 收起子 Agent 面板", CmdStopAll: "停止当前会话全部运行中子 Agent",
+		DeliveryFromOne: "消息来自 @%s", DeliveryFromMany: "消息来自 %d 个子 Agent",
+		DeliveryFailedOne: "出错", DeliveryFailedMany: "%d 个出错", DeliveryIncomplete: "没做完",
+		SteerPlaceholderRunning: "插话给这个子 Agent，可添加附件",
+		SteerPlaceholderQueued:  "排队等待开始…", SteerPlaceholderFinished: "这个子 Agent 已结束",
+		SteerPlaceholderEmpty: "还没有派出子 Agent",
+		ModelBadgeTip:         "派它出去时定下的，跑着的时候换不了。要换，去 设置 › 智能体。",
+		CopyReportLabel:       "复制报告", CopiedLabel: "已复制",
+		PassedTrue: "通过", PassedFalse: "没通过", BoolYes: "是", BoolNo: "否",
 	}
 }
 
@@ -190,65 +119,161 @@ func (b msgBundle) statusLabel(st domain.TaskState) string {
 	}
 }
 
-func (b msgBundle) barSummary(running, queued int) string {
+func (b msgBundle) warningsSummary(n int) string {
 	if b.en {
-		switch {
-		case running > 0 && queued > 0:
-			return fmt.Sprintf("%d subagent(s) running · %d queued", running, queued)
-		case running > 0:
-			return fmt.Sprintf("%d subagent(s) running", running)
-		default:
-			return fmt.Sprintf("%d subagent(s) queued", queued)
+		return fmt.Sprintf("This result has %d schema mismatch(es)", n)
+	}
+	return fmt.Sprintf("这份结果有 %d 处不符合约定的格式", n)
+}
+
+func (b msgBundle) barHeadline(running, queued int, leadDesc string) (headline, sub string) {
+	switch {
+	case running == 1 && strings.TrimSpace(leadDesc) != "":
+		headline = strings.TrimSpace(leadDesc)
+	case running > 0:
+		if b.en {
+			headline = fmt.Sprintf("%d running", running)
+		} else {
+			headline = fmt.Sprintf("%d 个运行中", running)
+		}
+	default:
+		headline = b.StatusStarting
+	}
+	if queued > 0 {
+		if b.en {
+			sub = fmt.Sprintf("%d queued", queued)
+		} else {
+			sub = fmt.Sprintf("%d 个排队中", queued)
 		}
 	}
-	switch {
-	case running > 0 && queued > 0:
-		return fmt.Sprintf("%d 个子 Agent 运行中 · %d 个排队", running, queued)
-	case running > 0:
-		return fmt.Sprintf("%d 个子 Agent 运行中", running)
-	default:
-		return fmt.Sprintf("%d 个子 Agent 排队中", queued)
+	return headline, sub
+}
+
+func (b msgBundle) envAttention(running, queued int) string {
+	var parts []string
+	if running > 0 {
+		if b.en {
+			parts = append(parts, fmt.Sprintf("%d running", running))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d 个运行中", running))
+		}
 	}
+	if queued > 0 {
+		if b.en {
+			parts = append(parts, fmt.Sprintf("%d queued", queued))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d 个排队中", queued))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (b msgBundle) taskCardStatus(st domain.TaskState, waiting, showCalls bool, metrics domain.TaskMetrics) string {
+	var parts []string
+	switch {
+	case waiting:
+		parts = append(parts, b.StatusWaitingApproval)
+	case metrics.Reconnecting:
+		parts = append(parts, b.ReconnectingLabel)
+	default:
+		parts = append(parts, b.statusLabel(st))
+	}
+	if dur := domain.FormatElapsed(metrics.Elapsed); dur != "" && st != domain.TaskQueued {
+		if b.en {
+			parts = append(parts, dur)
+		} else if st.IsActive() {
+			parts = append(parts, "已运行 "+dur)
+		} else {
+			parts = append(parts, "运行了 "+dur)
+		}
+	}
+	if showCalls && st != domain.TaskQueued {
+		if b.en {
+			if metrics.ToolCalls == 1 {
+				parts = append(parts, "1 call")
+			} else {
+				parts = append(parts, fmt.Sprintf("%d calls", metrics.ToolCalls))
+			}
+		} else {
+			parts = append(parts, fmt.Sprintf("%d 次调用", metrics.ToolCalls))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (b msgBundle) deliveryTooltipLine(e domain.SubagentDeliveryEntry, outcome string) string {
+	label := strings.TrimSpace(e.Description)
+	if outcome == "" {
+		if st := domain.TaskState(strings.TrimSpace(e.Status)); st != "" {
+			outcome = b.statusLabel(st)
+		}
+	}
+	var head string
+	switch {
+	case label != "" && !b.en:
+		head = fmt.Sprintf("%s（@%s）", label, e.Agent)
+	case label != "":
+		head = fmt.Sprintf("%s (@%s)", label, e.Agent)
+	default:
+		head = "@" + e.Agent
+	}
+	if outcome != "" {
+		if !b.en && strings.HasSuffix(head, "）") {
+			return head + "— " + outcome
+		}
+		return head + " — " + outcome
+	}
+	return head
+}
+
+func (b msgBundle) formatClockElapsed(d time.Duration) string {
+	if d < 0 {
+		return ""
+	}
+	total := int(d.Seconds())
+	mins := total / 60
+	if mins >= 60 {
+		return fmt.Sprintf("%d:%02d", mins/60, mins%60)
+	}
+	return fmt.Sprintf("%d:%02d", mins, total%60)
+}
+
+func (b msgBundle) severityLabel(sev string) string {
+	k := strings.ToLower(strings.TrimSpace(sev))
+	if !b.en {
+		if zh, ok := zhSeverityLabels[k]; ok {
+			return zh
+		}
+	}
+	return strings.ToUpper(strings.TrimSpace(sev))
+}
+
+func (b msgBundle) structuredKeyLabel(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if !b.en {
+		if zh, ok := zhStructuredKeyLabels[strings.ToLower(trimmed)]; ok {
+			return zh
+		}
+	}
+	return humanizeKey(trimmed)
 }
 
 func (b msgBundle) continueDraft(t domain.TaskRecord) string {
 	if b.en {
-		return fmt.Sprintf("Continue subagent @%s (resume %s): %s", t.Agent, t.ID, t.Description)
+		return fmt.Sprintf("Continue sub-agent @%s (resume %s): %s", t.Agent, t.ID, t.Description)
 	}
-	return fmt.Sprintf("请接着跑之前的 @%s 子任务（resume: %s）：%s", t.Agent, t.ID, t.Description)
+	return fmt.Sprintf("请用 task 的 resume 继续子 Agent「%s」（ID：%s），保留它的上下文与原身份，接着完成未做完的工作。", t.Description, t.ID)
 }
 
 func (b msgBundle) redispatchDraft(t domain.TaskRecord) string {
+	head := fmt.Sprintf("请重新派发 @%s 子任务：%s", t.Agent, t.Description)
 	if b.en {
-		return fmt.Sprintf("Re-dispatch a fresh @%s subagent task: %s", t.Agent, t.Description)
+		head = fmt.Sprintf("Re-dispatch a fresh @%s sub-agent task: %s", t.Agent, t.Description)
 	}
-	return fmt.Sprintf("请重新派发 @%s 子任务：%s", t.Agent, t.Description)
-}
-
-func (b msgBundle) thinkingLabel(effort string) string {
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "off":
-		return b.ThinkingOff
-	case "low":
-		return b.ThinkingLow
-	case "medium":
-		return b.ThinkingMedium
-	case "high":
-		return b.ThinkingHigh
-	default:
-		return b.ThinkingInherit
+	if prompt := strings.TrimSpace(t.Prompt); prompt != "" {
+		return head + "\n\n" + prompt
 	}
-}
-
-func (b msgBundle) sourceLabel(src domain.RoleSource) string {
-	switch src {
-	case domain.RoleSourceWorkspace:
-		return b.SettingsSourceProject
-	case domain.RoleSourceUser:
-		return b.SettingsSourceUser
-	default:
-		return b.SettingsSourceBuiltin
-	}
+	return head
 }
 
 func (b msgBundle) roleDesc(r domain.RoleSpec) string {
@@ -268,54 +293,89 @@ func panelShortcutHint() string {
 	return "Ctrl+Alt+U"
 }
 
-func roleIcon(roleName string) *ui.SVG {
-	switch strings.ToLower(strings.TrimSpace(roleName)) {
-	case "explore":
-		return icons.Compass
-	case "review":
-		return icons.Eye
-	case "verify":
-		return icons.ShieldCheck
-	case "plan":
-		return icons.ListTodo
-	case "plan-review":
-		return icons.ListChecks
-	case "simple":
-		return icons.Zap
-	case "reason":
-		return icons.Brain
+var zhStructuredKeyLabels = map[string]string{
+	"summary": "结论", "conclusion": "结论", "findings": "发现的问题", "files": "相关文件",
+	"architecture": "结构关系", "report": "报告", "failures": "失败项", "command": "命令",
+	"steps": "步骤", "stages": "阶段", "plan": "计划", "risks": "风险", "unknowns": "待确认",
+	"problem": "问题", "failure": "失败", "why": "原因", "message": "信息",
+	"location": "位置", "name": "名称", "what": "内容", "passed": "结果", "verdict": "结论",
+}
+
+var zhSeverityLabels = map[string]string{
+	"critical": "严重", "blocker": "严重", "p0": "严重", "high": "高", "p1": "高",
+	"error": "错误", "medium": "中", "moderate": "中", "p2": "中",
+	"warning": "警告", "warn": "警告", "low": "低", "minor": "低", "p3": "低",
+	"info": "提示", "note": "备注",
+}
+
+func humanizeKey(k string) string {
+	var b strings.Builder
+	prevLower := false
+	for _, r := range k {
+		if r == '_' || r == '-' {
+			b.WriteByte(' ')
+			prevLower = false
+			continue
+		}
+		if prevLower && unicode.IsUpper(r) {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+		prevLower = unicode.IsLower(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func looksLikePathOrCmd(s string) bool {
+	if s == "" || strings.Contains(s, "\n") {
+		return false
+	}
+	if strings.Contains(s, "/") && !strings.Contains(s, " ") {
+		return true
+	}
+	for _, pfx := range []string{"go ", "npm ", "pnpm ", "cargo ", "pytest ", "git ", "bash ", "make "} {
+		if strings.HasPrefix(s, pfx) {
+			return true
+		}
+	}
+	return false
+}
+
+// severityStyle 返回对齐 Electron 三档严重度色标（high 红、medium 深字+10%底、low 浅字+6%底）。
+func severityStyle(sev string, pal theme.Palette) (bg, fg ui.Color) {
+	rank := domain.StructuredSeverityRank(sev)
+	switch {
+	case rank <= 2:
+		return pal.Danger.Alpha(0.14), pal.Danger
+	case rank <= 4:
+		return pal.Ink.Alpha(0.10), pal.Ink
 	default:
-		return icons.Layers
+		return pal.Ink.Alpha(0.06), pal.InkMuted
 	}
 }
 
-func taskStatusTone(st domain.TaskState, waitingApproval bool) display.BadgeTone {
-	if waitingApproval {
-		return display.BadgeWarning
+func incompleteReportNote(errText, answer string) string {
+	if errText != "" {
+		return errText
 	}
-	switch st {
-	case domain.TaskRunning:
-		return display.BadgeInfo
-	case domain.TaskDone:
-		return display.BadgeSuccess
-	case domain.TaskFailed:
-		return display.BadgeDanger
-	case domain.TaskQueued:
-		return display.BadgeWarning
-	default:
-		return display.BadgeNeutral
+	if answer == "" {
+		return ""
 	}
+	first := answer
+	if idx := strings.Index(answer, "\n\n"); idx >= 0 {
+		first = answer[:idx]
+	}
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(first), "⚠"))
 }
 
-func severityTone(sev string) display.BadgeTone {
-	switch strings.ToLower(strings.TrimSpace(sev)) {
-	case "critical", "high", "blocker", "error", "p0", "p1":
-		return display.BadgeDanger
-	case "medium", "moderate", "warning", "warn", "p2":
-		return display.BadgeWarning
-	case "low", "minor", "p3":
-		return display.BadgeInfo
-	default:
-		return display.BadgeNeutral
-	}
+func orderRosterTasks(tasks []domain.TaskRecord) []domain.TaskRecord {
+	out := append([]domain.TaskRecord(nil), tasks...)
+	sort.SliceStable(out, func(i, j int) bool {
+		ai, aj := out[i].State.IsActive(), out[j].State.IsActive()
+		if ai != aj {
+			return ai
+		}
+		return out[i].CreatedAt < out[j].CreatedAt
+	})
+	return out
 }

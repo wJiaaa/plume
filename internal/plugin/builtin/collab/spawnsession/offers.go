@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -18,6 +19,7 @@ const (
 	OfferAccept   OfferAction = "accept"
 	OfferDecline  OfferAction = "decline"
 	OfferNeverAsk OfferAction = "never_ask"
+	OfferDismiss  OfferAction = "dismiss"
 )
 
 // PendingOffer 描述挂起在主输入框上方等待用户响应的 initiation="offer" 请求。
@@ -35,6 +37,7 @@ type PendingOffer struct {
 	Model          string
 	ThinkingEffort string
 	CreatedAt      int64
+	ExpiresAt      int64
 }
 
 // OfferDecision 携带用户在 OfferBar 上的选择与可选模型/思考档位/worktree 覆写参数。
@@ -56,8 +59,12 @@ func (s *Service) AwaitOffer(ctx context.Context, offer PendingOffer) (OfferDeci
 	if offer.CreatedAt == 0 {
 		offer.CreatedAt = s.Now().UnixMilli()
 	}
-	waiter := &offerWaiter{offer: offer, respCh: make(chan OfferDecision, 1)}
 	s.mu.Lock()
+	timeout := s.offerTimeout
+	if offer.ExpiresAt == 0 && timeout > 0 {
+		offer.ExpiresAt = offer.CreatedAt + timeout.Milliseconds()
+	}
+	waiter := &offerWaiter{offer: offer, respCh: make(chan OfferDecision, 1)}
 	if prevID := s.sessionOfferID[offer.SessionID]; prevID != "" {
 		if prev := s.pendingOffers[prevID]; prev != nil && !prev.done {
 			prev.done = true
@@ -75,6 +82,9 @@ func (s *Service) AwaitOffer(ctx context.Context, offer PendingOffer) (OfferDeci
 	s.pendingOffers[offer.ID] = waiter
 	s.sessionOfferID[offer.SessionID] = offer.ID
 	s.mu.Unlock()
+	if oh, ok := s.host.(OfferApprovalHost); ok {
+		oh.OnOfferPending(offer)
+	}
 	if s.host != nil {
 		s.host.OnStateChanged()
 	}
@@ -87,36 +97,76 @@ func (s *Service) AwaitOffer(ctx context.Context, offer PendingOffer) (OfferDeci
 		if s.sessionOfferID[offer.SessionID] == offer.ID {
 			delete(s.sessionOfferID, offer.SessionID)
 		}
+		notifySettle := !waiter.settledHost
+		waiter.settledHost = true
 		s.mu.Unlock()
-		if s.host != nil {
-			s.host.OnStateChanged()
+		if notifySettle {
+			if oh, ok := s.host.(OfferApprovalHost); ok {
+				oh.OnOfferSettled(offer.ID)
+			}
+			if s.host != nil {
+				s.host.OnStateChanged()
+			}
 		}
 	}()
 
+	var timerCh <-chan time.Time
+	if offer.ExpiresAt > 0 {
+		rem := time.Duration(offer.ExpiresAt-s.Now().UnixMilli()) * time.Millisecond
+		if rem <= 0 {
+			return OfferDecision{Action: OfferDecline}, ErrOfferExpired
+		}
+		tm := time.NewTimer(rem)
+		defer tm.Stop()
+		timerCh = tm.C
+	}
+
 	select {
 	case dec := <-waiter.respCh:
+		if dec.Action == OfferDismiss {
+			return OfferDecision{Action: OfferDecline}, ErrOfferDismissed
+		}
 		return dec, nil
+	case <-timerCh:
+		return OfferDecision{Action: OfferDecline}, ErrOfferExpired
 	case <-ctx.Done():
 		return OfferDecision{Action: OfferDecline}, ctx.Err()
 	}
 }
 
-// PendingOfferFor 返回指定会话当前挂起在输入框上方的 Offer 请求快照。
-func (s *Service) PendingOfferFor(sessionID string) (PendingOffer, bool) {
-	if s == nil || strings.TrimSpace(sessionID) == "" {
+// PendingOfferByID 按 offerID 返回当前挂起中的 Offer 请求快照。
+func (s *Service) PendingOfferByID(offerID string) (PendingOffer, bool) {
+	id := strings.TrimSpace(offerID)
+	if s == nil || id == "" {
 		return PendingOffer{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	oid := s.sessionOfferID[strings.TrimSpace(sessionID)]
-	if oid == "" {
+	if w := s.pendingOffers[id]; w != nil && !w.done {
+		return w.offer, true
+	}
+	return PendingOffer{}, false
+}
+
+// CancelOfferByID 按 offerID 取消挂起中的 Offer（由宿主审批队列取消或会话关闭触发），使等待方以未作答收尾。
+func (s *Service) CancelOfferByID(offerID string) bool {
+	return s.ResolveOffer(offerID, OfferDecision{Action: OfferDismiss})
+}
+
+// PendingOfferFor 返回指定会话当前挂起在输入框上方的 Offer 请求快照。
+func (s *Service) PendingOfferFor(sessionID string) (PendingOffer, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if s == nil || sid == "" {
 		return PendingOffer{}, false
 	}
-	w := s.pendingOffers[oid]
-	if w == nil || w.done {
-		return PendingOffer{}, false
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if oid := s.sessionOfferID[sid]; oid != "" {
+		if w := s.pendingOffers[oid]; w != nil && !w.done {
+			return w.offer, true
+		}
 	}
-	return w.offer, true
+	return PendingOffer{}, false
 }
 
 // ResolveOffer 将用户在 OfferBar 上的选择送回等待中的 spawn_session 工具调用。
@@ -131,6 +181,8 @@ func (s *Service) ResolveOffer(offerID string, dec OfferDecision) bool {
 		return false
 	}
 	w.done = true
+	notifySettle := !w.settledHost
+	w.settledHost = true
 	delete(s.pendingOffers, w.offer.ID)
 	if s.sessionOfferID[w.offer.SessionID] == w.offer.ID {
 		delete(s.sessionOfferID, w.offer.SessionID)
@@ -140,6 +192,11 @@ func (s *Service) ResolveOffer(offerID string, dec OfferDecision) bool {
 	select {
 	case w.respCh <- dec:
 	default:
+	}
+	if notifySettle {
+		if oh, ok := s.host.(OfferApprovalHost); ok {
+			oh.OnOfferSettled(w.offer.ID)
+		}
 	}
 	if s.host != nil {
 		s.host.OnStateChanged()
@@ -184,19 +241,36 @@ func (s *Service) saveAcceptedOffer(proposalID string, acc acceptedOffer) {
 	s.mu.Unlock()
 }
 
-func (s *Service) consumeAcceptedOffer(sessionID, proposalID string) (acceptedOffer, bool) {
-	pid := strings.TrimSpace(proposalID)
-	sid := strings.TrimSpace(sessionID)
+func (s *Service) lookupAcceptedOfferLocked(sessionID, proposalID string) (acceptedOffer, bool) {
+	acc, ok := s.acceptedOffers[proposalID]
+	if !ok {
+		return acceptedOffer{}, false
+	}
+	if sessionID != "" && strings.TrimSpace(acc.SessionID) != "" && strings.TrimSpace(acc.SessionID) != sessionID {
+		return acceptedOffer{}, false
+	}
+	return acc, true
+}
+
+func (s *Service) peekAcceptedOffer(sessionID, proposalID string) (acceptedOffer, bool) {
+	pid, sid := strings.TrimSpace(proposalID), strings.TrimSpace(sessionID)
 	if pid == "" {
 		return acceptedOffer{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	acc, ok := s.acceptedOffers[pid]
-	if !ok {
+	return s.lookupAcceptedOfferLocked(sid, pid)
+}
+
+func (s *Service) consumeAcceptedOffer(sessionID, proposalID string) (acceptedOffer, bool) {
+	pid, sid := strings.TrimSpace(proposalID), strings.TrimSpace(sessionID)
+	if pid == "" {
 		return acceptedOffer{}, false
 	}
-	if sid != "" && strings.TrimSpace(acc.SessionID) != "" && strings.TrimSpace(acc.SessionID) != sid {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	acc, ok := s.lookupAcceptedOfferLocked(sid, pid)
+	if !ok {
 		return acceptedOffer{}, false
 	}
 	delete(s.acceptedOffers, pid)
@@ -260,21 +334,35 @@ func (s *Service) reserveOwnInitiativeSlot(ctx context.Context, sessionID, turnI
 	return nil
 }
 
-// CountOwnInitiativeInCurrentTurn 统计最近一轮用户输入后已发出的 own_initiative 建议卡数量。
+// CountOwnInitiativeInCurrentTurn 统计最近一轮人类或同级会话发言后已发出的 own_initiative 建议卡数量。
+// 跳过后台送达（Delivery）与插件/父会话注入记录，且不把带 proposal_id 启动旧提议的调用计入建议配额。
 func CountOwnInitiativeInCurrentTurn(records []session.Record) int {
 	startIdx := 0
 	for i := len(records) - 1; i >= 0; i-- {
-		m := records[i].Message
-		if m.Role == llm.RoleUser && !m.Synthetic && !m.IsToolResultOnly() {
+		rec := records[i]
+		m := rec.Message
+		if m.Role == llm.RoleUser && !m.Synthetic && !m.IsToolResultOnly() &&
+			rec.Delivery == nil && rec.Origin != "plugin" && rec.Origin != "parent" {
 			startIdx = i + 1
 			break
 		}
 	}
 	resErr := map[string]bool{}
+	resDetails := map[string]SpawnToolDetails{}
 	for i := startIdx; i < len(records); i++ {
 		for _, p := range records[i].Message.Content {
-			if p.Type == "tool_result" && p.ToolUseID != "" && p.IsError {
+			if p.Type != "tool_result" || p.ToolUseID == "" {
+				continue
+			}
+			if p.IsError {
 				resErr[p.ToolUseID] = true
+				continue
+			}
+			if len(p.Details) > 0 {
+				var det SpawnToolDetails
+				if json.Unmarshal(p.Details, &det) == nil {
+					resDetails[p.ToolUseID] = det
+				}
 			}
 		}
 	}
@@ -284,10 +372,17 @@ func CountOwnInitiativeInCurrentTurn(records []session.Record) int {
 			if p.Type != "tool_use" || p.Name != ToolSpawnSession || resErr[p.ID] {
 				continue
 			}
+			if det, hasDet := resDetails[p.ID]; hasDet {
+				if det.Initiation == InitiationOwnInitiative && det.StartedSessionID == "" && det.Status == string(ProposalPending) {
+					count++
+				}
+				continue
+			}
 			var in struct {
 				Initiation InitiationKind `json:"initiation"`
+				ProposalID string         `json:"proposal_id"`
 			}
-			if json.Unmarshal(p.Input, &in) == nil && in.Initiation == InitiationOwnInitiative {
+			if json.Unmarshal(p.Input, &in) == nil && in.Initiation == InitiationOwnInitiative && strings.TrimSpace(in.ProposalID) == "" {
 				count++
 			}
 		}

@@ -155,6 +155,12 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		},
+		OnCopyText: func(text, toastMsg string) {
+			c.WriteClipboard(text)
+			if toastMsg != "" {
+				a.PushToast(ui.Toast{Title: toastMsg, Type: "success"})
+			}
+		},
 	}
 	if b := a.RT.ExtBundle; b != nil {
 		h.Indexer = b.Symbols
@@ -261,6 +267,17 @@ func (a *view) buildCommandDiagnosticsExtras(c *ui.Context, p theme.Palette, st 
 
 func (a *view) pluginsState() *pluginsview.State {
 	return pluginsview.StateFor(&a.AgentRuntime.SettingsPlugins)
+}
+
+func (a *view) openPluginSettings(pluginID string) {
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecPlugins
+	a.AgentRuntime.SettingsPluginsActive = true
+	st := a.pluginsState()
+	st.ResetTransient()
+	if id := strings.TrimSpace(pluginID); id != "" {
+		st.Expanded[id] = true
+	}
 }
 
 func (a *view) deactivatePluginsSettings() {

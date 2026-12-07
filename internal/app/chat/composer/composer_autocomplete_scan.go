@@ -383,3 +383,16 @@ func acMatchScore(query, target string) (int, bool) {
 		return 0, false
 	}
 }
+
+// ExecutePluginDollarCommand 查找并分发执行由外部插件注册的 `$name` 命令。
+func ExecutePluginDollarCommand(a *state.App, sessionID, name, args string) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return false
+	}
+	for _, cc := range a.RT.Plugins.CommandContributors() {
+		if dc, ok := cc.(dollarCommandContributor); ok && dc.ExecuteDollarCommand(sessionID, name, args) {
+			return true
+		}
+	}
+	return false
+}

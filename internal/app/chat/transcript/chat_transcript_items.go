@@ -14,44 +14,48 @@ import (
 	"plume/internal/core/session"
 )
 
-// BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、最末已结算回合交付卡与末尾状态槽）。
-func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
-	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false, false, false, false)
+type transcriptBuildOpts struct {
+	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, StripFollowup bool
+	ReplyTransform                                                                    func(string) string
+	WinStart, WinEnd                                                                  int
+	RoundWeights                                                                      []int
 }
 
-// BuildTranscriptItemsForView 在保留原分组规则的同时感知会话持久化的停机状态与压缩分隔行。
-func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking bool) []state.TranscriptItem {
-	return BuildTranscriptItemsForViewWithOptions(view, running, showThinking, false)
-}
-
-// BuildTranscriptItemsForViewWithOptions 额外感知阻塞性后台任务（未返回子 Agent / 运行中一次性后台命令）以控制末轮交付卡延后挂出。
-func BuildTranscriptItemsForViewWithOptions(view *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
-	return buildTranscriptItemsForViewEx(view, running, showThinking, blockingBg, false)
-}
-
-func buildTranscriptItemsForViewEx(view *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) []state.TranscriptItem {
+func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuildOpts) []state.TranscriptItem {
 	if view == nil {
 		return nil
 	}
-	hasStop := view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
-	hasIncompleteTodos := !running && cards.CountIncompleteTodos(view) > 0
-	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop, blockingBg, hasIncompleteTodos, stripFollowup)
+	opts.HasStopTail = view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
+	opts.HasIncompleteTodos = !opts.Running && cards.CountIncompleteTodos(view) > 0
+	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, opts)
 }
 
-func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail, blockingBg, hasIncompleteTodos, stripFollowup bool) []state.TranscriptItem {
-	isRegularUser := func(m *state.ChatMessage) bool {
-		return m != nil && m.Mine && !m.Steered && !cards.IsBackgroundCommandDelivery(m)
+func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, opts transcriptBuildOpts) []state.TranscriptItem {
+	windowed := opts.WinEnd >= 0
+	totalRounds := len(opts.RoundWeights)
+	if windowed && totalRounds == 0 {
+		totalRounds = countTranscriptRounds(messages)
 	}
 	jobDescs := cards.CollectJobDescriptions(messages)
 	lastUserIdx := -1
 	for i := len(messages) - 1; i >= 0; i-- {
-		if isRegularUser(messages[i]) {
+		if isHumanUserMsg(messages[i]) {
 			lastUserIdx = i
 			break
 		}
 	}
 
 	var items []state.TranscriptItem
+	if windowed && opts.WinStart > 0 {
+		step := kit.EarlierStepForWeights(opts.RoundWeights, opts.WinStart)
+		if step <= 0 {
+			step = min(opts.WinStart, kit.DefaultTranscriptWindowTurns)
+		}
+		items = append(items, state.TranscriptItem{
+			Kind: state.ItemShowEarlier, Key: fmt.Sprintf("transcript-show-earlier-%d", opts.WinStart),
+			Turn: -1, RoundIdx: -1, WindowHiddenCount: opts.WinStart, WindowStepCount: step,
+		})
+	}
 	var prevMsgTime time.Time
 
 	emitAssistantSeg := func(seg []*state.ChatMessage, isTailSeg bool, turn, userSeq int, isLastRound bool, stats *state.TurnFooterStats, footerTarget *state.ChatMessage, trailer bool) {
@@ -150,7 +154,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					Kind: state.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: gapBefore(8), Turn: turn, Msg: m,
 				})
 			}
-			if showThinking && m.Thinking != "" {
+			if opts.ShowThinking && m.Thinking != "" {
 				if len(pendingMembers) > 0 {
 					pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
 				} else {
@@ -165,7 +169,11 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				if isFooter {
 					itemStats = stats
 				}
-				items = appendReplyTranscriptItems(items, m, gapBefore(12), turn, userSeq, isLastRound, isFooter && !trailer, isNewest, stripFollowup, itemStats)
+				items = appendReplyTranscriptItems(items, m, replyItemOpts{
+					TopGap: gapBefore(12), Turn: turn, UserSeq: userSeq, IsLastRound: isLastRound,
+					ShowActions: isFooter && !trailer, IsTurnTail: isNewest,
+					StripFollowup: opts.StripFollowup, ReplyTransform: opts.ReplyTransform, Stats: itemStats,
+				})
 			}
 			if len(m.ToolCalls) > 0 {
 				appendToolCalls(m.Id, m.ToolCalls)
@@ -209,13 +217,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	}
 	lastCompletedModel := ""
 	turn := 0
-	for roundStart := 0; roundStart < len(messages); {
+	roundIdx := 0
+	for roundStart := 0; roundStart < len(messages); roundIdx++ {
 		roundEnd := roundStart + 1
-		for roundEnd < len(messages) && !isRegularUser(messages[roundEnd]) {
+		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
 			roundEnd++
 		}
 		roundUserSeq := -1
-		if isRegularUser(messages[roundStart]) {
+		if isRegularUserMsg(messages[roundStart]) {
 			turn++
 			if messages[roundStart].Seq >= 0 {
 				roundUserSeq = messages[roundStart].Seq
@@ -223,6 +232,15 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				roundUserSeq = messages[roundStart].Id
 			}
 		}
+		if windowed && roundIdx < opts.WinStart {
+			skipTranscriptRound(messages[roundStart:roundEnd], compactionRuns, emittedRun, &prevMsgTime, &lastCompletedModel)
+			roundStart = roundEnd
+			continue
+		}
+		if windowed && roundIdx >= opts.WinEnd {
+			break
+		}
+		roundItemsStart := len(items)
 		var roundAssts []*state.ChatMessage
 		for k := roundStart; k < roundEnd; k++ {
 			if !messages[k].Mine {
@@ -231,10 +249,8 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 		roundStats := computeTurnStats(roundAssts)
 		isLastRound := roundEnd == len(messages)
-		footerTarget, roundTrailer := planRoundFooter(roundAssts, running, isLastRound)
+		footerTarget, roundTrailer := planRoundFooter(roundAssts, opts.Running, isLastRound)
 		deferredRoundSeq := -1
-
-		var itemsStartOfRound = len(items)
 		for k := roundStart; k < roundEnd; {
 			m := messages[k]
 			if m.Mine && !cards.IsBackgroundCommandDelivery(m) {
@@ -244,11 +260,11 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				} else if m.Seq > 0 {
 					emitRunsUpTo(m.Seq - 1)
 				}
-				showTime := !m.Steered && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
+				showTime := !m.Steered && m.Delivery == nil && m.Peer == nil && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
 					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
 					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
 				gap := float32(24)
-				if m.Steered {
+				if m.Steered || m.Delivery != nil || cards.IsSpawnedReportDelivery(m) {
 					gap = 10
 				}
 				if len(items) == 0 {
@@ -335,7 +351,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			})
 		}
 		// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
-		if isLastRound && !running && !blockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
+		if isLastRound && !opts.Running && !opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
 			if settledMsg, ok := roundSettledForDelivery(messages[roundStart:roundEnd]); ok {
 				items = append(items, state.TranscriptItem{
 					Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, settledMsg.Id),
@@ -346,44 +362,30 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if deferredRoundSeq >= 0 {
 			emitRunsUpTo(deferredRoundSeq)
 		}
-		markIndentedRoundTools(items, itemsStartOfRound)
+		markIndentedRoundTools(items, roundItemsStart)
+		for i := roundItemsStart; i < len(items); i++ {
+			items[i].RoundIdx = roundIdx
+		}
 		roundStart = roundEnd
+	}
+	if windowed && opts.WinEnd < totalRounds {
+		step := kit.LaterStepForWeights(opts.RoundWeights, opts.WinEnd)
+		if step <= 0 {
+			step = min(totalRounds-opts.WinEnd, kit.DefaultTranscriptWindowTurns)
+		}
+		items = append(items, state.TranscriptItem{
+			Kind: state.ItemShowLater, Key: fmt.Sprintf("transcript-show-later-%d", opts.WinEnd),
+			TopGap: 12, Turn: -1, RoundIdx: -1, WindowHiddenCount: totalRounds - opts.WinEnd, WindowStepCount: step,
+		})
+		return items
 	}
 	for rIdx := range compactionRuns {
 		if !emittedRun[rIdx] {
 			cp := compactionRuns[rIdx]
 			items = append(items, state.TranscriptItem{
-				Kind:       state.ItemCompaction,
-				Key:        "cmp-" + cp.ID,
-				TopGap:     12,
-				Compaction: &cp,
+				Kind: state.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, RoundIdx: -1, Compaction: &cp,
 			})
 		}
 	}
-
-	// 末尾状态槽：仅挂在转录最底，统一负责运行行（RunningRow）或停下/失败后的续写行（ResumeRow）；跨越 Steered 插话保持连续计时。
-	var lastTurn []*state.ChatMessage
-	for j := len(messages) - 1; j >= 0; j-- {
-		if messages[j].Mine {
-			if isRegularUser(messages[j]) {
-				break
-			}
-			continue
-		}
-		lastTurn = append([]*state.ChatMessage{messages[j]}, lastTurn...)
-	}
-	var lastReply *state.ChatMessage
-	if len(lastTurn) > 0 {
-		lastReply = lastTurn[len(lastTurn)-1]
-	}
-	needTail := running || hasStopTail || hasIncompleteTodos || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
-	if needTail {
-		if running && !hasStopTail && lastReply != nil && lastReply.Failed == "" && !lastReply.Stopped {
-			if promoted, ok := promoteRunningTailAboveRoundTools(items, lastTurn, lastReply); ok {
-				return promoted
-			}
-		}
-		items = appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
-	}
-	return items
+	return appendTranscriptTailIfNeeded(items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
 }

@@ -1,5 +1,5 @@
 // Package extensions 实现 Plume Phase 6 活动栏多页面导航项、「扩展 / 插件市场」中心页
-// （技能、连接器、插件预留与全套弹窗）以及对话区 4 个扩展原生交互组件
+// （技能、连接器、v2 插件与全套弹窗）以及对话区 4 个扩展原生交互组件
 // （MCP Elicitation 三出口表单卡、待审核项目钩子横幅与审查弹窗、500 条钩子运行记录弹窗、
 // 上下文记忆文件只读预览弹窗）。全包通过独立 Host 结构体解耦 *state.App，严禁跨 L3 垂直域互引。
 //
@@ -162,7 +162,7 @@ type Labels struct {
 	ConnectorDeleteDesc  string
 	MagpieTitle          string
 
-	// 插件预留页
+	// 插件页
 	PluginsPhaseTitle  string
 	PluginsPhaseDetail string
 	PluginsSavedTitle  string
@@ -243,8 +243,8 @@ func (l Labels) Resolve() Labels {
 		ConnectorDeleteTitle: d(l.ConnectorDeleteTitle, "删除 MCP 连接器？"),
 		ConnectorDeleteDesc:  d(l.ConnectorDeleteDesc, "将从配置中移除该连接器并断开其当前连接，操作不可撤销。"),
 		MagpieTitle:          d(l.MagpieTitle, "Magpie 资源库接管"),
-		PluginsPhaseTitle:    d(l.PluginsPhaseTitle, "插件市场（Phase 10 即将开放）"),
-		PluginsPhaseDetail:   d(l.PluginsPhaseDetail, "原生插件市场将在 Phase 10 开放浏览、安装与签名校验。当前已为您无损保留配置文件中的 plugins 配置段。"),
+		PluginsPhaseTitle:    d(l.PluginsPhaseTitle, "v2 插件运行时（Node / Native 双轨）"),
+		PluginsPhaseDetail:   d(l.PluginsPhaseDetail, "支持从市场安装、让 Agent 生成或从本地目录上传 v2 插件，并在 OS 沙箱隔离与权限指纹审阅后运行。"),
 		PluginsSavedTitle:    d(l.PluginsSavedTitle, "配置文件已保留的 plugins 段条目"),
 		PluginsSavedEmpty:    d(l.PluginsSavedEmpty, "当前 servers.json 中尚未保存任何 plugins 配置条目。"),
 		ElicitSubmit:         d(l.ElicitSubmit, "提交"),

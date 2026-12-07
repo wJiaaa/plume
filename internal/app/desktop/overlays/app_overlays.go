@@ -2,9 +2,14 @@
 package overlays
 
 import (
+	"fmt"
+	"path/filepath"
+
 	"github.com/egoist/mygo/ui"
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -57,6 +62,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 		a.buildNotifyMenu(c, p)
 	}
 	callOverlay(b.BuildSkinStudioQuickPopover, c, p)
+	callOverlay(b.BuildRailMeterPopover, c, p)
 	if !anchorInPopout && a.Overlays.ContextMenuOpen {
 		a.buildContextPopover(c, p)
 	}
@@ -233,5 +239,89 @@ func (a *view) buildSessionWindowOverlays(c *ui.Context, p theme.Palette, cp *st
 	}
 	if a.Overlays.Lightbox != nil && len(a.Overlays.Lightbox.Images) > 0 && a.Overlays.Lightbox.PaneID == cp.ID {
 		a.buildImageLightbox(c, p)
+	}
+}
+
+func (v *ctxPopoverView) renderMemoryFilesSegment(c *ui.Context, segTokens int) {
+	row := v.renderMetricRowEl(c, "ctx-seg-memoryFiles", v.st.handleFor(false, "memoryFiles"),
+		ctxSwatchSquare, kit.ContextSegmentColor("memoryFiles", v.p),
+		popoverSegmentLabel(v.m, "memoryFiles"), segTokens, v.info.WindowTotal, v.activeMain, "memoryFiles", true)
+	if row.Clicked() {
+		v.st.memoryFilesOpen = !v.st.memoryFilesOpen
+		c.Invalidate()
+	}
+	if !v.st.memoryFilesOpen {
+		return
+	}
+	ui.Column(c.Key("ctx-mem-files")).FillWidth().Padding(2, 2, 4, 22).Gap(2).Children(func() {
+		for idx, mf := range v.info.MemoryFiles {
+			f := mf
+			label := kit.ShortenHomePath(f.Path)
+			fRow := ui.Row(c.Key(fmt.Sprintf("ctx-mf-%d", idx))).FillWidth().Padding(3, 6).Radius(v.p.RSM).
+				AlignItems(ui.Center).Gap(theme.Space6).Cursor(ui.CursorPointer).Tooltip(f.Path)
+			if fRow.Hovered() {
+				fRow.Background(v.p.CardHover)
+			}
+			v.p.Hover(fRow)
+			if fRow.Clicked() && v.onOpenFile != nil {
+				v.onOpenFile(f.Path, filepath.Base(f.Path))
+			}
+			fRow.Children(func() {
+				ui.Text(c, label).FontSize(theme.FontMicro).TextColor(v.p.InkMuted).Grow(1).MinWidth(0).SingleLine().TruncateStart()
+				ui.Text(c, kit.FormatTokens(f.Tokens)).FontSize(theme.FontMicro).TextColor(v.p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+			})
+		}
+	})
+}
+
+func buildContextSwatch(c *ui.Context, p theme.Palette, kind ctxSwatchKind, col ui.Color) {
+	switch kind {
+	case ctxSwatchFreeSquare:
+		ui.Box(c).Size(ctxSwatchSlotSize, ctxSwatchSlotSize).Radius(3).
+			Background(p.Ink.Alpha(0.10)).Border(1, p.Ink.Alpha(0.24)).Shrink(0)
+	case ctxSwatchCircle:
+		ui.Box(c).Size(ctxSwatchSlotSize, ctxSwatchSlotSize).Center().Shrink(0).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(col)
+		})
+	default:
+		ui.Box(c).Size(ctxSwatchSlotSize, ctxSwatchSlotSize).Radius(3).Background(col).Shrink(0)
+	}
+}
+
+func pointInRect(x, y float32, r ui.Rect) bool {
+	return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
+}
+
+func formatContextPercent(part, total int) string {
+	if total <= 0 || part <= 0 {
+		return "0.0%"
+	}
+	pct := min(100.0, (float64(part)/float64(total))*100)
+	if pct < 0.05 {
+		return "<0.1%"
+	}
+	return fmt.Sprintf("%.1f%%", pct)
+}
+
+func popoverSegmentLabel(m locales.Messages, key string) string {
+	switch key {
+	case "systemPrompt":
+		return m.ContextSegSystem()
+	case "memoryFiles":
+		return m.ContextSegMemoryFiles()
+	case "tools":
+		return m.ContextSegTools()
+	case "subagents":
+		return m.ContextSegSubagents()
+	case "plugins":
+		return m.ContextSegPlugins()
+	case "mcpTools":
+		return m.ContextSegMCPTools()
+	case "skills":
+		return m.ContextSegSkills()
+	case "messages":
+		return m.ContextSegMessages()
+	default:
+		return m.ContextSegFree()
 	}
 }

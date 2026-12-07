@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
@@ -26,9 +28,11 @@ var (
 	_ stateplugins.Prioritized                   = (*Plugin)(nil)
 	_ stateplugins.AgentContributor              = (*Plugin)(nil)
 	_ stateplugins.ChatCardContributor           = (*Plugin)(nil)
+	_ stateplugins.RequestCardContributor        = (*Plugin)(nil)
+	_ stateplugins.RequestCardCleanupContributor = (*Plugin)(nil)
 	_ stateplugins.ComposerAboveContributor      = (*Plugin)(nil)
 	_ stateplugins.EnvironmentSectionContributor = (*Plugin)(nil)
-	_ stateplugins.SettingsContributor           = (*Plugin)(nil)
+	_ stateplugins.GeneralSettingsContributor    = (*Plugin)(nil)
 	_ stateplugins.CommandContributor            = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber        = (*Plugin)(nil)
 )
@@ -40,12 +44,12 @@ type pluginPrefs struct {
 
 type cardDraftState struct {
 	initialized    bool
-	collapsed      bool
 	useWorktree    bool
 	modelID        string
 	thinkingEffort string
 	modelPicker    bool
 	effortPicker   bool
+	effortAnchor   ui.Handle
 	starting       bool
 	errText        string
 }
@@ -81,8 +85,9 @@ type Plugin struct {
 	offersEnabled atomic.Bool
 	prefsSeq      atomic.Uint64
 
-	cardOpts  map[string]*cardDraftState
-	offerOpts map[string]*cardDraftState
+	cardOpts         map[string]*cardDraftState
+	offerOpts        map[string]*cardDraftState
+	collapsedOfferID string
 }
 
 // New 构造绑定指定共享应用内核的 plume.spawn-session 插件实例。
@@ -131,8 +136,8 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 		DefaultEnabled: true,
 		CanDisable:     true,
 		Capabilities: []string{
-			"agent.tools", "agent.hooks", "chat.cards",
-			"composer.above", "environment.sections", "settings", "commands",
+			"agent.tools", "agent.hooks", "chat.cards", "request_card",
+			"composer.above", "environment.sections", "settings.general", "commands",
 		},
 	}
 }
@@ -190,6 +195,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	}
 	clear(p.cardOpts)
 	clear(p.offerOpts)
+	p.collapsedOfferID = ""
 
 	if host != nil {
 		host.RequestRepaint()

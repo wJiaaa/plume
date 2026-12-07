@@ -1,0 +1,169 @@
+// contracts_v2_slots.go 定义 Plugin v2 新增的 HTML 卡片/查看器槽位（code_block、document_viewer、request_card、
+// conversation_card）、原生轻槽位（composer_item、composer_hint、turn_footer、reply_action、rail_meter）
+// 以及终端接管槽位（terminal_opener、terminal_runner）的纯值请求结构体与标准 Contributor 接口。
+package plugins
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+// RequestCardReq 描述插件接管人工审批、提问或另开会话询问卡片（request_card）时的纯值上下文。
+type RequestCardReq struct {
+	PaneID                                                       string
+	SessionID, RequestID, CallID, Kind, ToolName, Title, Summary string
+	Payload                                                      json.RawMessage
+	ExtraCount                                                   int
+	ExpiresAt                                                    time.Time
+	Width, Height                                                float32
+	Popout                                                       bool
+	WindowID                                                     string
+	NewWebView                                                   func(mygo.WebViewOptions) *mygo.WebView
+	BuildFallback                                                func()
+}
+
+// CodeBlockReq 描述插件接管围栏代码块（code_block）HTML 渲染时的纯值上下文。
+type CodeBlockReq struct {
+	SessionID, BlockID, Language, Code string
+	Width, Height                      float32
+	Popout                             bool
+	WindowID                           string
+	NewWebView                         func(mygo.WebViewOptions) *mygo.WebView
+	BuildFallback                      func()
+}
+
+// DocumentViewerReq 描述插件接管本地只读文档查看器（document_viewer）时的纯值上下文。
+type DocumentViewerReq struct {
+	SessionID, ViewerID, FilePath string
+	Width, Height                 float32
+	Popout                        bool
+	WindowID                      string
+	NewWebView                    func(mygo.WebViewOptions) *mygo.WebView
+	BuildFallback                 func()
+}
+
+// ConversationCardReq 描述插件渲染对话流富卡片（conversation_card）时的纯值上下文。
+type ConversationCardReq struct {
+	SessionID, CardID, PluginID, SlotID string
+	Payload                             json.RawMessage
+	Width, Height                       float32
+	Popout                              bool
+	WindowID                            string
+	NewWebView                          func(mygo.WebViewOptions) *mygo.WebView
+	BuildFallback                       func()
+}
+
+// TerminalOpenReq 描述打开新终端面板前交由 terminal_opener 插件接管的纯值请求上下文。
+type TerminalOpenReq struct {
+	SessionID string
+	CWD       string
+	Title     string
+}
+
+// TerminalRunReq 描述在终端中运行命令前交由 terminal_runner 插件接管的纯值请求上下文。
+type TerminalRunReq struct {
+	SessionID string
+	CWD       string
+	Command   string
+}
+
+// CodeBlockContributor 允许插件接管指定围栏语言代码块的渲染（未接管或失败时调用 BuildFallback）。
+type CodeBlockContributor interface {
+	MatchCodeBlock(req CodeBlockReq) bool
+	BuildCodeBlock(c *ui.Context, p theme.Palette, req CodeBlockReq) bool
+}
+
+// DocumentViewerContributor 允许插件接管指定扩展名本地文件的只读文档预览。
+type DocumentViewerContributor interface {
+	MatchDocumentViewer(req DocumentViewerReq) bool
+	BuildDocumentViewer(c *ui.Context, p theme.Palette, req DocumentViewerReq) bool
+}
+
+// DocumentViewerCleanupContributor 允许文档查看器贡献者在关闭预览页签、切换源码或切走文件时主动卸载 WebView。
+type DocumentViewerCleanupContributor interface {
+	CleanupDocumentViewer(viewerID string)
+}
+
+// RequestCardContributor 允许插件接管普通人工审批、Plan 审批或提问卡片的呈现（提权与 DataDir 写入由调用方硬拦截）。
+type RequestCardContributor interface {
+	MatchRequestCard(req RequestCardReq) bool
+	BuildRequestCard(c *ui.Context, p theme.Palette, req RequestCardReq) bool
+}
+
+// RequestCardCleanupContributor 允许请求卡片贡献者在审批/提问/计划结算或取消时立即卸载对应 WebView。
+type RequestCardCleanupContributor interface {
+	CleanupRequestCard(requestID string)
+}
+
+// ConversationCardContributor 允许插件向对话流尾部贡献独立富卡片视图。
+type ConversationCardContributor interface {
+	HasConversationCards(sessionID string) bool
+	BuildConversationCards(c *ui.Context, p theme.Palette, req ConversationCardReq) bool
+}
+
+// ComposerSlotContributor 允许插件向聊天输入框工具栏项（composer_item）与提示区（composer_hint）贡献原生轻 UI。
+type ComposerSlotContributor interface {
+	HasComposerHint(sessionID string) bool
+	BuildComposerItems(c *ui.Context, p theme.Palette, sessionID string) bool
+	BuildComposerHint(c *ui.Context, p theme.Palette, sessionID string) bool
+}
+
+// TurnSlotContributor 允许插件向助手回复页脚（turn_footer）与回复操作条（reply_action）贡献原生轻 UI。
+type TurnSlotContributor interface {
+	HasTurnFooter(sessionID string) bool
+	BuildTurnFooter(c *ui.Context, p theme.Palette, sessionID string) bool
+	BuildReplyActions(c *ui.Context, p theme.Palette, sessionID string) bool
+}
+
+// TerminalOpenerContributor 允许插件接管「新建终端」打开动作；返回 handled=false 时回退到内置终端面板。
+type TerminalOpenerContributor interface {
+	OpenTerminal(req TerminalOpenReq) (handled bool, err error)
+}
+
+// TerminalRunnerContributor 允许插件接管「在终端中运行命令」动作；返回 handled=false 时回退到内置 PTY 终端。
+type TerminalRunnerContributor interface {
+	RunInTerminal(req TerminalRunReq) (handled bool, err error)
+}
+
+// RailMeterRing 描述左侧活动栏环形指示器中的单条同心环数据（外环先、内环后，最多 2 环）。
+type RailMeterRing struct {
+	Label            string  // 窗口名称，如「每周配额」「5 小时配额」
+	RemainingPercent float64 // 剩余比例 [0, 100]
+	ResetText        string  // 重置说明文案
+}
+
+// RailMeterKV 描述环形指示器悬停详情卡内的补充键值信息行。
+type RailMeterKV struct {
+	Key   string
+	Value string
+	Mono  bool
+}
+
+// RailMeterItem 描述单个插件发布到左侧活动栏底部的原生环形指标项。
+type RailMeterItem struct {
+	ID         string
+	PluginID   string
+	SlotID     string
+	Title      string
+	Subtitle   string
+	Badge      string
+	IconName   string
+	Icon       *ui.SVG
+	Rings      []RailMeterRing
+	Details    []RailMeterKV
+	Notice     string
+	NoticeTone string
+	Disabled   bool
+	Order      int
+	OnRefresh  func()
+}
+
+// RailMeterContributor 允许插件向左侧活动栏底部贡献原生环形指标（rail_meter 轻槽位）。
+type RailMeterContributor interface {
+	RailMeters() []RailMeterItem
+}

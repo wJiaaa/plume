@@ -218,49 +218,50 @@ type PreviewImageViewState struct {
 }
 
 type PreviewPanelState struct {
-	Path              string
-	RelPath           string
-	Mode              PreviewMode
-	ShowSource        bool // Markdown 预览模式下切换渲染/源码
-	Wrap              bool
-	SizeBytes         int64
-	Text              string
-	Ed                *editor.State
-	Bitmap            *ui.Bitmap
-	ImgW, ImgH        int
-	ImgScaled         bool                  // 图片位图是否已按预览上限降采样
-	ImgView           PreviewImageViewState // 图片缩放/平移/矢量/最近邻交互状态
-	ImgViewportHandle ui.Handle
-	FallbackReason    PreviewFallbackReason // PreviewBinary 模式下的细分原因
-	TextTruncated     bool                  // 大文本是否仅加载部分窗口
-	TextSlice         PreviewTextSlice      // 大文本当前展示片段（开头/末尾/完整）
-	TextShownBytes    int64                 // 大文本当前窗口实际载入的字节数
-	TextForceFull     bool                  // 用户是否显式请求全量加载（仅 ≤ MaxPreviewForceFullTextBytes 生效）
-	VideoPlayer       *ui.VideoPlayer
-	AudioPlayer       *audio.Player
-	AudioFile         *os.File
-	PdfWebView        *mygo.WebView
-	PdfWebViewFailed  bool
-	PdfFallbackTried  bool
-	DocWebView        *mygo.WebView
-	DocWebViewFailed  bool
-	DocState          any    // 办公文档/SQLite 只读预览解析结果与网格交互状态
-	DocMemoryID       string // 非空表示来自 MCP 内存只读文档源而非磁盘文件
-	DocMemoryName     string
-	DocMemoryBytes    []byte
-	NewWebView        func(mygo.WebViewOptions) (*mygo.WebView, error)
-	ErrText           string
-	LoadGen           int
-	ContentGen        int // 已提交到视图的内容代号，仅在内容真正清空或替换时递增，避免无闪刷新途中误重建控件
-	Loading           bool
-	LoadCtx           context.Context
-	LoadCancel        context.CancelFunc
-	TargetLine        int
-	RevealLine        int       // 跳行后待强调高亮的 1-based 行号（0 表示无高亮）
-	RevealAt          time.Time // 跳行高亮开始计时点（零值在首次渲染时以 c.Now() 初始化，适配虚拟时钟）
-	ModTime           time.Time // 最近一次成功加载时磁盘文件的 ModTime，用于零 FD 外部改动检测
-	PendingScrollY    float32
-	ScrollState       ui.ScrollState
+	Path                   string
+	RelPath                string
+	Mode                   PreviewMode
+	ShowSource             bool // Markdown 预览模式下切换渲染/源码
+	Wrap                   bool
+	SizeBytes              int64
+	Text                   string
+	Ed                     *editor.State
+	Bitmap                 *ui.Bitmap
+	ImgW, ImgH             int
+	ImgScaled              bool                  // 图片位图是否已按预览上限降采样
+	ImgView                PreviewImageViewState // 图片缩放/平移/矢量/最近邻交互状态
+	ImgViewportHandle      ui.Handle
+	FallbackReason         PreviewFallbackReason // PreviewBinary 模式下的细分原因
+	TextTruncated          bool                  // 大文本是否仅加载部分窗口
+	TextSlice              PreviewTextSlice      // 大文本当前展示片段（开头/末尾/完整）
+	TextShownBytes         int64                 // 大文本当前窗口实际载入的字节数
+	TextForceFull          bool                  // 用户是否显式请求全量加载（仅 ≤ MaxPreviewForceFullTextBytes 生效）
+	VideoPlayer            *ui.VideoPlayer
+	AudioPlayer            *audio.Player
+	AudioFile              *os.File
+	PdfWebView             *mygo.WebView
+	PdfWebViewFailed       bool
+	PdfFallbackTried       bool
+	DocWebView             *mygo.WebView
+	DocWebViewFailed       bool
+	DocState               any    // 办公文档/SQLite 只读预览解析结果与网格交互状态
+	DocMemoryID            string // 非空表示来自 MCP 内存只读文档源而非磁盘文件
+	DocMemoryName          string
+	DocMemoryBytes         []byte
+	NewWebView             func(mygo.WebViewOptions) (*mygo.WebView, error)
+	PluginDocViewerMounted bool
+	ErrText                string
+	LoadGen                int
+	ContentGen             int // 已提交到视图的内容代号，仅在内容真正清空或替换时递增，避免无闪刷新途中误重建控件
+	Loading                bool
+	LoadCtx                context.Context
+	LoadCancel             context.CancelFunc
+	TargetLine             int
+	RevealLine             int       // 跳行后待强调高亮的 1-based 行号（0 表示无高亮）
+	RevealAt               time.Time // 跳行高亮开始计时点（零值在首次渲染时以 c.Now() 初始化，适配虚拟时钟）
+	ModTime                time.Time // 最近一次成功加载时磁盘文件的 ModTime，用于零 FD 外部改动检测
+	PendingScrollY         float32
+	ScrollState            ui.ScrollState
 	// md 按预览标签页持久保留 Markdown 选项与图片缓存，避免每帧新建触发重复读盘重绘死循环。
 	Md markdown.Options
 
@@ -336,6 +337,7 @@ func (st *PreviewPanelState) CleanupMedia() {
 	}
 	st.ClearMediaResources()
 	st.DocMemoryBytes = nil
+	st.PluginDocViewerMounted = false
 }
 
 // ClosePreviewTreePopovers 关闭主窗口与所有独立弹出面板窗内已打开的预览顶栏文件树浮层。

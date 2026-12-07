@@ -2,7 +2,13 @@
 package shell
 
 import (
+	"cmp"
+	"context"
+	"fmt"
 	"runtime"
+	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	chattools "plume/internal/app/chat/tools"
@@ -16,7 +22,11 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/extproviders"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -73,6 +83,9 @@ func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.
 				tc.BuildSessionToolbar(c, p, m, a.CurrentID)
 			}
 		}
+	}
+	if a.extUI != nil && a.CurrentID != "" {
+		a.extUI.BuildSessionToolbar(c, p, a.CurrentID)
 	}
 	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays, c, p)
 }
@@ -223,4 +236,138 @@ func isGitPanelToggleShortcut(c *ui.Context, goos string) bool {
 		return true
 	}
 	return goos != "darwin" && c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyR)
+}
+
+type extCmdSnapshot struct {
+	at      time.Time
+	epoch   uint64
+	entries []extproviders.CommandEntry
+}
+
+type extMentionSnapshot struct {
+	key   string
+	at    time.Time
+	items []stateplugins.MentionItem
+}
+
+type extMentionReq struct {
+	key string
+	at  time.Time
+}
+
+// externalCommandMentionBridge 无锁非阻塞桥接外部插件 CommandHub 与 MentionHub 至桌面壳层命令与补全扩展槽。
+type externalCommandMentionBridge struct {
+	app           *app
+	rt            *state.Runtime
+	pluginRT      *pluginruntime.Runtime
+	cmdCache      atomic.Pointer[extCmdSnapshot]
+	cmdEpoch      atomic.Uint64
+	cmdFetching   atomic.Bool
+	mentionCache  atomic.Pointer[extMentionSnapshot]
+	mentionIssued atomic.Pointer[extMentionReq]
+	mentionSeq    atomic.Uint64
+}
+
+func (b *externalCommandMentionBridge) invalidate() {
+	if b == nil {
+		return
+	}
+	b.cmdEpoch.Add(1)
+	b.mentionCache.Store(nil)
+	b.mentionIssued.Store(nil)
+}
+
+func (b *externalCommandMentionBridge) listCommands() []extproviders.CommandEntry {
+	if b == nil || b.pluginRT == nil || b.pluginRT.CommandHub() == nil {
+		return nil
+	}
+	epoch := b.cmdEpoch.Load()
+	snap := b.cmdCache.Load()
+	if snap != nil && snap.epoch == epoch && time.Since(snap.at) < 2*time.Second {
+		return snap.entries
+	}
+	if b.rt != nil && b.cmdFetching.CompareAndSwap(false, true) {
+		hub, rt := b.pluginRT.CommandHub(), b.rt
+		rt.Spawn(func() {
+			defer b.cmdFetching.Store(false)
+			ctx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), 2*time.Second)
+			defer cancel()
+			list := hub.ListAll(ctx)
+			b.cmdCache.Store(&extCmdSnapshot{at: time.Now(), epoch: epoch, entries: list})
+			rt.Dispatch(func() {})
+		})
+	}
+	if snap != nil {
+		return snap.entries
+	}
+	return nil
+}
+
+func (b *externalCommandMentionBridge) SlashCommands(_ locales.Messages) (out []commands.Entry) {
+	for _, e := range b.listCommands() {
+		if e.Prefix == "/" {
+			out = append(out, commands.Entry{Name: e.Name, Description: cmp.Or(e.Description, e.Title), ArgumentHint: e.Usage, Source: e.PluginID})
+		}
+	}
+	return out
+}
+
+func (b *externalCommandMentionBridge) DollarCommands(_ locales.Messages) (out []commands.Entry) {
+	for _, e := range b.listCommands() {
+		if e.Prefix == "$" {
+			out = append(out, commands.Entry{Name: e.Name, Description: cmp.Or(e.Description, e.Title), ArgumentHint: e.Usage, Source: e.PluginID})
+		}
+	}
+	return out
+}
+
+func (b *externalCommandMentionBridge) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
+	for _, item := range b.listCommands() {
+		e := item
+		out = append(out, stateplugins.PluginCmdKEntry{ID: "ext-cmd:" + e.PluginID + ":" + e.FullName(), Group: e.PluginID, Title: cmp.Or(e.Title, e.FullName()), Subtitle: cmp.Or(e.Description, e.Usage, e.PluginID), Keywords: []string{e.Name, e.FullName(), e.PluginID}, Icon: icons.Terminal, Run: func(_ *ui.Context) { b.executeExternalCommand(sessionID, e.FullName(), "") }})
+	}
+	return out
+}
+func (*externalCommandMentionBridge) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
+func (b *externalCommandMentionBridge) ExecuteSlashCommand(sessionID, name, args string) bool {
+	return b.matchAndExecute(sessionID, "/", name, args)
+}
+func (b *externalCommandMentionBridge) ExecuteDollarCommand(sessionID, name, args string) bool {
+	return b.matchAndExecute(sessionID, "$", name, args)
+}
+
+func (b *externalCommandMentionBridge) matchAndExecute(sessionID, prefix, name, args string) bool {
+	raw, clean := strings.TrimSpace(name), strings.TrimLeft(strings.TrimSpace(name), "/$")
+	for _, e := range b.listCommands() {
+		if clean != "" && (strings.EqualFold(e.FullName(), raw) || (e.Prefix == prefix && strings.EqualFold(e.Name, clean))) {
+			return b.executeExternalCommand(sessionID, e.FullName(), args)
+		}
+	}
+	return false
+}
+
+func (b *externalCommandMentionBridge) executeExternalCommand(sessionID, fullName, args string) bool {
+	if fullName == "" || b.rt == nil || b.pluginRT == nil || b.pluginRT.CommandHub() == nil {
+		return false
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), b.app.ActiveSessionID())
+	cwd, hub, rt := b.app.SessionCWD(sid), b.pluginRT.CommandHub(), b.rt
+	rt.Spawn(func() {
+		cmdCtx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), 15*time.Second)
+		defer cancel()
+		resp, _, err := hub.Execute(cmdCtx, fullName, args, sid, cwd)
+		rt.Dispatch(func() {
+			if err != nil {
+				b.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s: %v", fullName, err), Type: "error"})
+				return
+			}
+			if p := strings.TrimSpace(resp.Prompt); p != "" {
+				b.app.applyComposerDraft(sid, p, false, nil)
+			}
+			if out := strings.TrimSpace(resp.Output); out != "" {
+				b.app.PushToast(ui.Toast{Title: out, Type: "info"})
+			}
+		})
+	})
+	return true
 }

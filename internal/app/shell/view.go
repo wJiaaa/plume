@@ -20,26 +20,6 @@ import (
 	"plume/internal/infra/locales"
 )
 
-const (
-	pluginSurfaceDockWidth float32 = 308
-	splitProgressSnapEps   float32 = 0.002
-)
-
-// snapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，消除回弹亚像素抖动导致的尾帧重排。
-func snapSplitProgress(raw float32, open bool) (progress float32, moving bool) {
-	progress = min(float32(1), max(float32(0), raw))
-	if open {
-		if progress >= 1-splitProgressSnapEps {
-			return 1, false
-		}
-		return progress, true
-	}
-	if progress <= splitProgressSnapEps {
-		return 0, false
-	}
-	return progress, true
-}
-
 func (a *app) view(c *ui.Context) {
 	a.ResetVisibleChildPanes()
 	panelframe.FlushPendingPanelHeaderActions(&a.App, &a.panels.frame, c)
@@ -62,6 +42,8 @@ func (a *app) view(c *ui.Context) {
 	if a.Overlays.ActivePluginRailPage != prevRailPage || a.AgentRuntime.SidebarNav.IsExtensions() {
 		railPage = a.resolveActiveRailPage(m)
 	}
+	// 先于所有页面分支（扩展中心/插件独立页/聊天/面板）同步主题与分层模态遮挡，避免首帧穿透与独立页漏同步。
+	a.syncPluginUIFrame(p)
 
 	// 窗口启用系统材质时外圈铺半透明 windowTint（过渡期柔和缓冲系统毛玻璃切换），避免在 app-root 上重复铺底把透明度叠深；
 	// 合体圆角卡片（sidebar + chat + panel）保持不透明。
@@ -93,7 +75,11 @@ func (a *app) view(c *ui.Context) {
 	if a.Panels.PanelOpen {
 		panelTarget = 1
 	}
-	panelFull := a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+	wantPanelMax := a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+	maxTarget := float32(0)
+	if wantPanelMax {
+		maxTarget = 1
+	}
 	sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
 	panelToggleRight := max(kit.CardInset+8, bar.Right+8)
 	panelTogglePad := max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset)
@@ -115,32 +101,31 @@ func (a *app) view(c *ui.Context) {
 	leftCardInset := func(inlineOpen float32) float32 {
 		return kit.CardInset * (1 - inlineOpen)
 	}
-	isSingleStacked := func(topInsetH, openProgress float32) bool {
+	isSingleStacked := func(topInsetH, openProgress float32, maximized bool) bool {
 		if inStandalonePage || winW <= 0 {
 			return false
 		}
 		inlineOpen := effectiveInlineOpen(openProgress)
 		curSideW := kit.SplitShellWidth(sidebarW, inlineOpen)
 		leftInset := leftCardInset(inlineOpen)
-		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), winW-curSideW-leftInset-kit.CardInset), max(float32(0), winH-topInsetH-kit.CardInset-2), panelFull)
+		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), winW-curSideW-leftInset-kit.CardInset), max(float32(0), winH-topInsetH-kit.CardInset-2), maximized)
 	}
 
-	buildUnifiedFrame := func(topInsetH, sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive, singleStacked bool, chatPadRight float32, chatContent func()) {
+	buildUnifiedFrame := func(topInsetH, sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth float32, slide panelSlideLayout, panelEdgeActive bool, chatPadRight float32, chatContent func()) {
 		inlineOpen := effectiveInlineOpen(openProgress)
 		leftInset := leftCardInset(inlineOpen)
-		innerPanelW := max(float32(0), panelWidth-1)
-		if singleStacked {
-			innerPanelW = 0
-			panelEdgeActive = false
-		}
 		curSidebarW := kit.SplitShellWidth(sidebarWidth, inlineOpen)
-		curPanelW := kit.SplitShellWidth(innerPanelW, panelProgress)
 		var frameInnerW, stageW, stageH float32
 		if winW > 0 {
 			frameInnerW = max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
 		}
-		if !panelFull && winW > 0 {
-			stageW = a.computeStageWidth(winW, curSidebarW, curPanelW, leftInset)
+		if slide.singleStacked {
+			panelEdgeActive = false
+		}
+		geom := slide.horizontalGeometry(frameInnerW, 0, panelWidth)
+		curPanelW := geom.curPanelW
+		if !slide.fullyMaximized && winW > 0 {
+			stageW = a.computeStageWidth(winW, curSidebarW, geom.basePanelW, leftInset)
 		}
 		if winH > 0 {
 			stageH = max(float32(1), winH-topInsetH-kit.CardInset-2)
@@ -156,14 +141,14 @@ func (a *app) view(c *ui.Context) {
 		if sidebarEdgeActive {
 			sidebarEdgeTarget = 1
 		}
-		if panelEdgeActive && !panelFull && !singleStacked {
+		if panelEdgeActive && !slide.wantMax && slide.maxProgress <= 0.01 && !slide.singleStacked {
 			panelEdgeTarget = 1
 		}
 		edgeAnim, reduced := anim.HoverFadeAnimation(), a.ReduceMotion(c)
 		sidebarEdgeAlpha := anim.AnimateToOrJump(mainFrame, "sidebar-resize-edge", sidebarEdgeTarget, edgeAnim, reduced)
 		panelEdgeAlpha := anim.AnimateToOrJump(mainFrame, "panel-resize-edge", panelEdgeTarget, edgeAnim, reduced)
 		showSidebarEdge := sidebarEdgeAlpha > 0.005 && curSidebarW >= 1
-		showPanelEdge := !panelFull && !singleStacked && panelEdgeAlpha > 0.005 && curPanelW >= 1
+		showPanelEdge := !slide.wantMax && slide.maxProgress <= 0.01 && !slide.singleStacked && panelEdgeAlpha > 0.005 && curPanelW >= 1
 		if showSidebarEdge || showPanelEdge {
 			maxAlpha := kit.LerpFloat32(0.14, 0.16, p.DarkMix)
 			mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
@@ -188,25 +173,30 @@ func (a *app) view(c *ui.Context) {
 				})
 				return
 			}
-			if !panelFull {
-				panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, c, p, stageH, panelProgress, singleStacked, narrowDrawer, func() {
-					a.ChatSplit.StageW = stageW
-					if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, chatPadRight)) {
-						chatContent()
-					}
-					a.ChatSplit.StageW = 0
+			if !slide.fullyMaximized {
+				freezeStage := !slide.singleStacked && slide.maxProgress > 0
+				a.buildStageBodySlot(c, p, stageW, freezeStage, slide.maxProgress, func() {
+					panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, c, p, stageH, slide.panelProgress, slide.maxProgress, slide.singleStacked, narrowDrawer, func() {
+						a.ChatSplit.StageW = stageW
+						if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, chatPadRight)) {
+							chatContent()
+						}
+						a.ChatSplit.StageW = 0
+					})
 				})
 			}
-			if !singleStacked {
-				panelframe.BuildPanel(&a.App, &a.panels.frame, c, p, innerPanelW, panelProgress, hasHeaderBar, panelFull, narrowDrawer, panelTogglePad)
+			if !slide.singleStacked {
+				panelframe.BuildPanel(&a.App, &a.panels.frame, c, p, geom.targetInnerW, slide.panelProgress, slide.maxProgress, hasHeaderBar, narrowDrawer, panelTogglePad)
 			}
-			a.buildPluginSurfaces(c, p)
 		})
 	}
 
 	reduced := a.ReduceMotion(c)
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
-	buildEdgeResizers := func(topInset, openProgress, panelProgress float32, singleStacked bool) (panelW float32, resizeEdgeActive, panelEdgeActive bool) {
+	resolvePanelSlide := func(root ui.Element, topInsetH, openProgress float32) panelSlideLayout {
+		return a.resolvePanelSlideLayout(root, panelTarget, maxTarget, wantPanelMax, isSingleStacked(topInsetH, openProgress, false), slideAnim, reduced)
+	}
+	buildEdgeResizers := func(topInset, openProgress float32, slide panelSlideLayout) (panelW float32, resizeEdgeActive, panelEdgeActive bool) {
 		targetSidebarW := float32(0)
 		if inlineSidebarOpen {
 			targetSidebarW = sidebarW
@@ -217,7 +207,7 @@ func (a *app) view(c *ui.Context) {
 		if inStandalonePage {
 			return panelW, resizeEdgeActive, false
 		}
-		if singleStacked {
+		if slide.singleStacked {
 			return 0, resizeEdgeActive, false
 		}
 		targetSidebarW = 0
@@ -225,7 +215,7 @@ func (a *app) view(c *ui.Context) {
 			targetSidebarW = sidebarW
 		}
 		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-		panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, &a.panels.frame, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset)
+		panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, &a.panels.frame, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, slide.panelProgress, slide.maxProgress, topInset)
 		return panelW, resizeEdgeActive, panelEdgeActive
 	}
 	if hasHeaderBar {
@@ -235,8 +225,7 @@ func (a *app) view(c *ui.Context) {
 
 		root := ui.Column(c.Key("app-root")).Fill()
 		openProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
-		panelProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.Panels.PanelOpen)
-		singleStacked := isSingleStacked(headerH, openProgress)
+		panelSlide := resolvePanelSlide(root, headerH, openProgress)
 
 		root.Children(func() {
 			if a.buildBackdropLayer != nil {
@@ -253,7 +242,7 @@ func (a *app) view(c *ui.Context) {
 				}
 			})
 			ui.Row(c.Key("shell-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(0, openProgress, panelProgress, singleStacked)
+				panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(0, openProgress, panelSlide)
 				inlineOpen := effectiveInlineOpen(openProgress)
 				leftInset := leftCardInset(inlineOpen)
 				if !narrowDrawer {
@@ -261,11 +250,11 @@ func (a *app) view(c *ui.Context) {
 				}
 				ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
 					Padding(0, kit.CardInset, kit.CardInset, leftInset).Children(func() {
-					chatPadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
-					if singleStacked {
+					chatPadRight := 14 + (1-panelSlide.panelProgress)*(panelTogglePad-14)
+					if panelSlide.singleStacked {
 						chatPadRight = panelTogglePad
 					}
-					buildUnifiedFrame(headerH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, singleStacked, chatPadRight, func() {
+					buildUnifiedFrame(headerH, sidebarW, openProgress, resizeEdgeActive, panelW, panelSlide, panelEdgeActive, chatPadRight, func() {
 						showTitle := a.sessions.HasActiveChatTitle()
 						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 							topRow := ui.Row(c.Key("chat-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(6).
@@ -302,8 +291,7 @@ func (a *app) view(c *ui.Context) {
 
 		root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch)
 		openProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
-		panelProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.Panels.PanelOpen)
-		singleStacked := isSingleStacked(topBarH, openProgress)
+		panelSlide := resolvePanelSlide(root, topBarH, openProgress)
 		stageH := max(float32(1), winH-topBarH-kit.CardInset-2)
 
 		root.Children(func() {
@@ -312,7 +300,7 @@ func (a *app) view(c *ui.Context) {
 					a.buildBackdropLayer(c, p, "outer")
 				})
 			}
-			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelProgress, singleStacked)
+			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelSlide)
 			inlineOpen := effectiveInlineOpen(openProgress)
 			leftInset := leftCardInset(inlineOpen)
 			if !narrowDrawer {
@@ -321,8 +309,8 @@ func (a *app) view(c *ui.Context) {
 
 			ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				titlePadLeft := 10 + (1-inlineOpen)*(collapsedPad-10)
-				titlePadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
-				if singleStacked {
+				titlePadRight := 14 + (1-panelSlide.panelProgress)*(panelTogglePad-14)
+				if panelSlide.singleStacked {
 					titlePadRight = panelTogglePad
 				}
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
@@ -337,42 +325,52 @@ func (a *app) view(c *ui.Context) {
 						return
 					}
 					curSidebarW := kit.SplitShellWidth(sidebarW, inlineOpen)
-					curPanelW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
-					if singleStacked {
-						curPanelW = 0
+					var frameInnerW float32
+					if winW > 0 {
+						frameInnerW = max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
 					}
-					topStageW := a.computeStageWidth(winW, curSidebarW, curPanelW, leftInset)
+					topGeom := panelSlide.horizontalGeometry(frameInnerW, 0, panelW)
+					topStageW := a.computeStageWidth(winW, curSidebarW, topGeom.basePanelW, leftInset)
 					topStage, hasTopStage := stage.(stateplugins.StageTopRowContributor)
 					splitRendered := hasTopStage && topStage.IsSplitRendered(winW, topStageW)
 					showTitle := a.sessions.HasActiveChatTitle() && (stage == nil || hasTopStage)
-					if !panelFull {
-						renderedSplitTop := false
-						if splitRendered {
-							renderedSplitTop = topStage.BuildStageTopRow(c, p, topStageW, stageH, titlePadLeft, titlePadRight, a.makeStageTitleRenderer(c, p))
+					if !panelSlide.fullyMaximized {
+						freezeTop := !panelSlide.singleStacked && panelSlide.maxProgress > 0
+						baseTopW := topStageW
+						if curSidebarW < 0.5 {
+							baseTopW++
 						}
-						if !renderedSplitTop {
-							ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
-								Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
-								if showTitle {
-									a.Overlays.EnvCard.SyncStageWidth(topStageW)
-									a.sessions.BuildChatTitleControl(c, p)
-									ui.Spacer(c).MinWidth(4)
-									a.buildMainSessionToolbar(c, p, m)
-								}
-							})
-						}
+						a.buildStageTopSlot(c, p, baseTopW, freezeTop, panelSlide.maxProgress, func() {
+							renderedSplitTop := false
+							if splitRendered {
+								renderedSplitTop = topStage.BuildStageTopRow(c, p, topStageW, stageH, titlePadLeft, titlePadRight, a.makeStageTitleRenderer(c, p))
+							}
+							if !renderedSplitTop {
+								ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
+									Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
+									if showTitle {
+										a.Overlays.EnvCard.SyncStageWidth(topStageW)
+										a.sessions.BuildChatTitleControl(c, p)
+										ui.Spacer(c).MinWidth(4)
+										a.buildMainSessionToolbar(c, p, m)
+									}
+								})
+							}
+						})
 					}
-					if !singleStacked {
+					if !panelSlide.singleStacked {
 						panelTopLeftPad := float32(10)
-						if panelFull {
+						if panelSlide.fullyMaximized {
 							panelTopLeftPad = titlePadLeft
+						} else if panelSlide.maxProgress > 0 {
+							panelTopLeftPad = max(float32(10), titlePadLeft-topGeom.chatRemainingW)
 						}
-						panelframe.BuildPanelTopRow(&a.App, &a.panels.frame, c, p, panelW, panelProgress, panelTopLeftPad, panelTogglePad, panelFull, narrowDrawer)
+						panelframe.BuildPanelTopRow(&a.App, &a.panels.frame, c, p, 1+topGeom.targetInnerW, panelSlide.panelProgress, panelSlide.maxProgress, panelTopLeftPad, panelTogglePad, narrowDrawer)
 					}
 				})
 				ui.Column(c.Key("frame-wrap")).Grow(1).MinHeight(0).FillWidth().
 					Padding(0, kit.CardInset, kit.CardInset, leftInset).Children(func() {
-					buildUnifiedFrame(topBarH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, singleStacked, titlePadRight, func() {
+					buildUnifiedFrame(topBarH, sidebarW, openProgress, resizeEdgeActive, panelW, panelSlide, panelEdgeActive, titlePadRight, func() {
 						chattranscript.BuildChatPane(&a.App, &a.chat.transcript, c, p)
 					})
 				})

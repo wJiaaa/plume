@@ -130,7 +130,7 @@ func (a *view) buildPreviewHeader(c *ui.Context, tab *state.PanelTab, st *state.
 			ui.Text(c, kit.FormatByteSize(st.SizeBytes)).FontSize(11).TextColor(p.InkFaint).FontFeatures("tnum").Shrink(0)
 		}
 
-		if st.Mode == state.PreviewMarkdown {
+		if st.Mode == state.PreviewMarkdown || (st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.hasPluginDocumentViewer(st)) {
 			toggleLabel, toggleIcon := m.PreviewMarkdownSource(), icons.Code
 			if st.ShowSource {
 				toggleLabel, toggleIcon = m.PreviewMarkdownRendered(), icons.Eye
@@ -147,6 +147,9 @@ func (a *view) buildPreviewHeader(c *ui.Context, tab *state.PanelTab, st *state.
 				ShrinkZero: true,
 				OnClick: func() {
 					st.ShowSource = !st.ShowSource
+					if st.ShowSource {
+						a.cleanupPluginDocumentViewer(tab, st)
+					}
 					a.host.SyncCurrentSessionPanelPersistence()
 				},
 			})

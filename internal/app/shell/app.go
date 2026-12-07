@@ -38,6 +38,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
@@ -54,6 +55,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -105,21 +107,26 @@ type chatHosts struct {
 // app 值嵌入共享状态内核 state.App，并组合无窗口依赖的会话控制器 sessions 与轮次控制器 turns。
 type app struct {
 	state.App
-	sessions           *sessionctl.Controller
-	turns              *turnctl.Controller
-	overlayBuilders    deskoverlays.OverlayBuilders
-	settings           settingsHosts
-	panels             panelHosts
-	sidebar            sidebarHosts
-	desktop            desktopHosts
-	onboarding         deskonboarding.State
-	chat               chatHosts
-	turnHost           turnhost.Host
-	builtinHost        shellbuiltin.Host
-	mainWin            atomic.Pointer[mygo.Window]
-	buildBackdropLayer func(c *ui.Context, p theme.Palette, scope string)
-	claimStewardFn     func(pluginID string) error
-	stopStewardFn      func()
+	sessions               *sessionctl.Controller
+	turns                  *turnctl.Controller
+	overlayBuilders        deskoverlays.OverlayBuilders
+	settings               settingsHosts
+	panels                 panelHosts
+	sidebar                sidebarHosts
+	desktop                desktopHosts
+	onboarding             deskonboarding.State
+	chat                   chatHosts
+	turnHost               turnhost.Host
+	builtinHost            shellbuiltin.Host
+	pluginUIMgr            *pluginui.Manager
+	extUI                  *pluginui.ExternalUIAdapter
+	visiblePluginCards     map[string]map[string]struct{}
+	frameVisibleCodeBlocks map[string]map[string]struct{}
+	pluginRT               atomic.Pointer[pluginruntime.Runtime]
+	mainWin                atomic.Pointer[mygo.Window]
+	buildBackdropLayer     func(c *ui.Context, p theme.Palette, scope string)
+	claimStewardFn         func(pluginID string) error
+	stopStewardFn          func()
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、全部协作句柄与串行落盘队列。
@@ -211,7 +218,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		rt.Agent.SetPresetStore(rt.PromptPresets)
 		rt.Agent.SetScratchManager(rt.ScratchMgr)
 		rt.Agent.SetFileChangesManager(rt.FileChanges)
-		turnhost.InitPhase5Runtime(&a.App, reg, &a.panels.terminal, func(sid, payload string) {
+		a.wireCollabHub()
+		turnhost.InitJobsRuntime(&a.App, reg, &a.panels.terminal, func(sid, payload string) {
 			if sid != "" && payload != "" {
 				rt.Dispatch(func() {
 					if v := a.Views[sid]; v != nil && !v.Disposed {
@@ -220,7 +228,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 				})
 			}
 		})
-		turnhost.InitPhase6Runtime(&a.App, &a.turnHost, reg)
+		turnhost.InitExtensionsRuntime(&a.App, &a.turnHost, reg)
 		fcStore := rt.FileChanges.Store
 		lifeCtx := rt.LifeCtx
 		rt.Spawn(func() {
@@ -272,8 +280,8 @@ func (a *app) close() {
 			shutCancel()
 		}
 		deskwin.CloseAllSessionTerminals(&a.App, &a.desktop.windows)
-		turnhost.ClosePhase5Runtime(&a.App)
-		turnhost.ClosePhase6Runtime(&a.App)
+		turnhost.CloseJobsRuntime(&a.App)
+		turnhost.CloseExtensionsRuntime(&a.App)
 	})
 }
 
@@ -291,4 +299,60 @@ func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
 	}
 	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，默认走 Messages 协议。
 	return anthropic.NewAnthropic(anthropic.AnthropicConfig{BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Model: modelID, Provider: "magpie"})
+}
+
+func (a *app) inspectLocalPluginDir(dir string) (turnhost.LocalInspectInfo, error) {
+	res, err := pluginruntime.InspectLocalDir(dir)
+	if err != nil {
+		return turnhost.LocalInspectInfo{}, err
+	}
+	return turnhost.LocalInspectInfo{
+		Dir: res.Dir, ID: res.ID, DisplayName: res.DisplayName, Version: res.Version,
+		Description: res.Description, Runtime: res.Runtime, ProtocolVersion: res.ProtocolVersion,
+		Observe: res.Observe, Manage: res.Manage,
+		Capabilities: append([]string(nil), res.Capabilities...), Domains: append([]string(nil), res.Domains...),
+		Engines: append([]string(nil), res.Engines...), ProcessBinaries: append([]string(nil), res.ProcessBinaries...),
+		ManifestSHA256: res.ManifestSHA256, ArtifactPath: res.ArtifactPath,
+		ArtifactSHA256: res.ArtifactSHA256, UIAssetsDigest: res.UIAssetsDigest, HasSettings: res.HasSettings,
+	}, nil
+}
+
+func (a *app) pluginDetailMeta(pluginID string) (turnhost.PluginDetailInfo, bool) {
+	rt := a.pluginRT.Load()
+	if rt == nil || pluginID == "" {
+		return turnhost.PluginDetailInfo{}, false
+	}
+	for _, e := range rt.CatalogSnapshot() {
+		if e.ID == pluginID {
+			hasInline := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.SettingsContributorFor(e.ID) != nil
+			return turnhost.PluginDetailInfo{
+				ID: e.ID, Name: e.Name, Description: e.Description, Version: e.Version,
+				Runtime: e.Runtime, Observe: e.Observe, Manage: e.Manage,
+				Permissions: append([]string(nil), e.Capabilities...), Dir: e.Dir,
+				HasSettings: e.HasSettings || hasInline, HasInlineSettings: hasInline,
+			}, true
+		}
+	}
+	return turnhost.PluginDetailInfo{}, false
+}
+
+func (a *app) installedPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
+	rt := a.pluginRT.Load()
+	if rt == nil {
+		return nil
+	}
+	entries := rt.CatalogSnapshot()
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make(map[string]turnhost.InstalledPluginMeta, len(entries))
+	for _, e := range entries {
+		out[e.ID] = turnhost.InstalledPluginMeta{
+			ID: e.ID, Dir: e.Dir, Origin: e.Origin, Runtime: e.Runtime,
+			Observe: e.Observe, Manage: e.Manage,
+			Capabilities: append([]string(nil), e.Capabilities...),
+			HasSettings:  e.HasSettings, LocalTrustPending: e.LocalTrustPending,
+		}
+	}
+	return out
 }

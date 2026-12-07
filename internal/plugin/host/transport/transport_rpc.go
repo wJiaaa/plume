@@ -1,65 +1,19 @@
-// 宿主侧出站握手协商、单次 RPC 调度与取消宽限处理。
+// transport_rpc.go 实现宿主侧并发出站 RPC 引擎、通知发送、精准取消宽限与通用编解码/错误映射辅助。
 package transport
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-func (t *HostTransport) Handshake(ctx context.Context, manifest pluginapi.Manifest, manifestSHA256 string, hostAPI pluginapi.VersionRange) (pluginapi.Version, error) {
-	wantVersion, err := pluginapi.Negotiate(hostAPI, manifest.API)
-	if err != nil {
-		return pluginapi.Version{}, err
-	}
-	nonceBytes := make([]byte, 16)
-	if _, err := rand.Read(nonceBytes); err != nil {
-		return pluginapi.Version{}, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to generate handshake nonce")
-	}
-	nonce := hex.EncodeToString(nonceBytes)
-
-	body, err := json.Marshal(pluginapi.HelloRequest{
-		PluginID:       manifest.ID,
-		PluginVersion:  manifest.Version,
-		ManifestSHA256: manifestSHA256,
-		API:            hostAPI,
-		Nonce:          nonce,
-	})
-	if err != nil {
-		return pluginapi.Version{}, err
-	}
-
-	budget := EffectiveBudgetMs(ctx, handshakeBudgetMs)
-	if budget <= 0 {
-		return pluginapi.Version{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "handshake budget exceeded")
-	}
-	respBody, _, err := t.Request(ctx, pluginapi.OpHello, body, budget, true, nil, nil)
-	if err != nil {
-		return pluginapi.Version{}, err
-	}
-	hr, err := pluginapi.DecodeHelloResponse(respBody)
-	if err != nil {
-		return pluginapi.Version{}, err
-	}
-	if hr.PluginID != manifest.ID ||
-		hr.PluginVersion != manifest.Version ||
-		hr.ManifestSHA256 != manifestSHA256 ||
-		hr.Nonce != nonce ||
-		hr.Selected != wantVersion {
-		return pluginapi.Version{}, pluginapi.NewError(pluginapi.CodeProtocolError, "handshake response mismatch")
-	}
-	return hr.Selected, nil
-}
-
-// request 发起宿主到插件的单次请求；当 ctx 取消或超时时立即完成本地返回、非阻塞发 cancel，并设置 250ms 回执宽限。
-// 返回值 localAborted 为 true 仅当本次调用确由宿主本地取消/超时且已登记 cancel 宽限；
-// 若对端在截止前直接返回了终态响应（包括对端返回的 deadline_exceeded/cancelled 错误），localAborted 恒为 false。
+// Request 发起宿主到插件的并发单次请求；支持任意多路在途请求、精准 cancel 与 250ms 取消宽限。
 func (t *HostTransport) Request(
 	ctx context.Context,
 	op pluginapi.Op,
@@ -69,6 +23,12 @@ func (t *HostTransport) Request(
 	onCancelAck func(),
 	onCancelTimeout func(),
 ) (json.RawMessage, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkContextErr(ctx); err != nil {
+		return nil, false, err
+	}
 	if timeoutMs < pluginapi.MinTimeoutMs {
 		timeoutMs = pluginapi.MinTimeoutMs
 	}
@@ -89,23 +49,7 @@ func (t *HostTransport) Request(
 	reqID := pluginapi.FormatRequestID('h', t.nextHostSeq)
 	respCh := make(chan hostCallResult, 1)
 	t.pending[reqID] = respCh
-
-	if op == pluginapi.OpToolCall {
-		t.activeToolCallID = reqID
-	} else if op == pluginapi.OpUIAction {
-		t.activeUIActionID = reqID
-	}
 	t.mu.Unlock()
-
-	if op == pluginapi.OpToolCall {
-		var tc pluginapi.ToolCall
-		if err := json.Unmarshal(body, &tc); err == nil {
-			tc.CallID = reqID
-			if reencoded, merr := json.Marshal(tc); merr == nil {
-				body = reencoded
-			}
-		}
-	}
 
 	env := pluginapi.Envelope{
 		V:         pluginapi.ProtocolVersion,
@@ -115,17 +59,10 @@ func (t *HostTransport) Request(
 		TimeoutMs: timeoutMs,
 		Body:      body,
 	}
-	enqErr := t.writer.enqueue(env, control)
-	if enqErr != nil {
+	if enqErr := t.writer.enqueue(env, control); enqErr != nil {
 		t.mu.Lock()
 		delete(t.pending, reqID)
 		t.tombstones.add(reqID)
-		if t.activeToolCallID == reqID {
-			t.activeToolCallID = ""
-		}
-		if t.activeUIActionID == reqID {
-			t.activeUIActionID = ""
-		}
 		closedNow := t.closed
 		termErr := t.terminalErrLocked()
 		t.mu.Unlock()
@@ -168,8 +105,40 @@ func (t *HostTransport) Request(
 	}
 }
 
-// handleLocalAbort 将尚未终结的请求移入 tombstone 并登记 250ms 取消宽限。
-// 仅当确实登记了 cancelGrace 回调时返回 true。
+func (t *HostTransport) sendNotify(ctx context.Context, op pluginapi.Op, body json.RawMessage, control bool) error {
+	if ctx != nil {
+		if err := checkContextErr(ctx); err != nil {
+			return err
+		}
+	}
+	t.mu.Lock()
+	if t.closed {
+		err := t.terminalErrLocked()
+		t.mu.Unlock()
+		return err
+	}
+	t.mu.Unlock()
+
+	env := pluginapi.Envelope{
+		V:    pluginapi.ProtocolVersion,
+		Kind: pluginapi.KindNotify,
+		Op:   op,
+		Body: body,
+	}
+	if err := t.writer.enqueue(env, control); err != nil {
+		t.mu.Lock()
+		closedNow := t.closed
+		termErr := t.terminalErrLocked()
+		t.mu.Unlock()
+		if closedNow {
+			return termErr
+		}
+		return ToHostPluginErr(err, pluginapi.CodeBusy)
+	}
+	return nil
+}
+
+// handleLocalAbort 将尚未终结的请求移入 tombstone 并发送精准 cancel，必要时登记 250ms 取消宽限。
 func (t *HostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCancelTimeout func()) bool {
 	registeredGrace := false
 	t.mu.Lock()
@@ -177,18 +146,12 @@ func (t *HostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCan
 	if stillPending {
 		delete(t.pending, reqID)
 		t.tombstones.add(reqID)
-		if t.activeToolCallID == reqID {
-			t.activeToolCallID = ""
-		}
-		if t.activeUIActionID == reqID {
-			t.activeUIActionID = ""
-		}
 		if !t.closed && (onCancelAck != nil || onCancelTimeout != nil) {
 			entry := &cancelGraceEntry{
 				onAck:     onCancelAck,
 				onTimeout: onCancelTimeout,
 			}
-			entry.timer = time.AfterFunc(t.cb.CancelGrace, func() {
+			entry.timer = t.cb.Clock.AfterFunc(t.cb.CancelGrace, func() {
 				t.mu.Lock()
 				cur, exists := t.cancelGraces[reqID]
 				if exists && cur == entry {
@@ -223,17 +186,50 @@ func (t *HostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCan
 	return registeredGrace
 }
 
+func checkContextErr(ctx context.Context) error {
+	if ctx == nil || ctx.Err() == nil {
+		return nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "context deadline exceeded")
+	}
+	return pluginapi.NewError(pluginapi.CodeCancelled, "context cancelled")
+}
+
+func normalizeHostPluginErr(perr *pluginapi.Error) *pluginapi.Error {
+	if perr == nil {
+		return pluginapi.NewError(pluginapi.CodeHandlerError, "unknown error")
+	}
+	code := perr.Code
+	if !pluginapi.ValidCode(code) {
+		code = pluginapi.CodeHandlerError
+	}
+	if pluginapi.IsRetryableCode(code) {
+		retryAfter := perr.RetryAfterMs
+		if retryAfter < 0 {
+			retryAfter = 0
+		}
+		if code == pluginapi.CodeBusy && retryAfter == 0 {
+			retryAfter = pluginapi.DefaultBusyRetryAfterMs
+		}
+		return pluginapi.NewRetryableError(code, perr.Message, retryAfter)
+	}
+	return pluginapi.NewError(code, perr.Message)
+}
+
+// ToHostPluginErr 将任意 Go error 规整为带回退错误码的结构化 *pluginapi.Error。
 func ToHostPluginErr(err error, fallback pluginapi.Code) *pluginapi.Error {
 	if err == nil {
 		return nil
 	}
 	var perr *pluginapi.Error
 	if errors.As(err, &perr) {
-		return perr
+		return normalizeHostPluginErr(perr)
 	}
 	return pluginapi.NewError(fallback, fmt.Sprintf("%v", err))
 }
 
+// EffectiveBudgetMs 计算结合 ctx 截止时间与上限 capMs 的有效毫秒预算（已过期返回 0）。
 func EffectiveBudgetMs(ctx context.Context, capMs int) int {
 	if capMs <= 0 || capMs > pluginapi.MaxTimeoutMs {
 		capMs = pluginapi.MaxTimeoutMs
@@ -257,4 +253,19 @@ func EffectiveBudgetMs(ctx context.Context, capMs int) int {
 		return remMs
 	}
 	return capMs
+}
+
+func decodeStrictBody(raw json.RawMessage, dst any, errCode pluginapi.Code) error {
+	if len(raw) == 0 || len(raw) > pluginapi.MaxFrameBytes {
+		return pluginapi.NewError(errCode, "invalid json payload size")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return pluginapi.NewError(errCode, err.Error())
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return pluginapi.NewError(errCode, "trailing json data")
+	}
+	return nil
 }

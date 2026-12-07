@@ -2,6 +2,11 @@
 package tools
 
 import (
+	"net/url"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
@@ -292,4 +297,102 @@ func (a *view) confirmEnableFullAccess() {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
 	a.PushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
+}
+
+const (
+	maxAskActionURLLen   = 2048
+	maxAskActionLabelLen = 80
+)
+
+func parseSafeAskActionHost(rawURL string) (string, bool) {
+	if rawURL == "" || len(rawURL) > maxAskActionURLLen || !strings.HasPrefix(rawURL, "https://") || !utf8.ValidString(rawURL) {
+		return "", false
+	}
+	for _, r := range rawURL {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "", false
+		}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		return "", false
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return u.Host, true
+	}
+	return u.Hostname(), true
+}
+
+func formatAskActionLabel(raw string) string {
+	label := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, raw))
+	if runes := []rune(label); len(runes) > maxAskActionLabelLen {
+		label = strings.TrimSpace(string(runes[:maxAskActionLabelLen]))
+	}
+	if label == "" {
+		return "打开链接"
+	}
+	return label
+}
+
+// buildAskActionURLRow 在 ask_user 卡片中渲染受控 https:// 外部链接条（展示可信域名 + 次级打开按钮），非法链接一律不渲染。
+func buildAskActionURLRow(c *ui.Context, cp *state.ChatPane, a *view, pa *state.PendingApproval, p theme.Palette) {
+	if pa == nil || pa.AskPayload == nil {
+		return
+	}
+	rawURL := pa.AskPayload.ActionURL
+	displayHost, ok := parseSafeAskActionHost(rawURL)
+	if !ok {
+		return
+	}
+	reqID := pa.Req.ID
+	label := formatAskActionLabel(pa.AskPayload.ActionLabel)
+	ui.Row(paneKey(cp, c, "ask-action-row-"+reqID)).FillWidth().Margin(10, 0, 0, 0).
+		Padding(8, 12).Gap(10).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).
+		AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icons.Globe).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			ui.Text(c, displayHost).FontSize(12.5).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+		})
+		kit.ActionButton(c, p, kit.ActionButtonSpec{
+			Key:        paneScopedKey(cp, "ask-action-btn-"+reqID),
+			Label:      label,
+			Tooltip:    displayHost,
+			Icon:       icons.ExternalLink,
+			IconSize:   13,
+			Tone:       kit.ActionToneSecondary,
+			Size:       kit.ActionSizeMD,
+			FontWeight: 500,
+			Disabled:   pa.Answering,
+			OnClick: func() {
+				if a == nil || a.App == nil {
+					return
+				}
+				if a.OpenExternalURL == nil {
+					a.PushToast(ui.Toast{Title: "无法打开外部链接", Type: "warning"})
+					return
+				}
+				if err := a.OpenExternalURL(rawURL); err != nil {
+					a.PushToast(ui.Toast{Title: "打开外部链接失败：" + err.Error(), Type: "warning"})
+				}
+			},
+		})
+	})
+}
+
+func (a *view) effectivePermissionForCWD(cwd string) (agent.PermissionMode, bool, []string) {
+	if a == nil || a.App == nil {
+		return agent.PermissionAuto, false, nil
+	}
+	if a.host.EffectivePermissionFor != nil {
+		return a.host.EffectivePermissionFor(cwd)
+	}
+	if a.host.EffectivePermission != nil {
+		return a.host.EffectivePermission()
+	}
+	return a.Prefs.ResolvedPermissionMode(), false, nil
 }

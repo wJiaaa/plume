@@ -208,6 +208,12 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 		a.buildPreviewHeader(c, tab, st, p)
 
 		// 主体渲染区
+		if st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.tryBuildPluginDocumentViewer(c, tab, st, p) {
+			return
+		}
+		if st.PluginDocViewerMounted {
+			a.cleanupPluginDocumentViewer(tab, st)
+		}
 		switch st.Mode {
 		case state.PreviewLoading:
 			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
@@ -261,8 +267,11 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 					TopInset:    6,
 					BottomInset: 6,
 				}, func() {
-					ui.Box(c).FillWidth().Padding(16, 20, 32, 20).Children(func() {
-						markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen)), st.Text, &st.Md)
+					ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+						ui.Box(c.Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id))).Grow(1).MinWidth(0).MaxWidth(896).
+							Padding(16, 20, 32, 20).Children(func() {
+							markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen)), st.Text, &st.Md)
+						})
 					})
 				})
 			}

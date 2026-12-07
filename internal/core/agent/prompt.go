@@ -158,6 +158,7 @@ func (a *Agent) prepareStepContext(
 	toolDefs []llm.ToolDefinition,
 	toolMetas []prompt.ToolMeta,
 	hooks []Hook,
+	promptAppendCtx string,
 	now time.Time,
 ) preparedStepContext {
 	lc := a.turnLifecycle()
@@ -171,13 +172,7 @@ func (a *Agent) prepareStepContext(
 	// 仅面向支持 System/Tools 的 RichModel（全部生产模型）启用系统提示词冻结与 <env> 外置管线；
 	// 极简基础 Model 接口不接收 System/Tools，且调用方显式指定 System 时仅跑 BeforeModel。
 	if strings.TrimSpace(req.Options.System) != "" || !isRich {
-		msgs := applyBeforeModelHooks(modelCtx, history, hooks)
-		return preparedStepContext{
-			System:    req.Options.System,
-			Messages:  msgs,
-			Tools:     toolDefs,
-			ToolMetas: toolMetas,
-		}
+		return a.prepareSimpleStepContext(modelCtx, req, perm, history, toolDefs, toolMetas, promptAppendCtx, hooks)
 	}
 
 	var stored *prompt.FrozenPrompt
@@ -234,6 +229,7 @@ func (a *Agent) prepareStepContext(
 	freshSections := prompt.BuildSections(prompt.SystemPromptInput{
 		CWD:                 req.Scope.CWD,
 		ProjectRoots:        req.Scope.ExtraRoots,
+		DataDir:             req.Scope.DataDir,
 		Shell:               sh,
 		Tools:               toolMetas,
 		ResourceSchemes:     resourceSchemes,
@@ -264,10 +260,10 @@ func (a *Agent) prepareStepContext(
 	}
 	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, true)
 
-	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel 钩子 -> 最后结算首冻或新轮增量。
+	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel/model.context 钩子 -> 最后结算首冻或新轮增量。
 	prep, msgs := prompt.Prepare(stored, history)
 	msgs = prompt.WithEnvironmentDate(msgs, now)
-	msgs = applyBeforeModelHooks(modelCtx, msgs, hooks)
+	freshSections, msgs, _ = a.applyStepModelHooks(modelCtx, req, perm, freshSections, msgs, promptAppendCtx, hooks)
 	settled := prep.Settle(freshSections, msgs, toolDefs)
 
 	if settled.Changed && settled.Next != nil && a.store != nil && req.SessionID != "" {
@@ -319,6 +315,7 @@ func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *
 		alwaysMu:          &a.alwaysMu,
 		alwaysAllow:       a.sessionAlwaysMap(req.SessionID),
 		toolFilter:        a.effectiveToolFilter(req.ToolFilter),
+		registry:          a.registry,
 	}
 	a.populateRuntimeToolContext(tc, req, isTopLevel)
 	tc.OnPlanApproved = func(enableAuto bool) {
@@ -338,6 +335,15 @@ func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *
 		}
 	}
 	return tc
+}
+
+// NewExternalToolContext 为外部执行引擎构造与原生 SendTurn 等价的工具执行上下文（含注册表、永久授权、产物库与计划审批联动）。
+func (a *Agent) NewExternalToolContext(ctx context.Context, req TurnRequest, effReadOnly, isTopLevel bool) *ToolContext {
+	if a == nil {
+		return nil
+	}
+	perm := NormalizePermissionMode(req.Permission)
+	return a.newTurnToolContext(ctx, &req, &perm, effReadOnly, isTopLevel)
 }
 
 // handleAbnormalReply 处理输出截断（纯文本续写/工具调用截断拆小）与完全空回复自愈。

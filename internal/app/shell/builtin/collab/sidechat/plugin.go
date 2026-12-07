@@ -64,6 +64,7 @@ type closeTabConfirmState struct {
 
 type dispatchCardUIState struct {
 	Destination     string // "" | "main" | "existing" | "new" | "here"
+	BusyDest        string // "" | "main" | "existing:<id>" | "new" | "here"
 	TargetSessionID string
 	TargetTitle     string
 	ReportBack      bool
@@ -83,6 +84,7 @@ type Host struct {
 	ChildChat                          *childchat.Host
 	ContinueSession                    func(sessionID string)
 	OpenSession                        func(sessionID string)
+	PumpIdleQueueHead                  func(v *state.SessionView) (string, bool)
 	RemoveQueueItem                    func(v *state.SessionView, itemID string)
 	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
 	SendQueueItemNow                   func(v *state.SessionView, itemID string)

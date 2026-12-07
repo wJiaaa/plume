@@ -14,6 +14,10 @@ import (
 )
 
 func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir string, supportsImages bool) ([]map[string]any, error) {
+	return encodeOpenAIChatMessagesCompat(system, history, mediaDir, supportsImages, llm.ReasoningReplayAll, false)
+}
+
+func encodeOpenAIChatMessagesCompat(system string, history []llm.Message, mediaDir string, supportsImages bool, replay llm.ReasoningReplay, padMissing bool) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(history)+1)
 	if strings.TrimSpace(system) != "" {
 		out = append(out, map[string]any{"role": "system", "content": system})
@@ -121,6 +125,7 @@ func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir str
 			if len(toolCalls) > 0 {
 				item["tool_calls"] = toolCalls
 			}
+			attachChatAssistantReasoning(item, msg, len(toolCalls) > 0, replay, padMissing)
 			out = append(out, item)
 		}
 	}
@@ -128,6 +133,10 @@ func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir str
 }
 
 func encodeOpenAIResponsesInput(history []llm.Message, mediaDir string, supportsImages bool, imageMode string, toolNamespace string) ([]map[string]any, error) {
+	return encodeOpenAIResponsesInputCompat(history, mediaDir, supportsImages, imageMode, toolNamespace, "", llm.ReasoningReplayAll)
+}
+
+func encodeOpenAIResponsesInputCompat(history []llm.Message, mediaDir string, supportsImages bool, imageMode string, toolNamespace string, curProvider string, replay llm.ReasoningReplay) ([]map[string]any, error) {
 	lifted := strings.EqualFold(strings.TrimSpace(imageMode), "lifted")
 	var out []map[string]any
 	for _, msg := range llm.SanitizeHistory(history) {
@@ -191,6 +200,11 @@ func encodeOpenAIResponsesInput(history []llm.Message, mediaDir string, supports
 			}
 			for _, c := range msg.Content {
 				switch c.Type {
+				case "thinking":
+					if rItem, ok := encodeResponsesReasoningItem(c, replay, msg.API, msg.Provider, curProvider); ok {
+						flushAssistantText()
+						out = append(out, rItem)
+					}
 				case "text":
 					if c.Text != "" {
 						parts = append(parts, map[string]any{"type": "output_text", "text": c.Text})

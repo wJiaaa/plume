@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery"
@@ -72,11 +73,14 @@ func (p *Plugin) buildTaskStrip(c *ui.Context, pal theme.Palette, tr sideMessage
 		return
 	}
 
-	ui.Column(c.Key("sidechat-taskstrip-"+childID)).FillWidth().Shrink(0).
-		Padding(0, theme.Space8, theme.Space4, theme.Space8).Gap(1).Children(func() {
-		for _, task := range shown {
-			p.buildTaskStripRow(c, pal, tr, parentID, task)
-		}
+	// 对齐 Electron side-chat.css `.plume-side-tasks-list`：窄栏铺满、宽栏按 ChatMaxWidth 居中，左右 8px、底 4px。
+	ui.Row(c.Key("sidechat-taskstrip-" + childID)).FillWidth().Shrink(0).Justify(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).MaxWidth(p.app.ChatMaxWidth()).
+			Padding(0, theme.Space8, theme.Space4, theme.Space8).Gap(1).Children(func() {
+			for _, task := range shown {
+				p.buildTaskStripRow(c, pal, tr, parentID, task)
+			}
+		})
 	})
 }
 
@@ -301,6 +305,20 @@ func taskRowLook(st delivery.ChildTaskStatus, pal theme.Palette, tr sideMessages
 	default:
 		return icons.Clock, pal.InkFaint, string(st)
 	}
+}
+
+func (p *Plugin) resolveDispatchModelInfo(modelID string) (state.ComposerModel, bool) {
+	if p.app == nil {
+		return state.ComposerModel{}, false
+	}
+	if id := strings.TrimSpace(modelID); id != "" {
+		for _, m := range p.app.Models {
+			if m.Id == id || m.ModelID == id {
+				return m, true
+			}
+		}
+	}
+	return p.app.ActiveModel()
 }
 
 func (p *Plugin) modelDisplayLabel(modelID, fallback string) string {

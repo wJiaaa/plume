@@ -60,7 +60,7 @@ type StagePaneTopRowReq struct {
 }
 
 // StageTopRowContributor 由 StageLayoutContributor 可选实现，在 macOS 窗口顶行绘制双屏标题栏与 20px 居中竖线，
-// 并报告当前帧是否实际渲染双分屏（双屏时每屏自持独立面板区，宿主不画全局右侧面板）。
+// 并报告当前帧在给定舞台宽度下是否实际并排渲染双屏。
 type StageTopRowContributor interface {
 	IsSplitRendered(winW, stageW float32) bool
 	BuildStageTopRow(c *ui.Context, p theme.Palette, width, stageH, leftPad, rightPad float32, renderTitle func(req StagePaneTopRowReq)) bool
@@ -340,6 +340,11 @@ type SettingsContributor interface {
 	BuildSettingsBody(c *ui.Context, p theme.Palette, m locales.Messages)
 }
 
+// GeneralSettingsContributor 允许内置插件向「设置 › 常规」行为分组贡献原生配置行（对齐 Electron page: "general"）。
+type GeneralSettingsContributor interface {
+	BuildGeneralSettingsRows(c *ui.Context, p theme.Palette, m locales.Messages)
+}
+
 // SettingsOverlayContributor 是 SettingsContributor 的可选扩展，用于将插件设置页的下拉浮层、
 // 模态编辑器与确认弹窗挂载到宿主顶层 Overlay，防止外侧点击或 Escape 误关外层设置弹窗。
 type SettingsOverlayContributor interface {
@@ -351,4 +356,35 @@ type SettingsOverlayContributor interface {
 // SessionEventSubscriber 接收宿主广播的会话、轮次、焦点与工作区生命周期事件。
 type SessionEventSubscriber interface {
 	OnSessionEvent(ev SessionEvent)
+}
+
+// LinkOpenerContributor 允许内置或外部插件接管外链或本地 HTML 链接打开行为（按优先级/后注册顺序路由，返回 handled=false 时继续向下游回退）。
+type LinkOpenerContributor interface {
+	OpenLink(rawURL, sessionID string, forceExternal bool) (handled bool, err error)
+}
+
+// SessionDeleteNote 描述删除会话前由插件提供的结构化风险提示（如未提交 Worktree 改动或外部资源告警）。
+type SessionDeleteNote struct {
+	PluginID    string
+	Title       string
+	Detail      string
+	Branch      string
+	Uncommitted []string
+	Unmerged    int
+}
+
+// DeleteNoteContributor 在用户删除会话前贡献需要确认的风险说明。
+type DeleteNoteContributor interface {
+	SessionDeleteNote(sessionID string) (SessionDeleteNote, bool)
+}
+
+// ComposerChipContributor 允许内置或外部插件在输入框工具区渲染状态小签。
+type ComposerChipContributor interface {
+	BuildComposerChips(c *ui.Context, p theme.Palette, sessionID string)
+}
+
+// ExternalSettingsProvider 允许宿主外部插件 UI 适配器按 pluginID 按需提供外部插件的设置页渲染。
+type ExternalSettingsProvider interface {
+	HasPluginSettings(pluginID string) bool
+	BuildPluginSettingsBody(c *ui.Context, p theme.Palette, pluginID string)
 }

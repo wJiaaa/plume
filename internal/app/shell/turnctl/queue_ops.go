@@ -2,8 +2,10 @@
 package turnctl
 
 import (
+	"cmp"
 	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -28,11 +30,23 @@ func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, 
 	}
 	t.PersistQueueItem(view, item, 0)
 	t.NotifyQueueChanged()
+	t.dispatchEngineSteerAsync(view, item)
 }
 
 // EnqueueToView 将消息追加到会话待发队列末尾并异步写盘。
 func (t *Controller) EnqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
+	t.enqueueToViewWithDelivery(view, text, images, nil, fileRefs...)
+}
+
+func (t *Controller) enqueueToViewWithDelivery(view *state.SessionView, text string, images []llm.Content, deliveryMeta *session.RecordDeliveryMeta, fileRefs ...llm.FileAttachment) {
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
+	if deliveryMeta != nil {
+		cp := *deliveryMeta
+		item.Delivery = &cp
+		if item.Origin == "" {
+			item.Origin = "background"
+		}
+	}
 	view.Queue = append(view.Queue, item)
 	t.PersistQueueItem(view, item, 0)
 	t.NotifyQueueChanged()
@@ -156,7 +170,7 @@ func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID str
 		return
 	}
 	view.Queue = next
-	view.ListState.ScrollToEnd()
+	a.ResetTranscriptToLatestForSession(view)
 	if allowSteer {
 		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().PushSteered(view.Id, promoted)
@@ -172,6 +186,9 @@ func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID str
 		})
 	}
 	t.NotifyQueueChanged()
+	if allowSteer {
+		t.dispatchEngineSteerAsync(view, promoted)
+	}
 }
 
 // SendQueueItemNow 立刻发出指定队列项：若当前轮在跑则先出队删库再 Cancel 打断旧轮。
@@ -206,8 +223,95 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 		view.PendingSendNow = &cp
 		view.Cancel()
 	} else {
-		sessionops.MarkHumanTurnStart(a.RT, view.Id)
-		t.StartTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
+		if picked.Delivery != nil || picked.Origin == "background" || picked.Origin == "child" {
+			sessionops.MarkBackgroundWakeCause(a.RT, view.Id)
+		} else {
+			sessionops.MarkHumanTurnStart(a.RT, view.Id)
+		}
+		t.startTurnCore(view, picked.Text, picked.Attachments, false, model, picked.Delivery, picked.FileRefs...)
 	}
 	t.NotifyQueueChanged()
+}
+
+const engineSteerTimeout = 5 * time.Second
+
+type activeEngineRun struct {
+	turnID    string
+	pluginID  string
+	engineID  string
+	sessionID string
+}
+
+func (t *Controller) registerActiveEngine(run activeEngineRun) {
+	if t != nil && run.sessionID != "" {
+		t.activeEngines.Store(run.sessionID, run)
+	}
+}
+
+func (t *Controller) unregisterActiveEngine(run activeEngineRun) {
+	if t != nil && run.sessionID != "" {
+		t.activeEngines.CompareAndDelete(run.sessionID, run)
+	}
+}
+
+func (t *Controller) lookupActiveEngine(sessionID string) (activeEngineRun, bool) {
+	if t == nil || sessionID == "" {
+		return activeEngineRun{}, false
+	}
+	v, ok := t.activeEngines.Load(sessionID)
+	if !ok {
+		return activeEngineRun{}, false
+	}
+	run, ok := v.(activeEngineRun)
+	return run, ok
+}
+
+func (t *Controller) dispatchEngineSteerAsync(view *state.SessionView, item session.QueueItem) {
+	// 仅发起异步插话尝试；未命中外部引擎或失败时条目留待当前轮结束后继续派发。
+	_ = t.trySteerActiveEngineTurn(view, item)
+}
+
+// trySteerActiveEngineTurn 尝试将纯文本用户插话实时推送到当前活跃外部引擎轮次；受理成功后自动从队列、总线与 SQLite 清理该项，拒绝或报错时保留排队由轮末续发。
+func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item session.QueueItem) bool {
+	if t == nil || t.App == nil || t.EngineRunner == nil || view == nil || view.Id == "" {
+		return false
+	}
+	run, ok := t.lookupActiveEngine(view.Id)
+	if !ok {
+		return false
+	}
+	orig := strings.ToLower(strings.TrimSpace(item.Origin))
+	if (orig != "" && orig != "user") || strings.TrimSpace(item.ChildID) != "" || strings.TrimSpace(item.FromPlugin) != "" {
+		return false
+	}
+	if len(item.Attachments) > 0 || len(item.FileRefs) > 0 {
+		return false
+	}
+	steerText := strings.TrimSpace(item.Text)
+	if steerText == "" || item.ID == "" {
+		return false
+	}
+	rt := t.App.RT
+	if rt == nil {
+		return false
+	}
+	runner, itemID := t.EngineRunner, item.ID
+	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
+	rt.Spawn(func() {
+		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
+		defer cancel()
+		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.pluginID, EngineTurnSteerRequest{
+			TurnID:    run.turnID,
+			SessionID: run.sessionID,
+			EngineID:  run.engineID,
+			Text:      steerText,
+		})
+		if err != nil || !accepted {
+			return
+		}
+		rt.Dispatch(func() {
+			t.TakeQueueItem(view, itemID)
+		})
+	})
+	return true
 }

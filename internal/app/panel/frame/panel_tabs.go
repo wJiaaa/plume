@@ -2,11 +2,14 @@
 package frame
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 )
 
 func (a *view) flushPendingPanelHeaderActions(c *ui.Context) {
@@ -173,6 +176,17 @@ func (a *view) newTerminalTab() *state.PanelTab {
 
 func (a *view) addTerminalTab(c *ui.Context) {
 	a.ClosePanelAddMenu()
+	if a.RT != nil && a.RT.Plugins != nil {
+		if handled, err := a.RT.Plugins.OpenTerminal(stateplugins.TerminalOpenReq{SessionID: a.CurrentID, CWD: a.CurrentSessionCWD()}); handled {
+			if err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
+	}
 	a.Panels.PanelOpen = true
 	tab := a.newTerminalTab()
 	a.syncPanelPersistence()
@@ -321,10 +335,7 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 	if idx < 0 {
 		return
 	}
-	wasFocused := false
-	if c != nil {
-		wasFocused = a.panelFocusWithin(c)
-	}
+	wasFocused := c != nil && a.panelFocusWithin(c)
 	tab := a.Panels.PanelTabs[idx]
 	if c != nil {
 		tab.Handle.CancelFocus(c)
@@ -333,9 +344,7 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 	a.Panels.PanelTabs = append(a.Panels.PanelTabs[:idx], a.Panels.PanelTabs[idx+1:]...)
 
 	if len(a.Panels.PanelTabs) == 0 {
-		a.Panels.ActivePanelTabID = 0
-		a.Panels.PanelOpen = false
-		a.Panels.PanelHeader.Maximized = false
+		a.Panels.ActivePanelTabID, a.Panels.PanelOpen, a.Panels.PanelHeader.Maximized = 0, false, false
 		if a.host.SyncCurrentSessionPanelPersistence != nil {
 			a.host.SyncCurrentSessionPanelPersistence()
 		}
@@ -376,6 +385,9 @@ func (a *view) cleanupPanelTab(tab *state.PanelTab) {
 		if tab.Preview != nil {
 			tab.Preview.StopLoad()
 			tab.Preview.CleanupMedia()
+		}
+		if a.RT != nil && a.RT.Plugins != nil {
+			a.RT.Plugins.CleanupDocumentViewer(fmt.Sprintf("tab-%d", tab.Id))
 		}
 	default:
 		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Plugins != nil {

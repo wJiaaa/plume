@@ -1,4 +1,4 @@
-// cli_pack_install.go 实现 plume-plugin 的 pack、install、dev 与 link 子命令。
+// cli_pack_install.go 实现 plume-plugin 的确定性防穿越 pack 归档打包与 local-plugins 原子 install 子命令。
 package plugincli
 
 import (
@@ -13,9 +13,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -23,6 +23,7 @@ import (
 type packSummary struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
+	Runtime string `json:"runtime"`
 	Archive string `json:"archive"`
 	SHA256  string `json:"sha256"`
 	Size    int64  `json:"size"`
@@ -31,7 +32,7 @@ type packSummary struct {
 func cmdPack(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	outRoot := fs.String("out", "", "output release directory (default <dir>/release)")
+	outRoot := fs.String("out", "", "output release directory (default <dir>/release/<id>)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -43,15 +44,10 @@ func cmdPack(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rawManifest, err := os.ReadFile(filepath.Join(absDir, "manifest.json"))
+	m, _, err := readManifestFromDir(absDir)
 	if err != nil {
-		return fmt.Errorf("读取 manifest.json 失败：%w", err)
+		return err
 	}
-	m, err := pluginapi.ParseManifest(rawManifest)
-	if err != nil {
-		return fmt.Errorf("manifest.json 校验失败：%w", err)
-	}
-
 	if _, err := os.Stat(filepath.Join(absDir, "README.md")); err != nil {
 		fmt.Fprintln(stderr, "提示：插件目录缺少 README.md，建议补充使用说明后再发布至市场。")
 	}
@@ -66,26 +62,25 @@ func cmdPack(args []string, stdout, stderr io.Writer) error {
 	archiveName := fmt.Sprintf("%s-%s.tgz", m.ID, m.Version)
 	archivePath := filepath.Join(relDir, archiveName)
 
-	size, sha, err := packPluginTarGz(absDir, archivePath)
+	size, sha, err := packPluginTarGz(absDir, archivePath, m)
 	if err != nil {
 		return err
 	}
-	sum := packSummary{
+	sumRaw, err := json.MarshalIndent(packSummary{
 		ID:      m.ID,
 		Version: m.Version,
+		Runtime: string(m.Runtime),
 		Archive: archiveName,
 		SHA256:  sha,
 		Size:    size,
-	}
-	sumRaw, err := json.MarshalIndent(sum, "", "  ")
+	}, "", "  ")
 	if err != nil {
 		return err
 	}
-	sumRaw = append(sumRaw, '\n')
-	if err := os.WriteFile(filepath.Join(relDir, "release.json"), sumRaw, 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Join(relDir, "release.json"), append(sumRaw, '\n'), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "已打包 %s (size=%d, sha256=%s)\n", archivePath, size, sha[:16])
+	fmt.Fprintf(stdout, "已打包 %s (size=%d, sha256=%s)\n", archivePath, size, sha)
 	return nil
 }
 
@@ -104,167 +99,145 @@ func cmdInstall(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rawManifest, err := os.ReadFile(filepath.Join(absDir, "manifest.json"))
+	dest, _, err := installPluginDir(absDir, *dataDir)
 	if err != nil {
-		return fmt.Errorf("读取 manifest.json 失败：%w", err)
-	}
-	m, err := pluginapi.ParseManifest(rawManifest)
-	if err != nil {
-		return fmt.Errorf("manifest.json 校验失败：%w", err)
-	}
-	localRoot := filepath.Join(filepath.Clean(*dataDir), "local-plugins")
-	if err := os.MkdirAll(localRoot, 0o700); err != nil {
-		return err
-	}
-	dest := filepath.Join(localRoot, m.ID)
-	staging, err := os.MkdirTemp(localRoot, ".install-"+m.ID+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(staging)
-
-	if err := copyPluginPayload(absDir, staging); err != nil {
-		return err
-	}
-	if err := atomicReplaceDir(staging, dest); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "已安装到本地插件目录：%s\n", dest)
 	return nil
 }
 
-func cmdDev(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("dev", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	dataDir := fs.String("data-dir", defaultPlumeDataDir(), "Plume data directory")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	dir := "."
-	if fs.NArg() > 0 {
-		dir = fs.Arg(0)
-	}
-	if err := cmdBuild([]string{dir}, stdout, stderr); err != nil {
-		return err
-	}
-	return cmdInstall([]string{"--data-dir", *dataDir, dir}, stdout)
-}
-
-func cmdLink(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("link", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	dataDir := fs.String("data-dir", defaultPlumeDataDir(), "Plume data directory")
-	binPath := fs.String("bin", "", "explicit path to plume-plugin executable")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	exe := strings.TrimSpace(*binPath)
-	if exe == "" {
-		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		exe = self
-	}
-	absExe, err := filepath.Abs(exe)
+func installPluginDir(absDir, dataDir string) (string, pluginapi.Manifest, error) {
+	m, _, err := readManifestFromDir(absDir)
 	if err != nil {
-		return err
+		return "", pluginapi.Manifest{}, err
 	}
-	exeInfo, err := os.Stat(absExe)
-	if err != nil || !exeInfo.Mode().IsRegular() {
-		return fmt.Errorf("可执行文件路径无效或不是普通文件：%q", absExe)
+	cleanDataDir := strings.TrimSpace(dataDir)
+	if cleanDataDir == "" {
+		cleanDataDir = defaultPlumeDataDir()
 	}
-	if strings.ContainsAny(absExe, "\r\n\x00") {
-		return errors.New("可执行文件路径包含非法控制字符")
+	localRoot := filepath.Join(filepath.Clean(cleanDataDir), "local-plugins")
+	if err := os.MkdirAll(localRoot, 0o700); err != nil {
+		return "", pluginapi.Manifest{}, err
 	}
+	dest := filepath.Join(localRoot, m.ID)
+	staging, err := os.MkdirTemp(localRoot, ".stage-"+m.ID+"-*")
+	if err != nil {
+		return "", pluginapi.Manifest{}, err
+	}
+	defer func() { _ = os.RemoveAll(staging) }() // 成功重命名后为无操作，失败路径清理临时目录
 
-	binDir := filepath.Join(filepath.Clean(*dataDir), "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		return err
+	if err := copyPluginPayload(absDir, staging, m); err != nil {
+		return "", pluginapi.Manifest{}, err
 	}
-
-	var shimPath, shimContent string
-	if runtime.GOOS == "windows" {
-		if strings.ContainsAny(absExe, "\"&|<>%!^") {
-			return errors.New("Windows 可执行文件路径包含不安全的批处理元字符")
-		}
-		shimPath = filepath.Join(binDir, "plume-plugin.cmd")
-		shimContent = fmt.Sprintf("@echo off\r\n\"%s\" %%*\r\n", absExe)
-	} else {
-		shimPath = filepath.Join(binDir, "plume-plugin")
-		shimContent = fmt.Sprintf("#!/usr/bin/env sh\nexec %s \"$@\"\n", posixShellSingleQuote(absExe))
+	if err := atomicReplaceDir(staging, dest); err != nil {
+		return "", pluginapi.Manifest{}, err
 	}
-	if err := os.WriteFile(shimPath, []byte(shimContent), 0o755); err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "已生成命令入口：%s\n", shimPath)
-	if fs.NArg() > 0 {
-		if absPlugin, err := filepath.Abs(fs.Arg(0)); err == nil {
-			fmt.Fprintf(stdout, "开发加载方式：export PLUME_PLUGIN_PATHS=%q\n", absPlugin)
-		}
-	}
-	return nil
+	return dest, m, nil
 }
 
-func packPluginTarGz(srcRoot, outPath string) (int64, string, error) {
-	absOut, _ := filepath.Abs(outPath)
-	files, err := collectPackFiles(srcRoot, absOut)
+func packPluginTarGz(srcRoot, outPath string, m pluginapi.Manifest) (int64, string, error) {
+	absOut, err := filepath.Abs(outPath)
 	if err != nil {
 		return 0, "", err
 	}
-	f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	files, err := collectPackFiles(srcRoot, absOut, m)
 	if err != nil {
 		return 0, "", err
 	}
+	tmpPath := outPath + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return 0, "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpPath) // 失败路径清理临时归档文件
+		}
+	}()
 	hasher := sha256.New()
 	cw := &countingWriter{w: io.MultiWriter(f, hasher)}
 	gz := gzip.NewWriter(cw)
+	// 固定 gzip 与 tar 元数据时间戳和属主，保证确定性输出。
+	gz.Header.ModTime = time.Unix(0, 0).UTC()
+	gz.Header.Name = ""
+	gz.Header.OS = 255
 	tw := tar.NewWriter(gz)
-	fail := func(err error) (int64, string, error) {
-		_ = tw.Close()
+
+	epoch := time.Unix(0, 0).UTC()
+	for _, rel := range files {
+		if err := writeTarEntry(tw, srcRoot, rel, epoch); err != nil {
+			_ = tw.Close()
+			_ = gz.Close()
+			_ = f.Close()
+			return 0, "", err
+		}
+	}
+	if err := tw.Close(); err != nil {
 		_ = gz.Close()
 		_ = f.Close()
 		return 0, "", err
 	}
-
-	for _, rel := range files {
-		full := filepath.Join(srcRoot, filepath.FromSlash(rel))
-		info, err := os.Lstat(full)
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			return fail(fmt.Errorf("拒绝打包非法或软链文件：%s", rel))
-		}
-		hdr := &tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: int64(info.Mode().Perm()), Size: info.Size()}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return fail(err)
-		}
-		in, err := os.Open(full)
-		if err != nil {
-			return fail(err)
-		}
-		_, copyErr := io.Copy(tw, in)
-		_ = in.Close()
-		if copyErr != nil {
-			return fail(copyErr)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return fail(err)
-	}
 	if err := gz.Close(); err != nil {
+		_ = f.Close()
+		return 0, "", err
+	}
+	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		return 0, "", err
 	}
 	if err := f.Close(); err != nil {
 		return 0, "", err
 	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		return 0, "", err
+	}
+	committed = true
 	return cw.n, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func collectPackFiles(srcRoot, excludeAbs string) ([]string, error) {
+func writeTarEntry(tw *tar.Writer, srcRoot, rel string, epoch time.Time) error {
+	if !pluginapi.IsSafeRelativePath(rel) {
+		return fmt.Errorf("拒绝打包非法穿越路径：%s", rel)
+	}
+	full := filepath.Join(srcRoot, filepath.FromSlash(rel))
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("拒绝打包非法或软链文件：%s", rel)
+	}
+	mode := int64(0o644)
+	if info.Mode()&0o111 != 0 {
+		mode = 0o755
+	}
+	hdr := &tar.Header{
+		Name:     rel,
+		Typeflag: tar.TypeReg,
+		Mode:     mode,
+		Size:     info.Size(),
+		ModTime:  epoch,
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	in, err := os.Open(full)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }() // 只读输入句柄收尾关闭
+	_, err = io.Copy(tw, in)
+	return err
+}
+
+func collectPackFiles(srcRoot, excludeAbs string, m pluginapi.Manifest) ([]string, error) {
+	declaredArtifacts := make(map[string]struct{}, len(m.Artifacts))
+	for _, art := range m.Artifacts {
+		declaredArtifacts[art.Path] = struct{}{}
+	}
 	var rels []string
-	err := filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	err := filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
 		if excludeAbs != "" {
 			if absP, aerr := filepath.Abs(path); aerr == nil && absP == excludeAbs {
@@ -272,30 +245,39 @@ func collectPackFiles(srcRoot, excludeAbs string) ([]string, error) {
 			}
 		}
 		rel, err := filepath.Rel(srcRoot, path)
-		if err != nil {
+		if err != nil || rel == "." {
 			return err
-		}
-		if rel == "." {
-			return nil
 		}
 		slash := filepath.ToSlash(rel)
 		top := strings.SplitN(slash, "/", 2)[0]
+		if d.Type()&os.ModeSymlink != 0 {
+			if isPackManagedTop(top, slash) {
+				return fmt.Errorf("插件包禁止包含符号链接：%s", slash)
+			}
+			return nil
+		}
 		if d.IsDir() {
-			if top == ".git" || top == "release" || strings.HasPrefix(d.Name(), ".") {
+			if top == "dist" && d.Name() == "node_modules" {
+				return fmt.Errorf("插件包 dist 目录禁止包含 node_modules：%s", slash)
+			}
+			if top == ".git" || top == "release" || top == "node_modules" || top == "src" || top == "test" || strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			if (top != "dist" && top != "ui" && top != "skills" && top != "bin") || (top == "bin" && m.Runtime != pluginapi.RuntimeNativeBin) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("插件包禁止包含符号链接：%s", slash)
-		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || d.Name() == ".DS_Store" || !shouldIncludePackFile(slash, top, m.Runtime, declaredArtifacts) {
 			return nil
 		}
-		if top == "bin" || top == "dist" || top == "skills" || top == "assets" ||
-			slash == "manifest.json" || slash == "manifest.sig" || slash == "README.md" || slash == "icon.png" || slash == ".mcp.json" {
-			rels = append(rels, slash)
+		if top == "dist" && strings.EqualFold(filepath.Ext(d.Name()), ".node") {
+			return fmt.Errorf("插件包禁止包含原生 .node 扩展：%s", slash)
 		}
+		if !pluginapi.IsSafeRelativePath(slash) {
+			return fmt.Errorf("插件包存在非法相对路径：%s", slash)
+		}
+		rels = append(rels, slash)
 		return nil
 	})
 	if err != nil {
@@ -308,8 +290,25 @@ func collectPackFiles(srcRoot, excludeAbs string) ([]string, error) {
 	return rels, nil
 }
 
-func copyPluginPayload(srcRoot, dstRoot string) error {
-	files, err := collectPackFiles(srcRoot, "")
+func isPackManagedTop(top, slash string) bool {
+	if top == "dist" || top == "ui" || top == "skills" || top == "bin" {
+		return true
+	}
+	return slash == "manifest.json" || slash == "manifest.sig" || slash == "README.md" || slash == "icon.png" || slash == ".mcp.json"
+}
+
+func shouldIncludePackFile(slash, top string, rt pluginapi.RuntimeKind, declaredArtifacts map[string]struct{}) bool {
+	if slash == "manifest.json" || slash == "manifest.sig" || slash == "README.md" || slash == "icon.png" || slash == ".mcp.json" || slash == "dist/build.json" {
+		return true
+	}
+	if _, ok := declaredArtifacts[slash]; ok {
+		return true
+	}
+	return top == "ui" || top == "skills" || (top == "bin" && rt == pluginapi.RuntimeNativeBin)
+}
+
+func copyPluginPayload(srcRoot, dstRoot string, m pluginapi.Manifest) error {
+	files, err := collectPackFiles(srcRoot, "", m)
 	if err != nil {
 		return err
 	}
@@ -323,30 +322,33 @@ func copyPluginPayload(srcRoot, dstRoot string) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
 		}
-		in, err := os.Open(src)
-		if err != nil {
-			return err
-		}
 		mode := os.FileMode(0o600)
 		if info.Mode()&0o111 != 0 {
 			mode = 0o700
 		}
-		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-		if err != nil {
-			_ = in.Close()
+		if err := copyRegularFile(src, dst, mode); err != nil {
 			return err
-		}
-		_, copyErr := io.Copy(out, in)
-		_ = in.Close()
-		closeErr := out.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
 		}
 	}
 	return nil
+}
+
+func copyRegularFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }() // 只读输入句柄收尾关闭
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
 }
 
 type countingWriter struct {
@@ -360,13 +362,9 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func posixShellSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 func atomicReplaceDir(staging, dest string) error {
-	backup := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".bak-cli")
-	_ = os.RemoveAll(backup)
+	backup := filepath.Join(filepath.Dir(dest), ".bak-"+filepath.Base(dest))
+	_ = os.RemoveAll(backup) // 清理历史中断遗留的同名备份目录
 	hasOld := false
 	if _, err := os.Stat(dest); err == nil {
 		if err := os.Rename(dest, backup); err != nil {
@@ -376,12 +374,12 @@ func atomicReplaceDir(staging, dest string) error {
 	}
 	if err := os.Rename(staging, dest); err != nil {
 		if hasOld {
-			_ = os.Rename(backup, dest)
+			_ = os.Rename(backup, dest) // 尽力回滚旧目录
 		}
 		return err
 	}
 	if hasOld {
-		_ = os.RemoveAll(backup)
+		_ = os.RemoveAll(backup) // 替换成功后清理旧备份目录
 	}
 	return nil
 }

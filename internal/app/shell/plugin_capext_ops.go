@@ -1,0 +1,375 @@
+// plugin_capext_ops.go 实现高阶插件能力网关生产适配器，所有 *state.App 读写均经 Runtime.CallUI 回主线程执行。
+package shell
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	chattools "plume/internal/app/chat/tools"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
+	"plume/internal/core/commands"
+	"plume/internal/core/llm"
+	"plume/internal/core/llm/images"
+	"plume/internal/core/session"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/capext"
+)
+
+// bindPluginExtendedCapabilities 将高阶会话、代管、模型、媒体、只读 Git、变更追踪与废纸篓处理器装配至 pluginRT。
+func (a *app) bindPluginExtendedCapabilities(pluginRT *pluginruntime.Runtime, store *session.Store) {
+	if a == nil || a.RT == nil || pluginRT == nil {
+		return
+	}
+	h := &capextHost{app: a, rt: a.RT, store: store, dataDir: a.DataDir}
+	deps := capext.Deps{
+		Store: store, DataDir: a.DataDir, SessionOps: h, StewardOps: capextStewardOps{h},
+		ModelOps: h, MediaOps: sessionops.PluginMediaStore{DataDir: a.DataDir}, GitOps: capextGitOps{}, ChangesOps: h,
+		TrashFn: func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) },
+	}
+	if a.RT.Agent != nil {
+		deps.Resources = a.RT.Agent.ResourceRouter()
+	}
+	pluginRT.BindExtendedCapabilities(deps)
+}
+
+type capextHost struct {
+	app     *app
+	rt      *state.Runtime
+	store   *session.Store
+	dataDir string
+}
+
+func (h *capextHost) ui(ctx context.Context, fn func() error) (err error) {
+	if !h.rt.CallUI(ctx, func() { err = fn() }) {
+		return uiDispatchErr(ctx)
+	}
+	return err
+}
+func (h *capextHost) runUI(ctx context.Context, fn func()) error {
+	if !h.rt.CallUI(ctx, fn) {
+		return uiDispatchErr(ctx)
+	}
+	return nil
+}
+func (h *capextHost) ListJobs(_ context.Context, sid string) (any, error) {
+	if h.rt.BgJobs == nil {
+		return []any{}, nil
+	}
+	return h.rt.BgJobs.List(sid), nil
+}
+func (h *capextHost) StopJob(_ context.Context, _, jobID string) error {
+	if h.rt.BgJobs == nil {
+		return errors.New("background jobs manager unavailable")
+	}
+	return h.rt.BgJobs.Kill(jobID, false)
+}
+func (h *capextHost) JobOutput(ctx context.Context, sid, jobID string) (string, error) {
+	if h.rt.BgJobs == nil {
+		return "", errors.New("background jobs manager unavailable")
+	}
+	res, err := h.rt.BgJobs.ReadOutput(ctx, sid, jobID, false)
+	return res.Output, err
+}
+func (h *capextHost) ScratchDir(_ context.Context, sid string) (string, error) {
+	if h.rt.ScratchMgr == nil {
+		return "", errors.New("scratch manager unavailable")
+	}
+	return h.rt.ScratchMgr.EnsureSessionDir(sid)
+}
+func (h *capextHost) ListWakeups(_ context.Context, sid string) (any, error) {
+	if h.rt.Wakeups == nil {
+		return []any{}, nil
+	}
+	return h.rt.Wakeups.List(sid), nil
+}
+func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupScheduleRequest) (capext.WakeupInfo, error) {
+	if h.rt.Wakeups == nil {
+		return capext.WakeupInfo{}, errors.New("wakeups manager unavailable")
+	}
+	reason := cmp.Or(strings.TrimSpace(req.Reason), "plugin wakeup")
+	var (
+		clamped bool
+		err     error
+		nextAt  string
+		expAt   string
+	)
+	if cron := strings.TrimSpace(req.CronExpr); cron != "" {
+		e, cerr := h.rt.Wakeups.CreateCron(req.SessionID, req.CallID, cron, req.Prompt, reason, req.Recurring)
+		if cerr != nil {
+			return capext.WakeupInfo{}, cerr
+		}
+		if !e.NextAt.IsZero() {
+			nextAt = e.NextAt.UTC().Format(time.RFC3339)
+		}
+		if !e.ExpiresAt.IsZero() {
+			expAt = e.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), CronExpr: e.CronExpr, Recurring: e.Recurring, Prompt: e.Prompt, Reason: e.Reason, NextAt: nextAt, ExpiresAt: expAt}, nil
+	}
+	e, clamped, err := h.rt.Wakeups.ScheduleWakeup(req.SessionID, req.CallID, req.DelaySeconds, req.Prompt, reason)
+	if err != nil {
+		return capext.WakeupInfo{}, err
+	}
+	if !e.NextAt.IsZero() {
+		nextAt = e.NextAt.UTC().Format(time.RFC3339)
+	}
+	if !e.ExpiresAt.IsZero() {
+		expAt = e.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), Prompt: e.Prompt, Reason: e.Reason, NextAt: nextAt, ExpiresAt: expAt, Clamped: clamped}, nil
+}
+func (h *capextHost) CancelWakeup(_ context.Context, sid, wid string) error {
+	if h.rt.Wakeups == nil {
+		return errors.New("wakeups manager unavailable")
+	}
+	if _, ok := h.rt.Wakeups.Delete(sid, wid); !ok {
+		return fmt.Errorf("wakeup %q not found: %w", wid, os.ErrNotExist)
+	}
+	return nil
+}
+func (h *capextHost) SteerSession(ctx context.Context, sid, text string) error {
+	return h.ui(ctx, func() error { _, err := h.app.sendToSessionOnUI(sid, text, commands.DeliverySteer); return err })
+}
+func (h *capextHost) DraftSession(ctx context.Context, sid, text string) error {
+	return h.runUI(ctx, func() { h.app.applyComposerDraft(sid, text, false, nil) })
+}
+func (h *capextHost) SendSession(ctx context.Context, sid, text string) (string, error) {
+	var turnID string
+	err := h.ui(ctx, func() error {
+		var serr error
+		turnID, serr = h.app.sendToSessionOnUI(sid, text, commands.DeliveryFollowUp)
+		return serr
+	})
+	return turnID, err
+}
+func (h *capextHost) StopSession(ctx context.Context, sid string) error {
+	return h.runUI(ctx, func() { h.app.turns.StopSession(sid) })
+}
+func (h *capextHost) CompactSession(ctx context.Context, sid, inst string) (any, error) {
+	err := h.runUI(ctx, func() { h.app.turns.ExecuteCompactForSession(sid, inst, nil, nil) })
+	return map[string]any{"scheduled": err == nil, "sessionId": sid}, err
+}
+func (h *capextHost) ListProjects(ctx context.Context) (any, error) {
+	var out any
+	return out, h.runUI(ctx, func() { out = slices.Clone(h.app.Projects) })
+}
+func (h *capextHost) LaunchSession(ctx context.Context, params json.RawMessage) (any, error) {
+	if h.store == nil {
+		return nil, errors.New("session store unavailable")
+	}
+	var in struct {
+		session.CreateOptions
+		Prompt string
+	}
+	if len(params) > 0 && json.Unmarshal(params, &in) != nil {
+		return nil, errors.New("invalid launch session params")
+	}
+	in.Title, in.Steward, in.AllowReportWithoutToolCall = strings.TrimSpace(in.Title), "", false
+	in.TitleEdited = in.Title != ""
+	sum, err := h.store.CreateWithOptions(ctx, in.CreateOptions)
+	if err != nil {
+		return nil, err
+	}
+	h.rt.Dispatch(func() { h.app.sessions.ReloadSessions() })
+	if p := strings.TrimSpace(in.Prompt); p != "" {
+		_, err = h.StartSession(ctx, sum.ID, p)
+	}
+	return sum, err
+}
+func (h *capextHost) StartSession(ctx context.Context, sid, prompt string) (any, error) {
+	if h.store != nil {
+		if _, err := h.store.Get(ctx, sid); err != nil {
+			return nil, err
+		}
+	}
+	turnID, err := h.SendSession(ctx, sid, prompt)
+	return map[string]any{"started": err == nil, "sessionId": sid, "turnId": turnID}, err
+}
+func (h *capextHost) WaitSession(ctx context.Context, sid string, timeout time.Duration) (any, error) {
+	if _, hasDL := ctx.Deadline(); !hasDL && timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	if h.rt.Agent != nil {
+		done := make(chan struct{})
+		h.rt.Agent.DeliveryBus().OnIdle(sid, func() { close(done) })
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return h.ReportSession(ctx, sid)
+}
+func (h *capextHost) ReportSession(ctx context.Context, sid string) (any, error) {
+	if h.store == nil {
+		return nil, errors.New("session store unavailable")
+	}
+	sum, err := h.store.Get(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := h.store.Messages(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	lastReply, status := "", "idle"
+	for i := len(msgs) - 1; i >= 0 && lastReply == ""; i-- {
+		if msgs[i].Role == llm.RoleAssistant {
+			lastReply = strings.TrimSpace(msgs[i].Text())
+		}
+	}
+	if h.rt.Agent != nil {
+		status = string(h.rt.Agent.DeliveryBus().State(sid))
+	}
+	return map[string]any{"sessionId": sum.ID, "title": sum.Title, "status": status, "messageCount": len(msgs), "lastReply": lastReply}, nil
+}
+func (h *capextHost) ListModels(ctx context.Context) (any, error) {
+	out := make([]map[string]any, 0)
+	return out, h.runUI(ctx, func() {
+		for _, m := range h.app.Models {
+			out = append(out, map[string]any{"id": m.Id, "providerId": m.ProviderID, "modelId": m.ModelID, "name": m.Name, "provider": m.Provider, "window": m.Window, "contextTokens": m.ContextTokens, "supportsThinking": m.SupportsThinking, "supportsImages": m.SupportsImages, "supportsTools": m.SupportsTools})
+		}
+	})
+}
+func (h *capextHost) PendingApproval(ctx context.Context, sid string) (any, error) {
+	out := make([]map[string]any, 0)
+	return out, h.runUI(ctx, func() {
+		for _, pa := range h.app.Overlays.Approvals {
+			if pa != nil && (sid == "" || pa.Req.SessionID == sid) {
+				out = append(out, map[string]any{"id": pa.Req.ID, "callId": pa.Req.CallID, "sessionId": pa.Req.SessionID, "kind": string(pa.Kind), "toolName": pa.Req.ToolName, "title": pa.Req.Title, "summary": pa.Req.Summary, "expiresAt": pa.ExpiresAt.UTC().Format(time.RFC3339)})
+			}
+		}
+	})
+}
+
+func (h *capextHost) Complete(ctx context.Context, req capext.ModelCompleteRequest) (capext.ModelCompleteResponse, error) {
+	var model agent.Model
+	var modelID string
+	if err := h.ui(ctx, func() error {
+		if model, modelID = setproviders.ResolveTurnModel(&h.app.App, req.Model); model == nil {
+			return errors.New("no available model configured")
+		}
+		return nil
+	}); err != nil {
+		return capext.ModelCompleteResponse{}, err
+	}
+	text, inTok, outTok, err := setproviders.RunTextCompletion(ctx, model, req.System, req.Messages, req.MaxTokens)
+	return capext.ModelCompleteResponse{Text: text, Model: modelID, InputTokens: inTok, OutputTokens: outTok}, err
+}
+func (h *capextHost) GenerateImage(ctx context.Context, req capext.ModelImageRequest) (capext.ModelImageResponse, error) {
+	var cfg images.Request
+	var client *images.Client
+	if err := h.ui(ctx, func() error {
+		baseURL, apiKey, modelID := setproviders.ResolveImageModelEndpoint(&h.app.App, &h.app.settings.providers, req.Model)
+		if baseURL == "" || modelID == "" {
+			return errors.New("no image generation model configured")
+		}
+		client, cfg = images.NewClient(h.app.ProviderHTTPClient), images.Request{BaseURL: baseURL, APIKey: apiKey, ModelID: modelID, Prompt: req.Prompt, Count: 1, AspectRatio: req.Size}
+		return nil
+	}); err != nil {
+		return capext.ModelImageResponse{}, err
+	}
+	res, err := client.Generate(ctx, cfg)
+	if err != nil || len(res.Images) == 0 {
+		return capext.ModelImageResponse{}, cmp.Or(err, errors.New("image generation returned no images"))
+	}
+	mt := cmp.Or(strings.TrimSpace(res.Images[0].MediaType), "image/png")
+	sid := cmp.Or(strings.TrimSpace(req.SessionID), sessionops.ImageGenMediaSessionID)
+	ref, err := (sessionops.PluginMediaStore{DataDir: h.dataDir}).Save(ctx, sid, mt, res.Images[0].Data)
+	if err != nil {
+		return capext.ModelImageResponse{}, err
+	}
+	return capext.ModelImageResponse{
+		Images:   []capext.ImageResult{{Ref: ref, MIME: mt}},
+		MediaRef: ref,
+		MIME:     mt,
+	}, nil
+}
+
+type capextStewardOps struct{ *capextHost }
+
+func (s capextStewardOps) StopSession(ctx context.Context, _, sid string) error {
+	return s.capextHost.StopSession(ctx, sid)
+}
+func (s capextStewardOps) PostMessage(ctx context.Context, pid, sid, text, notice string) (any, error) {
+	if n := strings.TrimSpace(notice); n != "" {
+		text = "[" + n + "]\n" + text
+	}
+	turnID, err := s.SendSession(ctx, sid, text)
+	return map[string]any{"posted": err == nil, "sessionId": sid, "pluginId": pid, "turnId": turnID}, err
+}
+func (s capextStewardOps) RespondApproval(ctx context.Context, _, sid, approvalID, decision string) error {
+	dec, ok := map[string]agent.ApprovalDecision{"once": agent.DecisionAllowOnce, "allow_once": agent.DecisionAllowOnce, "reject": agent.DecisionDeny, "deny": agent.DecisionDeny}[strings.ToLower(strings.TrimSpace(decision))]
+	if !ok {
+		return fmt.Errorf("steward approval only allows allow_once/deny, got %q: %w", decision, os.ErrPermission)
+	}
+	return s.ui(ctx, func() error {
+		pa := findPendingApproval(s.app.Overlays.Approvals, sid, approvalID)
+		if pa == nil {
+			return fmt.Errorf("approval %q not found: %w", approvalID, os.ErrNotExist)
+		}
+		if pa.Kind != "" && pa.Kind != statewf.RequestKindApproval {
+			return fmt.Errorf("request %q is not an approval request: %w", approvalID, os.ErrPermission)
+		}
+		scope := sidebarproj.ScopeForSession(&s.app.App, pa.Req.SessionID)
+		if strings.TrimSpace(scope.DataDir) == "" {
+			scope.DataDir = s.dataDir
+		}
+		isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
+		if pa.Req.IsEscalation || isEsc || isDataDir {
+			return fmt.Errorf("steward cannot approve escalation or protected data-dir request: %w", os.ErrPermission)
+		}
+		chattools.ResolveApproval(&s.app.App, approvalID, dec)
+		return nil
+	})
+}
+func (s capextStewardOps) AnswerHuman(ctx context.Context, _, sid, reqID string, answer json.RawMessage) error {
+	return s.ui(ctx, func() error {
+		target := findPendingApproval(s.app.Overlays.Approvals, sid, reqID)
+		if target == nil {
+			return fmt.Errorf("human request %q not found", reqID)
+		}
+		if target.Kind == statewf.RequestKindPlan {
+			var r statewf.PlanReply
+			if err := json.Unmarshal(answer, &r); err != nil {
+				return err
+			}
+			r.EnableAuto = false
+			turnhost.ResolvePlanApproval(&s.app.App, reqID, r)
+			return nil
+		}
+		var r statewf.AskUserReply
+		if err := json.Unmarshal(answer, &r); err != nil || (r.Answer == nil && !r.Skipped && !r.Declined) {
+			if err = json.Unmarshal(answer, &r.Answer); err != nil {
+				return err
+			}
+		}
+		turnhost.ResolveAskUser(&s.app.App, reqID, r)
+		return nil
+	})
+}
+func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.PendingApproval {
+	for _, pa := range list {
+		if pa != nil && pa.Req.ID == id && (sid == "" || pa.Req.SessionID == sid) {
+			return pa
+		}
+	}
+	return nil
+}

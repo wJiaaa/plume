@@ -2,19 +2,31 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
 	setstorage "plume/internal/app/settings/storage"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/capext"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,7 +41,7 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 		t.Fatalf("empty plugin surfaces must not render dock: %q", h.tester.Texts())
 	}
 
-	// 2. 注入声明式插件快照后正常投影，并通过按钮点击回传携带代际与修订的 ActionEvent。
+	// 2. 注入 v2 原生轻槽位快照后，主窗口绝不再渲染旧 308px 停靠栏，而是经槽位投影与代际/修订动作校验回传。
 	var gotOwner, gotGen string
 	var gotEvent uischema.ActionEvent
 	h.app.PluginSurfaces.SetActionCallback(func(owner, generation string, ev uischema.ActionEvent) error {
@@ -44,35 +56,35 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 		Generation: "gen-merge-1",
 		Revision:   3,
 		Document: uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindCard,
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotComposerAbove,
 			ID:            "card_merged",
 			Title:         "插件卡片",
-			Body: []uischema.Block{
-				{Kind: uischema.BlockText, Text: "来自原生插件微内核的声明式快照"},
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeText, Text: "来自原生插件微内核的声明式快照"},
+				{Kind: uischema.NodeButton, ID: "confirm", Label: "触发插件动作", Style: uischema.StylePrimary},
 			},
-			Actions: []uischema.Action{{ID: "confirm", Label: "触发插件动作", Style: uischema.StylePrimary}},
 		},
 	}})
 	h.settle()
 
-	for _, want := range []string{"插件 · 合并验证插件", "插件卡片", "来自原生插件微内核的声明式快照"} {
-		if !h.tester.HasText(want) {
-			t.Fatalf("expected plugin surface text %q in %q", want, h.tester.Texts())
-		}
+	if h.tester.HasText("插件 · 合并验证插件") {
+		t.Fatalf("legacy 308px plugin dock must no longer render in main shell: %q", h.tester.Texts())
 	}
-	if err := h.tester.Click("触发插件动作"); err != nil {
-		t.Fatalf("click plugin surface action failed: %v", err)
+	if len(h.app.PluginSurfaces.SurfacesForSlot(uischema.SlotComposerAbove)) != 1 {
+		t.Fatalf("expected 1 composer_above slot surface")
+	}
+	if err := h.app.PluginSurfaces.SubmitActionForRevision("fixture.merged", "gen-merge-1", "card_merged", 3, "confirm"); err != nil {
+		t.Fatalf("submit v2 plugin slot action failed: %v", err)
 	}
 	if gotOwner != "fixture.merged" || gotGen != "gen-merge-1" || gotEvent.DocumentID != "card_merged" || gotEvent.Revision != 3 || gotEvent.ActionID != "confirm" {
 		t.Fatalf("unexpected action event: owner=%q gen=%q ev=%+v", gotOwner, gotGen, gotEvent)
 	}
 
-	// 3. 清空快照后停靠区立即消失。
+	// 3. 清空快照后槽位立即归零。
 	h.app.PluginSurfaces.SetSurfaces(nil)
-	h.settle()
-	if h.tester.HasText("插件 · 合并验证插件") {
-		t.Fatalf("plugin dock should disappear after clearing surfaces: %q", h.tester.Texts())
+	if h.app.PluginSurfaces.HasSurfaces() {
+		t.Fatal("plugin surfaces should be empty after clearing")
 	}
 
 	// 4. 打开设置「关于」页，确认 M3 品牌行与版本更新区块同时呈现。
@@ -279,5 +291,298 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		if kinds[i] != wk {
 			t.Fatalf("第 %d 个事件不匹配：got=%v want=%v", i, kinds, wantKinds)
 		}
+	}
+}
+
+func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	pluginDir := filepath.Join(dataDir, "local-plugins", "vendor.persist")
+	if err := os.MkdirAll(filepath.Join(pluginDir, "dist"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jsBytes := []byte("export default {};\n")
+	if err := os.WriteFile(filepath.Join(pluginDir, "dist", "index.mjs"), jsBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(jsBytes)
+	manifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              "vendor.persist",
+		Version:         "1.0.0",
+		DisplayName:     "Persist Demo",
+		Description:     "验证停用状态经 InitialEnabledFn 跨重启持久化",
+		API:             pluginapi.V2_0Range,
+		Runtime:         pluginapi.RuntimeNode,
+		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+		Artifacts: map[string]pluginapi.Artifact{
+			"any": {Path: "dist/index.mjs", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(jsBytes))},
+		},
+	}
+	rawMan, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "manifest.json"), rawMan, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	prefs := state.DefaultPreferences()
+	rt1 := pluginruntime.NewWithOptions(dataDir, func(fn func()) { fn() }, func(id string) bool {
+		return prefs.PluginEnabled(id, true)
+	})
+	defer func() { _ = rt1.Close(ctx) }()
+
+	if err := rt1.RefreshAndSync(ctx); err != nil {
+		t.Fatalf("rt1 RefreshAndSync failed: %v", err)
+	}
+	if err := rt1.ApproveLocalTrust(ctx, "vendor.persist", false); err != nil {
+		t.Fatalf("ApproveLocalTrust failed: %v", err)
+	}
+
+	var disabledMu sync.Mutex
+	var disabledIDs []string
+	rt1.SetOnPluginDisabledCallback(func(id string) {
+		disabledMu.Lock()
+		disabledIDs = append(disabledIDs, id)
+		disabledMu.Unlock()
+	})
+	if err := rt1.SetPluginEnabled(ctx, "vendor.persist", false); err != nil {
+		t.Fatalf("SetPluginEnabled(false) failed: %v", err)
+	}
+	prefs.SetPluginEnabled("vendor.persist", false)
+
+	disabledMu.Lock()
+	gotDisabled := append([]string(nil), disabledIDs...)
+	disabledMu.Unlock()
+	if len(gotDisabled) == 0 || gotDisabled[0] != "vendor.persist" {
+		t.Fatalf("停用外部插件应触发 SetOnPluginDisabledCallback，got=%v", gotDisabled)
+	}
+	if err := rt1.Close(ctx); err != nil {
+		t.Fatalf("rt1 Close failed: %v", err)
+	}
+
+	// 模拟应用冷重启：仅凭 prefs 中的停用记录与 NewWithOptions 注入的 InitialEnabledFn，重启后仍须保持停用。
+	rt2 := pluginruntime.NewWithOptions(dataDir, func(fn func()) { fn() }, func(id string) bool {
+		return prefs.PluginEnabled(id, true)
+	})
+	defer func() { _ = rt2.Close(ctx) }()
+	if err := rt2.RefreshAndSync(ctx); err != nil {
+		t.Fatalf("rt2 RefreshAndSync failed: %v", err)
+	}
+	found := false
+	for _, entry := range rt2.CatalogSnapshot() {
+		if entry.ID == "vendor.persist" {
+			found = true
+			if entry.Status != "disabled" {
+				t.Fatalf("重启后已停用外部插件必须保持 disabled，got=%q", entry.Status)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("重启后的目录快照中未找到 vendor.persist")
+	}
+}
+
+func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+		SessionIDFn: h.app.RT.CurrentSessionID,
+	})
+	t.Cleanup(h.app.pluginUIMgr.Close)
+
+	// 1. 仅打开设置弹窗时，设置页内部 SlotSettings 不应被遮挡，主窗后台 SlotPanel 必须被遮挡。
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecPlugins
+	h.settle()
+	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
+		t.Fatal("仅打开设置弹窗时 SlotSettings 不应被自身遮挡")
+	}
+	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {
+		t.Fatal("打开设置弹窗时主窗后台 SlotPanel 必须被遮挡")
+	}
+
+	// 2. 设置弹窗之上再弹出二级确认框时，SlotSettings 与 SlotPanel 均须立即遮挡防穿透。
+	h.app.Overlays.FullAccessConfirm = true
+	h.settle()
+	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
+		t.Fatal("设置页之上弹出确认框时 SlotSettings 必须立即被遮挡")
+	}
+	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {
+		t.Fatal("设置页之上弹出确认框时 SlotPanel 必须保持被遮挡")
+	}
+
+	// 3. 全部关闭后恢复不遮挡。
+	h.app.Overlays.FullAccessConfirm = false
+	h.app.Settings.SettingsOpen = false
+	h.settle()
+	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {
+		t.Fatal("关闭全部弹窗后 SlotSettings 与 SlotPanel 均应恢复可见")
+	}
+}
+
+func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
+	h := newHarness(t)
+	h.app.RT.BindDispatch(func(fn func()) { fn() })
+	steward := capextStewardOps{&capextHost{
+		app:     h.app,
+		rt:      h.app.RT,
+		store:   h.store,
+		dataDir: h.app.DataDir,
+	}}
+	ctx := context.Background()
+
+	assertPermissionDenied := func(name string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: expected permission_denied error, got nil", name)
+		}
+		if !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("%s: expected os.ErrPermission wrap, got %v", name, err)
+		}
+		var pe *pluginapi.Error
+		if !errors.As(capext.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
+			t.Fatalf("%s: expected mapped CodePermissionDenied, got %v", name, capext.MapErr(ctx, err))
+		}
+	}
+
+	// 1. 提权审批（IsEscalation=true）必须硬拦返回 permission_denied，且不结清审批项。
+	escCh := make(chan agent.ApprovalDecision, 1)
+	h.app.Overlays.Approvals = []*state.PendingApproval{{
+		Kind: statewf.RequestKindApproval,
+		Req: agent.ApprovalRequest{
+			ID:           "req-esc-1",
+			SessionID:    "s1",
+			ToolName:     "bash",
+			Title:        "提权命令",
+			IsEscalation: true,
+		},
+		RespCh: escCh,
+	}}
+	assertPermissionDenied("IsEscalation", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-esc-1", "allow_once"))
+	if len(escCh) != 0 || len(h.app.Overlays.Approvals) != 1 {
+		t.Fatalf("被拦截的提权审批绝不可被结算：respLen=%d pending=%d", len(escCh), len(h.app.Overlays.Approvals))
+	}
+
+	// 2. 写入 Plume DataDir 的受保护审批同样必须硬拦返回 permission_denied。
+	dataCh := make(chan agent.ApprovalDecision, 1)
+	h.app.Overlays.Approvals = []*state.PendingApproval{{
+		Kind: statewf.RequestKindApproval,
+		Req: agent.ApprovalRequest{
+			ID:        "req-datadir-1",
+			SessionID: "s1",
+			ToolName:  "write",
+			DiffPath:  filepath.Join(h.app.DataDir, "preferences.json"),
+		},
+		RespCh: dataCh,
+	}}
+	assertPermissionDenied("DataDirWrite", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-datadir-1", "allow_once"))
+	if len(dataCh) != 0 || len(h.app.Overlays.Approvals) != 1 {
+		t.Fatalf("被拦截的 DataDir 写审批绝不可被结算：respLen=%d pending=%d", len(dataCh), len(h.app.Overlays.Approvals))
+	}
+
+	// 3. 普通非受保护审批允许 allow_once 正常结算。
+	okCh := make(chan agent.ApprovalDecision, 1)
+	h.app.Overlays.Approvals = []*state.PendingApproval{{
+		Kind: statewf.RequestKindApproval,
+		Req: agent.ApprovalRequest{
+			ID:        "req-normal-1",
+			SessionID: "s1",
+			ToolName:  "bash",
+			Summary:   "echo ok",
+		},
+		RespCh: okCh,
+	}}
+	if err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-normal-1", "allow_once"); err != nil {
+		t.Fatalf("普通审批 allow_once 不应失败: %v", err)
+	}
+	if got := <-okCh; got != agent.DecisionAllowOnce {
+		t.Fatalf("普通审批应交付 DecisionAllowOnce，got=%v", got)
+	}
+}
+
+type capturedStaticRPC struct {
+	pluginID string
+	req      pluginapi.UIRPCRequest
+}
+
+type staticSlotTestFacade struct {
+	rpcCh chan capturedStaticRPC
+}
+
+func (*staticSlotTestFacade) StagedUIAssets(string) (string, string, []pluginapi.AssetDigest, bool) {
+	return "", "", nil, false
+}
+func (*staticSlotTestFacade) MountUI(context.Context, string, pluginapi.UIMountRequest) (json.RawMessage, error) {
+	return nil, nil
+}
+func (*staticSlotTestFacade) UnmountUI(context.Context, string, pluginapi.UIUnmountBody) error {
+	return nil
+}
+func (f *staticSlotTestFacade) InvokeUIRPC(_ context.Context, pluginID string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+	f.rpcCh <- capturedStaticRPC{pluginID: pluginID, req: req}
+	return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+}
+func (*staticSlotTestFacade) InvokeCapability(context.Context, string, pluginapi.Capability, string, string, json.RawMessage) (json.RawMessage, error) {
+	return nil, nil
+}
+
+func TestExternalUIAdapterStaticSlotRoutesToSlotInvokeRPC(t *testing.T) {
+	facade := &staticSlotTestFacade{rpcCh: make(chan capturedStaticRPC, 4)}
+	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+		Runtime:     facade,
+		SessionIDFn: func() string { return "sess-static-1" },
+	})
+	t.Cleanup(mgr.Close)
+
+	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: pluginsurface.NewState(nil),
+		CatalogFn: func() []pluginui.ExternalSlotEntry {
+			return []pluginui.ExternalSlotEntry{{
+				PluginID:    "vendor.static",
+				DisplayName: "Static Demo",
+				Generation:  "gen-1",
+				Slot: pluginapi.UISlotDecl{
+					Kind:  pluginapi.UISlotQuoteAction,
+					ID:    "quote_btn",
+					Title: "发送到静态槽位",
+				},
+			}}
+		},
+		OnSlotAction: func(pluginID, slotID, actionID, sessionID string, _ map[string]any) {
+			t.Errorf("静态槽位点击必须经 InvokeStaticSlot 走 slot.invoke RPC，禁止回落旧 OnSlotAction/uiBatch.Lookup (%s/%s/%s)", pluginID, slotID, actionID)
+		},
+	})
+
+	actions := adapter.SelectionActions(stateplugins.SelectionActionReq{
+		SessionID:    "sess-static-1",
+		SelectedText: "选中文本",
+	}, locales.In("zh-Hans"))
+	if len(actions) != 1 {
+		t.Fatalf("期望 1 条外部选区动作，got=%d", len(actions))
+	}
+	actions[0].OnClick(nil)
+
+	select {
+	case got := <-facade.rpcCh:
+		if got.pluginID != "vendor.static" || got.req.Method != "slot.invoke" || got.req.SurfaceID != "quote_btn" || got.req.SessionID != "sess-static-1" {
+			t.Fatalf("静态槽位未按预期走 slot.invoke RPC：got=%+v", got)
+		}
+		var args struct {
+			SlotID   string         `json:"slotId"`
+			SlotKind string         `json:"slotKind"`
+			ActionID string         `json:"actionId"`
+			Payload  map[string]any `json:"payload"`
+		}
+		if err := json.Unmarshal(got.req.Args, &args); err != nil {
+			t.Fatalf("解码 slot.invoke 参数失败：%v", err)
+		}
+		if args.SlotID != "quote_btn" || args.SlotKind != string(pluginapi.UISlotQuoteAction) || args.ActionID != "quote" || args.Payload["text"] != "选中文本" {
+			t.Fatalf("slot.invoke 参数内容不符：got=%+v", args)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待静态槽位触发 slot.invoke RPC 超时")
 	}
 }

@@ -1,10 +1,11 @@
-// 插件端调用上下文作用域、tombstone 环形表与有界严格 FIFO 出站写队列。
+// peer_writer.go 实现四通道归类、调用上下文作用域、tombstone 环形表与有界严格 FIFO 出站写队列。
 package pluginsdk
 
 import (
 	"context"
 	"encoding/json"
 	"io"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -12,24 +13,80 @@ import (
 )
 
 const (
-	maxWriterFrames         = 64
-	maxWriterBytes          = 1024 * 1024 // 1 MiB
-	reservedControlFrames   = 16
-	reservedControlBytes    = 256 * 1024 // 256 KiB
-	maxNormalWriterFrames   = maxWriterFrames - reservedControlFrames
-	maxNormalWriterBytes    = maxWriterBytes - reservedControlBytes
-	maxOutboundInflight     = 16
-	tombstoneCapacity       = 128
-	defaultCapabilityBudget = 5000
+	maxWriterFrames           = 128
+	maxWriterBytes            = 4 * 1024 * 1024 // 4 MiB
+	reservedControlFrames     = 32
+	reservedControlBytes      = 1024 * 1024 // 1 MiB
+	maxNormalWriterFrames     = maxWriterFrames - reservedControlFrames
+	maxNormalWriterBytes      = maxWriterBytes - reservedControlBytes
+	maxOutboundInflight       = 64
+	tombstoneCapacity         = 128
+	defaultCapabilityBudget   = 10000
+	defaultHumanRequestBudget = pluginapi.MaxTimeoutMs
+
+	defaultSyncHookConcurrency = 4
+	defaultUIEventConcurrency  = 8
+	maxControlHandlers         = 32
 )
+
+type channelKind int
+
+const (
+	channelControl channelKind = iota
+	channelTool
+	channelSyncHook
+	channelUIEvent
+)
+
+func (c channelKind) busyMessage() string {
+	switch c {
+	case channelTool:
+		return "tool channel concurrency limit reached"
+	case channelSyncHook:
+		return "sync hook channel concurrency limit reached"
+	case channelUIEvent:
+		return "ui/event channel concurrency limit reached"
+	default:
+		return "control channel is busy"
+	}
+}
+
+func requestChannel(op pluginapi.Op) (channelKind, bool) {
+	switch op {
+	case pluginapi.OpToolCall, pluginapi.OpCommandExec, pluginapi.OpEngineTurnStart:
+		return channelTool, true
+	case pluginapi.OpHookIntercept, pluginapi.OpMentionQuery, pluginapi.OpCommandList,
+		pluginapi.OpProviderList, pluginapi.OpProviderSave, pluginapi.OpProviderRemove, pluginapi.OpProviderFailed,
+		pluginapi.OpEngineModels, pluginapi.OpEngineTurnSteer:
+		return channelSyncHook, true
+	case pluginapi.OpUIMount, pluginapi.OpUIUnmount, pluginapi.OpUIRPC, pluginapi.OpUIAction,
+		pluginapi.OpServiceCall, pluginapi.OpResourceList, pluginapi.OpResourceRead, pluginapi.OpHookEvent:
+		return channelUIEvent, true
+	default:
+		return 0, false
+	}
+}
+
+func inboundNotifyChannel(op pluginapi.Op) (channelKind, bool) {
+	switch op {
+	case pluginapi.OpStateSync:
+		return channelControl, true
+	case pluginapi.OpHookEvent, pluginapi.OpSessionEvent, pluginapi.OpUIMount, pluginapi.OpUIUnmount:
+		return channelUIEvent, true
+	default:
+		return 0, false
+	}
+}
 
 type callScopeKey struct{}
 
 type callScope struct {
-	parentID        string
-	allowCapability bool
-	allowPublish    bool
-	active          atomic.Bool
+	requestID string
+	callID    string
+	sessionID string
+	surfaceID string
+	slotID    string
+	active    atomic.Bool
 }
 
 func withCallScope(ctx context.Context, scope *callScope) context.Context {
@@ -77,8 +134,8 @@ type queuedFrame struct {
 	flushed chan struct{}
 }
 
-// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=64 帧且 <=1 MiB）。
-// 控制帧享有独立的预留容量预算（16 帧 / 256 KiB），但绝不重排已入队帧的落线顺序。
+// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=128 帧且 <=4 MiB）。
+// 控制帧享有独立的预留容量预算（32 帧 / 1 MiB），绝不重排已入队帧的落线顺序。
 type boundedWriter struct {
 	out io.Writer
 
@@ -180,7 +237,6 @@ func (w *boundedWriter) loop() {
 			w.mu.Lock()
 			w.writeErr = err
 			w.closed = true
-			// 唤醒可能在等 flush 的调用方。
 			for _, q := range w.queue {
 				if q.flushed != nil {
 					close(q.flushed)
@@ -203,4 +259,112 @@ func (w *boundedWriter) loop() {
 type outboundResponse struct {
 	body json.RawMessage
 	err  *pluginapi.Error
+}
+
+type activeTurnEntry struct {
+	engineID string
+	cancel   context.CancelFunc
+}
+
+type engineProcState struct {
+	mu            sync.Mutex
+	activeTurns   map[string]activeTurnEntry
+	nextListener  uint64
+	procListeners map[string]map[uint64]func(pluginapi.ProcessStdioEvent)
+}
+
+func newEngineProcState() *engineProcState {
+	return &engineProcState{
+		activeTurns:   make(map[string]activeTurnEntry),
+		procListeners: make(map[string]map[uint64]func(pluginapi.ProcessStdioEvent)),
+	}
+}
+
+func (st *engineProcState) registerTurn(turnID, engineID string, cancel context.CancelFunc) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, exists := st.activeTurns[turnID]; exists {
+		return false
+	}
+	st.activeTurns[turnID] = activeTurnEntry{engineID: engineID, cancel: cancel}
+	return true
+}
+
+func (st *engineProcState) unregisterTurn(turnID string) {
+	st.mu.Lock()
+	delete(st.activeTurns, turnID)
+	st.mu.Unlock()
+}
+
+func (st *engineProcState) cancelTurn(turnID string) (string, bool) {
+	st.mu.Lock()
+	entry, ok := st.activeTurns[turnID]
+	st.mu.Unlock()
+	if ok && entry.cancel != nil {
+		entry.cancel()
+	}
+	return entry.engineID, ok
+}
+
+func (st *engineProcState) subscribeProc(procID string, fn func(pluginapi.ProcessStdioEvent)) func() {
+	st.mu.Lock()
+	st.nextListener++
+	id := st.nextListener
+	bucket := st.procListeners[procID]
+	if bucket == nil {
+		bucket = make(map[uint64]func(pluginapi.ProcessStdioEvent))
+		st.procListeners[procID] = bucket
+	}
+	bucket[id] = fn
+	st.mu.Unlock()
+
+	return func() {
+		st.mu.Lock()
+		if cur := st.procListeners[procID]; cur != nil {
+			delete(cur, id)
+			if len(cur) == 0 {
+				delete(st.procListeners, procID)
+			}
+		}
+		st.mu.Unlock()
+	}
+}
+
+func (st *engineProcState) dispatchProcEvent(ev pluginapi.ProcessStdioEvent) {
+	st.mu.Lock()
+	bucket := st.procListeners[ev.ProcID]
+	if len(bucket) == 0 {
+		st.mu.Unlock()
+		return
+	}
+	ids := make([]uint64, 0, len(bucket))
+	for id := range bucket {
+		ids = append(ids, id)
+	}
+	if len(ids) > 1 {
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	}
+	fns := make([]func(pluginapi.ProcessStdioEvent), len(ids))
+	for i, id := range ids {
+		fns[i] = bucket[id]
+	}
+	st.mu.Unlock()
+
+	for _, fn := range fns {
+		func() {
+			defer func() { _ = recover() }()
+			fn(ev)
+		}()
+	}
+}
+
+func (p *peer) handleProcessStdioEvent(env pluginapi.Envelope, draining bool) error {
+	ev, err := pluginapi.DecodeProcessStdioEvent(env.Body)
+	if err != nil {
+		return err
+	}
+	if !draining {
+		p.v21.dispatchProcEvent(ev)
+	}
+	return nil
 }

@@ -1,5 +1,5 @@
-// ext_hub_overlays.go 渲染「扩展 / 插件市场」中心页的配套浮层弹窗：
-// 技能移至废纸篓二次确认、技能 SKILL.md 编辑弹窗（FocusBind 真失焦）、删除连接器二次确认以及 MCP 服务器编辑弹窗入口。
+// ext_hub_overlays.go 渲染「扩展 / 插件市场」中心页的全部顶层浮层弹窗（含本地插件上传审阅与 Steward 确认）
+// 及插件详情合成/面包屑解析等辅助函数。
 package extensions
 
 import (
@@ -9,15 +9,18 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildHubOverlays 渲染扩展中心页的全部模态弹窗与二次确认框（零 PressedOutside 冲突）。
+// BuildHubOverlays 渲染扩展中心页的全部顶层模态弹窗与二次确认框（含本地上传审阅与 Steward 授权，零 PressedOutside 冲突）。
 func BuildHubOverlays(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost) {
 	if st == nil {
 		return
@@ -30,6 +33,12 @@ func BuildHubOverlays(c *ui.Context, p theme.Palette, st *stateext.HubState, hos
 	buildSkillEditorDialog(c, p, st, host, lbl, ic)
 	buildDeleteServerConfirm(c, p, st, host, lbl, ic)
 	buildServerEditorDialog(c, p, st, host, lbl, ic, reduced)
+	if st.LocalUpload.Open {
+		extmarket.BuildLocalUploadReviewDialog(c, p, st, confirmLocalUploadCallback(host))
+	}
+	if strings.TrimSpace(st.StewardConfirmPluginID) != "" {
+		extmarket.BuildStewardConfirmDialog(c, p, st, host.OnClaimSteward)
+	}
 }
 
 func buildSkillTrashConfirm(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons) {
@@ -236,4 +245,141 @@ func connectorEndpointText(cfg mcp.ServerConfig) string {
 		return strings.TrimSpace(cfg.Command + " " + strings.Join(cfg.Args, " "))
 	}
 	return cfg.URL
+}
+
+func confirmLocalUploadCallback(host HubHost) func(extmarket.LocalUploadApproval) error {
+	if host.OnConfirmLocalUpload != nil {
+		return host.OnConfirmLocalUpload
+	}
+	if host.OnInstallLocalPlugin != nil {
+		return func(approval extmarket.LocalUploadApproval) error {
+			return host.OnInstallLocalPlugin(approval.Dir)
+		}
+	}
+	return nil
+}
+
+func buildHubNotices(c *ui.Context, p theme.Palette, st *stateext.HubState, ic Icons) {
+	if errMsg := strings.TrimSpace(st.ActionError); errMsg != "" {
+		ui.Box(c.Key("ext-hub-err")).FillWidth().Padding(theme.Space12, 0, 0, 0).Children(func() {
+			feedback.Banner(c, p, feedback.BannerSpec{
+				Key: "ext-hub-err-banner", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg,
+			})
+		})
+	}
+	if note := strings.TrimSpace(st.ActionNotice); note != "" {
+		ui.Box(c.Key("ext-hub-note")).FillWidth().Padding(theme.Space12, 0, 0, 0).Children(func() {
+			feedback.Banner(c, p, feedback.BannerSpec{
+				Key: "ext-hub-note-banner", Tone: feedback.BannerInfo, Icon: ic.Check, Detail: note,
+			})
+		})
+	}
+}
+
+func resolveBreadcrumbLeaf(st *stateext.HubState, host HubHost) string {
+	if focused := strings.TrimSpace(st.Market.FocusedEntryID); focused != "" {
+		if entry, ok := resolveDetailEntry(st, host, focused); ok && strings.TrimSpace(entry.Name) != "" {
+			return entry.Name
+		}
+		return focused
+	}
+	if st.DrillCollectionID != "" {
+		for _, col := range host.SkillResult.Collections {
+			if col.ID == st.DrillCollectionID {
+				return firstNonEmpty(col.Label, col.ID)
+			}
+		}
+		return st.DrillCollectionID
+	}
+	return ""
+}
+
+// resolveDetailEntry 优先从在线市场目录查找条目；未命中时从已发现本地/开发插件来源与元数据合成 coremarket.Entry。
+func resolveDetailEntry(st *stateext.HubState, host HubHost, focusedID string) (coremarket.Entry, bool) {
+	if entry, ok := st.Market.Catalog.FindEntry(focusedID); ok {
+		return entry, true
+	}
+	_, hasSrc := findPluginSource(host.PluginSources, focusedID)
+	meta, hasMeta := host.PluginMeta[focusedID]
+	info, hasInfo := lookupPluginDetailInfo(host, focusedID)
+	inst, hasInst := st.Market.Catalog.IsInstalled(focusedID)
+	if !hasSrc && !hasMeta && !hasInfo && !hasInst {
+		return coremarket.Entry{}, false
+	}
+	kind := coremarket.KindPlugin
+	if !hasSrc && !hasMeta && !hasInfo && inst.Kind != "" {
+		kind = inst.Kind
+	}
+	rt := firstNonEmpty(info.Runtime, meta.Runtime)
+	proto := info.ProtocolVersion
+	if proto <= 0 && kind == coremarket.KindPlugin && (rt != "" || hasSrc || hasMeta || hasInfo) {
+		proto = coremarket.ProtocolVersionV2
+	}
+	return coremarket.Entry{
+		ID:              focusedID,
+		Kind:            kind,
+		Name:            firstNonEmpty(info.Name, inst.Name, focusedID),
+		Description:     firstNonEmpty(info.Description, inst.Description),
+		Version:         firstNonEmpty(info.Version, inst.Version),
+		Author:          firstNonEmpty(info.Author, inst.Author),
+		Homepage:        strings.TrimSpace(info.Homepage),
+		License:         strings.TrimSpace(info.License),
+		Runtime:         rt,
+		ProtocolVersion: proto,
+		Permissions:     mergeUniqueStrings(info.Permissions, meta.Capabilities),
+	}, true
+}
+
+func lookupDetailReadme(st *stateext.HubState, entry coremarket.Entry) string {
+	if st == nil {
+		return ""
+	}
+	if body := st.Market.Readmes[entry.ID+"@"+entry.Version]; body != "" {
+		return body
+	}
+	if entry.Version != "" {
+		return st.Market.Readmes[entry.ID+"@"]
+	}
+	return ""
+}
+
+func lookupPluginDetailInfo(host HubHost, id string) (PluginDetailInfo, bool) {
+	if host.PluginDetailMeta == nil || strings.TrimSpace(id) == "" {
+		return PluginDetailInfo{}, false
+	}
+	return host.PluginDetailMeta(id)
+}
+
+func findPluginSource(sources []coremarket.ResolvedPluginSource, id string) (coremarket.ResolvedPluginSource, bool) {
+	for _, src := range sources {
+		if src.ID == id {
+			return src, true
+		}
+	}
+	return coremarket.ResolvedPluginSource{}, false
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func mergeUniqueStrings(groups ...[]string) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	for _, grp := range groups {
+		for _, raw := range grp {
+			if s := strings.TrimSpace(raw); s != "" {
+				if _, dup := seen[s]; !dup {
+					seen[s] = struct{}{}
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
 }

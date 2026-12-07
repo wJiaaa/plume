@@ -292,12 +292,7 @@ func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, 
 	}
 }
 
-type detailKVRow struct {
-	label string
-	value string
-}
-
-// buildSpecializedToolMetaRows 为协作工具与定时唤醒工具渲染可读的结构化键值对详情。
+// buildSpecializedToolMetaRows 为协作工具、定时唤醒工具与外部插件 ToolLineRule 渲染可读的结构化键值对详情。
 func (a *view) buildSpecializedToolMetaRows(c *ui.Context, sessionID, itemKey string, tc *state.ToolCallEntry, p theme.Palette) bool {
 	raw := tc.EffectiveInput()
 	var rows []detailKVRow
@@ -347,20 +342,19 @@ func (a *view) buildSpecializedToolMetaRows(c *ui.Context, sessionID, itemKey st
 			add("状态", "已停止")
 		}
 	default:
-		return false
+		for _, f := range EvalToolExpandFields(locales.In(c.Locale()), tc) {
+			if val := strings.TrimSpace(f.Value); val != "" {
+				rows = append(rows, detailKVRow{label: strings.TrimSpace(f.Label), value: val, kind: strings.ToLower(strings.TrimSpace(f.Kind))})
+			}
+		}
+		if len(rows) == 0 {
+			return false
+		}
 	}
 	if len(rows) == 0 {
 		return true
 	}
-	ui.Column(c.Key(itemKey+"-meta")).FillWidth().Padding(7, 10).Gap(4).Radius(p.RBtn).
-		Background(p.Card).Border(1, p.LineSoft).Children(func() {
-		for _, r := range rows {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, r.label).FontSize(12).TextColor(p.InkFaint).Width(68).Shrink(0)
-				ui.Text(c, r.value).FontSize(12).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
-			})
-		}
-	})
+	a.renderToolMetaKVCard(c, itemKey, rows, p)
 	return true
 }
 

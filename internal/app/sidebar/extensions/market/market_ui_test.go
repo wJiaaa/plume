@@ -2,10 +2,15 @@ package market
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -430,5 +435,336 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 	}
 	if moreChip.X+moreChip.W > 1064 {
 		t.Fatalf("1040px 容器内 5 个内联货架 + 更多芯片不应溢出右边界：right=%.1f", moreChip.X+moreChip.W)
+	}
+}
+
+func makeTestPNGBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.NRGBA{R: 59, G: 130, B: 246, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
+	dir := t.TempDir()
+	manifestRaw := `{"manifestVersion":2,"id":"acme.reviewer","version":"2.1.0","displayName":"Acme Reviewer","runtime":"node","observe":"all","manage":"sessions","capabilities":[{"name":"network","scope":"outbound","domains":["api.acme.dev"]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifestRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantManSum := sha256.Sum256([]byte(manifestRaw))
+	wantManSHA := hex.EncodeToString(wantManSum[:])
+	wantArtSum := sha256.Sum256([]byte("export const plugin = 2;\n"))
+	wantArtSHA := hex.EncodeToString(wantArtSum[:])
+	wantUISum := sha256.Sum256([]byte("<html><body>ok</body></html>"))
+	wantUIDigest := hex.EncodeToString(wantUISum[:])
+
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+
+	// 1. 异步 OnInspectLocalDir 主路径：UI 线程仅置为校验中并交由宿主后台解析，绝不阻塞扫描产物。
+	var inspectedDir string
+	StartLocalPluginReview(&hub, dir, func(d string) { inspectedDir = d })
+	if inspectedDir != dir || !hub.LocalUpload.Open || hub.LocalUpload.Preview.ID != "" {
+		t.Fatalf("异步检查路径应立即打开校验中弹窗：inspected=%q state=%+v", inspectedDir, hub.LocalUpload)
+	}
+
+	var gotApproval LocalUploadApproval
+	var confirmCalls int
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildLocalUploadReviewDialog(c, p, &hub, func(approval LocalUploadApproval) error {
+			confirmCalls++
+			gotApproval = approval
+			return nil
+		})
+	}, 960, 760)
+	tester.Frame()
+
+	if _, ok := tester.Find("正在后台校验插件清单并计算 SHA-256 指纹…"); !ok {
+		t.Fatalf("后台校验进行中应展示等待文案，texts=%v", tester.Texts())
+	}
+	// 后台结果到达前确认按钮处于禁用态。
+	_ = tester.Click("确认信任并安装")
+	tester.Frame()
+	if confirmCalls != 0 {
+		t.Fatalf("校验未完成前绝不能触发确认安装回调，got calls=%d", confirmCalls)
+	}
+
+	// 2. 模拟后台解析完成写入审阅快照，点击确认后透传完整 LocalUploadApproval 防 TOCTOU。
+	preview := stateext.LocalPluginPreview{
+		SrcDir:          dir,
+		ID:              "acme.reviewer",
+		Version:         "2.1.0",
+		DisplayName:     "Acme Reviewer",
+		Runtime:         coremarket.RuntimeNode,
+		ProtocolVersion: coremarket.ProtocolVersionV2,
+		Capabilities:    []stateext.LocalPluginCapPreview{{Name: "network", Scope: "outbound", Domains: []string{"api.acme.dev"}}},
+		NetworkDomains:  []string{"api.acme.dev"},
+		Observe:         "all",
+		Manage:          "sessions",
+		ManifestSHA256:  wantManSHA,
+		ArtifactPath:    "dist/main.mjs",
+		ArtifactSHA256:  wantArtSHA,
+		UIAssetsDigest:  wantUIDigest,
+	}
+	hub.OpenLocalUploadReview(preview)
+	tester.Frame()
+
+	for _, want := range []string{
+		"Acme Reviewer", "Node", "Protocol v2", "api.acme.dev",
+		"observe: all（观察全部会话）", "manage: sessions（会话代管）",
+		"manifest.json: " + wantManSHA,
+		"dist/main.mjs: " + wantArtSHA,
+		"uiAssets: " + wantUIDigest,
+	} {
+		if _, ok := tester.Find(want); !ok {
+			t.Fatalf("本地上传审阅弹窗缺少关键信息 %q，texts=%v", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("确认信任并安装"); err != nil {
+		t.Fatalf("点击确认信任并安装失败：%v", err)
+	}
+	tester.Frame()
+	if confirmCalls != 1 || hub.LocalUpload.Open ||
+		gotApproval.Dir != dir ||
+		gotApproval.PluginID != "acme.reviewer" ||
+		gotApproval.ManifestSHA256 != wantManSHA ||
+		gotApproval.ArtifactSHA256 != wantArtSHA ||
+		gotApproval.UIAssetsDigest != wantUIDigest ||
+		gotApproval.DevMode {
+		t.Fatalf("确认信任后应回传完整摘要快照并关闭弹窗：calls=%d approval=%+v open=%v", confirmCalls, gotApproval, hub.LocalUpload.Open)
+	}
+
+	// 3. 未注入异步回调时的轻量兜底：仅读 manifest.json（不扫描 dist/ 产物文件），非法目录展示错误。
+	StartLocalPluginReview(&hub, dir, nil)
+	if !hub.LocalUpload.Open || hub.LocalUpload.Preview.ID != "acme.reviewer" || hub.LocalUpload.Preview.ManifestSHA256 != wantManSHA {
+		t.Fatalf("轻量兜底应仅凭 manifest.json 打开审阅预览：%+v", hub.LocalUpload)
+	}
+	OpenLocalPluginDirForReview(&hub, t.TempDir())
+	if !hub.LocalUpload.Open || hub.LocalUpload.Error == "" || hub.LocalUpload.Preview.ID != "" {
+		t.Fatalf("缺少 manifest.json 的目录应在弹窗内展示错误：%+v", hub.LocalUpload)
+	}
+}
+
+func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "steward-plugin")
+	if err := os.MkdirAll(filepath.Join(pluginDir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := makeTestPNGBytes(t)
+	if err := os.WriteFile(filepath.Join(pluginDir, "assets", "shot.png"), pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsidePNG := filepath.Join(root, "outside.png")
+	if err := os.WriteFile(outsidePNG, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(outsidePNG, filepath.Join(pluginDir, "assets", "link.png"))
+
+	loader := SafeReadmeImageLoader(pluginDir)
+	if src, err := loader("assets/shot.png"); err != nil || src == nil {
+		t.Fatalf("合法相对路径图片应经 ResolveSafeReadmeImage 成功加载：src=%v err=%v", src, err)
+	}
+	for _, bad := range []string{"../outside.png", outsidePNG, "assets/link.png", "assets/bad.exe"} {
+		if src, err := loader(bad); err == nil || src != nil {
+			t.Fatalf("非法或逃逸图片路径 %q 必须被拦截：src=%v err=%v", bad, src, err)
+		}
+	}
+
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	entry := coremarket.Entry{
+		ID: "vendor.steward", Kind: coremarket.KindPlugin, Name: "Steward Agent",
+		Description: "具备会话代管能力的 v2 插件", Version: "1.0.0", Author: "Plume",
+		Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+		Permissions: []string{"storage", "network"},
+	}
+	hub.Market.Catalog = coremarket.CatalogSnapshot{
+		Entries:   []coremarket.Entry{entry},
+		Installed: map[string]coremarket.InstalledItem{"vendor.steward": {ID: "vendor.steward", Kind: coremarket.KindPlugin, Name: "Steward Agent", Version: "1.0.0", Dir: pluginDir}},
+		Loaded:    true,
+	}
+
+	activeSteward := ""
+	claimedID := ""
+	stoppedCount := 0
+	openedSettingsID := ""
+	renderStewardOverlay := true
+	claimSteward := func(id string) error {
+		claimedID = id
+		activeSteward = id
+		return nil
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			BuildDetailView(c, p, &hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
+				PluginDir:             pluginDir,
+				Runtime:               coremarket.RuntimeNode,
+				ObserveScope:          "all",
+				ManageScope:           "sessions",
+				StewardActivePluginID: activeSteward,
+				HasSettings:           true,
+				OnClaimSteward:        claimSteward,
+				OnStopSteward: func() {
+					stoppedCount++
+					activeSteward = ""
+				},
+				OnOpenPluginSettings: func(id string) { openedSettingsID = id },
+				BuildInlineSettings: func(ctx *ui.Context, pal theme.Palette) bool {
+					ui.Text(ctx, "内联插件配置表单内容").FontSize(theme.FontCaption).TextColor(pal.Ink)
+					return true
+				},
+			})
+		})
+		if renderStewardOverlay {
+			BuildStewardConfirmDialog(c, p, &hub, claimSteward)
+		}
+	}, 960, 960)
+	tester.Frame()
+
+	for _, want := range []string{"Node", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）"} {
+		if _, ok := tester.Find(want); !ok {
+			t.Fatalf("详情页应展示 %q，texts=%v", want, tester.Texts())
+		}
+	}
+
+	// 内联配置展开与跳转设置入口。
+	if err := tester.Click("展开配置"); err != nil {
+		t.Fatalf("点击展开配置失败：%v", err)
+	}
+	tester.Frame()
+	if _, ok := tester.Find("内联插件配置表单内容"); !ok {
+		t.Fatalf("展开内联配置后应渲染配置体，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("配置插件"); err != nil {
+		t.Fatalf("点击配置插件按钮失败：%v", err)
+	}
+	if openedSettingsID != "vendor.steward" {
+		t.Fatalf("点击配置插件应回调 OnOpenPluginSettings，got=%q", openedSettingsID)
+	}
+
+	// Steward 独占代管开关：首次点击仅写入待确认状态（不由滚动树内部渲染弹窗），由顶层 Overlay 弹出确认框，确认后才调用 ClaimSteward。
+	if err := tester.Click("开启独占代管"); err != nil {
+		t.Fatalf("点击开启独占代管开关失败：%v", err)
+	}
+	renderStewardOverlay = false
+	tester.Frame()
+	if claimedID != "" {
+		t.Fatalf("未经二次确认前绝不能直接调用 ClaimSteward，got=%q", claimedID)
+	}
+	if _, ok := tester.Find("授权「Steward Agent」独占代管会话？"); ok {
+		t.Fatal("BuildDetailView 不应在滚动树内直接渲染 Steward 确认弹窗")
+	}
+	renderStewardOverlay = true
+	tester.Frame()
+	if _, ok := tester.Find("授权「Steward Agent」独占代管会话？"); !ok {
+		t.Fatalf("顶层 Overlay 应弹出 Steward 二次确认弹窗，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("确认开启代管"); err != nil {
+		t.Fatalf("点击确认开启代管失败：%v", err)
+	}
+	tester.Frame()
+	if claimedID != "vendor.steward" || activeSteward != "vendor.steward" {
+		t.Fatalf("二次确认后应调用 ClaimSteward：claimed=%q active=%q", claimedID, activeSteward)
+	}
+	if _, ok := tester.Find("当前代管中"); !ok {
+		t.Fatalf("代管激活后应展示当前代管中状态，texts=%v", tester.Texts())
+	}
+
+	// 再次点击关闭开关应立即调用 StopSteward 收回代管权。
+	if err := tester.Click("停止独占代管"); err != nil {
+		t.Fatalf("点击停止独占代管开关失败：%v", err)
+	}
+	tester.Frame()
+	if stoppedCount != 1 || activeSteward != "" {
+		t.Fatalf("关闭开关应触发 StopSteward：stopped=%d active=%q", stoppedCount, activeSteward)
+	}
+
+	// 有界条件轮询等待本地相对路径图片异步解码完成：
+	// markdown 占位框同时输出 RoleImage Label 与占位 Text（计数=2），解码成功后替换为真实 ui.Image 节点（仅含 1 条 Alt Label）。
+	countText := func(target string) int {
+		n := 0
+		for _, txt := range tester.Texts() {
+			if strings.TrimSpace(txt) == target {
+				n++
+			}
+		}
+		return n
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	loaded := false
+	for !loaded {
+		tester.Frame()
+		if countText("合法截图") == 1 {
+			loaded = true
+			break
+		}
+		select {
+		case <-timeout.C:
+			t.Fatalf("等待本地 README 相对图片解码超时，texts=%v", tester.Texts())
+		case <-ticker.C:
+		}
+	}
+	if _, ok := tester.Find("合法截图"); !ok {
+		t.Fatal("已加载的本地相对图片应渲染为带 Alt Label 的图像节点")
+	}
+	if got := countText("越界图"); got < 2 {
+		t.Fatalf("越界相对图片 ../outside.png 必须被拦截并停留在占位状态（Label+占位Text），got=%d texts=%v", got, tester.Texts())
+	}
+}
+
+func TestPluginSourceCardOnOpenDetailAndUninstallCallbacks(t *testing.T) {
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+
+	var openedIDs []string
+	var uninstalledIDs []string
+	sources := []coremarket.ResolvedPluginSource{
+		{ID: "vendor.localone", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.localone"},
+		{ID: "vendor.devtwo", Origin: coremarket.OriginEnvPath, Dir: "/tmp/dev/vendor.devtwo"},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+			for _, src := range sources {
+				BuildPluginSourceCard(c, p, &hub, src, PluginSourceCardCallbacks{
+					OnOpenDetail: func(id string) { openedIDs = append(openedIDs, id) },
+					OnUninstallLocal: func(id string) error {
+						uninstalledIDs = append(uninstalledIDs, id)
+						return nil
+					},
+				})
+			}
+		})
+	}, 720, 400)
+	tester.Frame()
+
+	if err := tester.Click("vendor.localone"); err != nil {
+		t.Fatalf("点击本地插件来源卡片标题失败：%v", err)
+	}
+	if err := tester.Click("vendor.devtwo"); err != nil {
+		t.Fatalf("点击开发路径来源卡片标题失败：%v", err)
+	}
+	if err := tester.Click("卸载本地版"); err != nil {
+		t.Fatalf("点击卸载本地版失败：%v", err)
+	}
+	if len(openedIDs) != 2 || openedIDs[0] != "vendor.localone" || openedIDs[1] != "vendor.devtwo" {
+		t.Fatalf("来源卡片详情回调不符合预期：%v", openedIDs)
+	}
+	if len(uninstalledIDs) != 1 || uninstalledIDs[0] != "vendor.localone" {
+		t.Fatalf("来源卡片卸载回调不符合预期：%v", uninstalledIDs)
 	}
 }

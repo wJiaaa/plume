@@ -9,13 +9,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// HumanRequestKind 区分共用请求队列中的三类人工响应形态。
+// HumanRequestKind 区分共用请求队列中的四类人工响应形态。
 type HumanRequestKind string
 
 const (
-	RequestKindApproval HumanRequestKind = "approval" // 5 分钟权限审批
-	RequestKindQuestion HumanRequestKind = "question" // 30 分钟 ask_user 非审批问答
-	RequestKindPlan     HumanRequestKind = "plan"     // 30 分钟 submit_plan 计划审批
+	RequestKindApproval HumanRequestKind = "approval"      // 5 分钟权限审批
+	RequestKindQuestion HumanRequestKind = "question"      // 30 分钟 ask_user 非审批问答
+	RequestKindPlan     HumanRequestKind = "plan"          // 30 分钟 submit_plan 计划审批
+	RequestKindOffer    HumanRequestKind = "session_offer" // 30 分钟另开会话询问（对齐 Electron SESSION_OFFER）
 )
 
 // AskUserOption 表示 ask_user 卡片中的一个候选项。
@@ -34,6 +35,8 @@ type AskUserPayload struct {
 	AllowSkip          bool            `json:"allowSkip"`
 	DefaultOptionIndex *int            `json:"defaultOptionIndex,omitempty"`
 	ChildTitle         string          `json:"childTitle,omitempty"`
+	ActionURL          string          `json:"actionUrl,omitempty"`
+	ActionLabel        string          `json:"actionLabel,omitempty"`
 }
 
 // AskUserReply 表示用户在 ask_user 卡片上的作答。

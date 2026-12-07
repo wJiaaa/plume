@@ -11,6 +11,7 @@ import (
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -39,7 +40,14 @@ func (p *Plugin) buildSFTPDrawer(c *ui.Context, pal theme.Palette, m locales.Mes
 			c.Invalidate()
 		}
 		if drawer.Shortcut(0, ui.KeyDelete) || drawer.Shortcut(0, ui.KeyBackspace) {
-			p.deleteSFTPEntryAsync(sel)
+			if p.sftpState.client != nil {
+				p.sftpState.pendingDelete = &pendingSFTPDelete{
+					sessionID: p.sftpState.sessionID,
+					client:    p.sftpState.client,
+					entry:     sel,
+				}
+				c.Invalidate()
+			}
 		}
 	}
 
@@ -47,8 +55,8 @@ func (p *Plugin) buildSFTPDrawer(c *ui.Context, pal theme.Palette, m locales.Mes
 		// 1. 顶部工具栏
 		ui.Row(c.Key("ssh-sftp-bar")).FillWidth().Height(34).Padding(0, theme.Space10).Gap(theme.Space6).
 			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Text(c, m.SshSftpTitle()).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).TextColor(pal.Ink).NoWrap()
-			ui.Text(c, p.sftpState.cwd).FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).NoWrap().Clip()
+			ui.Text(c, m.SshSftpTitle()).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).TextColor(pal.Ink).NoWrap().Shrink(0)
+			ui.Text(c, p.sftpState.cwd).FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).SingleLine().TruncateStart().Tooltip(p.sftpState.cwd)
 			action.Button(c, pal, action.ButtonSpec{
 				Key: "ssh-sftp-home", Label: m.SshSftpHome(), Tone: action.ToneGhost, Size: action.SizeXS,
 				OnClick: func() { p.openSFTPForActiveTab() },
@@ -144,10 +152,10 @@ func (p *Plugin) buildSFTPRow(c *ui.Context, pal theme.Palette, m locales.Messag
 				p.sftpState.renamingPath = ""
 			}
 		} else {
-			ui.Text(c, ent.Name).FontSize(theme.FontSmall).TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+			ui.Text(c, ent.Name).FontSize(theme.FontSmall).TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
 		}
 		if !ent.IsDir {
-			ui.Text(c, formatBytes(ent.Size)).FontSize(theme.FontMicro).TextColor(pal.InkFaint).NoWrap()
+			ui.Text(c, formatBytes(ent.Size)).FontSize(theme.FontMicro).TextColor(pal.InkFaint).NoWrap().Shrink(0)
 			action.IconButton(c, pal, action.IconSpec{
 				Key: "ssh-sftp-dl-" + ent.Path, Icon: icons.Download, Label: m.SshSftpDownload(), Size: 20, IconSize: 12,
 				OnClick: func() { p.downloadSFTPEntryAsync(ent) },
@@ -163,7 +171,48 @@ func (p *Plugin) buildSFTPRow(c *ui.Context, pal theme.Palette, m locales.Messag
 		})
 		action.IconButton(c, pal, action.IconSpec{
 			Key: "ssh-sftp-del-" + ent.Path, Icon: icons.Trash2, Label: m.SshSftpDelete(), Size: 20, IconSize: 11.5, Tone: action.IconToneDangerHover,
-			OnClick: func() { p.deleteSFTPEntryAsync(ent) },
+			OnClick: func() {
+				if p.sftpState.client != nil {
+					p.sftpState.pendingDelete = &pendingSFTPDelete{
+						sessionID: p.sftpState.sessionID,
+						client:    p.sftpState.client,
+						entry:     ent,
+					}
+					c.Invalidate()
+				}
+			},
 		})
+	})
+}
+
+func (p *Plugin) buildSFTPDeleteModal(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	pending := p.sftpState.pendingDelete
+	if pending == nil {
+		return
+	}
+	// 若期间连接切换或断开，立刻失效弹窗防止跨主机误删同名路径。
+	if pending.client == nil || p.sftpState.sessionID != pending.sessionID || p.sftpState.client != pending.client {
+		p.sftpState.pendingDelete = nil
+		return
+	}
+	target := *pending
+	overlay.ConfirmDialog(c, pal, overlay.ConfirmDialogSpec{
+		DialogKey:    "ssh-sftp-delete-dialog",
+		Width:        420,
+		Title:        m.SshSftpDelete(),
+		Detail:       target.entry.Path,
+		CancelKey:    "ssh-sftp-delete-cancel",
+		CancelLabel:  m.CommonCancel(),
+		ConfirmKey:   "ssh-sftp-delete-confirm",
+		ConfirmLabel: m.SshSftpDelete(),
+		ConfirmTone:  overlay.DialogToneDanger,
+		OnCancel: func() {
+			p.sftpState.pendingDelete = nil
+			c.Invalidate()
+		},
+		OnConfirm: func() {
+			p.sftpState.pendingDelete = nil
+			p.deleteSFTPEntryAsync(target.sessionID, target.client, target.entry)
+		},
 	})
 }

@@ -1,9 +1,11 @@
-// 工具/钩子目录重建、外部启动准入检查与目录克隆等内部辅助函数。
+// 工具/事件目录重建、全局进程准入、信任复核与目录深拷贝辅助函数。
 package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -92,38 +94,6 @@ func (h *Host) rebuildCatalogLocked() {
 		tools   []QualifiedTool
 	)
 
-	builtinIDs := make([]string, 0, len(h.builtins))
-	for id := range h.builtins {
-		builtinIDs = append(builtinIDs, id)
-	}
-	sort.Strings(builtinIDs)
-	for _, id := range builtinIDs {
-		b := h.builtins[id]
-		qtools := make([]QualifiedTool, 0, len(b.manifest.Tools))
-		for _, td := range b.manifest.Tools {
-			qt := QualifiedTool{
-				QualifiedName: id + "/" + td.Name,
-				PluginID:      id,
-				LocalName:     td.Name,
-				Def:           td,
-				Builtin:       true,
-			}
-			qtools = append(qtools, qt)
-			tools = append(tools, qt)
-		}
-		entries = append(entries, PluginEntry{
-			ID:           id,
-			Version:      b.manifest.Version,
-			DisplayName:  b.manifest.DisplayName,
-			Builtin:      true,
-			Status:       StatusEnabled,
-			Generation:   b.instanceGen,
-			Tools:        qtools,
-			Hooks:        append([]pluginapi.Hook(nil), b.manifest.Hooks...),
-			Capabilities: append([]pluginapi.Capability(nil), b.manifest.Capabilities...),
-		})
-	}
-
 	extIDs := make([]string, 0, len(h.externals))
 	for id := range h.externals {
 		extIDs = append(extIDs, id)
@@ -135,60 +105,66 @@ func (h *Host) rebuildCatalogLocked() {
 		ep := h.externals[id]
 		ep.mu.Lock()
 		cand := ep.current
+		userDisabled := ep.userDisabled
+		waitingDeps := ep.waitingDeps
+		waitingDepsWhy := ep.waitingDepsWhy
+		hasDynamic := ep.hasDynamicTools
+		dynTools := cloneToolDefs(ep.dynamicTools)
+		stagedUIDir := ""
+		if ep.stagedImage != nil {
+			stagedUIDir = ep.stagedImage.StagedUIDir
+		}
 		ep.mu.Unlock()
 		if cand == nil {
 			continue
 		}
-		if cand.Disabled() {
-			entries = append(entries, PluginEntry{
-				ID:             cand.ID,
-				Version:        cand.Manifest.Version,
-				DisplayName:    cand.Manifest.DisplayName,
-				Builtin:        false,
-				Status:         StatusDisabled,
-				DisabledCode:   cand.DisabledCode,
-				DisabledReason: cand.DisabledReason,
-			})
-			continue
-		}
-		if !launcherOK {
-			entries = append(entries, PluginEntry{
-				ID:             cand.ID,
-				Version:        cand.Manifest.Version,
-				DisplayName:    cand.Manifest.DisplayName,
-				Builtin:        false,
-				Status:         StatusDisabled,
-				DisabledCode:   pluginapi.CodeIsolationUnavailable,
-				DisabledReason: "OS isolation backend is unavailable",
-				Generation:     cand.Generation,
-				Hooks:          append([]pluginapi.Hook(nil), cand.Manifest.Hooks...),
-				Capabilities:   append([]pluginapi.Capability(nil), cand.Manifest.Capabilities...),
-			})
-			continue
-		}
-		qtools := make([]QualifiedTool, 0, len(cand.Manifest.Tools))
-		for _, td := range cand.Manifest.Tools {
-			qt := QualifiedTool{
-				QualifiedName: cand.ID + "/" + td.Name,
-				PluginID:      cand.ID,
-				LocalName:     td.Name,
-				Def:           td,
-				Builtin:       false,
+
+		entry := buildBasePluginEntry(cand)
+		entry.UserDisabled = userDisabled
+		entry.LocalTrustPending = cand.LocalTrustPending
+		entry.StagedUIDir = stagedUIDir
+
+		switch {
+		case cand.Disabled():
+			entry.Status = StatusDisabled
+			entry.DisabledCode = cand.DisabledCode
+			entry.DisabledReason = normalizeDisabledReason(cand)
+		case userDisabled:
+			entry.Status = StatusDisabled
+			entry.DisabledReason = "disabled by user"
+		case waitingDeps:
+			entry.Status = StatusDisabled
+			entry.DisabledCode = pluginapi.CodeDependencyMissing
+			if waitingDepsWhy != "" {
+				entry.DisabledReason = waitingDepsWhy
+			} else {
+				entry.DisabledReason = "waiting for required plugin dependencies"
 			}
-			qtools = append(qtools, qt)
-			tools = append(tools, qt)
+		case !launcherOK:
+			entry.Status = StatusDisabled
+			entry.DisabledCode = pluginapi.CodeIsolationUnavailable
+			entry.DisabledReason = "OS isolation backend is unavailable"
+		default:
+			activeDefs := cand.Manifest.Tools
+			if hasDynamic {
+				activeDefs = dynTools
+				entry.ToolDefs = cloneToolDefs(dynTools)
+			}
+			qtools := make([]QualifiedTool, 0, len(activeDefs))
+			for _, td := range activeDefs {
+				qt := QualifiedTool{
+					QualifiedName: cand.ID + "/" + td.Name,
+					PluginID:      cand.ID,
+					LocalName:     td.Name,
+					Def:           cloneToolDef(td),
+				}
+				qtools = append(qtools, qt)
+				tools = append(tools, qt)
+			}
+			entry.Status = StatusEnabled
+			entry.Tools = qtools
 		}
-		entries = append(entries, PluginEntry{
-			ID:           cand.ID,
-			Version:      cand.Manifest.Version,
-			DisplayName:  cand.Manifest.DisplayName,
-			Builtin:      false,
-			Status:       StatusEnabled,
-			Generation:   cand.Generation,
-			Tools:        qtools,
-			Hooks:        append([]pluginapi.Hook(nil), cand.Manifest.Hooks...),
-			Capabilities: append([]pluginapi.Capability(nil), cand.Manifest.Capabilities...),
-		})
+		entries = append(entries, entry)
 	}
 
 	h.catalog = Catalog{
@@ -196,6 +172,88 @@ func (h *Host) rebuildCatalogLocked() {
 		Tools:       tools,
 		SnapshotSeq: h.snapshotSeq,
 	}
+}
+
+func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
+	m := cand.Manifest
+	return PluginEntry{
+		ID:           cand.ID,
+		Version:      m.Version,
+		DisplayName:  m.DisplayName,
+		Description:  m.Description,
+		Origin:       cand.Origin,
+		Dir:          cand.DirPath,
+		Shadows:      slices.Clone(cand.Shadows),
+		Generation:   cand.Generation,
+		Runtime:      m.Runtime,
+		ToolDefs:     cloneToolDefs(m.Tools),
+		Hooks:        slices.Clone(m.Events),
+		Capabilities: cloneCapabilityGrants(m.Capabilities),
+		UISlots:      cloneUISlots(m.UISlots),
+		Observe:      m.Observe,
+		Manage:       m.Manage,
+		Interceptors: slices.Clone(m.Interceptors),
+		Commands:     slices.Clone(m.Commands),
+		Resources:    slices.Clone(m.Resources),
+		Provides:     slices.Clone(m.Provides),
+		Inject:       slices.Clone(m.Inject),
+		Engines:      slices.Clone(m.Engines),
+		Providers:    m.Providers,
+		HasSettings:  hasSettingsSlot(m.UISlots),
+	}
+}
+
+func normalizeDisabledReason(cand *trust.DiscoveredPlugin) string {
+	if !cand.LocalTrustPending {
+		return cand.DisabledReason
+	}
+	if strings.Contains(cand.DisabledReason, LocalTrustReasonDigestChanged) {
+		return LocalTrustReasonDigestChanged
+	}
+	return LocalTrustReasonRequired
+}
+
+func hasSettingsSlot(slots []pluginapi.UISlotDecl) bool {
+	for _, s := range slots {
+		if s.Kind == pluginapi.UISlotSettings || string(s.Kind) == "native_settings" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Capability) bool {
+	for _, g := range grants {
+		if g.Name == target {
+			return true
+		}
+	}
+	return false
+}
+
+func checkEngineDecl(engines []pluginapi.EngineDecl, engineID string) *pluginapi.Error {
+	if len(engines) == 0 {
+		return pluginapi.NewError(pluginapi.CodeUnsupported, "plugin does not declare engines")
+	}
+	if engineID != "" && !slices.ContainsFunc(engines, func(e pluginapi.EngineDecl) bool { return e.ID == engineID }) {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "engine not declared by plugin")
+	}
+	return nil
+}
+
+func isIdentityStillTrusted(
+	policy TrustPolicy,
+	pluginID, dirPath, manifestSHA, artifactSHA, uiDigest, keyID string,
+	unsigned, localTrusted bool,
+) bool {
+	if localTrusted {
+		if policy.LocalTrust == nil {
+			return false
+		}
+		_, err := policy.LocalTrust.Verify(pluginID, dirPath, manifestSHA, artifactSHA, uiDigest)
+		return err == nil
+	}
+	return trust.IsPolicyTrustingManifest(policy, keyID, pluginID, unsigned)
 }
 
 func checkPreAbortedContext(ctx context.Context) error {
@@ -210,35 +268,99 @@ func checkPreAbortedContext(ctx context.Context) error {
 
 func splitQualifiedTool(qualified string) (pluginID, localName string, ok bool) {
 	idx := strings.IndexByte(qualified, '/')
-	if idx <= 0 || idx >= len(qualified)-1 {
-		return "", "", false
-	}
-	if strings.IndexByte(qualified[idx+1:], '/') >= 0 {
+	if idx <= 0 || idx >= len(qualified)-1 || strings.IndexByte(qualified[idx+1:], '/') >= 0 {
 		return "", "", false
 	}
 	return qualified[:idx], qualified[idx+1:], true
 }
 
-func toolMap(cand *trust.DiscoveredPlugin) map[string]pluginapi.ToolDef {
+func buildToolMaps(defs []pluginapi.ToolDef) (map[string]pluginapi.ToolDef, map[string]string) {
+	if len(defs) == 0 {
+		return nil, nil
+	}
+	tools := make(map[string]pluginapi.ToolDef, len(defs))
+	aliases := make(map[string]string)
+	for _, td := range defs {
+		tools[td.Name] = cloneToolDef(td)
+		for _, alias := range td.Aliases {
+			aliases[alias] = td.Name
+		}
+	}
+	return tools, aliases
+}
+
+func toolMapsFromCand(cand *trust.DiscoveredPlugin) (map[string]pluginapi.ToolDef, map[string]string) {
+	if cand == nil || cand.Disabled() {
+		return nil, nil
+	}
+	return buildToolMaps(cand.Manifest.Tools)
+}
+
+func eventMap(cand *trust.DiscoveredPlugin) map[pluginapi.EventHook]struct{} {
 	if cand == nil || cand.Disabled() {
 		return nil
 	}
-	m := make(map[string]pluginapi.ToolDef, len(cand.Manifest.Tools))
-	for _, td := range cand.Manifest.Tools {
-		m[td.Name] = td
+	m := make(map[pluginapi.EventHook]struct{}, len(cand.Manifest.Events))
+	for _, ev := range cand.Manifest.Events {
+		m[ev] = struct{}{}
 	}
 	return m
 }
 
-func hookMap(cand *trust.DiscoveredPlugin) map[pluginapi.Hook]struct{} {
-	if cand == nil || cand.Disabled() {
+func cloneToolDef(td pluginapi.ToolDef) pluginapi.ToolDef {
+	cp := td
+	cp.Aliases = slices.Clone(td.Aliases)
+	if len(td.InputSchema) > 0 {
+		cp.InputSchema = append(json.RawMessage(nil), td.InputSchema...)
+	}
+	return cp
+}
+
+func cloneToolDefs(defs []pluginapi.ToolDef) []pluginapi.ToolDef {
+	if len(defs) == 0 {
 		return nil
 	}
-	m := make(map[pluginapi.Hook]struct{}, len(cand.Manifest.Hooks))
-	for _, h := range cand.Manifest.Hooks {
-		m[h] = struct{}{}
+	out := make([]pluginapi.ToolDef, len(defs))
+	for i, td := range defs {
+		out[i] = cloneToolDef(td)
 	}
-	return m
+	return out
+}
+
+func cloneCapabilityGrants(grants []pluginapi.CapabilityGrant) []pluginapi.CapabilityGrant {
+	if len(grants) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.CapabilityGrant, len(grants))
+	for i, g := range grants {
+		cp := g
+		cp.Domains = slices.Clone(g.Domains)
+		cp.Binaries = slices.Clone(g.Binaries)
+		out[i] = cp
+	}
+	return out
+}
+
+func cloneUISlots(slots []pluginapi.UISlotDecl) []pluginapi.UISlotDecl {
+	if len(slots) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.UISlotDecl, len(slots))
+	for i, s := range slots {
+		cp := s
+		cp.Extensions = slices.Clone(s.Extensions)
+		cp.Languages = slices.Clone(s.Languages)
+		cp.Tools = slices.Clone(s.Tools)
+		cp.ToolLine = append(json.RawMessage(nil), s.ToolLine...)
+		cp.Skin = append(json.RawMessage(nil), s.Skin...)
+		cp.ReplyTransform = append(json.RawMessage(nil), s.ReplyTransform...)
+		out[i] = cp
+	}
+	return out
+}
+
+func cloneAssetDigests(assets []pluginapi.AssetDigest) []pluginapi.AssetDigest {
+	return slices.Clone(assets)
 }
 
 func cloneCatalog(c Catalog) Catalog {
@@ -247,21 +369,30 @@ func cloneCatalog(c Catalog) Catalog {
 		Plugins:     make([]PluginEntry, len(c.Plugins)),
 		Tools:       make([]QualifiedTool, len(c.Tools)),
 	}
-	copy(out.Tools, c.Tools)
+	for i, qt := range c.Tools {
+		qt.Def = cloneToolDef(qt.Def)
+		out.Tools[i] = qt
+	}
 	for i, p := range c.Plugins {
 		cp := p
+		cp.Shadows = slices.Clone(p.Shadows)
 		if len(p.Tools) > 0 {
 			cp.Tools = make([]QualifiedTool, len(p.Tools))
-			copy(cp.Tools, p.Tools)
+			for j, qt := range p.Tools {
+				qt.Def = cloneToolDef(qt.Def)
+				cp.Tools[j] = qt
+			}
 		}
-		if len(p.Hooks) > 0 {
-			cp.Hooks = make([]pluginapi.Hook, len(p.Hooks))
-			copy(cp.Hooks, p.Hooks)
-		}
-		if len(p.Capabilities) > 0 {
-			cp.Capabilities = make([]pluginapi.Capability, len(p.Capabilities))
-			copy(cp.Capabilities, p.Capabilities)
-		}
+		cp.ToolDefs = cloneToolDefs(p.ToolDefs)
+		cp.Hooks = slices.Clone(p.Hooks)
+		cp.Capabilities = cloneCapabilityGrants(p.Capabilities)
+		cp.UISlots = cloneUISlots(p.UISlots)
+		cp.Interceptors = slices.Clone(p.Interceptors)
+		cp.Commands = slices.Clone(p.Commands)
+		cp.Resources = slices.Clone(p.Resources)
+		cp.Provides = slices.Clone(p.Provides)
+		cp.Inject = slices.Clone(p.Inject)
+		cp.Engines = slices.Clone(p.Engines)
 		out.Plugins[i] = cp
 	}
 	return out

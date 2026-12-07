@@ -59,7 +59,7 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 		a.Drafts = map[string]state.SessionDraft{}
 	}
 	cur := a.Drafts[sw.SessionID]
-	syncMedia := syncEmptyMedia || len(swDraft.Attachments) > 0 || len(swDraft.Quotes) > 0 || len(swDraft.AttachmentChips.Detached) > 0
+	syncMedia := syncEmptyMedia || len(swDraft.Attachments) > 0 || len(swDraft.Quotes) > 0 || len(swDraft.AttachmentChips.Detached) > 0 || len(swDraft.QuoteChips.Detached) > 0
 	if syncMedia {
 		cur.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 		cur.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
@@ -96,6 +96,9 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 			}
 			if len(dst.Quotes) == 0 {
 				dst.QuotePreviewID = ""
+				dst.QuoteChips.Reset()
+			} else {
+				dst.QuoteChips.Version++
 			}
 			updatedMain = true
 		}
@@ -118,6 +121,9 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 			}
 			if len(a.Composer.Quotes) == 0 {
 				a.Composer.QuotePreviewID = ""
+				a.Composer.QuoteChips.Reset()
+			} else {
+				a.Composer.QuoteChips.Version++
 			}
 			updatedMain = true
 		}
@@ -184,6 +190,9 @@ func (a *view) pushDraftToSessionWindow(sessionID, text string) {
 		}
 		if len(dst.Quotes) == 0 {
 			dst.QuotePreviewID = ""
+			dst.QuoteChips.Reset()
+		} else {
+			dst.QuoteChips.Version++
 		}
 		changed = true
 	}
@@ -293,6 +302,7 @@ func (a *view) clearSessionWindowInput(sw *state.SessionPopoutWindow, setText fu
 	draft.Attachments = nil
 	draft.AttachmentChips.Reset()
 	draft.Quotes = nil
+	draft.QuoteChips.Reset()
 	draft.QuotePreviewID = ""
 	draft.Ac.Open = false
 	draft.Ac.Items = nil

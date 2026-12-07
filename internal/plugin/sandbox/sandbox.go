@@ -1,7 +1,7 @@
 // Package sandbox 提供跨平台外部原生插件的 OS 隔离启动器后端：
 // macOS 使用 Seatbelt (sandbox-exec) 最小权限 SBPL 策略；
 // Linux 使用 bubblewrap (bwrap) 命名空间与只读挂载；
-// Windows 使用零 cgo Job Object 内存/进程树强限与隔离环境。
+// Windows 使用零 cgo AppContainer + Restricted Capability + ACL + Job Object。
 // 当宿主环境缺失可用 OS 隔离后端时，严格 fail-closed 返回 isolation_unavailable（零 PID），绝不降级裸 exec.Command。
 package sandbox
 
@@ -89,6 +89,45 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 		return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "failed to resolve sandbox temp dir")
 	}
 	return stagedReal, tempReal, nil
+}
+
+// resolveNodeAndDataPaths 校验并解析托管 Node 解释器与插件专属数据目录的规范真实路径（供三端沙箱复用）。
+func resolveNodeAndDataPaths(img pluginhost.VerifiedImage, policy pluginhost.LaunchPolicy) (nodeReal, dataReal string, err error) {
+	rt := policy.Runtime
+	if rt == "" {
+		rt = img.Runtime
+	}
+	if rt == pluginapi.RuntimeNode {
+		nodePath := strings.TrimSpace(policy.NodeBinaryPath)
+		if nodePath == "" || !filepath.IsAbs(nodePath) || hasControlChar(nodePath) {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node runtime path is missing or invalid")
+		}
+		info, lerr := os.Lstat(nodePath)
+		if lerr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node runtime must be a regular non-symlink binary")
+		}
+		nodeReal, err = filepath.EvalSymlinks(nodePath)
+		if err != nil || hasControlChar(nodeReal) {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "failed to resolve managed node runtime path")
+		}
+	}
+	if rawData := strings.TrimSpace(policy.PluginDataDir); rawData != "" {
+		if !filepath.IsAbs(rawData) || hasControlChar(rawData) {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "plugin data dir must be an absolute path")
+		}
+		if mkErr := os.MkdirAll(rawData, 0o700); mkErr != nil {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, fmt.Sprintf("create plugin data dir: %v", mkErr))
+		}
+		dInfo, dErr := os.Lstat(rawData)
+		if dErr != nil || !dInfo.IsDir() || dInfo.Mode()&os.ModeSymlink != 0 {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "plugin data dir must be a real non-symlink directory")
+		}
+		dataReal, err = filepath.EvalSymlinks(rawData)
+		if err != nil || hasControlChar(dataReal) {
+			return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "failed to resolve plugin data dir")
+		}
+	}
+	return nodeReal, dataReal, nil
 }
 
 func hasControlChar(s string) bool {

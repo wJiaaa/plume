@@ -375,3 +375,25 @@ func stringField(m map[string]any, keys ...string) string {
 	}
 	return ""
 }
+
+// ReportMatchesProse 判断子智能体最后一条助手回复正文是否已被最终回报卡片完整涵盖（对齐 Electron reportProse includes 去重）。
+func ReportMatchesProse(t TaskRecord, replyText string) bool {
+	if t.State.IsActive() {
+		return false
+	}
+	norm := func(s string) string { return strings.Join(strings.Fields(strings.TrimSpace(s)), " ") }
+	rep := norm(replyText)
+	if rep == "" {
+		return false
+	}
+	if res := norm(t.ResultText); res != "" && (rep == res || strings.Contains(res, rep)) {
+		return true
+	}
+	if sr, ok := ParseStructuredReport(t.Yielded); ok && sr.Summary != "" {
+		sum := norm(sr.Summary)
+		if rep == sum || strings.Contains(sum, rep) {
+			return true
+		}
+	}
+	return false
+}

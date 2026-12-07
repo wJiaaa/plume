@@ -23,6 +23,7 @@ type QueueItem struct {
 	Origin      string               `json:"origin,omitempty"` // ""|"user"|"background"|"subagent"
 	ChildID     string               `json:"childId,omitempty"`
 	FromPlugin  string               `json:"fromPlugin,omitempty"`
+	Delivery    *RecordDeliveryMeta  `json:"delivery,omitempty"`
 	Attachments []llm.Content        `json:"attachments,omitempty"`
 	FileRefs    []llm.FileAttachment `json:"fileRefs,omitempty"`
 	CreatedAt   int64                `json:"createdAt"`

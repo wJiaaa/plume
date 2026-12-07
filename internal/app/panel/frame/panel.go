@@ -264,7 +264,7 @@ func (a *view) finishPanelDrag() {
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
-func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
+func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32) (width float32, active bool) {
 	m := locales.In(c.Locale())
 	leftInset := float32(0)
 	if sidebarW <= 0 {
@@ -298,7 +298,7 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 	return kit.BuildEdgeResizer(c, &a.Panels.PanelResizer, kit.EdgeResizerSpec{
 		Key:          "panel-resizer",
 		Label:        m.PanelResizeLabel(),
-		Enabled:      a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
+		Enabled:      a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && maxProgress <= 0.01 && panelW >= 1 && maxPanelW > minPanelW,
 		TopInset:     topInset,
 		CurWidth:     panelW,
 		MinWidth:     minPanelW,

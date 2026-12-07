@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
@@ -16,6 +15,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -63,94 +63,91 @@ func (a *view) buildPeerLetterMessageFor(c *ui.Context, cp *pane.ChatPane, msg *
 }
 
 func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, p theme.Palette) {
-	if msg == nil || msg.Delivery == nil {
+	if msg == nil {
 		return
 	}
-	msgs := locales.In(c.Locale())
-	body := strings.TrimSpace(msg.SpokenText())
-	if body == "" {
-		body = strings.TrimSpace(msg.Text)
+	rawBody := strings.TrimSpace(msg.SpokenText())
+	if rawBody == "" {
+		rawBody = strings.TrimSpace(msg.Text)
 	}
+	parsedTitle, cleanBody, parsedReport := cards.StripSpawnedReportEnvelope(rawBody)
+	if msg.Delivery == nil && !parsedReport {
+		return
+	}
+	body := rawBody
+	if parsedReport {
+		body = cleanBody
+	}
+	msgs := locales.In(c.Locale())
 	paneID := ""
 	if cp != nil {
 		paneID = cp.ID
 	}
+	sid := paneSessionID(cp, view)
 	var onOpen func(string)
 	if a.host.OpenSession != nil {
 		onOpen = a.host.OpenSession
 	}
-	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, cards.DeliveryRowSpec{
-		Key:           paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
-		PaneID:        paneID,
-		SessionID:     paneSessionID(cp, view),
-		MessageSeq:    msg.Seq,
-		DeliveryKind:  msg.Delivery.Kind,
-		SourceSession: msg.Delivery.SourceSession,
-		TargetSession: msg.Delivery.TargetSession,
-		ToolCallID:    msg.Delivery.ToolCallID,
-		Status:        msg.Delivery.Status,
-		Summary:       msg.Delivery.Summary,
-		Body:          body,
-		Details:       msg.Delivery.Details,
-		Width:         width,
-		Reduced:       a.ReduceMotion(c),
-		OnOpenSource:  onOpen,
-	})
-}
-
-func wrapToolCardWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
-	if fn == nil {
-		return nil
+	spec := cards.DeliveryRowSpec{
+		Key:          paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
+		PaneID:       paneID,
+		SessionID:    sid,
+		MessageSeq:   msg.Seq,
+		Body:         body,
+		Width:        width,
+		Reduced:      a.ReduceMotion(c),
+		OnOpenSource: onOpen,
 	}
-	return func(opts mygo.WebViewOptions) *mygo.WebView {
-		wv, err := fn(opts)
-		if err != nil {
-			return nil
-		}
-		return wv
+	if msg.Delivery != nil {
+		spec.DeliveryKind = msg.Delivery.Kind
+		spec.SourceSession = msg.Delivery.SourceSession
+		spec.TargetSession = msg.Delivery.TargetSession
+		spec.ToolCallID = msg.Delivery.ToolCallID
+		spec.Status = msg.Delivery.Status
+		spec.Summary = msg.Delivery.Summary
+		spec.Details = msg.Delivery.Details
+	} else {
+		spec.DeliveryKind = "spawned_report"
+		spec.Status = "done"
+		spec.Summary = parsedTitle
+		spec.Title = parsedTitle
 	}
-}
-
-func extractSessionPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
-	if win == nil {
-		return nil
+	if spec.Summary == "" && parsedTitle != "" {
+		spec.Summary = parsedTitle
 	}
-	if f, ok := win.(interface {
-		NewWebView(mygo.WebViewOptions) *mygo.WebView
-	}); ok {
-		return f.NewWebView
+	if spec.Title == "" && parsedTitle != "" {
+		spec.Title = parsedTitle
 	}
-	if f, ok := win.(interface {
-		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
-	}); ok {
-		return wrapToolCardWebViewFactory(f.NewWebView)
-	}
-	return nil
-}
-
-func (a *view) resolvePopoutWindowForToolCard(c *ui.Context, cp *pane.ChatPane) (*state.SessionPopoutWindow, string, bool) {
-	if a == nil || a.App == nil {
-		return nil, "", false
-	}
-	if sw := state.WindowPopout(c); sw != nil {
-		return sw, sw.SessionID, true
-	}
-	for _, cand := range []*pane.ChatPane{a.Overlays.RenderPane, cp} {
-		if cand == nil || !cand.IsPopout() {
-			continue
-		}
-		if sw := a.PopoutWindowForPane(cand.ID); sw != nil {
-			return sw, sw.SessionID, true
-		}
-		if cand.SessionID != "" {
-			if sw := a.Panels.SessionWindows[cand.SessionID]; sw != nil {
-				return sw, sw.SessionID, true
+	specs := cards.ExtractSpawnedReportSpecs(spec, rawBody)
+	for i := range specs {
+		if specs[i].SourceSession == "" && a.App != nil {
+			matchTitle := strings.TrimSpace(specs[i].Title)
+			if matchTitle == "" {
+				matchTitle = strings.TrimSpace(specs[i].Summary)
 			}
-			return nil, cand.SessionID, true
+			if matchTitle != "" {
+				for _, s := range a.Sessions {
+					if s.SpawnOriginID() != sid {
+						continue
+					}
+					if (s.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(s.SpawnedFromMeta.Name), matchTitle)) ||
+						strings.EqualFold(strings.TrimSpace(s.Title), matchTitle) {
+						specs[i].SourceSession = s.ID
+						break
+					}
+				}
+			}
 		}
-		return nil, "", true
 	}
-	return nil, "", false
+	if len(specs) > 1 {
+		ui.Column(c.Key(spec.Key + "-multi")).FillWidth().Gap(4).Children(func() {
+			for _, sp := range specs {
+				cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, sp)
+			}
+		})
+		return
+	}
+	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, specs[0])
 }
 
 func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
@@ -158,20 +155,7 @@ func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string,
 	if cp != nil {
 		paneID = cp.ID
 	}
-	popout := false
-	windowID := "main"
-	var newWebView func(mygo.WebViewOptions) *mygo.WebView
-	if a != nil && a.App != nil {
-		if sw, popSID, isPopout := a.resolvePopoutWindowForToolCard(c, cp); isPopout {
-			popout = true
-			windowID = fmt.Sprintf("session-%s", popSID)
-			if sw != nil {
-				newWebView = extractSessionPopoutWebViewFactory(sw.Win)
-			}
-		} else {
-			newWebView = wrapToolCardWebViewFactory(a.Host.NewWebView)
-		}
-	}
+	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, c, cp)
 	return stateplugins.ToolCardReq{
 		PaneID:     paneID,
 		SessionID:  sid,
@@ -292,6 +276,7 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 				Kind:          state.ItemTail,
 				Key:           "transcript-tail",
 				TopGap:        6,
+				RoundIdx:      -1,
 				TurnMessages:  last.TurnMessages,
 				LastReplyMsg:  last.LastReplyMsg,
 				SessionActive: last.SessionActive,
@@ -303,65 +288,100 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 	return append(out, card)
 }
 
-// buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、赞、踩）。
-func (a *view) buildArcReplyCoreControlsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, sid string, userSeq int, isLastRound, sessionRunning bool, metaTip string, p theme.Palette) {
+// buildTranscriptWindowButtonFor 渲染消息流顶部「显示更早」与底部「显示后面」窗口翻页按钮。
+func (a *view) buildTranscriptWindowButtonFor(c *ui.Context, cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, items []state.TranscriptItem, totalRounds int, roundWeights []int, p theme.Palette) {
+	if vp == nil || it.WindowHiddenCount <= 0 {
+		return
+	}
 	msgs := locales.In(c.Locale())
-	reduced := a.ReduceMotion(c)
-	if active, total := view.TurnVersionInfo(userSeq); total >= 2 {
-		verBtn := func(key string, icon *ui.SVG, label string, disabled bool, delta int) {
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key: key, Icon: icon, Label: label, Tooltip: label,
-				Size: 26, IconSize: 13.5, Radius: p.RSM, Disabled: disabled,
+	step := it.WindowStepCount
+	if step <= 0 {
+		step = kit.DefaultTranscriptWindowTurns
+	}
+	switch it.Kind {
+	case state.ItemShowEarlier:
+		label := msgs.ChatShowEarlierRest(it.WindowHiddenCount)
+		if it.WindowHiddenCount > step {
+			label = msgs.ChatShowEarlier(step, it.WindowHiddenCount)
+		}
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(0, 0, 4, 0).Children(func() {
+			action.Button(c, p, action.ButtonSpec{
+				Key:      paneScopedKey(cp, "transcript-show-earlier"),
+				Label:    label,
+				Icon:     icons.ChevronUp,
+				IconSize: 14,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
 				OnClick: func() {
-					if view.SwitchTurnVersion(userSeq, delta) {
-						c.Invalidate()
+					if vp.Window.HasLater(totalRounds) || !vp.ListState.AtEnd() {
+						for _, row := range items {
+							if row.Kind != state.ItemShowEarlier && row.Kind != state.ItemShowLater && row.Kind != state.ItemSlack {
+								vp.PendingAnchorKey = row.Key
+								break
+							}
+						}
+					}
+					if len(roundWeights) > 0 {
+						vp.Window.EarlierWithStep(roundWeights, step)
+					} else {
+						vp.Window.Earlier(totalRounds)
+					}
+					vp.Returning = false
+				},
+			})
+		})
+	case state.ItemShowLater:
+		step = min(step, it.WindowHiddenCount)
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(4, 0, 4, 0).Children(func() {
+			action.Button(c, p, action.ButtonSpec{
+				Key:      paneScopedKey(cp, "transcript-show-later"),
+				Label:    msgs.ChatShowLater(step),
+				Icon:     icons.ChevronDown,
+				IconSize: 14,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
+				OnClick: func() {
+					vp.Returning = false
+					vp.ListState.HoldPlace()
+					if len(roundWeights) > 0 {
+						vp.Window.LaterWithStep(roundWeights, step)
+					} else {
+						vp.Window.Later(totalRounds)
 					}
 				},
 			})
-		}
-		ui.Row(paneKey(cp, c, fmt.Sprintf("versions-%d-%d", userSeq, m.Id))).Height(30).Gap(2).AlignItems(ui.Center).
-			Label(msgs.ChatVersionStatus(active+1, total)).Children(func() {
-			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, msgs.ChatVersionPrev(), sessionRunning || active <= 0, -1)
-			ui.Text(c, fmt.Sprintf("%d / %d", active+1, total)).FontSize(12).TextColor(p.InkMuted).
-				FontFeatures("tnum").Padding(0, 4).SingleLine().Unselectable()
-			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, msgs.ChatVersionNext(), sessionRunning || active >= total-1, +1)
 		})
 	}
-	a.copyMiniButtonWithTipFor(c, view, cp, m, metaTip, p)
-	hasTailStopRow := m.Stopped || m.Failed != "" ||
-		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
-	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
-		kit.IconButton(c, p, kit.IconButtonSpec{
-			Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw,
-			Label: msgs.RetryConfirmButton(), Tooltip: msgs.ChatRegenerateTooltip(),
-			Size: 30, IconSize: 15, Radius: p.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) },
-		})
+}
+
+func (a *view) buildExternalTurnFooterFor(c *ui.Context, cp *pane.ChatPane, sid string, msgID int, p theme.Palette) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasTurnFooter(sid) {
+		return
 	}
-	feedbackBtn := func(suffix string, active bool, offIcon, onIcon *ui.SVG, label string, val int) {
-		ic := offIcon
-		if active {
-			ic = onIcon
-		}
-		btn := kit.IconButton(c, p, kit.IconButtonSpec{
-			Key: paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)), Icon: ic,
-			Label: label, Tooltip: label, Size: 30, IconSize: 15, Radius: p.RBtn, Emphasis: active,
-			OnClick: func() {
-				if m.Feedback == val {
-					m.Feedback = 0
-				} else {
-					m.Feedback = val
-				}
-			},
-		})
-		if !reduced {
-			prev := ui.Local(btn, "fb-prev", func() bool { return active })
-			if active && !*prev {
-				btn.Scale(1.22, 1.22)
-				c.AnimationFrame()
-			}
-			*prev = active
-		}
+	ui.Row(paneKey(cp, c, fmt.Sprintf("ext-turn-footer-%d", msgID))).FillWidth().Padding(2, 0, 0, 0).Children(func() {
+		a.RT.Plugins.BuildTurnFooter(c, p, sid)
+	})
+}
+
+func (a *view) buildConversationCardsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
+	if cp != nil && cp.IsChild() && cp.Child.RenderTurnFooter != nil {
+		cp.Child.RenderTurnFooter(c, p, width)
+		return
 	}
-	feedbackBtn("up", m.Feedback > 0, icons.ThumbsUp, icons.ThumbsUpFilled, msgs.ChatGoodResponse(), 1)
-	feedbackBtn("down", m.Feedback < 0, icons.ThumbsDown, icons.ThumbsDownFilled, msgs.ChatBadResponse(), -1)
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	sid := paneSessionID(cp, view)
+	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, c, cp)
+	cardID := sid
+	if cardID == "" && view != nil {
+		cardID = view.UiKey()
+	}
+	ui.Column(paneKey(cp, c, "plugin-conv-cards-"+cardID)).FillWidth().Padding(8, 0, 6, 0).Children(func() {
+		a.RT.Plugins.BuildConversationCards(c, p, stateplugins.ConversationCardReq{
+			SessionID: sid, CardID: cardID, Width: width,
+			Popout: popout, WindowID: windowID, NewWebView: newWebView,
+			BuildFallback: func() {},
+		})
+	})
 }

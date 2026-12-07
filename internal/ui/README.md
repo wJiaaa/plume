@@ -25,7 +25,7 @@
 | **L2-3 Engines** | `engines/annotate/` | 8 工具看图标注画布引擎（画笔/箭头/直线/矩形/椭圆/步骤/文字/马赛克、纯 Go OpenType CJK 导出与撤销栈） | `Document`、`CanvasState`、`Canvas`、`RenderExport` |
 | **L2-3 Engines** | `engines/backdrop/` | 首页背景图 7 滤镜离屏烘焙 LRU 缓存、Cover/Tile 防卡死绘制、GIF 动效保留与无偏色磨砂层 | `Cache`、`LayerSpec`、`BuildBackdropOverlay`、`DrawGrain` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 单色点阵思考球几何、路径与像素光栅绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
-| **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings） | `State`、`NewState`、`BuildDock` |
+| **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的插件 v2 原生轻槽位渲染引擎与零 IPC `ToolLineRule` 求值器 | `State`、`NewState`、`BuildSlot`、`BuildEnvSections`、`BuildNativeSettings`、`EvalToolLine` |
 | **L2-3 Engines** | `engines/richinput/` | 实时 Markdown 富文本编辑器、双向 Markdown 编解码、`@`/URL 高亮、IME 安全 `:followup` 幽灵提示与内联附件芯片 | `State`、`View`、`ComposerTheme`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip` |
 | **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 22 组件声明式原生界面块 DSL 求值器、硬上限守卫、窗格隔离渲染器与 Markdown 复制转换 | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy`、`StripInterfaceValues` |
 | **L2-3 Engines** | `engines/markdown/` | 本地深度定制 Markdown 渲染引擎（拆为 `diagram`/`tail`/`syntax`/`spans` 四原子子包 + 主渲染包，含离线矢量公式与 Mermaid） | `View`、`Stream`、`Options`、`Theme`、`LocalFileImages`、`SplitFilePathAndLine` |

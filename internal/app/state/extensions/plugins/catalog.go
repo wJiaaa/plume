@@ -29,6 +29,16 @@ func (r *Registry) SetExternalEventHook(fn func(ev SessionEvent)) {
 	r.mu.Unlock()
 }
 
+// SetExternalToggle 绑定外部插件热启停委托回调（通常由 shell 桥接外部运行时），重复调用以最新回调覆盖。
+func (r *Registry) SetExternalToggle(fn func(id string, enabled bool) error) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.externalToggle = fn
+	r.mu.Unlock()
+}
+
 // Subscribe 注册通用会话事件监听器并返回幂等退订函数；回调一律在释放内部锁后执行。
 func (r *Registry) Subscribe(fn func(SessionEvent)) func() {
 	if r == nil || fn == nil {

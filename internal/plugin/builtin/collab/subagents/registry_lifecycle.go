@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
 )
 
@@ -118,12 +117,19 @@ func (r *Registry) tryCheckpointContinuation(
 	todos guard.TodoProgress,
 ) bool {
 	dec := run.guard.EvaluateCheckpoint(todos)
+	rec, _ := r.store.GetTask(taskID)
 	switch dec.Action {
 	case guard.ActionContinue, guard.ActionNudgeTodos:
-		if runner != nil {
+		r.mu.Lock()
+		valid := r.runs[taskID] == run && !run.cancelled && r.epochs[parentID] == epoch
+		if valid {
+			run.stepBudget = dec.GrantSteps
+		}
+		r.mu.Unlock()
+		if valid && runner != nil {
 			return runner.StartChildTurn(context.Background(), StartChildTurnReq{
 				TaskID: taskID, ParentID: parentID, SessionID: sid,
-				Prompt: dec.Prompt, MaxSteps: dec.GrantSteps, IsContinue: true,
+				Prompt: dec.Prompt, Model: rec.Model, Thinking: rec.Thinking, MaxSteps: dec.GrantSteps, IsContinue: true,
 			}) == nil
 		}
 	case guard.ActionSalvage:
@@ -131,12 +137,13 @@ func (r *Registry) tryCheckpointContinuation(
 		valid := r.runs[taskID] == run && !run.cancelled && r.epochs[parentID] == epoch
 		if valid {
 			run.salvageMode = true
+			run.stepBudget = dec.GrantSteps
 		}
 		r.mu.Unlock()
 		if valid && runner != nil {
 			return runner.StartChildTurn(context.Background(), StartChildTurnReq{
 				TaskID: taskID, ParentID: parentID, SessionID: sid,
-				Prompt: dec.Prompt, MaxSteps: dec.GrantSteps, IsContinue: true, IsSalvage: true,
+				Prompt: dec.Prompt, Model: rec.Model, Thinking: rec.Thinking, MaxSteps: dec.GrantSteps, IsContinue: true, IsSalvage: true,
 			}) == nil
 		}
 	}
@@ -176,6 +183,19 @@ func (r *Registry) finalizeTask(run *taskRunState, outcome, errMsg, replyText st
 		rec.ResultText = strings.TrimSpace(replyText)
 	}
 	applyOutcome(&rec, outcome, errMsg)
+
+	// 仅非 aborted/interrupted 且父世代未变时包入 <subagent_result> 送回 CollabHub（400ms 聚批），并记录真实送达态。
+	reported := false
+	if r.hub != nil && rec.StopReason != StopAborted && rec.StopReason != StopInterrupted {
+		r.mu.Lock()
+		epochMatch := r.epochs[rec.ParentID] == run.epoch
+		r.mu.Unlock()
+		if epochMatch {
+			r.hub.EnqueueReport(buildSubagentReportItem(rec))
+			reported = true
+		}
+	}
+	rec.Reported = &reported
 	_ = r.store.SaveTask(rec)
 
 	if r.childTasks != nil {
@@ -186,22 +206,6 @@ func (r *Registry) finalizeTask(run *taskRunState, outcome, errMsg, replyText st
 			r.childTasks.Fail(rec.ID, rec.Error)
 		default:
 			r.childTasks.Cancel(rec.ID, string(rec.StopReason))
-		}
-	}
-
-	// 仅非 aborted/interrupted 且父世代未变时包入 <subagent_result> 送回 CollabHub（400ms 聚批）。
-	if r.hub != nil && rec.StopReason != StopAborted && rec.StopReason != StopInterrupted {
-		r.mu.Lock()
-		epochMatch := r.epochs[rec.ParentID] == run.epoch
-		r.mu.Unlock()
-		if epochMatch {
-			r.hub.EnqueueReport(delivery.ReportItem{
-				ID:        rec.ID,
-				SessionID: rec.ParentID,
-				ChildID:   rec.SessionID,
-				Title:     fmt.Sprintf("@%s · %s", rec.Agent, rec.Description),
-				Summary:   FormatSubagentResult(rec),
-			})
 		}
 	}
 

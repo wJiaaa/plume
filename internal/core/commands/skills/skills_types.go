@@ -112,7 +112,7 @@ type Skill struct {
 	Collection  string // 合集 ID（插件技能为插件合集 ID，其余为来源分组 ID）
 	ManualOnly  bool   // disable-model-invocation: true，仅支持 `$` 菜单/点名，不进目录
 	Builtin     bool   // 来自内置插件：常驻隐藏且不可关停/删除
-	ReadOnly    bool   // 来自插件、内置或 Magpie 只读目录，禁止通过 Plume 删除
+	ReadOnly    bool   // 来自插件、内置、Magpie 或符号链接目录，禁止通过 Plume 内联编辑或删除
 	Enabled     bool   // 结合偏好设置计算出的当前启用状态
 }
 
@@ -175,14 +175,15 @@ type LoadOptions struct {
 	DisabledPaths map[string]bool
 	// DisabledCollections 为按合集 ID 整组禁用的集合。
 	DisabledCollections map[string]bool
-	// AllowSymlinks 允许技能目录为符号链接（默认 false，先 Lstat 阻断软链逃逸）。
+	// AllowSymlinks 允许全部来源（含工作区、插件与 SKILL.md 文件）使用符号链接；
+	// 默认 false 时仅放行用户级与 Magpie 来源的目录级符号链接，并强制标记 ReadOnly。
 	AllowSymlinks bool
 }
 
 var (
 	// ErrNotLoadedSkill 表示目标路径不属于当前已发现的技能清单。
 	ErrNotLoadedSkill = errors.New("skills: path is not a loaded skill")
-	// ErrSkillReadOnly 表示插件、内置或 Magpie 技能为只读，禁止删除。
+	// ErrSkillReadOnly 表示插件、内置、Magpie 或符号链接技能为只读，禁止删除。
 	ErrSkillReadOnly = errors.New("skills: read-only skill cannot be deleted")
 	// ErrInvalidPreference 表示请求的「改用那个」目标不属于该技能名的冲突候选集合。
 	ErrInvalidPreference = errors.New("skills: preferred path does not match shadowed skill")
@@ -202,7 +203,7 @@ func PersonalSkillsDir(appDataDir string) string {
 // 1. 项目 `.plume/skills`
 // 2. 项目 `.claude/skills`
 // 3. 项目 `.agents/skills`（兼容 origin/main 多工具共用项目目录）
-// 4. 用户 `<appDataDir>/skills`（`~/.plume/skills`）
+// 4. 用户 `<appDataDir>/skills`（`~/.plume-mygo/skills`）
 // 5. 用户 `<claudeHome>/skills`（`~/.claude/skills`）
 // 6. Magpie 资源库技能目录（只读）
 // 7. 已安装插件 / 内置插件 `skills/`（只读）

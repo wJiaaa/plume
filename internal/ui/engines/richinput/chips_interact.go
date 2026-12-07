@@ -120,8 +120,12 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 				continue
 			}
 			if seen[meta.ID] {
-				// 同一附件在正文中最多绑定 1 枚芯片；重复粘贴出的克隆降级为普通占位文本。
-				ops = append(ops, chipEditOp{pos: pos, end: pos + n, replacement: PlaceholderFor(target.Label)})
+				// 同一附件或引文在正文中最多绑定 1 枚芯片；重复粘贴出的克隆降级为普通占位文本。
+				rep := target.CopyText
+				if rep == "" {
+					rep = PlaceholderFor(target.PlaceholderToken())
+				}
+				ops = append(ops, chipEditOp{pos: pos, end: pos + n, replacement: rep})
 				pos += n
 				continue
 			}
@@ -138,6 +142,7 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 				prevAt.Name = at.Name
 				prevAt.Width = at.Width
 				prevAt.Height = at.Height
+				prevAt.Data = at.Data
 				prevAt.Draw = at.Draw
 				s.chipAttachments[target.ID] = prevAt
 			}
@@ -260,8 +265,12 @@ func chipAwarePlainText(t richtext.Text) string {
 		first = false
 		for _, r := range para.Runs {
 			if at := r.Attributes.Attachment; at != nil {
-				if _, ok := chipMetaOf(r.Attributes); ok {
-					b.WriteString(PlaceholderFor(at.Name))
+				if meta, ok := chipMetaOf(r.Attributes); ok {
+					if meta.CopyText != "" {
+						b.WriteString(meta.CopyText)
+					} else {
+						b.WriteString(PlaceholderFor(at.Name))
+					}
 					continue
 				}
 			}

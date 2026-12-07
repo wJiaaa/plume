@@ -117,17 +117,17 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	if spawned.ID == "" || spawned.Model != "gpt-5" || spawned.ThinkingEffort != "high" || spawned.SpawnedFromMeta == nil || !spawned.SpawnedFromMeta.ReportBack || spawned.SpawnedFromMeta.CallIn != sideID {
 		t.Fatalf("unexpected spawned session metadata: %+v", spawned)
 	}
-	// 运行中单行展示「运行中」并支持跳转；失败/未完成态展示标红错误状态。
+	// 运行中单行对齐 Electron FlowRow：扫光表达在跑，行尾不写「运行中」；失败态行尾标红「没跑完」并支持跳转。
 	h.app.Views[spawned.ID].Cancel = func() {}
 	tester.Frame()
-	if !tester.HasText("运行中") {
-		t.Fatalf("running spawned session row should display running status, texts=%q", tester.Texts())
+	if !tester.HasText("新会话") || !tester.HasText("任务三：开新会话") || tester.HasText("运行中") {
+		t.Fatalf("running spawned session row should use glide without redundant running text, texts=%q", tester.Texts())
 	}
 	h.app.Views[spawned.ID].Cancel = nil
 	h.app.Views[spawned.ID].Messages = append(h.app.Views[spawned.ID].Messages, &state.ChatMessage{Failed: "上游超时"})
 	tester.Frame()
-	if !tester.HasText("未完成 · 上游超时") {
-		t.Fatalf("failed spawned session row should display error state, texts=%q", tester.Texts())
+	if !tester.HasText("没跑完") {
+		t.Fatalf("failed spawned session row should display 没跑完, texts=%q", tester.Texts())
 	}
 	if err := tester.Click("打开目标会话: 任务三：开新会话"); err != nil {
 		t.Fatalf("click jump to spawned session failed: %v", err)
@@ -428,5 +428,15 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	}
 	if len(h.app.Views[h.parent.ID].Queue) != 0 {
 		t.Fatalf("parent TruncateFrom must clear side-chat queued items, got %+v", h.app.Views[h.parent.ID].Queue)
+	}
+}
+
+func TestDispatchCardBusyGuardPreventsDuplicateDispatch(t *testing.T) {
+	a := &state.App{}
+	plg := New(a, &Host{})
+	st := &dispatchCardUIState{BusyDest: "new", ReportBack: true}
+	plg.dispatchDoHere(sidechatdomain.DispatchCardPayload{ChildID: "c1", Title: "T", Instruction: "I"}, st)
+	if st.Destination != "" {
+		t.Fatalf("busy dispatch card must ignore concurrent clicks, got Destination=%q", st.Destination)
 	}
 }

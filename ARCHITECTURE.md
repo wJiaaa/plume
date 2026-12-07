@@ -2,14 +2,14 @@
 
 Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 的原生 GPU 渲染桌面架构并成为 `main` 默认基线：整个应用是单进程原生 Go 程序，无 Electron 或内嵌浏览器（原 Electron 实现保留在历史提交 `1f220b04`，如需追溯可执行 `git show 1f220b04:ARCHITECTURE.md`）。
 
-全仓原子化分层架构与硬红线决策见 [docs/adr/0005-atomic-modular-architecture.md](docs/adr/0005-atomic-modular-architecture.md)，原生插件微内核与独立纯标准库契约子模块的窄例外边界见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)、[docs/plugins/v1.md](docs/plugins/v1.md) 与 [docs/features/plugins-and-market.md](docs/features/plugins-and-market.md)。
+全仓原子化分层架构与硬红线决策见 [docs/adr/0005-atomic-modular-architecture.md](docs/adr/0005-atomic-modular-architecture.md)，插件 v2 架构、Node/Go 双轨、双层 UI 与纯标准库契约子模块边界见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)、[docs/adr/0006-plugin-v2-architecture.md](docs/adr/0006-plugin-v2-architecture.md)、[docs/plugins/v2.md](docs/plugins/v2.md) 与 [docs/features/plugins-and-market.md](docs/features/plugins-and-market.md)。
 
 ## 架构关键决策
 
 | 维度 | 旧 Electron 实现 | 现行 MyGo 原生架构 |
 | --- | --- | --- |
 | 进程模型 | 渲染、Agent、主进程三进程经 `@plume/rpc` 通信 | 单进程主体：Agent 主循环、后台任务、协作调度与文件/网络 I/O 均在 goroutine 执行，结果与审批经 `Window.Update` 回到主线程；外部第三方插件以独立二进制分进程运行于 OS 沙箱内 |
-| 插件体系 | JS 插件同时侵入 Agent 与 React 渲染进程 | 三层分离：① **17** 大内置协作/工程/运维/效率插件按纯 L1 领域包（`internal/plugin/builtin/*`）+ L3 UI 适配器（`internal/app/shell/builtin/*`）解耦并支持热启停；② 外部原生插件采用纯标准库契约子模块 `pkg/` + `internal/plugin/host/` + `internal/plugin/sandbox/`（macOS Seatbelt / Linux `bwrap` / Windows fail-closed）；③ 生产无 OS 隔离后端时默认拒绝执行外部二进制 |
+| 插件体系 | JS 插件同时侵入 Agent 与 React 渲染进程 | 三层分离：① **17** 大内置协作/工程/运维/效率插件按纯 L1 领域包（`internal/plugin/builtin/*`）+ L3 UI 适配器（`internal/app/shell/builtin/*`）解耦并支持热启停；② 外部插件采用纯标准库契约子模块 `pkg/` + `internal/plugin/host/` + `internal/plugin/sandbox/`（macOS Seatbelt / Linux `bwrap`+seccomp / Windows AppContainer+Job Object）；③ 生产无 OS 隔离后端时默认拒绝执行外部插件 |
 | 数据目录 | `~/.plume` | 独立 `~/.plume-mygo`（支持 `PLUME_MYGO_HOME` 覆盖），隔离 SQLite 会话库、0600 偏好队列、加密 Vault 密钥库、插件目录与 5MiB 轮转日志 |
 | 模型配置 | 单独表单或 Magpie 插件 | 统一多服务商管理（Anthropic / OpenAI / Gemini / ChatGPT OAuth / 自定义端点）+ Magpie 双向网关编辑 + 共享 `modelpicker` 选择器 |
 | 动效与滚动 | `motion.css` 与浏览器滚动 | 主题/动效统一经 `github.com/kittors/satin-mygo/motion` 与 `internal/ui/tokens/theme` 门面封装（CI 强制防裸调）；全站滚动统一走 `internal/ui/atoms/layout.NativeScroll` 与 `AttachNativeListPhysics`（原生滚动物理 + 独立统一 Overlay 滚动块） |
@@ -66,9 +66,9 @@ plume (main.go + automation_e2e.go)
 
 ## 核心能力全景
 
-- **多窗格与多窗口工作台**：48px 固定活动栏 + 合体圆角卡片（侧栏、对话主区、双会话分屏、右侧多标签面板、声明式插件停靠区），窄窗口自动切换侧栏抽屉与上下堆叠面板；独立会话窗完整复用主窗 `BuildChatPaneFor` / `BuildComposerFor` 与独立 `TranscriptViewport` / `EnvCard`，双分屏隔离焦点与模型/思考档位。
+- **多窗格与多窗口工作台**：48px 固定活动栏 + 合体圆角卡片（侧栏、对话主区、双会话分屏、右侧多标签面板、双层插件 UI 槽位），窄窗口自动切换侧栏抽屉与上下堆叠面板；独立会话窗完整复用主窗 `BuildChatPaneFor` / `BuildComposerFor` 与独立 `TranscriptViewport` / `EnvCard`，双分屏隔离焦点与模型/思考档位。
 - **Agent 主循环与 17 大内置插件生态**：支持 200 步自愈、首轮 Prompt 冻结、步骤边界 Steer 插话、分档 90% 自动/手动上下文压缩、轨迹与请求体去重落库、7 类 `scheme://` 统一只读资源路由、Git/Worktree 全套防 RCE 隔离、文档预览远程图抗 SSRF，以及 **17 大可热启停内置插件**（协作分屏 `subagents`/`side-chat`/`spawn-session`/`sessions`/`review`/`scheduled`/`split-view` + 工程运维与体验 `worktree`/`pull-requests`/`native-ui`/`browser`/`preview`/`ssh`/`usage`/`daily-quote`/`image`/`screenshot`）。
-- **扩展生态与发布更新**：插件市场、Skills、MCP（含 OAuth 取消与世代防竞态、`.mcp.json` 变量槽）、Hooks 审批、长期记忆自动整理、LSP 与符号索引；跨平台 OS 沙箱、目录热重载、V1.1 Steward 代管与 `plume-plugin` CLI；独立更新弹窗支持断点暂停/继续、多语更新日志与签名发布。
+- **扩展生态与发布更新**：插件市场、Skills、MCP（含 OAuth 取消与世代防竞态、`.mcp.json` 变量槽）、Hooks 审批、长期记忆自动整理、LSP 与符号索引；目录热重载、v2 协议、Node/Go 双轨、跨平台硬沙箱与 Steward 代管及 `plume-plugin` CLI；独立更新弹窗支持断点暂停/继续、多语更新日志与签名发布。
 - **数据目录**：`~/.plume-mygo`（可用 `PLUME_MYGO_HOME` 覆盖），不读写旧 Electron 版的 `~/.plume`。
 
 ## 验证体系

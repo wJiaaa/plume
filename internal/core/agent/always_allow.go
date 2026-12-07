@@ -336,3 +336,61 @@ func (a *Agent) resourceRouter() *resources.Router {
 func (a *Agent) ResourceRouter() *resources.Router {
 	return a.resourceRouter()
 }
+
+// SetRegistry 绑定工具与钩子注册表，供独立调用 ToolContext.Approve 时感知实时生效的 tool.approve 钩子链。
+func (tc *ToolContext) SetRegistry(reg *Registry) {
+	if tc != nil {
+		tc.registry = reg
+	}
+}
+
+// SetHooks 显式注入审批阶段使用的钩子快照（用于脱离 Agent 主循环的单测或受控调用）。
+func (tc *ToolContext) SetHooks(hooks []Hook) {
+	if tc != nil {
+		tc.hooks = append([]Hook(nil), hooks...)
+	}
+}
+
+func (tc *ToolContext) effectiveHooks() []Hook {
+	if tc == nil {
+		return nil
+	}
+	if tc.registry != nil {
+		return sortHooksStable(tc.registry.Hooks())
+	}
+	return sortHooksStable(tc.hooks)
+}
+
+func (tc *ToolContext) hasAlwaysAllow(req ApprovalRequest) bool {
+	if !req.AllowAlways || req.Subject == "" {
+		return false
+	}
+	grant := AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}
+	memKey := req.Plugin + "\x00" + req.Subject
+	if tc.alwaysStore != nil {
+		return tc.alwaysStore.Has(grant)
+	}
+	if tc.alwaysMu != nil {
+		tc.alwaysMu.Lock()
+		ok := tc.alwaysAllow[memKey]
+		tc.alwaysMu.Unlock()
+		return ok
+	}
+	return false
+}
+
+func (tc *ToolContext) saveAlwaysAllow(req ApprovalRequest) {
+	if !req.AllowAlways || req.Subject == "" {
+		return
+	}
+	grant := AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}
+	memKey := req.Plugin + "\x00" + req.Subject
+	if tc.alwaysStore != nil {
+		// 落盘失败不阻断本次已由人批准的执行；内存名单已更新。
+		_ = tc.alwaysStore.Grant(grant)
+	} else if tc.alwaysMu != nil {
+		tc.alwaysMu.Lock()
+		tc.alwaysAllow[memKey] = true
+		tc.alwaysMu.Unlock()
+	}
+}

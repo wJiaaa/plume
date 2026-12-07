@@ -29,16 +29,13 @@ func newView(a *state.App, h *Host) *view {
 
 // paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与锚点句柄视图。
 type paneComposer struct {
-	cp          *pane.ChatPane
-	sid         string
-	cwd         string
-	isLegacy    bool
-	draft       *pane.ComposerDraftState
-	ac          *pane.ComposerAutocompleteState
-	histCursor  *int
-	paneHandle  *ui.Handle
-	compHandle  *ui.Handle
-	inputHandle *ui.Handle
+	cp                                  *pane.ChatPane
+	sid, cwd                            string
+	isLegacy                            bool
+	draft                               *pane.ComposerDraftState
+	ac                                  *pane.ComposerAutocompleteState
+	histCursor                          *int
+	paneHandle, compHandle, inputHandle *ui.Handle
 }
 
 func (pc paneComposer) key(c *ui.Context, name string) *ui.Context {
@@ -53,6 +50,13 @@ func (pc paneComposer) scoped(name string) string {
 		return pc.cp.ScopedKey(name)
 	}
 	return name
+}
+
+func composerColWidth(stageW float32, outer ui.Element) float32 {
+	if stageW > 0 {
+		return stageW
+	}
+	return outer.Bounds().W
 }
 
 func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
@@ -159,27 +163,28 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		}
 		return
 	}
+	if pc.cp.Child.ComposerDisabled {
+		return
+	}
 	raw := pc.draft.Input
 	if strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 {
 		return
 	}
 	clearDraft := func() {
 		pc.draft.ComposerField.SetMarkdown("", &pc.draft.Input)
-		pc.draft.Attachments = nil
+		pc.draft.Attachments, pc.draft.Quotes, pc.draft.QuotePreviewID = nil, nil, ""
 		pc.draft.AttachmentChips.Reset()
-		pc.draft.Quotes = nil
-		pc.draft.QuotePreviewID = ""
-		pc.ac.Open = false
-		pc.ac.Items = nil
-		pc.ac.SlashWasActive = false
-		*pc.histCursor = -1
-		pc.draft.InputHistoryBackup = ""
+		pc.draft.QuoteChips.Reset()
+		pc.ac.Open, pc.ac.Items, pc.ac.SlashWasActive = false, nil, false
+		*pc.histCursor, pc.draft.InputHistoryBackup = -1, ""
 	}
-	// 仅在命中并成功执行已注册插件斜杠命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
-	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && inv.Trigger == '/' &&
-		a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest) {
-		clearDraft()
-		return
+	// 仅在命中并成功执行已注册插件斜杠或 $ 命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Plugins != nil {
+		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest)) ||
+			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, pc.sid, inv.Name, inv.Rest)) {
+			clearDraft()
+			return
+		}
 	}
 	if targetView == nil || targetView.Loading || targetView.Compacting || targetView.Disposed || targetView.Truncating {
 		return
@@ -188,15 +193,19 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	if !hasModel && pc.sid != "" {
 		_, hasModel = modelmenu.ModelForSession(a.App, a.host.ModelMenu, pc.sid)
 	}
-	if !hasModel {
+	if !hasModel || (pc.cp.Child.SteerMode && targetView.Cancel == nil) {
 		return
 	}
 	atts := append([]state.PendingAttachment(nil), pc.draft.Attachments...)
 	qs := append([]state.DraftQuote(nil), pc.draft.Quotes...)
 	clearDraft()
 	if a.host.SendMessageToViewWithDelivery != nil {
+		deliver := commands.Delivery("")
+		if pc.cp.Child.SteerMode {
+			deliver, later = commands.DeliverySteer, false
+		}
 		// 子会话绝不允许退化为新建顶层草稿会话（allowCreateDraft=false）。
-		a.host.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, "", later)
+		a.host.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, deliver, later)
 	}
 }
 
@@ -340,14 +349,6 @@ func BuildSentAttachmentContextMenu(a *state.App, h *Host, c *ui.Context, target
 	newView(a, h).buildSentAttachmentContextMenu(c, target, onPreviewImage, nil, menu)
 }
 
-func quoteHoverExcerpt(text string) string {
-	t := strings.TrimSpace(text)
-	if r := []rune(t); len(r) > 600 {
-		return string(r[:600]) + "…"
-	}
-	return t
-}
-
 func (a *view) isPathInWorkspaceFor(sid, target string) bool {
 	if target == "" {
 		return false
@@ -387,11 +388,11 @@ func pathWithinDir(target, dir string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	if realDir, err := filepath.EvalSymlinks(absDir); err == nil && realDir != "" {
-		absDir = realDir
+	if real, err := filepath.EvalSymlinks(absDir); err == nil && real != "" {
+		absDir = real
 	}
-	if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil && realTarget != "" {
-		absTarget = realTarget
+	if real, err := filepath.EvalSymlinks(absTarget); err == nil && real != "" {
+		absTarget = real
 	}
 	rel, err := filepath.Rel(filepath.Clean(absDir), filepath.Clean(absTarget))
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))

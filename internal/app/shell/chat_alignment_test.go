@@ -489,24 +489,26 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	}
 	h.settle()
 
-	// 2. 多条引用签 + 点击打开预览弹窗。
+	// 2. 多条行内引文芯片 + 点击打开预览弹窗。
 	h.app.sessions.AddQuote(nil, "第一段被引用的长内容\n第二行补充细节", "assistant")
 	h.app.sessions.AddQuote(nil, "第二条独立引用内容", "user")
 	h.settle()
 	if len(h.app.Composer.Quotes) != 2 {
 		t.Fatalf("应保存 2 条引用，实际 %d", len(h.app.Composer.Quotes))
 	}
-	if err := h.tester.Click("查看引用：第一段被引用的长内容"); err != nil {
-		t.Fatal(err)
+	q1ID := h.app.Composer.Quotes[0].Id
+	chipR := h.app.Composer.QuoteChipRect(q1ID)
+	if chipR.W <= 0 || chipR.H <= 0 {
+		t.Fatalf("第 1 条引用应落位为输入框行内引文芯片：rect=%+v input=%q", chipR, h.app.Composer.Input)
 	}
+	h.tester.ClickAt(chipR.X+chipR.W/2, chipR.Y+chipR.H/2)
 	h.settle()
-	if !h.tester.HasText("助手消息") || !h.tester.HasText("第二行补充细节") {
-		t.Fatalf("点击引用签应弹出完整引文与来源预览，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("第二行补充细节") || h.tester.HasText("助手消息") {
+		t.Fatalf("点击行内引文芯片应弹出精简完整引文预览（无底部来源文字），画面上是 %q", h.tester.Texts())
 	}
-	chipR, ok1 := h.tester.Find("查看引用：第一段被引用的长内容")
 	popR, ok2 := h.tester.Find("对话引用")
-	if !ok1 || !ok2 || popR.Y+popR.H > chipR.Y {
-		t.Fatalf("引文预览弹窗应锚定在引用签上方：chip=%v pop=%v", chipR, popR)
+	if !ok2 || popR.Y+popR.H > chipR.Y {
+		t.Fatalf("引文预览弹窗应锚定在行内引文芯片上方：chip=%v pop=%v", chipR, popR)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -754,11 +756,15 @@ func TestChatVisualSnapshots(t *testing.T) {
 		flushSettle()
 		saveTesterPNG(t, outDir, prefix+"-03-approval-queue-composer.png", h.tester)
 
-		// 截图 4：点击引文签打开预览弹窗 + 收起审批卡片
+		// 截图 4：点击行内引文芯片打开预览弹窗 + 收起审批卡片
 		_ = h.tester.Click("收起确认卡片")
 		flushSettle()
-		_ = h.tester.Click("查看引用：思考块与工具组均采用无框 24px 流水行，展开后才出现外框。")
-		flushSettle()
+		if len(h.app.Composer.Quotes) > 0 {
+			if qr := h.app.Composer.QuoteChipRect(h.app.Composer.Quotes[0].Id); qr.W > 0 {
+				h.tester.ClickAt(qr.X+qr.W/2, qr.Y+qr.H/2)
+				flushSettle()
+			}
+		}
 		saveTesterPNG(t, outDir, prefix+"-04-quote-popover-collapsed-approval.png", h.tester)
 
 		// 截图 5：清空覆盖层，展示原地编辑 + 全屏看图器（仅亮色跑一次）
@@ -3064,7 +3070,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		}
 	})
 
-	// 4. 发送瞬间鼠标悬停在随发送消失的引文条上（同帧多 pass），气泡动画不得被吞掉。
+	// 4. 发送瞬间鼠标悬停在随发送消失的顶部附件缩略图上（同帧多 pass），气泡动画不得被吞掉。
 	t.Run("same_frame_multipass_unhover_does_not_eat_animation", func(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
@@ -3078,25 +3084,27 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
 		})
-		h.app.Composer.Quotes = []state.DraftQuote{{Text: "待发送后消失的引文片段", From: "assistant"}}
+		h.app.Composer.Attachments = []state.PendingAttachment{
+			{Id: "att-unhover", Name: "unhover.png", IsImage: true, MediaType: "image/png"},
+		}
 		h.tester.Advance(17 * time.Millisecond)
 		h.tester.Frame()
 
-		quoteRect, ok := h.tester.Find("待发送后消失的引文片段")
+		attRect, ok := h.tester.Find("预览图片：unhover.png")
 		if !ok {
-			t.Fatalf("找不到引文条，画面上是 %q", h.tester.Texts())
+			t.Fatalf("找不到顶部图片附件缩略图，画面上是 %q", h.tester.Texts())
 		}
-		// 让指针停在引文条上，发送时引文清空会触发 unhoverGone 同帧 Pass 2。
-		h.tester.Move(quoteRect.X+quoteRect.W/2, quoteRect.Y+quoteRect.H/2)
+		// 让指针停在顶部图片附件缩略图上，发送时附件条清空会触发 unhoverGone 同帧 Pass 2。
+		h.tester.Move(attRect.X+attRect.W/2, attRect.Y+attRect.H/2)
 		h.tester.Frame()
 
-		h.sendByEnter("带着引文发一句")
-		r0, ok := h.tester.Find("带着引文发一句")
+		h.sendByEnter("带着图片发一句")
+		r0, ok := h.tester.Find("带着图片发一句")
 		if !ok {
 			t.Fatalf("发送后找不到气泡")
 		}
 		h.tester.Advance(500 * time.Millisecond)
-		rEnd, ok := h.tester.Find("带着引文发一句")
+		rEnd, ok := h.tester.Find("带着图片发一句")
 		if !ok {
 			t.Fatalf("落定后找不到气泡")
 		}

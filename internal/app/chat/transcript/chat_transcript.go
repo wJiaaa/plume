@@ -64,19 +64,25 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	now := c.Now()
 	a.syncReturnToBottom(vp, now)
 	running := view.Cancel != nil
-	items := SessionTranscriptItemsCachedForApp(a.App, view, running, a.Prefs.ShowThinking, isChild)
+	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.App, view, vp, running, a.Prefs.ShowThinking, isChild)
+	hasLater := endRound < totalRounds
 	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, sid)
-	if pendingPlan != nil {
-		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
-			Kind: state.ItemPlanApproval,
-			Key:  "plan-approval-" + pendingPlan.Req.ID,
-		})
-	}
-	if !isChild && a.Prefs.TodoInTranscript() && cards.HasOpenSessionTodos(a.App, view) {
-		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
-			Kind: state.ItemTodoCard,
-			Key:  "todo-transcript-" + view.UiKey(),
-		})
+	if !hasLater {
+		if pendingPlan != nil {
+			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+				Kind: state.ItemPlanApproval, Key: "plan-approval-" + pendingPlan.Req.ID, RoundIdx: -1,
+			})
+		}
+		if !isChild && a.Prefs.TodoInTranscript() && cards.HasOpenSessionTodos(a.App, view) {
+			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+				Kind: state.ItemTodoCard, Key: "todo-transcript-" + view.UiKey(), RoundIdx: -1,
+			})
+		}
+		if (!isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid)) || (isChild && cp.Child.RenderTurnFooter != nil) {
+			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+				Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + view.UiKey(), RoundIdx: -1,
+			})
+		}
 	}
 
 	maxW := a.ChatMaxWidth()
@@ -104,8 +110,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	}
 	if vp.Slack > 0 {
 		items = append(items, state.TranscriptItem{
-			Kind: state.ItemSlack,
-			Key:  "transcript-slack",
+			Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1,
 		})
 	}
 	vp.ListState.Key = func(i int) any {
@@ -114,7 +119,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		}
 		return i
 	}
-	vp.ListState.FollowEnd = !holding && vp.Slack == 0
+	vp.ListState.FollowEnd = !holding && vp.Slack == 0 && !hasLater
 	if reduced {
 		vp.ListState.FollowAnimation = nil
 	} else {
@@ -135,14 +140,14 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	if width <= 0 && isLegacy {
 		width = a.ChatPaneHandle.Bounds(c).W
 	}
-	var padLeft, padRight, bubbleColMaxW float32
+	// 对齐旧版 Electron ChildConversation 直接复用 Transcript（conversation.css `.plume-transcript-view`）：
+	// 主会话与子会话共用 ChatColumnInsets（<520px 左右 28px，>=520px 左 48px / 右 24–48px）与最大内容列宽。
+	padLeft, padRight := kit.ChatColumnInsets(width, maxW)
+	minColW := float32(240)
 	if isChild {
-		padLeft, padRight = 12, 12
-		bubbleColMaxW = max(float32(200), width-padLeft-padRight)
-	} else {
-		padLeft, padRight = kit.ChatColumnInsets(width, maxW)
-		bubbleColMaxW = max(float32(240), min(maxW, max(float32(240), width-padLeft-padRight)))
+		minColW = 200
 	}
+	bubbleColMaxW := max(minColW, min(maxW, max(minColW, width-padLeft-padRight)))
 
 	// 跟踪末尾流式渐显是否完成，防止答完后末尾还在淡入时提前把运行行收走或闪回。
 	lastReplyRevealed := true
@@ -157,9 +162,18 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		freshMount := anim.IsFreshMount(c, sessionHost)
 		var listEl ui.Element
 		chipCopyMap := map[uint64]map[int]string{}
+		trackCards := a.host.SyncVisiblePluginCards != nil
+		var visibleCards VisiblePluginCards
+		if trackCards {
+			visibleCards = VisiblePluginCards{CallIDs: map[string]struct{}{}, DeliverySeqs: map[int]struct{}{}, ConversationCardIDs: map[string]struct{}{}}
+		}
 		sessionHost.Children(func() {
+			applyTranscriptWindowPendingScroll(vp, items)
 			listEl = ui.List(paneKey(cp, c, "transcript-"+sessionKey), &vp.ListState, len(items), func(i int) {
 				it := items[i]
+				if trackCards {
+					recordVisiblePluginCardItem(it, sid, view, &visibleCards)
+				}
 				if it.Kind == state.ItemSlack {
 					*slackMeasured = vp.Slack
 					ui.Box(c).FillWidth().Height(vp.Slack)
@@ -170,7 +184,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					topGap = it.ReplyDoc.ChunkTopGap(c, it.ReplyChunkIdx, mdOpts.Theme)
 				}
 				rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(topGap, padRight, 0, padLeft)
-				if it.Kind != state.ItemUser && rowEl.Hovered() {
+				if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 && rowEl.Hovered() {
 					hoveredTurn = it.Turn
 				}
 				if rowEl.FocusWithin() {
@@ -180,20 +194,20 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					focusedRowRect = rowEl.Bounds()
 				}
 				rowEl.Children(func() {
-					innerCol := ui.Column(c).Grow(1).MinWidth(0)
-					if !isChild {
-						innerCol.MaxWidth(maxW)
-					}
+					innerCol := ui.Column(c).Grow(1).MinWidth(0).MaxWidth(maxW)
 					innerCol.Children(func() {
 						switch it.Kind {
+						case state.ItemShowEarlier, state.ItemShowLater:
+							a.buildTranscriptWindowButtonFor(c, cp, vp, it, items, totalRounds, roundWeights, p)
 						case state.ItemUser:
-							if it.ShowTimeSep {
+							if it.ShowTimeSep && !isChildFirstUserMsg(view, cp, it.Msg) {
 								a.buildConversationTime(c, it.Msg.CreatedAt, now, p)
 							}
 							if it.Msg != nil && it.Msg.Peer != nil {
 								a.buildPeerLetterMessageFor(c, cp, it.Msg, p)
-							} else if it.Msg != nil && it.Msg.Delivery != nil {
+							} else if it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) {
 								a.buildDeliveryMessageFor(c, view, cp, it.Msg, bubbleColMaxW, p)
+							} else if isChildFirstUserMsg(view, cp, it.Msg) && cp.Child.RenderFirstUserMsg(c, p, it.Msg.SpokenText(), it.Msg.Id, bubbleColMaxW) {
 							} else {
 								a.buildUserBubbleFor(c, view, cp, it.Msg, it.IsLastUser, running, freshMount, bubbleColMaxW, p, chipCopyMap)
 							}
@@ -221,11 +235,12 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 								}
 							}
 						case state.ItemFooter:
-							footer := ui.Column(paneKey(cp, c, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).FillWidth()
-							turnHovered := hoveredTurn == it.Turn
-							footer.Children(func() {
-								a.buildReplyActionsFor(c, view, cp, it.Msg, footer, it.UserSeq, it.IsLastRound, turnHovered, it.TurnStats, running, p)
-							})
+							if !isChildSuppressedReply(view, cp, it.Msg) {
+								footer := ui.Column(paneKey(cp, c, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).FillWidth()
+								footer.Children(func() {
+									a.buildReplyActionsFor(c, view, cp, it.Msg, footer, it.UserSeq, it.IsLastRound, hoveredTurn == it.Turn, it.TurnStats, running, p)
+								})
+							}
 						case state.ItemDelivery:
 							cards.BuildDeliveryCard(a.App, a.host.Cards, c, view, it.Key, it.TurnMessages, p)
 						case state.ItemPlanApproval:
@@ -236,6 +251,8 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							ui.Column(c).FillWidth().Padding(10, 0, 6, 0).Children(func() {
 								cards.BuildTranscriptTodoCard(a.App, a.host.Cards, c, view, p)
 							})
+						case state.ItemConversationCard:
+							a.buildConversationCardsFor(c, view, cp, bubbleColMaxW, p)
 						case state.ItemTail:
 							a.buildTranscriptTailFor(c, view, cp, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
 						}
@@ -249,6 +266,9 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&vp.ScrollState).Selectable().
 				Scrollbars(false)
 		})
+		if trackCards {
+			a.host.SyncVisiblePluginCards(paneID(cp), sid, visibleCards)
+		}
 		listRect := listEl.Bounds()
 		vp.SelQuote.ListRect = listRect
 		listEl.ObserveInput(func(ev ui.InputEvent) {
@@ -283,12 +303,13 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			vp.ListState.ScrollToEnd()
 		}
 
-		// 到达底部时清零离底未读计数。
+		// 到达底部时清零离底未读计数，并按需收回视口上方多余已展开旧轮。
 		distanceToBottom := vp.ScrollState.MaxY - vp.ScrollState.Y
-		away := !vp.ListState.AtEnd() && !vp.Returning && distanceToBottom > backToLatestThreshold
-		if vp.ListState.AtEnd() || distanceToBottom <= 8 {
+		away := hasLater || (!vp.ListState.AtEnd() && !vp.Returning && distanceToBottom > backToLatestThreshold)
+		if !hasLater && (vp.ListState.AtEnd() || distanceToBottom <= 8) {
 			vp.UnreadWhileAway = 0
 		}
+		syncTranscriptWindowTrim(c, vp, items, startRound, endRound, totalRounds, roundWeights, listRect.H, distanceToBottom, holding)
 
 		// 顶/底 8 段 ease-out 滚动渐隐：高度随已滚距离线性长出（顶 0→32px、底 0→48px，对齐 scroll.css）。
 		if vp.ScrollState.Y > 0.5 {
@@ -309,10 +330,8 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		// 划词选中后在选区正上方浮出「引用到输入框」及插件扩展动作浮条。
 		a.buildSelectionQuotePopoverFor(c, view, cp, listEl, listRect, focusedRowRect, selectedQuote, selectedFrom, now, p)
 
-		// 左侧放大镜式问题导航（子会话模式跳过；主/分屏/独立窗 >= 2 个用户提问时显示）。
-		if !isChild {
-			a.buildQuestionNavFor(c, view, cp, items, width, p)
-		}
+		// 左侧放大镜式问题导航（对齐 Electron Transcript.tsx：主会话、分屏、独立窗与子会话 >= 2 个用户提问时均显示）。
+		a.buildQuestionNavFor(c, view, cp, items, startRound, totalRounds, roundWeights, width, p)
 
 		// 正圆「回到底部」按钮（带离底新内容强调色提示点，常驻居中容器保证原位退场不塌陷）。
 		ui.Row(paneKey(cp, c, "scroll-bottom-wrap")).Absolute().Left(0).Right(0).Bottom(12).Height(32).Justify(ui.Center).PassThrough().ZIndex(20).Children(func() {
@@ -342,9 +361,15 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).Background(p.Accent).IgnoreInput(true)
 				}
 			})
-			reduced := a.ReduceMotion(c)
 			back.OnClick(func() {
+				if hasLater {
+					vp.ResetToLatest()
+					return
+				}
 				vp.UnreadWhileAway = 0
+				vp.PendingJumpMsgID = 0
+				vp.PendingAnchorKey = ""
+				vp.Window.Latest()
 				a.returnToBottom(vp, now, reduced)
 			})
 		})

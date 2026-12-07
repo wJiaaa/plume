@@ -1,7 +1,8 @@
-// stage_view.go 负责主窗口对话舞台宽度计算与多窗格分屏顶栏/内容渲染器。
+// stage_view.go 负责主窗口对话舞台宽度计算、多窗格分屏顶栏/内容渲染器及壳层外部引擎运行器。
 package shell
 
 import (
+	"context"
 	"math"
 	"runtime"
 
@@ -9,12 +10,50 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
+	"plume/internal/app/shell/turnctl"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+const splitProgressSnapEps float32 = 0.002
+
+// snapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，消除回弹亚像素抖动导致的尾帧重排。
+func snapSplitProgress(raw float32, open bool) (progress float32, moving bool) {
+	progress = min(float32(1), max(float32(0), raw))
+	if open {
+		if progress >= 1-splitProgressSnapEps {
+			return 1, false
+		}
+		return progress, true
+	}
+	if progress <= splitProgressSnapEps {
+		return 0, false
+	}
+	return progress, true
+}
+
+func (a *app) resolvePanelSlideLayout(root ui.Element, panelTarget, maxTarget float32, wantPanelMax, baseStacked bool, slideAnim ui.Animation, reduced bool) panelSlideLayout {
+	panelProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.Panels.PanelOpen)
+	// 窄窗在全屏态点击收起面板时直接归零全屏进度，保持在底部向下收起而不泄漏到顶栏。
+	maxReduced := reduced || (!a.Panels.PanelOpen && baseStacked)
+	maxProgress, maxMoving := snapSplitProgress(anim.AnimateToOrJump(root, "panel-maximized", maxTarget, slideAnim, maxReduced), wantPanelMax)
+	fullyMaximized := wantPanelMax && maxProgress >= 1 && panelProgress >= 1
+	return panelSlideLayout{
+		open:           a.Panels.PanelOpen,
+		wantMax:        wantPanelMax,
+		panelProgress:  panelProgress,
+		maxProgress:    maxProgress,
+		maxMoving:      maxMoving,
+		fullyMaximized: fullyMaximized,
+		singleStacked:  baseStacked && !fullyMaximized,
+	}
+}
 
 func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32) float32 {
 	if winW <= 0 {
@@ -25,14 +64,103 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32)
 		actualSideW = 0
 	}
 	frameInnerW := max(float32(0), winW-actualSideW-leftInset-kit.CardInset-2)
-	if a.PluginSurfaces != nil && a.PluginSurfaces.HasSurfaces() {
-		frameInnerW = max(float32(0), frameInnerW-pluginSurfaceDockWidth)
-	}
 	actualPanelW := curPanelW
 	if actualPanelW < 0.5 && !a.Panels.PanelOpen {
 		actualPanelW = 0
 	}
 	return max(float32(1), frameInnerW-actualPanelW)
+}
+
+// panelSlideLayout 收敛右侧面板在开关滑行与全屏展开/折叠过渡期间的统一几何态，
+// 避免主卡片、macOS 顶行与窄窗堆叠各自维护彼此失步的布尔条件。
+type panelSlideLayout struct {
+	open           bool
+	wantMax        bool
+	panelProgress  float32
+	maxProgress    float32
+	maxMoving      bool
+	fullyMaximized bool
+	singleStacked  bool
+}
+
+type panelHorizontalGeometry struct {
+	regularInnerW  float32
+	fullInnerW     float32
+	targetInnerW   float32
+	curPanelW      float32
+	basePanelW     float32
+	chatRemainingW float32
+}
+
+func (s panelSlideLayout) horizontalGeometry(frameInnerW, curSidebarW, panelW float32) panelHorizontalGeometry {
+	if s.singleStacked {
+		return panelHorizontalGeometry{}
+	}
+	regularInnerW := max(float32(0), panelW-1)
+	fullInnerW := regularInnerW
+	if frameInnerW > 0 {
+		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
+	}
+	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, s.maxProgress)
+	if s.maxProgress > 0 && s.maxProgress < 1 {
+		targetInnerW = float32(math.Round(float64(targetInnerW)))
+	}
+	curPanelW := kit.SplitShellWidth(targetInnerW, s.panelProgress)
+	basePanelW := kit.SplitShellWidth(regularInnerW, s.panelProgress)
+	chatRemainingW := max(float32(0), fullInnerW-curPanelW)
+	return panelHorizontalGeometry{
+		regularInnerW:  regularInnerW,
+		fullInnerW:     fullInnerW,
+		targetInnerW:   targetInnerW,
+		curPanelW:      curPanelW,
+		basePanelW:     basePanelW,
+		chatRemainingW: chatRemainingW,
+	}
+}
+
+// buildStageBodySlot 为主聊天舞台包一层稳定键控槽位：横排面板全屏展开/折叠途中冻结舞台宽度并叠加同底色遮罩，
+// 避免主对话流和双分屏在覆盖动画期间被挤窄折行或中途塌缩为单屏。
+func (a *app) buildStageBodySlot(c *ui.Context, p theme.Palette, baseStageW float32, freeze bool, maxProgress float32, content func()) {
+	clip := ui.Row(c.Key("main-stage-clip")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch)
+	if freeze {
+		clip.Clip().IgnoreInput(true)
+	}
+	clip.Children(func() {
+		inner := ui.Row(c.Key("main-stage-inner")).FillHeight().AlignItems(ui.Stretch)
+		if freeze && baseStageW > 0 {
+			inner.Width(baseStageW).Shrink(0)
+			scrim := p.Shell.Alpha(min(float32(1), maxProgress))
+			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
+		} else {
+			inner.Grow(1).MinWidth(0)
+		}
+		inner.Children(content)
+	})
+}
+
+// buildStageTopSlot 为 macOS 顶行对话标题区包一层稳定键控槽位：全屏展开/折叠途中保持定宽裁剪并柔和淡隐，避免标题控件挤压重叠。
+func (a *app) buildStageTopSlot(c *ui.Context, p theme.Palette, baseTopW float32, freeze bool, maxProgress float32, content func()) {
+	clip := ui.Row(c.Key("stage-top-clip")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch)
+	if freeze || maxProgress > 0 {
+		clip.Clip().IgnoreInput(true)
+	}
+	clip.Children(func() {
+		inner := ui.Row(c.Key("stage-top-inner")).FillHeight().AlignItems(ui.Stretch)
+		if freeze && baseTopW > 0 {
+			inner.Width(baseTopW).Shrink(0)
+		} else {
+			inner.Grow(1).MinWidth(0)
+		}
+		if !c.Vibrancy() && maxProgress > 0 {
+			scrim := p.WindowOuterColor(false).Alpha(min(float32(1), maxProgress))
+			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
+		}
+		inner.Children(content)
+	})
 }
 
 func (a *app) stageColumnSigSlot(stageActive bool) float32 {
@@ -167,4 +295,90 @@ func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette, rightPad flo
 			})
 		})
 	}
+}
+
+type pluginEngineBackend interface {
+	ResolveEngineProvider(providerID, managedBy string) (string, string, bool)
+	BindTurnToolContext(turnID string, tc *agent.ToolContext)
+	UnbindTurnToolContext(turnID string)
+	RunEngineTurn(ctx context.Context, pluginID string, in pluginruntime.EngineTurnInput, onEvent func(pluginruntime.EngineTurnEvent)) (pluginruntime.EngineTurnOutput, error)
+	SteerEngineTurn(ctx context.Context, pluginID string, in pluginruntime.EngineTurnSteerInput) (bool, string, error)
+	CancelEngineTurn(pluginID, turnID, sessionID, reason string) error
+	BindTurnMCPBridge(sessionID, turnID string, isTopLevel, readOnly bool, tc *agent.ToolContext) (pluginruntime.EngineMCPServer, bool, error)
+	UnbindTurnMCPBridge(sessionID, turnID string)
+	ClearPluginSessionStore(ctx context.Context, sessionID string) error
+}
+
+var (
+	_ pluginEngineBackend           = (*pluginruntime.Runtime)(nil)
+	_ turnctl.EngineRunner          = (*pluginEngineRunner)(nil)
+	_ turnctl.EngineMCPBridge       = (*pluginEngineRunner)(nil)
+	_ turnctl.EngineActionRunner    = (*pluginEngineRunner)(nil)
+	_ turnctl.EngineSessionResetter = (*pluginEngineRunner)(nil)
+)
+
+type pluginEngineRunner struct{ rt pluginEngineBackend }
+
+func newPluginEngineRunner(rt *pluginruntime.Runtime) turnctl.EngineRunner {
+	if rt == nil {
+		return nil
+	}
+	return &pluginEngineRunner{rt: rt}
+}
+func (r *pluginEngineRunner) ResolveEngine(p, m string) (string, string, bool) {
+	return r.rt.ResolveEngineProvider(p, m)
+}
+func (r *pluginEngineRunner) BindTurnToolContext(id string, tc *agent.ToolContext) {
+	r.rt.BindTurnToolContext(id, tc)
+}
+func (r *pluginEngineRunner) UnbindTurnToolContext(id string) { r.rt.UnbindTurnToolContext(id) }
+func (r *pluginEngineRunner) RunEngineTurn(ctx context.Context, pid string, req turnctl.EngineTurnRequest, onEv func(turnctl.EngineTurnEvent)) (turnctl.EngineTurnResult, error) {
+	atts := make([]pluginruntime.EngineMediaRef, len(req.Attachments))
+	for i, a := range req.Attachments {
+		atts[i] = pluginruntime.EngineMediaRef(a)
+	}
+	mcps := make([]pluginruntime.EngineMCPServer, len(req.MCPServers))
+	for i, s := range req.MCPServers {
+		mcps[i] = pluginruntime.EngineMCPServer(s)
+	}
+	var emit func(pluginruntime.EngineTurnEvent)
+	if onEv != nil {
+		emit = func(ev pluginruntime.EngineTurnEvent) {
+			onEv(turnctl.EngineTurnEvent{
+				TurnID: ev.TurnID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text,
+				ToolCallID: ev.ToolCallID, ToolName: ev.ToolName, ToolInput: ev.ToolInput, ToolOutput: ev.ToolOutput,
+				DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError,
+				Attempt: ev.Attempt, MaxAttempts: ev.MaxAttempts, RetryAfterMs: ev.RetryAfterMs,
+				UsedTokens: ev.UsedTokens, WindowTokens: ev.WindowTokens,
+			})
+		}
+	}
+	res, err := r.rt.RunEngineTurn(ctx, pid, pluginruntime.EngineTurnInput{
+		TurnID: req.TurnID, SessionID: req.SessionID, EngineID: req.EngineID, ModelID: req.ModelID,
+		Text: req.Text, DisplayText: req.DisplayText, CWD: req.CWD, PermissionMode: req.PermissionMode,
+		ThinkingEffort: req.ThinkingEffort, ReadOnly: req.ReadOnly, Continue: req.Continue,
+		Action: req.Action, ResetSession: req.ResetSession, Attachments: atts,
+		SystemPromptAppend: req.SystemPromptAppend, Briefing: req.Briefing, MCPServers: mcps,
+	}, emit)
+	return turnctl.EngineTurnResult(res), err
+}
+func (r *pluginEngineRunner) RunEngineActionTurn(ctx context.Context, pid string, req turnctl.EngineTurnRequest, action string, resetSession bool, onEv func(turnctl.EngineTurnEvent)) (turnctl.EngineTurnResult, error) {
+	req.Action, req.ResetSession = action, resetSession
+	return r.RunEngineTurn(ctx, pid, req, onEv)
+}
+func (r *pluginEngineRunner) ClearPluginSessionStore(ctx context.Context, sessionID string) error {
+	return r.rt.ClearPluginSessionStore(ctx, sessionID)
+}
+func (r *pluginEngineRunner) SteerEngineTurn(ctx context.Context, pid string, req turnctl.EngineTurnSteerRequest) (bool, string, error) {
+	return r.rt.SteerEngineTurn(ctx, pid, pluginruntime.EngineTurnSteerInput(req))
+}
+func (r *pluginEngineRunner) CancelEngineTurn(pid, tid, sid, reason string) error {
+	return r.rt.CancelEngineTurn(pid, tid, sid, reason)
+}
+func (r *pluginEngineRunner) BindTurnMCPBridge(sid, tid string, top, ro bool, tc *agent.ToolContext) (turnctl.EngineMCPServer, bool, error) {
+	srv, ok, err := r.rt.BindTurnMCPBridge(sid, tid, top, ro, tc)
+	return turnctl.EngineMCPServer(srv), ok, err
+}
+func (r *pluginEngineRunner) UnbindTurnMCPBridge(sid, tid string) {
+	r.rt.UnbindTurnMCPBridge(sid, tid)
 }

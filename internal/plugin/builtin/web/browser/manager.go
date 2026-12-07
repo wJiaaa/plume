@@ -366,3 +366,27 @@ func (m *Manager) ensureTabHandle(
 		return h, true, nil
 	}
 }
+
+// UnloadSessionHandles 关闭并卸载指定会话的全部已加载标签页句柄（弹出/收回窗或 WebView 工厂切换时调用）。
+func (m *Manager) UnloadSessionHandles(sessionID string) int {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	var toClose []PageHandle
+	if pool != nil {
+		for _, t := range pool.tabs {
+			if t.handle != nil {
+				toClose = append(toClose, t.handle)
+				t.handle = nil
+				t.loaded = false
+			}
+		}
+	}
+	cb := m.onChange
+	m.mu.Unlock()
+	closeHandles(toClose)
+	if len(toClose) > 0 && cb != nil {
+		cb()
+	}
+	return len(toClose)
+}

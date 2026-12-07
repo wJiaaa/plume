@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"cmp"
 	"strings"
 	"unicode/utf8"
 
@@ -11,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -131,9 +133,8 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 
 	switch item.Kind {
 	case state.AcKindClear, state.AcKindManage, state.AcKindCommand:
-		entries := a.slashCommandEntries(locales.In(i18n.Locale()), ac.Commands)
-		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok &&
-			strings.EqualFold(resolved.Name, itemCommandName(item)) {
+		entries := a.slashCommandEntriesFor(pc.sid, locales.In(i18n.Locale()), ac.Commands)
+		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok && strings.EqualFold(resolved.Name, itemCommandName(item)) {
 			ac.Dismissed = trig
 			pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 			a.submitComposerForPane(pc, a.ViewForPane(pc.cp), false)
@@ -148,30 +149,32 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	}
 }
 
-// slashCommandEntries 汇总内置斜杠命令、磁盘自定义命令与已启用内置插件注册的斜杠命令（按小写名称去重）。
-func (a *view) slashCommandEntries(m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
+// slashCommandEntriesFor 汇总内置、磁盘、内置插件与当前活动外部引擎暴露的斜杠命令（按小写名称去重）。
+func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
 	all := kit.SlashCommandEntries(m, disk)
-	if a.RT == nil || a.RT.Plugins == nil {
-		return all
-	}
-	extra := a.RT.Plugins.SlashCommands(m)
-	if len(extra) == 0 {
-		return all
-	}
-	seen := make(map[string]struct{}, len(all))
-	for _, e := range all {
-		seen[strings.ToLower(strings.TrimSpace(e.Name))] = struct{}{}
-	}
-	for _, e := range extra {
-		key := strings.ToLower(strings.TrimSpace(e.Name))
-		if key == "" {
-			continue
+	if a.RT != nil && a.RT.Plugins != nil {
+		if extra := a.RT.Plugins.SlashCommands(m); len(extra) > 0 {
+			seen := make(map[string]struct{}, len(all))
+			for _, e := range all {
+				seen[strings.ToLower(strings.TrimSpace(e.Name))] = struct{}{}
+			}
+			for _, e := range extra {
+				key := strings.ToLower(strings.TrimSpace(e.Name))
+				if _, dup := seen[key]; key != "" && !dup {
+					seen[key], all = struct{}{}, append(all, e)
+				}
+			}
 		}
-		if _, dup := seen[key]; dup {
-			continue
+	}
+	if a.host.EngineSlashCommands != nil {
+		if model, ok := a.contextTargetModel(cmp.Or(sessionID, a.CurrentID)); ok && model.Route == llm.ProviderRoutePluginEngine {
+			raw := a.host.EngineSlashCommands(model.ProviderID, model.ManagedBy)
+			specs := make([]kit.EngineSlashCommandSpec, len(raw))
+			for i, e := range raw {
+				specs[i] = kit.EngineSlashCommandSpec{Name: e.Name, Description: e.Description, ArgumentHint: e.ArgumentHint}
+			}
+			all = kit.MergeEngineSlashCommands(all, model.Provider, specs)
 		}
-		seen[key] = struct{}{}
-		all = append(all, e)
 	}
 	return all
 }

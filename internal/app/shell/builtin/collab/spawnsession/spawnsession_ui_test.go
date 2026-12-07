@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -137,8 +138,8 @@ func newUITestHarness(t *testing.T, cwd string) *uiTestHarness {
 		DataDir:   dir,
 		CurrentID: origin.ID,
 		Models: []state.ComposerModel{
-			{Id: "p/alpha", ProviderID: "p", ModelID: "alpha", Name: "Model Alpha"},
-			{Id: "p/beta", ProviderID: "p", ModelID: "beta", Name: "Model Beta"},
+			{Id: "p/alpha", ProviderID: "p", ModelID: "alpha", Name: "Model Alpha", SupportsThinking: true},
+			{Id: "p/beta", ProviderID: "p", ModelID: "beta", Name: "Model Beta", SupportsThinking: true},
 		},
 		ModelIdx: 0,
 		Sessions: []session.Summary{origin},
@@ -252,19 +253,22 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	for _, want := range []string{"拆出日志重构", "Git Worktree 隔离", "在原对话里提的", "已移交至新会话", "移交执行会话", "运行中"} {
+	for _, want := range []string{"拆出日志重构", "在原对话里提的", "移交给新会话", "移交执行会话"} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected text %q in %q", want, tester.Texts())
 		}
 	}
+	if tester.HasText("运行中") || tester.HasText("独立上下文") {
+		t.Fatalf("Electron-aligned cards must not show 运行中 badge or 独立上下文 tag, got %q", tester.Texts())
+	}
 
-	// 切换 Git Worktree 开关 + 选择 Model Beta + 点击「开始」，应创建隔离 worktree 并切为紧凑已开启行。
-	if err := tester.Click("Git Worktree 隔离"); err != nil {
-		t.Fatalf("click worktree switch failed: %v", err)
+	// 切换工作树图标开关 + 选择 Model Beta + 点击「开始」，应创建隔离 worktree、停留在原对话不切走，且就地缩成「新会话」过程行。
+	if err := tester.Click("工作树"); err != nil {
+		t.Fatalf("click worktree icon toggle failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("模型"); err != nil {
-		t.Fatalf("click model select failed: %v", err)
+		t.Fatalf("click model trigger failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("Model Beta"); err != nil {
@@ -282,8 +286,11 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 	if wtCalls != 1 || len(models) != 1 || models[0] != "p/beta" {
 		t.Fatalf("expected worktree init + Model Beta launch, got wtInits=%d models=%v", wtCalls, models)
 	}
-	if !tester.HasText("已开启新会话") {
-		t.Fatalf("started card should switch to compact opened row, texts=%q", tester.Texts())
+	if got := h.hostCtx.openedCopy(); len(got) != 0 {
+		t.Fatalf("clicking Start on suggestion card must stay in origin chat, unexpectedly opened %v", got)
+	}
+	if !tester.HasText("新会话") || tester.HasText("已开启新会话") {
+		t.Fatalf("started card should switch to Electron FlowRow with 新会话, texts=%q", tester.Texts())
 	}
 
 	// 点击 HandOffCard 应调用 OpenSession(handedChild.ID)。
@@ -328,14 +335,26 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitChild.CreatedAt = now.Add(-3 * time.Minute).UnixMilli()
-	h.app.Sessions = append(h.app.Sessions, runChild, waitChild)
+	forkChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+		CWD: h.origin.CWD, Title: "分叉实验会话", ForkedFrom: h.origin.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkChild.CreatedAt = now.Add(-2 * time.Minute).UnixMilli()
+	h.app.Sessions = append(h.app.Sessions, runChild, waitChild, forkChild)
 	h.app.Views[runChild.ID] = &state.SessionView{Id: runChild.ID, Cancel: func() {}, LastToolSummary: "go test"}
 	h.app.Views[waitChild.ID] = &state.SessionView{Id: waitChild.ID}
 	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-1", SessionID: waitChild.ID, Title: "允许执行迁移"},
 	})
+	// 另在主会话队列再放一条普通审批，验证 OfferCard 共享审批队列并展示 +1 排队计数。
+	var desktopNotified []string
+	h.app.Host.NotifyDesktop = func(sid, title, body string) {
+		desktopNotified = append(desktopNotified, sid+":"+body)
+	}
 
-	// 2. 挂起一个 initiation="offer" 请求。
+	// 2. 挂起一个 initiation="offer" 请求，并等待其通过 OfferApprovalHost 进入宿主审批队列。
 	offerDone := make(chan domain.OfferDecision, 1)
 	go func() {
 		dec, _ := h.plugin.Service().AwaitOffer(context.Background(), domain.PendingOffer{
@@ -346,23 +365,47 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
 	for {
-		if _, ok := h.plugin.Service().PendingOfferFor(h.origin.ID); ok {
-			break
-		}
 		select {
 		case <-h.hostCtx.repaintCh:
 		case <-timer.C:
 			t.Fatal("timed out waiting for pending offer")
 		}
+		if _, ok := h.plugin.Service().PendingOfferFor(h.origin.ID); ok && h.plugin.hasOfferInApprovals("offer-ui-1") {
+			break
+		}
+	}
+	// 验证 Offer 已进入 Overlays.Approvals（带 RequestKindOffer、等待文案与桌面通知）。
+	var offerPA *state.PendingApproval
+	for _, pa := range h.app.Overlays.Approvals {
+		if pa != nil && pa.Req.ID == "offer-ui-1" {
+			offerPA = pa
+			break
+		}
+	}
+	if offerPA == nil || offerPA.Kind != state.RequestKindOffer || offerPA.WaitingText == "" {
+		t.Fatalf("offer must enter Overlays.Approvals with RequestKindOffer and WaitingText, got %+v", offerPA)
+	}
+	if len(desktopNotified) == 0 || !strings.Contains(desktopNotified[0], "独立修样式") {
+		t.Fatalf("pending offer should trigger desktop notification, got %v", desktopNotified)
+	}
+
+	reqCard := stateplugins.RequestCardReq{
+		PaneID: "primary", SessionID: h.origin.ID, RequestID: "offer-ui-1",
+		Kind: string(state.RequestKindOffer), Title: "独立修样式", ExtraCount: 1,
+	}
+	if !h.plugin.MatchRequestCard(reqCard) {
+		t.Fatal("plugin must match RequestKindOffer via RequestCardContributor")
 	}
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
 		p.Reduced = true
 		ui.Column(c.Key("strips-env-root")).Fill().Padding(12).Gap(10).Background(p.Shell).Children(func() {
+			// BuildComposerAbove 在 Offer 已入审批队列时必须跳过，避免与审批栏叠层重复渲染。
 			h.plugin.BuildComposerAbove(c, p, m, stateplugins.ComposerAboveReq{
 				PaneID: "primary", SessionID: h.origin.ID, Width: 680, Focused: true,
 			})
+			h.plugin.BuildRequestCard(c, p, reqCard)
 			secs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{
 				SessionID: h.origin.ID, CWD: h.origin.CWD,
 			}, m)
@@ -372,27 +415,44 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 					sec.Render(c, p)
 				}
 			}
-			h.plugin.BuildSettingsBody(c, p, m)
+			h.plugin.BuildGeneralSettingsRows(c, p, m)
 		})
-	}, 720, 720)
+	}, 720, 760)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	for _, want := range []string{"要另开一个会话吗？", "以后不再问", "就在这里做", "开新会话", "跑单测会话", "数据库迁移", "关联会话", "另开会话前先问我"} {
+	for _, want := range []string{"要另开一个会话吗？", "独立修样式", "+1", "以后不再问", "就在这里做", "开新会话", "跑单测会话", "进行中 · 0:45", "数据库迁移", "分叉实验会话", "关联会话", "另开会话前先问我"} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected %q in rendered UI, got %q", want, tester.Texts())
 		}
 	}
+	if tester.HasText("另开会话专注调整样式") {
+		t.Fatalf("OfferCard must not display extra summary paragraph, got %q", tester.Texts())
+	}
 
-	// 验证环境分区元数据（ID=started-sessions, Order=40, Attention 非空）。
+	// 验证 OfferCard 顶栏折叠与展开。
+	if err := tester.Click("收起卡片"); err != nil {
+		t.Fatalf("click collapse offer card failed: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("开新会话") {
+		t.Fatalf("collapsed OfferCard should hide action buttons, got %q", tester.Texts())
+	}
+	if err := tester.Click("展开卡片"); err != nil {
+		t.Fatalf("click expand offer card failed: %v", err)
+	}
+	tester.Frame()
+
+	// 验证环境分区元数据（PlaceOutput, ShowCount=false, ID=started-sessions, Order=40, Attention 非空）。
 	secs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: h.origin.ID}, m)
-	if len(secs) != 1 || secs[0].ID != SectionStartedSessions || secs[0].Order != 40 || secs[0].Attention == "" {
+	if len(secs) != 1 || secs[0].ID != SectionStartedSessions || secs[0].Place != environment.PlaceOutput ||
+		secs[0].ShowCount || secs[0].Order != 40 || secs[0].Attention == "" {
 		t.Fatalf("unexpected EnvironmentSections: %+v", secs)
 	}
 
-	// 选思考档位「高」并点击 OfferBar「开新会话」。
+	// 选思考档位「高」并点击 OfferCard「开新会话」。
 	if err := tester.Click("思考档位"); err != nil {
-		t.Fatalf("click effort select failed: %v", err)
+		t.Fatalf("click effort trigger failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("高"); err != nil {
@@ -410,6 +470,20 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("offer decision not delivered")
+	}
+	if h.plugin.hasOfferInApprovals("offer-ui-1") {
+		t.Fatal("resolved offer must be removed from Overlays.Approvals")
+	}
+
+	// 验证非项目独立聊天即便处于 Git 目录也不显示 Worktree 开关（对齐 Electron parent.project 门控）。
+	gitDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(gitDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	looseSess := session.Summary{ID: "loose-git-chat", ProjectID: "", CWD: gitDir, Title: "自由聊天"}
+	h.app.Sessions = append(h.app.Sessions, looseSess)
+	if h.plugin.canShowWorktreeOption(looseSess.ID) {
+		t.Fatal("non-project loose chat in git repo must not show worktree option")
 	}
 
 	// 点击设置页「另开会话前先问我」开关并验证持久化到 Prefs。
@@ -479,8 +553,11 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal("timed out waiting for 400-char spawned report wake")
 	}
 	batch, ok := h.app.RT.CollabHub.ConsumeBoundary(h.origin.ID, false, nil, false)
-	if !ok || len(batch.Items) == 0 || batch.Items[0].Spawned == nil || len([]rune(batch.Items[0].Spawned.Body)) != delivery.ReportMaxChars {
-		t.Fatalf("expected 400-char spawned report on turn.finished, got ok=%v batch=%+v", ok, batch)
+	if !ok || len(batch.Items) == 0 || batch.Items[0].Spawned == nil ||
+		batch.Items[0].Spawned.Title != "跑单测会话" ||
+		!strings.HasSuffix(batch.Items[0].Spawned.Body, "…") ||
+		len([]rune(batch.Items[0].Spawned.Body)) != delivery.ReportMaxChars+1 {
+		t.Fatalf("expected 400-char + ellipsis spawned report with human title on turn.finished, got ok=%v batch=%+v", ok, batch)
 	}
 	h.mu.Lock()
 	arch := append([]string(nil), h.archivedIDs...)
@@ -505,89 +582,6 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	tester.Frame()
 	if tester.HasText("关联会话") || tester.HasText("跑单测会话") {
 		t.Fatalf("disabled plugin should withdraw strips & env section, got %q", tester.Texts())
-	}
-}
-
-func TestSpawnCardCollapseExpandAndStartedShimmerFailedStates(t *testing.T) {
-	h := newUITestHarness(t, "")
-	m := locales.In("zh-Hans")
-
-	pendingDet, _ := json.Marshal(domain.SpawnToolDetails{
-		ProposalID: "call-collapse-1", Initiation: domain.InitiationOwnInitiative,
-		Title: "独立排查内存泄漏", Summary: "拉起独立会话定位内存曲线异常",
-		Prompt: "profile memory", OriginSessionID: h.origin.ID,
-		CreatedAt: h.plugin.Service().Now().UnixMilli(), Status: string(domain.ProposalPending),
-	})
-	pendingReq := stateplugins.ToolCardReq{
-		SessionID: h.origin.ID, CallID: "call-collapse-1", ToolName: domain.ToolSpawnSession,
-		Input:   json.RawMessage(`{"initiation":"own_initiative","title":"独立排查内存泄漏","prompt":"profile memory"}`),
-		Details: pendingDet, Done: true,
-	}
-
-	// 已开启会话：先后测试运行中扫光态与失败标红态。
-	startedChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
-		CWD: h.origin.CWD, Title: "已启动排查会话",
-		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "call-started-1", ReportBack: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.app.Sessions = append(h.app.Sessions, startedChild)
-	h.app.Views[startedChild.ID] = &state.SessionView{Id: startedChild.ID, Cancel: func() {}}
-	startedDet, _ := json.Marshal(domain.SpawnToolDetails{
-		ProposalID: "call-started-1", Initiation: domain.InitiationOwnInitiative,
-		Title: startedChild.Title, Prompt: "check leak", OriginSessionID: h.origin.ID,
-		StartedSessionID: startedChild.ID, Status: string(domain.ProposalStarted),
-	})
-	startedReq := stateplugins.ToolCardReq{
-		SessionID: h.origin.ID, CallID: "call-started-1", ToolName: domain.ToolSpawnSession,
-		Details: startedDet, Done: true,
-	}
-
-	reduced := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
-		p.Reduced = reduced
-		ui.Column(c.Key("collapse-root")).Fill().Padding(12).Gap(10).Background(p.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, p, m, pendingReq)
-			h.plugin.BuildToolCard(c, p, m, startedReq)
-		})
-	}, 640, 420)
-	tester.SetLocale("zh-Hans")
-	tester.Frame()
-
-	// 1. 建议卡初始展开包含摘要与「收起」按钮，点击「收起」仅保留标题行与「展开」（且未触发忽略）。
-	if !tester.HasText("拉起独立会话定位内存曲线异常") || !tester.HasText("收起") {
-		t.Fatalf("expected expanded pending card with collapse button, texts=%q", tester.Texts())
-	}
-	if err := tester.Click("收起"); err != nil {
-		t.Fatalf("click collapse button failed: %v", err)
-	}
-	tester.Frame()
-	if tester.HasText("拉起独立会话定位内存曲线异常") || !tester.HasText("独立排查内存泄漏") || !tester.HasText("展开") {
-		t.Fatalf("collapsed card must keep title & expand button while hiding body, texts=%q", tester.Texts())
-	}
-	if h.plugin.Service().Dismissed().Has("call-collapse-1") {
-		t.Fatal("local collapse must NOT dismiss the proposal")
-	}
-	if err := tester.Click("展开"); err != nil {
-		t.Fatalf("click expand button failed: %v", err)
-	}
-	tester.Frame()
-	if !tester.HasText("拉起独立会话定位内存曲线异常") {
-		t.Fatalf("expanded card should restore summary body, texts=%q", tester.Texts())
-	}
-
-	// 2. 已开启单行：运行中（含非减弱动效扫光路径）展示「运行中」；失败态标红并展示「失败」。
-	if !tester.HasText("运行中") {
-		t.Fatalf("running started row should display running status, texts=%q", tester.Texts())
-	}
-	reduced = true
-	h.app.Views[startedChild.ID].Cancel = nil
-	h.app.Views[startedChild.ID].Messages = append(h.app.Views[startedChild.ID].Messages, &state.ChatMessage{Failed: "连接断开"})
-	tester.Frame()
-	if !tester.HasText("失败") {
-		t.Fatalf("failed started row should display failed badge, texts=%q", tester.Texts())
 	}
 }
 

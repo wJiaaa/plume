@@ -39,10 +39,10 @@ func (p *Plugin) buildRunApprovalCards(c *ui.Context, pal theme.Palette, m local
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 					ui.Icon(c, icons.ShieldAlert).Size(15, 15).TextColor(pal.Warning).Shrink(0)
 					ui.Text(c, m.SshApprovalTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
-						TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+						TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
 				})
 				ui.Text(c, fmt.Sprintf("%s (%s@%s) · %s", req.HostName, req.User, req.Addr, clipRunes(req.Fingerprint, 28))).
-					FontSize(theme.FontMicro).TextColor(pal.InkMuted).NoWrap().Clip()
+					FontSize(theme.FontMicro).TextColor(pal.InkMuted).SingleLine()
 				ui.Text(c, m.SshApprovalNotice()).FontSize(theme.FontMicro).LineHeight(1.4).TextColor(pal.InkFaint)
 
 				form.TextField(c, pal, form.TextFieldSpec{

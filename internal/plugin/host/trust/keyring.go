@@ -1,20 +1,23 @@
-// keyring.go 定义 Plume 正式发行版内置 Ed25519 插件签名公钥表、已知测试公钥禁入红线、
-// 以及内置不可复活吊销表（按 KeyID 与公钥字节双重索引）的受控合并逻辑。
+// keyring.go 定义 Plume 正式发行版构建期注入的 Ed25519 插件签名公钥表、
+// 已知公开测试公钥禁入红线，以及内置/注入吊销表（按 KeyID 与公钥字节双重索引）的硬剔除与受控合并逻辑。
 package trust
 
 import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 )
 
-// KeyringEntry 是持久化或内嵌 JSON keyring 中的单条 Ed25519 公钥记录。
+// KeyringEntry 是持久化或构建期注入 JSON keyring 中的单条 Ed25519 公钥记录。
+// 支持 publicKeyHex（64 字符十六进制）与 publicKey（标准 Base64）两种 32 字节 Ed25519 公钥编码。
 type KeyringEntry struct {
 	KeyID           string   `json:"keyId"`
-	PublicKeyBase64 string   `json:"publicKey"`
+	PublicKeyBase64 string   `json:"publicKey,omitempty"`
+	PublicKeyHex    string   `json:"publicKeyHex,omitempty"`
 	AllowedIDs      []string `json:"allowedIds,omitempty"`
 	AllowedPrefixes []string `json:"allowedPrefixes,omitempty"`
 	Revoked         bool     `json:"revoked,omitempty"`
@@ -26,9 +29,23 @@ type KeyringFile struct {
 	Keys    []KeyringEntry `json:"keys"`
 }
 
-// knownInsecureTestPublicKeys 封禁私钥公开的著名测试向量公钥（RFC 8032 §7.1 Test 1 与全零种子公钥），
-// 严禁其进入任何生产信任表或外部合并配置。
-var knownInsecureTestPublicKeys = [][]byte{
+// releaseKeysJSON 由正式发版 CI 通过
+// -ldflags "-X plume/internal/plugin/host/trust.releaseKeysJSON=..." 注入离线生成的 Ed25519 公钥 JSON。
+// 源码默认保持为空串（严格 fail-closed：非发版构建或无 Secret 构建零受信公钥）。
+var releaseKeysJSON string
+
+// releaseKeyringEntries 保留给包内静态内置条目扩展（源码默认空表，严禁写入测试向量公钥）。
+var releaseKeyringEntries []KeyringEntry
+
+// builtinRevokedKeyIDs 与 builtinRevokedPubKeys 为编译进二进制的不可复活内置吊销黑名单。
+var (
+	builtinRevokedKeyIDs  = map[string]struct{}{}
+	builtinRevokedPubKeys = [][]byte{}
+)
+
+// knownForbiddenTestPubKeys 封禁私钥公开的著名测试向量公钥（RFC 8032 §7.1 测试向量、
+// 全零种子派生公钥与全零公钥），严禁进入任何生产信任表、构建期注入或外部合并配置。
+var knownForbiddenTestPubKeys = [][]byte{
 	// RFC 8032 §7.1 Test Vector 1 (private seed 9d61b19d... publicly known)
 	{
 		0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7,
@@ -36,26 +53,37 @@ var knownInsecureTestPublicKeys = [][]byte{
 		0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25,
 		0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
 	},
-	// All-zero 32-byte seed public key (3b6a27bc... publicly known)
+	// RFC 8032 §7.1 Test Vector 2 (private seed 4ccd089b... publicly known)
+	{
+		0x3d, 0x40, 0x17, 0xc3, 0xe8, 0x43, 0x89, 0x5a,
+		0x92, 0xb7, 0x0a, 0xa7, 0x4d, 0x1b, 0x7e, 0xbc,
+		0x9c, 0x98, 0x2c, 0xcf, 0x2e, 0xc4, 0x96, 0x8c,
+		0xc0, 0xcd, 0x55, 0xf1, 0x2a, 0xf4, 0x66, 0x0c,
+	},
+	// RFC 8032 §7.1 Test Vector 3 (private seed c5aa8df4... publicly known)
+	{
+		0xfc, 0x51, 0xcd, 0x8e, 0x62, 0x18, 0xa1, 0xa3,
+		0x8d, 0xa4, 0x7e, 0xd0, 0x02, 0x30, 0xf0, 0x58,
+		0x08, 0x16, 0xed, 0x13, 0xba, 0x33, 0x03, 0xac,
+		0x5d, 0xeb, 0x91, 0x15, 0x48, 0x90, 0x80, 0x25,
+	},
+	// All-zero 32-byte seed derived public key (3b6a27bc... publicly known)
 	{
 		0x3b, 0x6a, 0x27, 0xbc, 0xce, 0xb6, 0xa4, 0x2d,
 		0x62, 0xa3, 0xa8, 0xd0, 0x2a, 0x6f, 0x0d, 0x73,
 		0x65, 0x32, 0x15, 0x77, 0x1d, 0xe2, 0x43, 0xa6,
 		0x3a, 0xc0, 0x48, 0xa1, 0x8b, 0x59, 0xda, 0x29,
 	},
+	// All-zero 32-byte invalid/degenerate public key
+	make([]byte, ed25519.PublicKeySize),
 }
-
-// releaseKeyringEntries 保存正式发版时由离线私钥配套注入的 Plume 官方 Ed25519 公钥。
-// 仓库源码默认保持为空表（fail-closed：在注入真实离线发布公钥前，不信任任何外部签名），
-// 严禁硬编码 RFC 8032 或任何已知私钥的测试向量公钥。
-var releaseKeyringEntries []KeyringEntry
 
 // IsKnownInsecureTestKey 报告给定 32 字节 Ed25519 公钥是否属于禁止进入生产环境的公开测试密钥。
 func IsKnownInsecureTestKey(pub []byte) bool {
 	if len(pub) != ed25519.PublicKeySize {
 		return false
 	}
-	for _, bad := range knownInsecureTestPublicKeys {
+	for _, bad := range knownForbiddenTestPubKeys {
 		if bytes.Equal(pub, bad) {
 			return true
 		}
@@ -63,17 +91,15 @@ func IsKnownInsecureTestKey(pub []byte) bool {
 	return false
 }
 
-// ReleaseKeys 返回 Plume 官方发行版内置的只读 Ed25519 公钥表深拷贝副本。
+// ReleaseKeys 解析构建期注入的 releaseKeysJSON 与内置条目，返回经过硬过滤的活跃正式 Ed25519 公钥副本：
+// 坏 JSON 或非法条目严格 fail-closed 返回 nil；任何命中已知测试公钥或吊销列表的条目在加载期硬剔除。
 func ReleaseKeys() []TrustedKey {
-	keys, err := decodeKeyringEntries(releaseKeyringEntries)
-	if err != nil {
-		return nil
-	}
-	return keys
+	active, _, _ := loadReleaseKeysAndRevocations()
+	return active
 }
 
 // ReleasePolicy 返回 Plume 正式发行版默认验签策略：
-// 使用内置官方公钥表（未注入离线发布公钥时默认空表 fail-closed），AllowUnsignedDev 恒为 false。
+// 使用经硬拦截过滤后的构建期注入官方公钥表（未注入或坏 JSON 时返回空表 fail-closed），AllowUnsignedDev 恒为 false。
 func ReleasePolicy() TrustPolicy {
 	return TrustPolicy{
 		Keys:             ReleaseKeys(),
@@ -95,21 +121,32 @@ func ParseKeyringJSON(raw []byte) ([]TrustedKey, error) {
 
 // MergeKeyring 将额外受信公钥与内置基线安全合并：
 // 1. 内置已存在的 KeyID 绝不允许外部修改其 PublicKey 或扩大授权范围（仅允许追加吊销 Revoked=true）；
-// 2. 内置已吊销的 KeyID 不可被外部复活；
-// 3. 任何已被内置吊销的 32 字节公钥内容均进入公钥级黑名单，禁止换用新 KeyID 复活；
+// 2. 内置与构建期注入的已吊销 KeyID 不可被外部复活；
+// 3. 任何已被吊销的 32 字节公钥内容均进入公钥级黑名单，禁止换用新 KeyID 复活；
 // 4. 拒绝已知公开测试向量公钥。
 func MergeKeyring(base, extra []TrustedKey) []TrustedKey {
+	_, revokedIDs, revokedPubs := loadReleaseKeysAndRevocations()
 	byID := make(map[string]TrustedKey, len(base)+len(extra))
 	order := make([]string, 0, len(base)+len(extra))
-	revokedPubs := make(map[string]struct{})
 
 	for _, k := range base {
 		if IsKnownInsecureTestKey(k.PublicKey) {
 			continue
 		}
 		cp := cloneTrustedKey(k)
-		if cp.Revoked && len(cp.PublicKey) == ed25519.PublicKeySize {
-			revokedPubs[string(cp.PublicKey)] = struct{}{}
+		if _, idRev := revokedIDs[cp.KeyID]; idRev {
+			cp.Revoked = true
+		}
+		if len(cp.PublicKey) == ed25519.PublicKeySize {
+			if _, pubRev := revokedPubs[string(cp.PublicKey)]; pubRev {
+				cp.Revoked = true
+			}
+		}
+		if cp.Revoked {
+			revokedIDs[cp.KeyID] = struct{}{}
+			if len(cp.PublicKey) == ed25519.PublicKeySize {
+				revokedPubs[string(cp.PublicKey)] = struct{}{}
+			}
 		}
 		if _, exists := byID[cp.KeyID]; !exists {
 			order = append(order, cp.KeyID)
@@ -121,7 +158,11 @@ func MergeKeyring(base, extra []TrustedKey) []TrustedKey {
 			continue
 		}
 		cp := cloneTrustedKey(k)
-		if _, pubRevoked := revokedPubs[string(cp.PublicKey)]; pubRevoked {
+		if _, idRev := revokedIDs[cp.KeyID]; idRev {
+			// 已吊销 KeyID 禁止通过外部配置复活。
+			continue
+		}
+		if _, pubRev := revokedPubs[string(cp.PublicKey)]; pubRev {
 			// 同公钥换 KeyID 企图绕过吊销表：一律拦截。
 			continue
 		}
@@ -130,6 +171,7 @@ func MergeKeyring(base, extra []TrustedKey) []TrustedKey {
 			if !existing.Revoked && cp.Revoked {
 				existing.Revoked = true
 				byID[cp.KeyID] = existing
+				revokedIDs[cp.KeyID] = struct{}{}
 				revokedPubs[string(existing.PublicKey)] = struct{}{}
 			}
 			continue
@@ -144,6 +186,149 @@ func MergeKeyring(base, extra []TrustedKey) []TrustedKey {
 	return out
 }
 
+func loadReleaseKeysAndRevocations() (active []TrustedKey, revokedIDs map[string]struct{}, revokedPubs map[string]struct{}) {
+	revokedIDs = make(map[string]struct{}, len(builtinRevokedKeyIDs))
+	for id := range builtinRevokedKeyIDs {
+		revokedIDs[id] = struct{}{}
+	}
+	revokedPubs = make(map[string]struct{}, len(builtinRevokedPubKeys))
+	for _, pub := range builtinRevokedPubKeys {
+		if len(pub) == ed25519.PublicKeySize {
+			revokedPubs[string(pub)] = struct{}{}
+		}
+	}
+
+	injected, err := parseRawReleaseEntries(releaseKeysJSON)
+	if err != nil {
+		// 注入 JSON 损坏时严格 fail-closed，绝不部分放行。
+		return nil, revokedIDs, revokedPubs
+	}
+	combined := make([]KeyringEntry, 0, len(releaseKeyringEntries)+len(injected))
+	combined = append(combined, releaseKeyringEntries...)
+	combined = append(combined, injected...)
+	if len(combined) == 0 {
+		return nil, revokedIDs, revokedPubs
+	}
+
+	// 第一轮：校验全部条目格式完整性并汇总所有吊销 KeyID 与公钥字节，防同批次换名复活。
+	decoded := make([]TrustedKey, 0, len(combined))
+	for _, e := range combined {
+		id := strings.TrimSpace(e.KeyID)
+		if id == "" {
+			return nil, revokedIDs, revokedPubs
+		}
+		pub, perr := decodeEntryPublicKey(e)
+		if perr != nil {
+			return nil, revokedIDs, revokedPubs
+		}
+		if e.Revoked || isBuiltinRevoked(id, pub) {
+			revokedIDs[id] = struct{}{}
+			revokedPubs[string(pub)] = struct{}{}
+		}
+		decoded = append(decoded, TrustedKey{
+			KeyID:           id,
+			PublicKey:       pub,
+			AllowedIDs:      append([]string(nil), e.AllowedIDs...),
+			AllowedPrefixes: append([]string(nil), e.AllowedPrefixes...),
+			Revoked:         e.Revoked,
+		})
+	}
+
+	// 第二轮：硬剔除已知公开测试向量公钥与所有已吊销密钥，仅放行合法活跃公钥。
+	seen := make(map[string]struct{}, len(decoded))
+	out := make([]TrustedKey, 0, len(decoded))
+	for _, k := range decoded {
+		if IsKnownInsecureTestKey(k.PublicKey) {
+			continue
+		}
+		if _, idRev := revokedIDs[k.KeyID]; idRev {
+			continue
+		}
+		if _, pubRev := revokedPubs[string(k.PublicKey)]; pubRev {
+			continue
+		}
+		if _, dup := seen[k.KeyID]; dup {
+			continue
+		}
+		seen[k.KeyID] = struct{}{}
+		out = append(out, cloneTrustedKey(k))
+	}
+	if len(out) == 0 {
+		return nil, revokedIDs, revokedPubs
+	}
+	return out, revokedIDs, revokedPubs
+}
+
+func isBuiltinRevoked(keyID string, pub []byte) bool {
+	if _, ok := builtinRevokedKeyIDs[keyID]; ok {
+		return true
+	}
+	if len(pub) == ed25519.PublicKeySize {
+		for _, rev := range builtinRevokedPubKeys {
+			if bytes.Equal(pub, rev) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func parseRawReleaseEntries(raw string) ([]KeyringEntry, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	switch trimmed[0] {
+	case '[':
+		var entries []KeyringEntry
+		if err := json.Unmarshal([]byte(trimmed), &entries); err != nil {
+			return nil, fmt.Errorf("parse release keys array: %w", err)
+		}
+		return entries, nil
+	case '{':
+		var file KeyringFile
+		if err := json.Unmarshal([]byte(trimmed), &file); err != nil {
+			return nil, fmt.Errorf("parse release keyring file: %w", err)
+		}
+		if file.Version != 1 {
+			return nil, fmt.Errorf("unsupported release keyring version %d", file.Version)
+		}
+		return file.Keys, nil
+	default:
+		return nil, fmt.Errorf("release keys JSON must be an array or keyring object")
+	}
+}
+
+func decodeEntryPublicKey(e KeyringEntry) (ed25519.PublicKey, error) {
+	b64 := strings.TrimSpace(e.PublicKeyBase64)
+	hexStr := strings.TrimSpace(e.PublicKeyHex)
+	if b64 == "" && hexStr == "" {
+		return nil, fmt.Errorf("missing Ed25519 public key")
+	}
+	var fromB64, fromHex []byte
+	if b64 != "" {
+		dec, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil || len(dec) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("invalid base64 Ed25519 public key")
+		}
+		fromB64 = dec
+	}
+	if hexStr != "" {
+		dec, err := hex.DecodeString(hexStr)
+		if err != nil || len(dec) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("invalid hex Ed25519 public key")
+		}
+		fromHex = dec
+	}
+	if fromB64 != nil && fromHex != nil && !bytes.Equal(fromB64, fromHex) {
+		return nil, fmt.Errorf("mismatched publicKey and publicKeyHex")
+	}
+	if fromHex != nil {
+		return ed25519.PublicKey(fromHex), nil
+	}
+	return ed25519.PublicKey(fromB64), nil
+}
+
 func decodeKeyringEntries(entries []KeyringEntry) ([]TrustedKey, error) {
 	out := make([]TrustedKey, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
@@ -156,16 +341,16 @@ func decodeKeyringEntries(entries []KeyringEntry) ([]TrustedKey, error) {
 			return nil, fmt.Errorf("duplicate keyring keyId %q", id)
 		}
 		seen[id] = struct{}{}
-		pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(e.PublicKeyBase64))
-		if err != nil || len(pub) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("keyring keyId %q has invalid Ed25519 public key", id)
+		pub, err := decodeEntryPublicKey(e)
+		if err != nil {
+			return nil, fmt.Errorf("keyring keyId %q has invalid Ed25519 public key: %w", id, err)
 		}
 		if IsKnownInsecureTestKey(pub) {
 			return nil, fmt.Errorf("keyring keyId %q uses a known insecure public test vector key", id)
 		}
 		out = append(out, TrustedKey{
 			KeyID:           id,
-			PublicKey:       ed25519.PublicKey(pub),
+			PublicKey:       pub,
 			AllowedIDs:      append([]string(nil), e.AllowedIDs...),
 			AllowedPrefixes: append([]string(nil), e.AllowedPrefixes...),
 			Revoked:         e.Revoked,

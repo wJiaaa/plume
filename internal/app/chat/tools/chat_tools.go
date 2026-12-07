@@ -122,6 +122,18 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.Sliders
 	case "send_to_session":
 		return icons.Send
+	case "spawn_session":
+		return icons.SquarePen
+	case "hand_off_to_session":
+		return icons.Forward
+	case "dismiss_task":
+		return icons.Undo2
+	case "archive_session":
+		return icons.Archive
+	case "stop_subagent":
+		return icons.UserX
+	case "yield":
+		return icons.CornerLeftUp
 	case "bg_delivery":
 		return icons.Terminal
 	default:
@@ -236,6 +248,18 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return "控制主会话"
 	case "send_to_session":
 		return "发给其他会话"
+	case "spawn_session":
+		return "建议新会话"
+	case "hand_off_to_session":
+		return "移交给新会话"
+	case "dismiss_task":
+		return "撤回建议"
+	case "archive_session":
+		return "归档会话"
+	case "stop_subagent":
+		return "停止子任务"
+	case "yield":
+		return "提交结果"
 	case "bg_delivery":
 		return "后台命令结束"
 	default:
@@ -312,19 +336,6 @@ func paneColumnHandle(a *state.App, cp *state.ChatPane) ui.Handle {
 	return ui.Handle{}
 }
 
-func (a *view) effectivePermissionForCWD(cwd string) (agent.PermissionMode, bool, []string) {
-	if a == nil || a.App == nil {
-		return agent.PermissionAuto, false, nil
-	}
-	if a.host.EffectivePermissionFor != nil {
-		return a.host.EffectivePermissionFor(cwd)
-	}
-	if a.host.EffectivePermission != nil {
-		return a.host.EffectivePermission()
-	}
-	return a.Prefs.ResolvedPermissionMode(), false, nil
-}
-
 func planCardViewportCompactAndHeight(a *state.App, c *ui.Context, cp *state.ChatPane) (compact bool, maxCardH, stageW float32) {
 	winW, winH := c.Size()
 	stageW = a.ChatSplit.StageW
@@ -346,12 +357,8 @@ func planCardActionMetrics(a *state.App, c *ui.Context, cp *state.ChatPane, card
 	winW, _ := c.Size()
 	cardW := card.Bounds().W
 	if cardW <= 0 && stageW > 0 {
-		if cp != nil && cp.IsChild() {
-			cardW = min(planCardMaxWidth, max(0, stageW-24))
-		} else {
-			pl, pr := kit.ChatColumnInsets(stageW, a.ChatMaxWidth())
-			cardW = min(planCardMaxWidth, max(0, stageW-pl-pr))
-		}
+		pl, pr := kit.ChatColumnInsets(stageW, a.ChatMaxWidth())
+		cardW = min(planCardMaxWidth, max(0, stageW-pl-pr))
 	} else if cardW <= 0 && winW > 0 {
 		cardW = min(planCardMaxWidth, max(0, winW-96))
 	}
@@ -379,10 +386,7 @@ func buildAskReply(ap *statewf.AskUserPayload, st *askCardState, isMulti bool) (
 		return statewf.AskUserReply{Answer: vals}, true
 	}
 	if st.customOn {
-		if custom == "" {
-			return statewf.AskUserReply{}, false
-		}
-		return statewf.AskUserReply{Answer: custom}, true
+		return statewf.AskUserReply{Answer: custom}, custom != ""
 	}
 	for i, opt := range ap.Options {
 		if st.selected[i] {

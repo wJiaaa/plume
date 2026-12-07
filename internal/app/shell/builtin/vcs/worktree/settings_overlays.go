@@ -2,6 +2,9 @@
 package worktree
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -45,17 +48,29 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 				})
 				ui.Text(c, m.WtSettingsDeleteConfirmDetail(item.Record.Root, item.Record.Branch)).
 					FontSize(13).LineHeight(1.5).TextColor(pal.InkMuted)
-				if len(item.Probe.Uncommitted) > 0 {
-					ui.Text(c, m.WtDeleteWarnUncommitted(len(item.Probe.Uncommitted))).
-						FontSize(12).TextColor(pal.Danger)
+				isEN := strings.HasPrefix(strings.ToLower(m.CommonCancel()), "cancel")
+				isDirty := item.Probe.Dirty || item.Probe.Conflicted || len(item.Probe.Uncommitted) > 0
+				if isDirty {
+					cnt := len(item.Probe.Uncommitted)
+					if cnt == 0 {
+						cnt = len(item.Probe.ConflictFiles)
+					}
+					warn := fmt.Sprintf("存在 %d 处未提交改动或冲突，安全删除会拒绝执行；请先提交或清理后再删。", cnt)
+					if isEN {
+						warn = fmt.Sprintf("%d uncommitted changes or conflicts found; safe delete will refuse until committed or cleaned.", cnt)
+					}
+					ui.Text(c, warn).FontSize(12).TextColor(pal.Danger).Wrap()
 				}
-				if item.Probe.UnmergedCount > 0 {
-					ui.Text(c, m.WtDeleteWarnUnmerged(item.Record.Branch, item.Probe.UnmergedCount)).
-						FontSize(12).TextColor(pal.Warning)
+				if !isDirty && item.Probe.UnmergedCount > 0 {
+					warn := fmt.Sprintf("分支 %s 还有 %d 个未合并提交；本次仅移除工作树目录，分支将保留。", item.Record.Branch, item.Probe.UnmergedCount)
+					if isEN {
+						warn = fmt.Sprintf("Branch %s has %d unmerged commits; only the worktree directory will be removed and the branch will be kept.", item.Record.Branch, item.Probe.UnmergedCount)
+					}
+					ui.Text(c, warn).FontSize(12).TextColor(pal.Warning).Wrap()
 				}
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Padding(4, 0, 0, 0).Children(func() {
 					overlay.DialogActionButton(c, pal, "wt-del-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeDlg)
-					overlay.DialogActionButton(c, pal, "wt-del-ok", m.CommonDelete(), overlay.DialogToneDanger, false, func() {
+					overlay.DialogActionButton(c, pal, "wt-del-ok", m.CommonDelete(), overlay.DialogToneDanger, isDirty, func() {
 						closeDlg()
 						p.runDeleteManagedWorktree(item)
 					})

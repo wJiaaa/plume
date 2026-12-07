@@ -361,13 +361,13 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	pal := desktopTestPalette()
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(pal.Shell)
-		ui.Row(c.Key("desktop-plugin-root")).Fill().Children(func() {
-			ui.Scroll(c.Key("desktop-chat-scroll")).Grow(1).MinWidth(0).FillHeight().TrackScroll(&chatScroll).Children(func() {
+		ui.Column(c.Key("desktop-plugin-root")).Fill().Children(func() {
+			ui.Scroll(c.Key("desktop-chat-scroll")).Grow(1).MinHeight(0).FillWidth().TrackScroll(&chatScroll).Children(func() {
 				ui.Column(c).Padding(16, 16, 16, 16).Children(func() {
 					ui.Text(c, streamText).FontSize(14).TextColor(pal.Ink)
 				})
 			})
-			surfaceStat.BuildDock(c, pal)
+			surfaceStat.BuildSlot(c, pal, uischema.SlotComposerAbove)
 		})
 	}, 1240, 760)
 	tester.Frame()
@@ -377,7 +377,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	}
 
 	// 3. 同一键一拍连续推送 1000 个合法新 revision：断言只向 Window.Update 投递 1 次并呈现 revision 1000。
-	if _, err := rt.Host().Call(context.Background(), "fixture.example/publish_ui", json.RawMessage(`{"kind":"card","doc_id":"live","count":1000,"start_rev":1}`)); err != nil {
+	if _, err := rt.Host().Call(context.Background(), "fixture.example/publish_ui", json.RawMessage(`{"slot":"composer_above","doc_id":"live","count":1000,"start_rev":1}`)); err != nil {
 		t.Fatalf("publish_ui 1000 failed: %v", err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -404,15 +404,30 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		t.Fatalf("expected surface dock to render plugin name and rev 1000, texts=%q", tester.Texts())
 	}
 
-	// 4. 挂起真实外部 fixture 的 wait_cancel RPC 时，持续推进多帧、滚轮、hover 和模拟流式文本：
-	//    断言全过程零阻塞且新增 RPC 数为 0。
+	// 4. 挂起真实外部 fixture 的 slow_echo RPC（经确定性 tool.progress 通知确认已进入子进程挂起）时，
+	//    持续推进多帧、滚轮、hover 和模拟流式文本：断言全过程零阻塞且新增 RPC 数为 0。
 	rpcCtx, cancelRPC := context.WithCancel(context.Background())
+	rpcStarted := make(chan struct{})
+	var startedOnce sync.Once
 	rpcDone := make(chan error, 1)
 	go func() {
-		_, err := rt.Host().Call(rpcCtx, "fixture.example/wait_cancel", json.RawMessage(`{}`))
+		_, err := rt.Host().CallToolWithContext(
+			rpcCtx,
+			"fixture.example/slow_echo",
+			pluginapi.ToolCall{Input: json.RawMessage(`{"text":"hang","delay_ms":10000,"steps":2}`)},
+			func(_ pluginapi.ToolProgress) {
+				startedOnce.Do(func() { close(rpcStarted) })
+			},
+		)
 		rpcDone <- err
 	}()
-	time.Sleep(40 * time.Millisecond) // 确保 wait_cancel 正在真实子进程中挂起
+	select {
+	case <-rpcStarted:
+	case err := <-rpcDone:
+		t.Fatalf("hanging slow_echo RPC exited prematurely: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for slow_echo RPC to enter subprocess")
+	}
 
 	launchesBefore := rt.Host().Stats().LaunchAttempts
 	actionsBefore := actionRPCs.Load()
@@ -465,8 +480,8 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		t.Fatalf("runtime close failed: %v", err)
 	}
 	if rt.Host().UIBatch().Publish("fixture.example", "桌面夹具插件", "gen-late", 9999, uischema.Document{
-		SchemaVersion: 1, Kind: uischema.KindCard, ID: "live", Title: "僵尸文档",
-		Body: []uischema.Block{{Kind: uischema.BlockText, Text: "不应出现"}},
+		SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotComposerAbove, ID: "live", Title: "僵尸文档",
+		Nodes: []uischema.Node{{Kind: uischema.NodeText, Text: "不应出现"}},
 	}, 128) {
 		t.Fatal("late publish after close must be rejected")
 	}

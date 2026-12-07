@@ -4,6 +4,8 @@
 - 关联决策：承接并保留 [ADR-0001（分层目录结构与依赖边界）](0001-directory-layout.md) 的既有历史，仅就对外契约子模块与外部原生插件边界作窄例外补充。
 - 适用范围：Plume 原生桌面端（`module plume`）与对外纯标准库契约子模块（`module github.com/wJiaaa/plume/pkg`）
 
+> **修订说明**：本文中涉及 v1 协议、`ui-v1.schema.json` 与 v1 签名域（`plume.plugin.manifest.v1\x00`）的条款已由 [ADR-0006](0006-plugin-v2-architecture.md)（`docs/adr/0006-plugin-v2-architecture.md`）全面升级为 v2 取代，仅保留进程边界与最小权限原则。
+
 ## 背景
 
 ADR-0001 确定了 Plume 的单应用根入口（`module plume`）、单进程架构与单向分层目录结构。随着原生插件生态与闭源外部插件需求的引入，需要解决两个核心工程问题：

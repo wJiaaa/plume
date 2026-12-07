@@ -87,22 +87,81 @@ jobs:
           chmod +x "dist-release/rg-darwin-${{ matrix.arch }}"
           RG_ARCH="$(lipo -archs "dist-release/rg-darwin-${{ matrix.arch }}")"
           test "$RG_ARCH" = "${{ matrix.lipo_arch }}"
-      - name: Build signed Plume macOS app, DMG/ZIP & bsdiff deltas
+      - name: Build signed Plume macOS app, bundle plume-plugin CLI, DMG/ZIP & bsdiff deltas
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PLUME_RELEASE_PLUGIN_KEYS_JSON: ${{ secrets.PLUME_RELEASE_PLUGIN_KEYS_JSON }}
         run: |
-          GOARCH=${{ matrix.arch }} go tool mygo build
-          APP_ARCH="$(lipo -archs "build/darwin-${{ matrix.arch }}/Plume.app/Contents/MacOS/Plume")"
+          if [ -n "${PLUME_RELEASE_PLUGIN_KEYS_JSON:-}" ]; then
+            COMPACT_KEYS="$(printf '%s' "$PLUME_RELEASE_PLUGIN_KEYS_JSON" | tr -d '\r\n')"
+            case "$COMPACT_KEYS" in
+              *"'"*)
+                echo "FAIL: PLUME_RELEASE_PLUGIN_KEYS_JSON must not contain single quotes" >&2
+                exit 1
+                ;;
+            esac
+            export MYGO_LDFLAGS="-X 'plume/internal/plugin/host/trust.releaseKeysJSON=${COMPACT_KEYS}'"
+          fi
+          GOARCH=${{ matrix.arch }} go tool mygo build -platform "darwin/${{ matrix.arch }}" -skip-dmg
+          OUT_DIR="build/darwin-${{ matrix.arch }}"
+          APP_DIR="${OUT_DIR}/Plume.app"
+          APP_ARCH="$(lipo -archs "${APP_DIR}/Contents/MacOS/Plume")"
           test "$APP_ARCH" = "${{ matrix.lipo_arch }}"
+
+          # 将对应架构的 plume-plugin CLI 捆绑进 Plume.app/Contents/MacOS，确保 run.go 启动期自动链接。
+          BUNDLED_CLI="${APP_DIR}/Contents/MacOS/plume-plugin"
+          cp "dist-release/plume-plugin-darwin-${{ matrix.arch }}" "$BUNDLED_CLI"
+          chmod +x "$BUNDLED_CLI"
+          test -x "$BUNDLED_CLI"
+          BUNDLED_CLI_ARCH="$(lipo -archs "$BUNDLED_CLI")"
+          test "$BUNDLED_CLI_ARCH" = "${{ matrix.lipo_arch }}"
+
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$BUNDLED_CLI"
+            codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_DIR"
+          else
+            codesign --force --sign - "$BUNDLED_CLI"
+            codesign --force --deep --sign - "$APP_DIR"
+          fi
+          codesign --verify --deep --strict "$APP_DIR"
+
+          APP_VER="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+          DMG_OUT="${OUT_DIR}/plume-${APP_VER}-${{ matrix.arch }}.dmg"
+          DMG_STAGE="$(mktemp -d /tmp/plume-dmg-stage.XXXXXX)"
+          DMG_MNT="$(mktemp -d /tmp/plume-dmg-mnt.XXXXXX)"
+          cleanup_dmg() {
+            hdiutil detach -force "$DMG_MNT" >/dev/null 2>&1 || true
+            rm -rf "$DMG_STAGE" "$DMG_MNT"
+          }
+          trap cleanup_dmg EXIT
+          ditto --noclone "$APP_DIR" "${DMG_STAGE}/Plume.app"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+          hdiutil create -volname "Plume" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT"
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG_OUT"
+            if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+              xcrun notarytool submit "$DMG_OUT" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+              xcrun stapler staple "$DMG_OUT"
+            fi
+          fi
+          hdiutil attach -readonly -nobrowse -mountpoint "$DMG_MNT" "$DMG_OUT"
+          test -x "${DMG_MNT}/Plume.app/Contents/MacOS/plume-plugin"
+          DMG_CLI_ARCH="$(lipo -archs "${DMG_MNT}/Plume.app/Contents/MacOS/plume-plugin")"
+          test "$DMG_CLI_ARCH" = "${{ matrix.lipo_arch }}"
+          hdiutil detach "$DMG_MNT"
+
           shopt -s nullglob
-          pkgs=(build/darwin-${{ matrix.arch }}/*.dmg build/darwin-${{ matrix.arch }}/*.zip)
+          for z in "${OUT_DIR}"/*.zip; do
+            ditto -c -k --keepParent "$APP_DIR" "$z"
+          done
+          pkgs=("${OUT_DIR}"/*.dmg "${OUT_DIR}"/*.zip)
           test ${#pkgs[@]} -gt 0
           cp "${pkgs[@]}" dist-release/
-          for f in build/darwin-${{ matrix.arch }}/update-*.json build/darwin-${{ matrix.arch }}/*.patch; do
+          for f in "${OUT_DIR}"/update-*.json "${OUT_DIR}"/*.patch; do
             cp "$f" dist-release/
           done
       - name: Upload macOS build artifacts
@@ -139,6 +198,7 @@ jobs:
         shell: pwsh
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          PLUME_RELEASE_PLUGIN_KEYS_JSON: ${{ secrets.PLUME_RELEASE_PLUGIN_KEYS_JSON }}
           GOOS: windows
           GOARCH: ${{ matrix.arch }}
         run: |
@@ -154,13 +214,32 @@ jobs:
           $wantMachine = [uint16]${{ matrix.pe_machine }}
 
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
-          go tool mygo build
-          if ($LASTEXITCODE -ne 0) { throw "go tool mygo build failed with exit code $LASTEXITCODE" }
+          $prevCgo = $env:CGO_ENABLED
           $env:CGO_ENABLED = "0"
           $cliOut = "dist-release\plume-plugin-windows-${{ matrix.arch }}.exe"
           go build -ldflags="-s -w" -o $cliOut ./internal/plugin/cli/plume-plugin
           if ($LASTEXITCODE -ne 0) { throw "go build plume-plugin failed with exit code $LASTEXITCODE" }
+          if ($null -eq $prevCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $prevCgo }
           Assert-PEMachine $cliOut $wantMachine
+
+          # 经 mygo 平台资源目录将对应架构 plume-plugin.exe 一并打包进 NSIS 安装包，安装后与 Plume.exe 同级。
+          $resArchDir = "resources\windows-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path $resArchDir | Out-Null
+          Copy-Item -LiteralPath $cliOut -Destination (Join-Path $resArchDir "plume-plugin.exe") -Force
+
+          if (-not [string]::IsNullOrWhiteSpace($env:PLUME_RELEASE_PLUGIN_KEYS_JSON)) {
+            $compactKeys = ($env:PLUME_RELEASE_PLUGIN_KEYS_JSON -replace "[\r\n]+", "").Trim()
+            if ($compactKeys.Contains("'")) {
+              throw "PLUME_RELEASE_PLUGIN_KEYS_JSON must not contain single quotes"
+            }
+            $env:MYGO_LDFLAGS = "-X 'plume/internal/plugin/host/trust.releaseKeysJSON=$compactKeys'"
+          }
+          try {
+            go tool mygo build -platform "windows/${{ matrix.arch }}"
+            if ($LASTEXITCODE -ne 0) { throw "go tool mygo build failed with exit code $LASTEXITCODE" }
+          } finally {
+            Remove-Item -Recurse -Force $resArchDir -ErrorAction SilentlyContinue
+          }
 
           $rgVer = "16.0.0"
           $zipPath = "$env:TEMP\rg.zip"
@@ -179,10 +258,16 @@ jobs:
           Assert-PEMachine $rgOut $wantMachine
 
           $winOutDir = "build\windows-${{ matrix.arch }}"
-          $appExe = Get-ChildItem $winOutDir -Recurse -Filter "Plume.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($appExe) { Assert-PEMachine $appExe.FullName $wantMachine }
+          $appExe = Get-ChildItem $winOutDir -Recurse -Filter "Plume.exe" -File -ErrorAction Stop | Select-Object -First 1
+          if (-not $appExe) { throw "Plume.exe not found in $winOutDir" }
+          Assert-PEMachine $appExe.FullName $wantMachine
+          $bundledCli = Join-Path $appExe.DirectoryName "plume-plugin.exe"
+          if (-not (Test-Path -LiteralPath $bundledCli -PathType Leaf)) {
+            throw "Bundled plume-plugin.exe missing beside Plume.exe at $bundledCli"
+          }
+          Assert-PEMachine $bundledCli $wantMachine
 
-          $installers = @(Get-ChildItem $winOutDir -File -ErrorAction Stop | Where-Object { $_.Extension -in ".exe", ".zip" })
+          $installers = @(Get-ChildItem $winOutDir -File -ErrorAction Stop | Where-Object { $_.Extension -in ".exe", ".zip" -and $_.Name -ne "plume-plugin.exe" })
           if ($installers.Count -eq 0) { throw "No Windows installer/archive produced in $winOutDir" }
           $installers | ForEach-Object { Copy-Item $_.FullName "dist-release\" }
           Get-ChildItem $winOutDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "update-*.json" -or $_.Extension -eq ".patch" } | ForEach-Object {

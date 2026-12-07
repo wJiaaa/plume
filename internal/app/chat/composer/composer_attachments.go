@@ -11,8 +11,10 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -104,19 +106,7 @@ func hasImageAttachments(atts []state.PendingAttachment) bool {
 }
 
 func syncInsertedChipSetFor(draft *pane.ComposerDraftState) {
-	if draft == nil {
-		return
-	}
-	present := draft.ComposerField.PresentChipIDs()
-	if len(present) == 0 {
-		draft.AttachmentChips.Inserted = nil
-		return
-	}
-	next := make(map[string]bool, len(present))
-	for _, id := range present {
-		next[id] = true
-	}
-	draft.AttachmentChips.Inserted = next
+	draft.SyncInsertedChips()
 }
 
 // attachPendingAttachmentsFor 为目标窗格新追加的一批附件续编同门类占位名，并在输入框光标处同步落下原子内联芯片。
@@ -243,7 +233,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(c *ui.Context, pc paneComposer,
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
@@ -280,7 +270,7 @@ func (a *view) detachAttachmentFor(c *ui.Context, pc paneComposer, cardW float32
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
@@ -302,7 +292,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(c *ui.Context, pc paneComposer, c
 	relabelPendingAttachments(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
@@ -352,33 +342,58 @@ func (a *view) checkAttachmentPathExists(m locales.Messages, att state.PendingAt
 	return a.checkSentPathExists(m, att.Label, att.Name, att.SourcePath)
 }
 
-func (h *Host) disposeView(v *state.SessionView) {
-	if h.DisposeSessionView != nil {
-		h.DisposeSessionView(v)
-	}
+type dollarCommandContributor interface {
+	DollarCommands(m locales.Messages) []commands.Entry
+	ExecuteDollarCommand(sessionID, name, args string) bool
 }
 
-func (h *Host) showSession(id string) {
-	if h.ShowSession != nil {
-		h.ShowSession(id)
+func (a *view) appendPluginDollarCommandItems(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+	if a.RT == nil || a.RT.Plugins == nil {
+		return out
 	}
+	for _, cc := range a.RT.Plugins.CommandContributors() {
+		dc, ok := cc.(dollarCommandContributor)
+		if !ok {
+			continue
+		}
+		for _, entry := range dc.DollarCommands(m) {
+			_, hitName := acMatchScore(q, entry.Name)
+			_, hitDesc := acMatchScore(q, entry.Description)
+			if q != "" && !hitName && !hitDesc {
+				continue
+			}
+			subtitle := entry.Description
+			if entry.ArgumentHint != "" && subtitle != "" {
+				subtitle = entry.ArgumentHint + " · " + subtitle
+			} else if subtitle == "" {
+				subtitle = entry.ArgumentHint
+			}
+			out = append(out, state.AcItem{
+				Id: "ext-dollar-" + entry.Source + "-" + entry.Name, GroupKey: "custom", Group: m.CmdGroupCustom(),
+				Kind: state.AcKindCommand, Title: "$" + entry.Name, Subtitle: subtitle,
+				Badge: entry.Source, Insert: "$" + entry.Name, CommandName: entry.Name, Icon: icons.Terminal,
+			})
+		}
+	}
+	return out
 }
 
-func (h *Host) openSession(id string) {
-	if h.OpenSession != nil {
-		h.OpenSession(id)
+func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane) string {
+	if cp != nil && cp.Child.SteerMode && cp.Composer.PlaceholderOverride != "" {
+		return cp.Composer.PlaceholderOverride
 	}
+	if running {
+		return "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）"
+	}
+	if cp != nil && cp.Composer.PlaceholderOverride != "" {
+		return cp.Composer.PlaceholderOverride
+	}
+	return m.ChatComposerPlaceholder()
 }
 
-func (h *Host) openCommandsSettings() {
-	if h.OpenCommandsSettings != nil {
-		h.OpenCommandsSettings()
-	}
-}
-
-func (h *Host) orEmpty() *Host {
-	if h == nil {
-		return &Host{}
-	}
-	return h
+func (a *view) buildDisabledComposerInput(c *ui.Context, p theme.Palette, pc paneComposer, placeholder string, fontSize, lineH float32) {
+	minH := max(float32(56), lineH*2+24)
+	ui.Box(pc.key(c, "composer-input-disabled")).FillWidth().MinHeight(minH).Padding(12, 16, 12, 16).Opacity(0.55).Children(func() {
+		ui.Text(c, placeholder).FontSize(fontSize).LineHeight(lineH / max(1, fontSize)).TextColor(p.InkFaint)
+	})
 }

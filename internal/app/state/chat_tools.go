@@ -79,6 +79,10 @@ type ToolGroupMember struct {
 	ThinkingLive bool
 }
 
+// RequestKindOffer 转发另开会话询问请求类型常量，供壳层插件免直引 state/workflow。
+const RequestKindOffer = statewf.RequestKindOffer
+
+// PendingApproval 描述统一待审批/问答/计划/另开会话请求队列中的单条挂起项。
 type PendingApproval struct {
 	Kind        statewf.HumanRequestKind
 	Req         agent.ApprovalRequest
@@ -87,6 +91,8 @@ type PendingApproval struct {
 	HumanRespCh chan workflow.HumanResponse
 	AskPayload  *statewf.AskUserPayload
 	PlanPayload *statewf.PlanPayload
+	WaitingText string
+	OnDismiss   func()
 	DiffState   *editor.DiffState
 	DiffFits    bool
 	ExpiresAt   time.Time
@@ -271,7 +277,12 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 	kept := a.Overlays.Approvals[:0]
 	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == sessionID {
-			pa.SettleOnce.Do(func() { pa.Answering = true })
+			pa.SettleOnce.Do(func() {
+				pa.Answering = true
+				if pa.OnDismiss != nil {
+					pa.OnDismiss()
+				}
+			})
 			if pa.RespCh != nil {
 				select {
 				case pa.RespCh <- agent.DecisionDeny:
@@ -368,7 +379,7 @@ func (v *SessionView) SwitchTurnVersion(userSeq, delta int) bool {
 		return false
 	}
 	target := h.Active + delta
-	if target < 0 || target >= len(h.Versions) {
+	if target < 0 || target >= len(h.Versions) || len(h.Versions[target]) == 0 {
 		return false
 	}
 	start, end, ok := v.turnReplyRange(userSeq)
@@ -379,15 +390,8 @@ func (v *SessionView) SwitchTurnVersion(userSeq, delta int) bool {
 		h.Versions[h.Active] = append([]*ChatMessage(nil), v.Messages[start:end]...)
 	}
 	nextMsgs := h.Versions[target]
-	if len(nextMsgs) == 0 {
-		return false
-	}
 	merged := make([]*ChatMessage, 0, start+len(nextMsgs)+(len(v.Messages)-end))
-	merged = append(merged, v.Messages[:start]...)
-	merged = append(merged, nextMsgs...)
-	merged = append(merged, v.Messages[end:]...)
-	v.Messages = merged
-	h.Active = target
-	v.TranscriptCacheValid = false
+	merged = append(append(append(merged, v.Messages[:start]...), nextMsgs...), v.Messages[end:]...)
+	v.Messages, h.Active, v.TranscriptCacheValid = merged, target, false
 	return true
 }

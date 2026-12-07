@@ -25,12 +25,24 @@ func isExactChatGPTBaseURL(raw string) bool {
 }
 
 func normalizeManagedProvider(src ProviderSource, raw llm.ProviderConfig) (llm.ProviderConfig, error) {
+	raw.ManagedBy = src.ID()
 	clean, err := llm.ValidateProvider(raw)
 	if err != nil {
 		return llm.ProviderConfig{}, err
 	}
 	clean.ManagedBy = src.ID()
 	clean.HasKey = strings.TrimSpace(clean.APIKey) != ""
+
+	if clean.Route == llm.ProviderRoutePluginEngine {
+		clean.ReadOnlyConnection = true
+		clean.APIKey = ""
+		clean.HasKey = false
+		// 外部插件执行引擎由插件自主管理计费/订阅，强制记为全 0 价而不回填公开目录 HTTP 单价。
+		for i := range clean.Models {
+			clean.Models[i].Pricing = llm.ZeroPricing()
+		}
+		return clean, nil
+	}
 
 	if clean.Route == llm.ProviderRouteChatGPTPlan {
 		if clean.API != llm.APIOpenAIResponses {
@@ -67,6 +79,9 @@ func normalizeManagedProvider(src ProviderSource, raw llm.ProviderConfig) (llm.P
 func prepareManagedSave(existing llm.ProviderConfig, hasExisting bool, incoming llm.ProviderConfig) (llm.ProviderConfig, error) {
 	if !hasExisting {
 		return llm.ProviderConfig{}, ErrSourceNotFound
+	}
+	if existing.Route == llm.ProviderRoutePluginEngine || strings.TrimSpace(incoming.Route) == llm.ProviderRoutePluginEngine {
+		return llm.ProviderConfig{}, ErrReadOnlyConnection
 	}
 	isPlan := existing.Route == llm.ProviderRouteChatGPTPlan
 	if existing.ReadOnlyConnection || isPlan {

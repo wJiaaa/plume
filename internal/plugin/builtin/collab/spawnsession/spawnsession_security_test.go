@@ -39,7 +39,7 @@ func TestDismissTaskAndAcceptedOfferSessionIsolation(t *testing.T) {
 	// 会话 B 企图通过 spawn_session 传入会话 A 的 proposal_id 碰撞冒充并远程撤回，必须被隔离（忽略模型传入的 proposal_id）。
 	spawnTool := findTool(t, svc, ToolSpawnSession)
 	bSpawnOut := spawnTool.Execute(ctx, &agent.ToolContext{SessionID: sB.ID, CallID: "c-b-unique", TurnID: "t-b", IsTopLevel: true},
-		json.RawMessage(`{"initiation":"own_initiative","title":"Spoof","proposal_id":"p-a1"}`))
+		json.RawMessage(`{"initiation":"own_initiative","title":"Spoof","summary":"Test cross-session isolation","context":"fork","prompt":"verify isolation","proposal_id":"p-a1"}`))
 	if bSpawnOut.IsError {
 		t.Fatalf("session B own_initiative spawn failed unexpectedly: %+v", bSpawnOut)
 	}

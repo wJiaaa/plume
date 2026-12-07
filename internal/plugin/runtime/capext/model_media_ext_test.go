@@ -1,0 +1,621 @@
+package capext
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
+	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capimpl"
+)
+
+func extAssertErrCode(t *testing.T, err error, want pluginapi.Code) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected error %q, got nil", want)
+	}
+	var pe *pluginapi.Error
+	if !errors.As(err, &pe) || pe.Code != want {
+		t.Fatalf("got error %v, want *pluginapi.Error(%q)", err, want)
+	}
+}
+
+func extMustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	return b
+}
+
+type extFakeModelOps struct {
+	lastComplete ModelCompleteRequest
+	lastImage    ModelImageRequest
+	lastUsage    UsageScanRequest
+	imageResp    *ModelImageResponse
+}
+
+func (f *extFakeModelOps) Complete(_ context.Context, req ModelCompleteRequest) (ModelCompleteResponse, error) {
+	f.lastComplete = req
+	return ModelCompleteResponse{Text: "summary:" + req.Messages[0].Text(), Model: req.Model, InputTokens: 12, OutputTokens: 7}, nil
+}
+
+func (f *extFakeModelOps) GenerateImage(_ context.Context, req ModelImageRequest) (ModelImageResponse, error) {
+	f.lastImage = req
+	if f.imageResp != nil {
+		return *f.imageResp, nil
+	}
+	return ModelImageResponse{MediaRef: "media://gen-1.png", MIME: "image/png"}, nil
+}
+
+func (f *extFakeModelOps) ScanUsage(_ context.Context, req UsageScanRequest) (json.RawMessage, error) {
+	f.lastUsage = req
+	return json.RawMessage(`{"inputTokens":300,"outputTokens":120,"requests":4}`), nil
+}
+
+type extFakeMediaItem struct {
+	mime string
+	data []byte
+}
+
+type extFakeMediaOps struct {
+	seq                     int
+	savedSession, savedMIME string
+	savedData               []byte
+	items                   map[string]extFakeMediaItem
+}
+
+func (f *extFakeMediaOps) Save(_ context.Context, sessionID, mime string, data []byte) (string, error) {
+	f.seq++
+	f.savedSession, f.savedMIME, f.savedData = sessionID, mime, append([]byte(nil), data...)
+	if f.items == nil {
+		f.items = make(map[string]extFakeMediaItem)
+	}
+	ref := fmt.Sprintf("media://asset-%d.bin", f.seq)
+	f.items[ref] = extFakeMediaItem{mime: mime, data: append([]byte(nil), data...)}
+	return ref, nil
+}
+
+func (f *extFakeMediaOps) Read(_ context.Context, sessionID, mediaRef string) (string, []byte, error) {
+	f.savedSession = sessionID
+	item, ok := f.items[mediaRef]
+	if !ok {
+		return "", nil, os.ErrNotExist
+	}
+	return item.mime, append([]byte(nil), item.data...), nil
+}
+
+func (f *extFakeMediaOps) List(_ context.Context, sessionID string) ([]string, error) {
+	f.savedSession = sessionID
+	out := make([]string, 0, len(f.items))
+	for k := range f.items {
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+type extFakeResourceBridge struct {
+	listCalls, readCalls int
+	lastURI, lastOwner   string
+}
+
+func (f *extFakeResourceBridge) ListResources(_ context.Context, pluginID, scheme, _ string) (json.RawMessage, error) {
+	f.listCalls++
+	f.lastOwner = pluginID
+	return json.Marshal(pluginapi.ResourceListResponse{
+		Resources: []pluginapi.ResourceEntry{{URI: scheme + "://PROJ-1", Name: "PROJ-1", Description: "Fix login timeout"}},
+	})
+}
+
+func (f *extFakeResourceBridge) ReadResource(_ context.Context, pluginID, uri string) (string, []byte, error) {
+	f.readCalls++
+	f.lastOwner, f.lastURI = pluginID, uri
+	return "text/markdown", []byte("# Ticket PROJ-1\nDetails here"), nil
+}
+
+type extFakeGitOps struct {
+	lastCWD, lastPath string
+	lastStaged        bool
+	lastLimit         int
+}
+
+func (f *extFakeGitOps) Status(_ context.Context, cwd string) (any, error) {
+	f.lastCWD = cwd
+	return map[string]any{"branch": "main", "dirty": true}, nil
+}
+
+func (f *extFakeGitOps) Diff(_ context.Context, cwd string, staged bool, path string) (string, error) {
+	f.lastCWD, f.lastStaged, f.lastPath = cwd, staged, path
+	return "diff --git a/main.go b/main.go", nil
+}
+
+func (f *extFakeGitOps) Log(_ context.Context, cwd string, limit int) (any, error) {
+	f.lastCWD, f.lastLimit = cwd, limit
+	return []map[string]string{{"hash": "abc1234", "subject": "init"}}, nil
+}
+
+type extFakeChangesOps struct {
+	lastSession, includedPath, revertedPath string
+}
+
+func (f *extFakeChangesOps) List(_ context.Context, sessionID string) (any, error) {
+	f.lastSession = sessionID
+	return []string{"main.go"}, nil
+}
+
+func (f *extFakeChangesOps) Include(_ context.Context, sessionID, path string) error {
+	f.lastSession, f.includedPath = sessionID, path
+	return nil
+}
+
+func (f *extFakeChangesOps) Revert(_ context.Context, sessionID, path string) error {
+	f.lastSession, f.revertedPath = sessionID, path
+	return nil
+}
+
+func TestModelCompleteImageAndUsageScan(t *testing.T) {
+	ctx := context.Background()
+	modelOps := &extFakeModelOps{}
+	r := capimpl.New(capimpl.Config{})
+	registerModelMediaExtHandlers(r, Deps{ModelOps: modelOps})
+	caller := capgate.CallerIdentity{PluginID: "com.example.ai"}
+
+	temp := 0.5
+	raw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapModelComplete, Action: "complete",
+		Payload: extMustJSON(t, ModelCompleteRequest{
+			Model: "claude-test", System: "be concise",
+			Messages:    []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}}},
+			MaxTokens:   999999,
+			Temperature: &temp,
+		}),
+	})
+	if err != nil {
+		t.Fatalf("model.complete failed: %v", err)
+	}
+	if modelOps.lastComplete.MaxTokens != extMaxModelTokens {
+		t.Fatalf("clamped MaxTokens = %d, want %d", modelOps.lastComplete.MaxTokens, extMaxModelTokens)
+	}
+	var compResp ModelCompleteResponse
+	if err := json.Unmarshal(raw, &compResp); err != nil || compResp.Text != "summary:hello" || compResp.OutputTokens != 7 {
+		t.Fatalf("unexpected model.complete response: %s err=%v", raw, err)
+	}
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapModelComplete,
+		Payload: extMustJSON(t, map[string]any{"messages": []map[string]string{{"role": "user", "content": "ping"}}}),
+	}); err != nil {
+		t.Fatalf("model.complete simplified message failed: %v", err)
+	}
+	for _, bad := range []string{
+		`{"messages":[]}`,
+		`{"messages":[{"role":"user","content":"hi"}],"maxTokens":-1}`,
+		`{"messages":[{"role":"user","content":"hi"}],"temperature":3.5}`,
+	} {
+		_, err := r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelComplete, Payload: json.RawMessage(bad)})
+		extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	}
+
+	imgRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapModelImage, Action: "generate", SessionID: "sess-img",
+		Payload: extMustJSON(t, ModelImageRequest{Prompt: "a red fox", Size: "1024x1024"}),
+	})
+	if err != nil {
+		t.Fatalf("model.image failed: %v", err)
+	}
+	if modelOps.lastImage.SessionID != "sess-img" {
+		t.Fatalf("model.image did not forward sessionId, got %q", modelOps.lastImage.SessionID)
+	}
+	var imgResp struct {
+		Images []ImageResult `json:"images"`
+	}
+	if err := json.Unmarshal(imgRaw, &imgResp); err != nil || len(imgResp.Images) != 1 || imgResp.Images[0].Ref != "media://sess-img/gen-1.png" || imgResp.Images[0].MIME != "image/png" {
+		t.Fatalf("unexpected model.image response: %s err=%v", imgRaw, err)
+	}
+	modelOps.imageResp = &ModelImageResponse{
+		Images: []ImageResult{{Ref: "media://sess-img/hd.webp", MIME: "image/webp", Width: 1024, Height: 768, Caption: "fox"}},
+	}
+	imgRichRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapModelImage, Action: "generate", SessionID: "sess-img",
+		Payload: extMustJSON(t, ModelImageRequest{Prompt: "a red fox hd"}),
+	})
+	if err != nil || json.Unmarshal(imgRichRaw, &imgResp) != nil || len(imgResp.Images) != 1 || imgResp.Images[0].Width != 1024 || imgResp.Images[0].Caption != "fox" {
+		t.Fatalf("unexpected rich model.image response: %s err=%v", imgRichRaw, err)
+	}
+	modelOps.imageResp = nil
+	_, err = r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapModelImage, Payload: json.RawMessage(`{"prompt":"   "}`)})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+
+	usageRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapUsageScan, Action: "scan",
+		Payload: extMustJSON(t, UsageScanRequest{SessionID: "sess-1", SinceRFC: "2026-01-01T00:00:00Z", UntilRFC: "2026-01-02T00:00:00Z"}),
+	})
+	if err != nil {
+		t.Fatalf("usage.scan(rfc3339) failed: %v", err)
+	}
+	var usageObj map[string]any
+	if err := json.Unmarshal(usageRaw, &usageObj); err != nil {
+		t.Fatalf("unmarshal usage.scan response: %v", err)
+	}
+	for _, k := range []string{"inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "requests", "totalCost", "entries", "breakdown"} {
+		if _, ok := usageObj[k]; !ok {
+			t.Fatalf("usage.scan response missing key %q: %s", k, usageRaw)
+		}
+	}
+	if usageObj["inputTokens"] != float64(300) || usageObj["requests"] != float64(4) || usageObj["entries"] != float64(4) {
+		t.Fatalf("unexpected usage.scan values: %s", usageRaw)
+	}
+	// 同时兼容 sinceUnix / untilUnix（int64 秒）并自动回填 RFC3339。
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapUsageScan, Action: "scan",
+		Payload: extMustJSON(t, UsageScanRequest{SinceUnix: 1767225600, UntilUnix: 1767312000}),
+	}); err != nil || modelOps.lastUsage.SinceRFC == "" || modelOps.lastUsage.UntilRFC == "" {
+		t.Fatalf("usage.scan(unix) failed: req=%+v err=%v", modelOps.lastUsage, err)
+	}
+	for _, bad := range []UsageScanRequest{
+		{SinceRFC: "not-a-time"},
+		{SinceRFC: "2026-02-01T00:00:00Z", UntilRFC: "2026-01-01T00:00:00Z"},
+		{SinceUnix: -1},
+		{SinceUnix: 200, UntilUnix: 100},
+	} {
+		_, err := r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapUsageScan, Payload: extMustJSON(t, bad)})
+		extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	}
+}
+
+func TestMediaRWSaveReadListAndValidation(t *testing.T) {
+	ctx := context.Background()
+	mediaOps := &extFakeMediaOps{}
+	r := capimpl.New(capimpl.Config{})
+	registerModelMediaExtHandlers(r, Deps{MediaOps: mediaOps})
+	r.BindCall("call-media", &agent.ToolContext{SessionID: "sess-bound"})
+	caller := capgate.CallerIdentity{PluginID: "com.example.media"}
+
+	payloadBytes := []byte("fake-png-bytes")
+	saveRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapMediaRW, Action: "save", CallID: "call-media", SessionID: "sess-spoofed",
+		Payload: extMustJSON(t, map[string]string{"mime": "image/png", "dataBase64": base64.StdEncoding.EncodeToString(payloadBytes)}),
+	})
+	if err != nil {
+		t.Fatalf("media.save failed: %v", err)
+	}
+	if mediaOps.savedSession != "sess-bound" || mediaOps.savedMIME != "image/png" || !bytes.Equal(mediaOps.savedData, payloadBytes) {
+		t.Fatalf("unexpected saved media state: session=%q mime=%q data=%q", mediaOps.savedSession, mediaOps.savedMIME, mediaOps.savedData)
+	}
+	var saveResp struct {
+		MediaRef string `json:"mediaRef"`
+	}
+	if err := json.Unmarshal(saveRaw, &saveResp); err != nil || !strings.HasPrefix(saveResp.MediaRef, "media://") {
+		t.Fatalf("unexpected media.save response: %s err=%v", saveRaw, err)
+	}
+
+	for _, mt := range []string{"audio/mpeg", "application/pdf", "text/plain; charset=utf-8"} {
+		if _, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "save", CallID: "call-media",
+			Payload: extMustJSON(t, map[string]string{"mimeType": mt, "dataBase64": base64.StdEncoding.EncodeToString([]byte("ok"))}),
+		}); err != nil {
+			t.Fatalf("expected MIME %q to succeed, got %v", mt, err)
+		}
+	}
+
+	readRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapMediaRW, Action: "read", CallID: "call-media",
+		Payload: extMustJSON(t, map[string]string{"mediaRef": saveResp.MediaRef}),
+	})
+	var readResp struct {
+		MIME       string `json:"mime"`
+		DataBase64 string `json:"dataBase64"`
+	}
+	if err != nil || json.Unmarshal(readRaw, &readResp) != nil || readResp.MIME != "image/png" || readResp.DataBase64 != base64.StdEncoding.EncodeToString(payloadBytes) {
+		t.Fatalf("unexpected media.read response: %s err=%v", readRaw, err)
+	}
+	listRaw, err := r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapMediaRW, Action: "list", CallID: "call-media"})
+	if err != nil || !strings.Contains(string(listRaw), saveResp.MediaRef) {
+		t.Fatalf("unexpected media.list response: %s err=%v", listRaw, err)
+	}
+
+	for _, badMIME := range []string{"text/html", "application/javascript", "application/octet-stream", "image/*", ""} {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "save", CallID: "call-media",
+			Payload: extMustJSON(t, map[string]string{"mime": badMIME, "dataBase64": base64.StdEncoding.EncodeToString([]byte("x"))}),
+		})
+		extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	}
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapMediaRW, Action: "save", CallID: "call-media",
+		Payload: extMustJSON(t, map[string]string{"mime": "image/png", "dataBase64": "!!!not-base64!!!"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	tooBig := bytes.Repeat([]byte("a"), extMaxMediaBytes+1)
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapMediaRW, Action: "save", CallID: "call-media",
+		Payload: extMustJSON(t, map[string]string{"mime": "text/plain", "dataBase64": base64.StdEncoding.EncodeToString(tooBig)}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	for _, badRef := range []string{"file:///etc/passwd", "http://example.com/a.png", "media://", "media://../secret.txt"} {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "read", CallID: "call-media",
+			Payload: extMustJSON(t, map[string]string{"mediaRef": badRef}),
+		})
+		extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	}
+
+	// 验证分片读取（chunked read）能安全突破单帧 256 KiB MaxPayloadBytes 传输大图片。
+	bigPayload := bytes.Repeat([]byte("ABCDEFGH"), 64*1024) // 512 KiB
+	mediaOps.items[saveResp.MediaRef] = extFakeMediaItem{mime: "image/png", data: bigPayload}
+	var combined []byte
+	for offset := 0; ; {
+		chunkRaw, cerr := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "read", CallID: "call-media",
+			Payload: extMustJSON(t, map[string]any{"uri": saveResp.MediaRef, "offset": offset, "maxBytes": pluginapi.MaxStdioChunkBytes}),
+		})
+		if cerr != nil {
+			t.Fatalf("chunked media.read offset=%d failed: %v", offset, cerr)
+		}
+		if len(chunkRaw) > pluginapi.MaxPayloadBytes {
+			t.Fatalf("chunked media.read frame exceeded MaxPayloadBytes: %d", len(chunkRaw))
+		}
+		var chunkResp struct {
+			DataBase64 string `json:"dataBase64"`
+			Size       int    `json:"size"`
+			NextOffset int    `json:"nextOffset"`
+			EOF        bool   `json:"eof"`
+		}
+		if err := json.Unmarshal(chunkRaw, &chunkResp); err != nil {
+			t.Fatalf("decode chunk response failed: %v", err)
+		}
+		part, err := base64.StdEncoding.DecodeString(chunkResp.DataBase64)
+		if err != nil {
+			t.Fatalf("decode chunk base64 failed: %v", err)
+		}
+		combined = append(combined, part...)
+		if chunkResp.EOF {
+			if chunkResp.Size != len(bigPayload) {
+				t.Fatalf("chunk size mismatch: got=%d want=%d", chunkResp.Size, len(bigPayload))
+			}
+			break
+		}
+		offset = chunkResp.NextOffset
+	}
+	if !bytes.Equal(combined, bigPayload) {
+		t.Fatal("chunked media.read reassembled payload mismatch")
+	}
+}
+
+func TestResourcesRegisterRouterAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	resRouter := resources.NewRouter()
+	bridge := &extFakeResourceBridge{}
+	r := capimpl.New(capimpl.Config{})
+	registerModelMediaExtHandlers(r, Deps{Resources: resRouter, ResourceBridge: bridge})
+
+	owner := capgate.CallerIdentity{PluginID: "com.example.jira"}
+	other := capgate.CallerIdentity{PluginID: "com.example.other"}
+
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: owner, Capability: pluginapi.CapResourcesRegister, Action: "register",
+		Payload: extMustJSON(t, map[string]string{"scheme": "jira", "description": "Jira tickets"}),
+	}); err != nil {
+		t.Fatalf("resources.register failed: %v", err)
+	}
+	listed, err := resRouter.Resolve(ctx, "jira://", resources.Scope{})
+	if err != nil || !strings.Contains(listed.Content, "jira://PROJ-1") || bridge.listCalls != 1 {
+		t.Fatalf("unexpected router list: res=%+v err=%v calls=%d", listed, err, bridge.listCalls)
+	}
+	doc, err := resRouter.Resolve(ctx, "jira://PROJ-1", resources.Scope{})
+	if err != nil || !strings.Contains(doc.Content, "Ticket PROJ-1") || doc.Origin != resources.OriginPlugin(owner.PluginID) {
+		t.Fatalf("unexpected router resolve: res=%+v err=%v", doc, err)
+	}
+	if err := resRouter.Write(ctx, "jira://PROJ-1", "overwrite", resources.Scope{}); !errors.Is(err, resources.ErrReadOnly) {
+		t.Fatalf("expected ErrReadOnly on plugin scheme write, got %v", err)
+	}
+
+	for _, reserved := range []string{"file", "scratch", "http", "https", "artifact", "media", "plume", "skill"} {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: owner, Capability: pluginapi.CapResourcesRegister, Action: "register",
+			Payload: extMustJSON(t, map[string]string{"scheme": reserved}),
+		})
+		extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	}
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: other, Capability: pluginapi.CapResourcesRegister, Action: "register",
+		Payload: extMustJSON(t, map[string]string{"scheme": "jira"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: other, Capability: pluginapi.CapResourcesRegister, Action: "unregister",
+		Payload: extMustJSON(t, map[string]string{"scheme": "jira"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: owner, Capability: pluginapi.CapResourcesRegister, Action: "unregister",
+		Payload: extMustJSON(t, map[string]string{"scheme": "jira"}),
+	}); err != nil {
+		t.Fatalf("owner unregister failed: %v", err)
+	}
+	if _, err := resRouter.Resolve(ctx, "jira://PROJ-1", resources.Scope{}); !errors.Is(err, resources.ErrUnknownScheme) {
+		t.Fatalf("expected ErrUnknownScheme after unregister, got %v", err)
+	}
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: other, Capability: pluginapi.CapResourcesRegister, Action: "register",
+		Payload: extMustJSON(t, map[string]string{"scheme": "jira", "description": "Reclaimed"}),
+	}); err != nil {
+		t.Fatalf("re-register after unregister failed: %v", err)
+	}
+}
+
+func TestWorkspaceGitReadOnlyAndBoundary(t *testing.T) {
+	ctx := context.Background()
+	wsDir, dataDir, outsideDir := t.TempDir(), t.TempDir(), t.TempDir()
+	gitOps := &extFakeGitOps{}
+	r := capimpl.New(capimpl.Config{DataDir: dataDir})
+	registerModelMediaExtHandlers(r, Deps{GitOps: gitOps, DataDir: dataDir})
+	r.BindCall("call-git", &agent.ToolContext{SessionID: "sess-git", Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}})
+	caller := capgate.CallerIdentity{PluginID: "com.example.git"}
+
+	stRaw, err := r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "status", CallID: "call-git"})
+	var stObj struct {
+		Output string `json:"output"`
+		Branch string `json:"branch"`
+		Dirty  bool   `json:"dirty"`
+	}
+	if err != nil || json.Unmarshal(stRaw, &stObj) != nil || stObj.Branch != "main" || !stObj.Dirty || stObj.Output == "" {
+		t.Fatalf("git status failed: %s obj=%+v err=%v", stRaw, stObj, err)
+	}
+	diffRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "git", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]any{"op": "diff", "args": []string{"--staged", "--", "main.go"}}),
+	})
+	if err != nil || !gitOps.lastStaged || gitOps.lastPath != "main.go" || !strings.Contains(string(diffRaw), "diff --git") {
+		t.Fatalf("git diff failed: %s staged=%v path=%q err=%v", diffRaw, gitOps.lastStaged, gitOps.lastPath, err)
+	}
+	logRaw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "log", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]any{"limit": 9999}),
+	})
+	if err != nil || gitOps.lastLimit != extMaxGitLogLimit {
+		t.Fatalf("git log clamp failed: limit=%d err=%v", gitOps.lastLimit, err)
+	}
+	// workspace.git(log) 严禁返回裸 JSON 数组，必须统一返回 JSON 对象 {"output": string, "entries": [...]}。
+	if trimmedLog := bytes.TrimSpace(logRaw); len(trimmedLog) == 0 || trimmedLog[0] != '{' {
+		t.Fatalf("git log must return JSON object, got %s", logRaw)
+	}
+	var logObj struct {
+		Output  string           `json:"output"`
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.Unmarshal(logRaw, &logObj); err != nil || len(logObj.Entries) != 1 || !strings.Contains(logObj.Output, "abc1234") {
+		t.Fatalf("unexpected git log object: %s obj=%+v err=%v", logRaw, logObj, err)
+	}
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "git", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]any{"op": "log", "args": []string{"-n", "5"}}),
+	}); err != nil || gitOps.lastLimit != 5 {
+		t.Fatalf("git log args -n 5 failed: limit=%d err=%v", gitOps.lastLimit, err)
+	}
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "git", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]any{"op": "diff", "args": []string{"--output=/tmp/evil"}}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "status", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]string{"cwd": outsideDir}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "status", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]string{"cwd": dataDir}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	_, err = r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "commit", CallID: "call-git"})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "diff", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]string{"path": "--output=/tmp/evil"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapWorkspaceGit, Action: "diff", CallID: "call-git",
+		Payload: extMustJSON(t, map[string]string{"path": "../escape.txt"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+}
+
+func TestChangesManageAndSystemTrashGuards(t *testing.T) {
+	ctx := context.Background()
+	wsDir, dataDir, outsideDir := t.TempDir(), t.TempDir(), t.TempDir()
+	wsFile := filepath.Join(wsDir, "notes.txt")
+	dataFile := filepath.Join(dataDir, "sessions.db")
+	outsideFile := filepath.Join(outsideDir, "other.txt")
+	for _, p := range []string{wsFile, dataFile, outsideFile} {
+		if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	changesOps := &extFakeChangesOps{}
+	var trashedPaths []string
+	r := capimpl.New(capimpl.Config{DataDir: dataDir})
+	registerModelMediaExtHandlers(r, Deps{
+		ChangesOps: changesOps, DataDir: dataDir,
+		TrashFn: func(_ context.Context, path string) error {
+			trashedPaths = append(trashedPaths, path)
+			return nil
+		},
+	})
+	r.BindCall("call-rw", &agent.ToolContext{SessionID: "sess-rw", Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}})
+	r.BindCall("call-ro", &agent.ToolContext{SessionID: "sess-ro", Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}, EffectiveReadOnly: true})
+	caller := capgate.CallerIdentity{PluginID: "com.example.ops"}
+
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapChangesInclude, Action: "include", CallID: "call-rw",
+		Payload: extMustJSON(t, map[string]string{"path": "notes.txt"}),
+	}); err != nil || !workspace.SameFilePath(changesOps.includedPath, workspace.Canonical(wsFile)) {
+		t.Fatalf("changes.include failed: included=%q err=%v", changesOps.includedPath, err)
+	}
+	_, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapChangesInclude, Action: "revert", CallID: "call-rw",
+		Payload: extMustJSON(t, map[string]string{"path": "notes.txt"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	if _, err := r.Invoke(ctx, capgate.Request{Caller: caller, Capability: pluginapi.CapChangesManage, Action: "list", CallID: "call-ro"}); err != nil {
+		t.Fatalf("changes.manage list should succeed in read-only session: %v", err)
+	}
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapChangesManage, Action: "revert", CallID: "call-rw",
+		Payload: extMustJSON(t, map[string]string{"path": "notes.txt"}),
+	}); err != nil || !workspace.SameFilePath(changesOps.revertedPath, workspace.Canonical(wsFile)) {
+		t.Fatalf("changes.manage revert failed: reverted=%q err=%v", changesOps.revertedPath, err)
+	}
+	for _, tc := range []struct{ callID, path string }{
+		{"call-ro", "notes.txt"}, {"call-rw", dataFile}, {"call-rw", outsideFile},
+	} {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapChangesManage, Action: "revert", CallID: tc.callID,
+			Payload: extMustJSON(t, map[string]string{"path": tc.path}),
+		})
+		extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	}
+
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapSystemTrash, Action: "trash", CallID: "call-rw",
+		Payload: extMustJSON(t, map[string]string{"path": "notes.txt"}),
+	}); err != nil || len(trashedPaths) != 1 || !workspace.SameFilePath(trashedPaths[0], workspace.Canonical(wsFile)) {
+		t.Fatalf("system.trash failed: trashed=%v err=%v", trashedPaths, err)
+	}
+	for _, tc := range []struct{ callID, path string }{
+		{"call-ro", "notes.txt"}, {"call-rw", dataFile}, {"", dataFile},
+		{"call-rw", outsideFile}, {"call-rw", wsDir}, {"", outsideFile},
+	} {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapSystemTrash, CallID: tc.callID,
+			Payload: extMustJSON(t, map[string]string{"path": tc.path}),
+		})
+		extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	}
+	if linkPath := filepath.Join(wsDir, "link.txt"); os.Symlink(outsideFile, linkPath) == nil {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapSystemTrash, CallID: "call-rw",
+			Payload: extMustJSON(t, map[string]string{"path": linkPath}),
+		})
+		extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+	}
+	if len(trashedPaths) != 1 {
+		t.Fatalf("rejected system.trash calls must never invoke TrashFn, got %v", trashedPaths)
+	}
+}

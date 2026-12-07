@@ -11,9 +11,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// PanelTabContributors 返回所有已启用的 PanelTabContributor。
+// PanelTabContributors 返回所有已启用的 PanelTabContributor（含内置与外部）。
 func (r *Registry) PanelTabContributors() []PanelTabContributor {
-	return collectContributors[PanelTabContributor](r)
+	return collectMergedContributors[PanelTabContributor](r, false)
 }
 
 // PanelSpecs 聚合全部插件面板声明并按 (Order, Kind) 稳定排序。
@@ -63,6 +63,11 @@ func (r *Registry) CleanupPanelTab(tabID int, kind string) {
 	for _, pc := range all {
 		pc.CleanupPanelTab(tabID, kind)
 	}
+	for _, entry := range snapshotExternalEntries(r) {
+		if pc, ok := entry.contributor.(PanelTabContributor); ok {
+			pc.CleanupPanelTab(tabID, kind)
+		}
+	}
 }
 
 // PanelConsumesEscape 询问目标面板类型的贡献者当前 Escape 是否应被面板内部消费。
@@ -97,9 +102,9 @@ func (r *Registry) InterceptClosePanelTab(c *ui.Context, tabID int, kind string,
 	return false
 }
 
-// BuildPanelTabOverlays 渲染所有已启用 PanelTabCloseGuard 挂起的全局确认浮层（含后台标签关闭确认框）。
+// BuildPanelTabOverlays 渲染所有已启用 PanelTabCloseGuard 挂起的全局确认浮层（含内置与外部插件的后台标签关闭确认框）。
 func (r *Registry) BuildPanelTabOverlays(c *ui.Context, p theme.Palette, m locales.Messages) {
-	for _, guard := range collectContributors[PanelTabCloseGuard](r) {
+	for _, guard := range collectMergedContributors[PanelTabCloseGuard](r, false) {
 		guard.BuildPanelTabOverlay(c, p, m)
 	}
 }

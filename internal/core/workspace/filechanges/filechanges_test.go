@@ -194,6 +194,69 @@ func TestCommandObserverRecordsGitChangesAndDegradesSecretsAndBinary(t *testing.
 	}
 }
 
+func TestCommandObserverIsActiveAndPreservesFileIdentity(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("环境无 git")
+	}
+	var nilObs *CommandObserver
+	if nilObs.IsActive() {
+		t.Fatal("nil CommandObserver.IsActive 应返回 false")
+	}
+	nonGitDir := t.TempDir()
+	dataDir := t.TempDir()
+	mgr := NewManager(dataDir)
+	nonGitObs, err := mgr.BeginCommandObservation(context.Background(), "s-nongit", nonGitDir, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nonGitObs.IsActive() {
+		nonGitObs.Finish(context.Background())
+		t.Fatal("非 Git 目录 CommandObserver.IsActive 应返回 false")
+	}
+	nonGitObs.Finish(context.Background())
+
+	ws := t.TempDir()
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v %s", args, err, out)
+		}
+	}
+	runGit("init")
+	target := filepath.Join(ws, "a.go")
+	_ = os.WriteFile(target, []byte("v0\n"), 0o644)
+	runGit("add", "a.go")
+	runGit("commit", "-m", "init")
+	// 预先制造脏文件，验证启动前采样到的 beforeEnt.stat 与写后 afterEnt.stat 均完整落盘。
+	_ = os.WriteFile(target, []byte("v1\n"), 0o644)
+
+	obs, err := mgr.BeginCommandObservation(context.Background(), "s-stat", ws, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !obs.IsActive() {
+		obs.Finish(context.Background())
+		t.Fatal("正常 Git 仓库 CommandObserver.IsActive 应返回 true")
+	}
+	_ = os.WriteFile(target, []byte("v2-longer\n"), 0o644)
+	ref := obs.Finish(context.Background())
+	if ref == nil || len(ref.IDs) != 1 {
+		t.Fatalf("期望记录 1 条命令观测快照，got=%+v", ref)
+	}
+	rec, err := mgr.Store.Load("s-stat", ref.IDs[0])
+	if err != nil {
+		t.Fatalf("Load snapshot: %v", err)
+	}
+	if rec.BeforeStat == nil || rec.AfterStat == nil {
+		t.Fatalf("CommandObserver.Finish 必须保留 BeforeStat 与 AfterStat: %+v", rec)
+	}
+	if rec.BeforeStat.Size != int64(len("v1\n")) || rec.AfterStat.Size != int64(len("v2-longer\n")) {
+		t.Fatalf("BeforeStat/AfterStat 大小不符: before=%+v after=%+v", rec.BeforeStat, rec.AfterStat)
+	}
+}
+
 func TestCommandObserverPinsPreCommandHeadSHA(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("环境无 git")
@@ -290,4 +353,49 @@ func TestChangeLockBackgroundMutationPerCWDAndUndoBlock(t *testing.T) {
 		t.Fatalf("后台写锁释放后 projA 撤销应恢复放行：%v", err)
 	}
 	relA()
+}
+
+func BenchmarkBeginCommandObservation(b *testing.B) {
+	if _, err := exec.LookPath("git"); err != nil {
+		b.Skip("环境无 git")
+	}
+	ws := b.TempDir()
+	dataDir := b.TempDir()
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			b.Fatalf("git %v failed: %v %s", args, err, out)
+		}
+	}
+	runGit("init")
+	for i := 0; i < 10; i++ {
+		name := filepath.Join(ws, "file_"+string(rune('a'+i))+".txt")
+		if err := os.WriteFile(name, []byte("initial content line 1\ninitial content line 2\n"), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+	// 制造 1 个已脏文件，覆盖脏区列表与预采样路径。
+	if err := os.WriteFile(filepath.Join(ws, "file_a.txt"), []byte("dirty content before observation\n"), 0o644); err != nil {
+		b.Fatal(err)
+	}
+
+	mgr := NewManager(dataDir)
+	ctx := context.Background()
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		obs, err := mgr.BeginCommandObservation(ctx, "bench-sess", ws, dataDir)
+		if err != nil {
+			b.Fatalf("BeginCommandObservation failed: %v", err)
+		}
+		b.StopTimer()
+		obs.Finish(canceledCtx)
+		b.StartTimer()
+	}
 }

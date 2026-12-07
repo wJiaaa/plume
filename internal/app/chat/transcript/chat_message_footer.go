@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	chatrun "plume/internal/app/chat/running"
@@ -347,34 +346,20 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 				}
 			})
 		}
+		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done && (cp == nil || !cp.IsChild()) {
+			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
+				if sid != "" && a.host.ForkAtMessageFor != nil {
+					a.host.ForkAtMessageFor(sid, m)
+				} else if a.host.ForkAtMessage != nil {
+					a.host.ForkAtMessage(m)
+				}
+			})
+		}
+		if a.RT != nil && a.RT.Plugins != nil {
+			a.RT.Plugins.BuildReplyActions(c, p, sid)
+		}
 	})
-}
-
-func formatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {
-	return formatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)
-}
-
-func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (badge, tip string) {
-	if stats == nil || stats.TotalDuration <= 0 {
-		return "", ""
-	}
-	decode := stats.DecodeDuration
-	if decode <= 0 {
-		decode = stats.TotalDuration
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		badge = fmt.Sprintf("%s · %.1f tok/s", kit.FormatSpan(stats.TotalDuration), float64(stats.OutputTokens)/decode.Seconds())
-	} else {
-		badge = kit.FormatSpan(stats.TotalDuration)
-	}
-	var lines []string
-	if stats.ModelDuration > 0 && stats.RequestCount > 0 {
-		lines = append(lines, m.ChatTurnMetaSummary(kit.FormatSpan(stats.TotalDuration), kit.FormatSpan(stats.ModelDuration), stats.RequestCount))
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		lines = append(lines, m.ChatTurnMetaDecode(stats.OutputTokens, kit.FormatSpan(decode)))
-	}
-	return badge, strings.Join(lines, "\n")
+	a.buildExternalTurnFooterFor(c, cp, sid, m.Id, p)
 }
 
 func (a *view) copyMiniButtonFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {

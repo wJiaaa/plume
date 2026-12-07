@@ -1,0 +1,364 @@
+// compat.go 实现进程内 LLM 运行期 400 参数自适应降级、推理回放梯子/补空串学习与流式 <think> 拆分器。
+// 所有学习结论仅驻留内存不落盘，严格按 (provider, model) 隔离，对齐旧版 request-params-compat / reasoning-compat / think-tag。
+package llm
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// DroppedParam 表示端点拒绝后可在后续请求中安全撤回的非必需请求参数。
+type DroppedParam string
+
+const (
+	ParamReasoningOff     DroppedParam = "reasoning-off"
+	ParamReasoningSummary DroppedParam = "reasoning-summary"
+	ParamToolChoice       DroppedParam = "tool-choice"
+	ParamSampling         DroppedParam = "sampling"
+	ParamIncludeEncrypted DroppedParam = "include-encrypted"
+	ParamCacheKey         DroppedParam = "cache-key"
+	ParamCacheControl     DroppedParam = "cache-control"
+)
+
+// SentParams 记录本次请求实际发出的易被拒绝参数，防止未发该参数时误学降级。
+type SentParams struct {
+	ReasoningOff bool
+}
+
+// ReasoningReplay 表示助手历史推理块在下一轮请求里的回放档位（从严到宽单调降级）。
+type ReasoningReplay string
+
+const (
+	ReasoningReplayAll     ReasoningReplay = "replay"
+	ReasoningReplayHandled ReasoningReplay = "handled"
+	ReasoningReplayOmit    ReasoningReplay = "omit"
+)
+
+// ThinkTagField 标记由正文开头内联 <think>...</think> 切出的思考块（回放时原样包回正文前）。
+const ThinkTagField = "<think>"
+
+// ResponsesReasoningField 标记来自 OpenAI Responses 协议的推理块，防止被误当作 Anthropic 原生签名块回发。
+const ResponsesReasoningField = "responses"
+
+// UnmarshalJSON 在读取历史持久化消息时同时兼容旧版 Electron 键名 "encrypted" 与新版 "encryptedContent"。
+func (c *Content) UnmarshalJSON(data []byte) error {
+	type contentAlias Content
+	var raw struct {
+		contentAlias
+		LegacyEncrypted string `json:"encrypted"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*c = Content(raw.contentAlias)
+	if c.EncryptedContent == "" && raw.LegacyEncrypted != "" {
+		c.EncryptedContent = raw.LegacyEncrypted
+	}
+	return nil
+}
+
+type paramSignal struct {
+	pattern *regexp.Regexp
+	drop    DroppedParam
+}
+
+var requestParamSignals = []paramSignal{
+	{
+		pattern: regexp.MustCompile(`(?i)none is not a valid ThinkingLevel|(?:Invalid|Unsupported) value: ['"]none['"]|reasoning[._]effort[^.\n]{0,40}?['"` + "`" + `]none['"` + "`" + `][^.\n]{0,40}?(?:not supported|unsupported|invalid|not a valid|not allowed)|reasoning[._]effort['"` + "`" + `]?[^.\n]{0,40}?(?:does not support|not supported|unsupported|invalid|not allowed)[^.\n]{0,20}?['"` + "`" + `]none['"` + "`" + `]|thinking_level'[^'\n]{0,200}?\\?"none\\?"`),
+		drop:    ParamReasoningOff,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)must be verified to generate reasoning summar|reasoning\.summary`),
+		drop:    ParamReasoningSummary,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)tool_choice`),
+		drop:    ParamToolChoice,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)(?:unsupported\s+(?:value|parameter)\s*:\s*)?["'` + "`" + `]?(?:temperature|top_p|top_k|min_p|frequency_penalty|presence_penalty|repetition_penalty)["'` + "`" + `]?[^.]{0,60}?(?:does not support|is not supported|not supported with this model|only the default)`),
+		drop:    ParamSampling,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)include.{0,30}encrypted_content|encrypted_content.{0,30}(?:not supported|unsupported|invalid)`),
+		drop:    ParamIncludeEncrypted,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)prompt_cache_key`),
+		drop:    ParamCacheKey,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)cache_control`),
+		drop:    ParamCacheControl,
+	},
+}
+
+var (
+	reasoningRequiresRe = regexp.MustCompile(`(?i)reasoning(?:_content|_text)?.{0,40}must be passed back`)
+	reasoningRejectsRe  = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)thinking\.(?:thinking|signature).{0,20}(?:required|missing)`),
+		regexp.MustCompile(`(?i)Expected a\(n\) 'messages' array element to be an object`),
+		regexp.MustCompile(`(?i)maximum length 0`),
+	}
+	reasoningRejectsFieldRe = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\breasoning_(?:content|text)\b[\s\S]{0,60}?(?:extra inputs are not permitted|extra_forbidden|unsupported|not supported|unrecognized|unknown|not permitted|not allowed)`),
+		regexp.MustCompile(`(?i)(?:extra_forbidden|unknown field|unrecognized (?:request )?argument|unknown (?:parameter|argument|property))[\s\S]{0,80}?\breasoning_(?:content|text)\b`),
+		regexp.MustCompile(`(?i)messages[^\]]{0,30}?\breasoning(?:[^.\w]|$)[\s\S]{0,60}?(?:extra inputs are not permitted|extra_forbidden|unsupported|not supported|unrecognized|unknown|not permitted|not allowed)`),
+	}
+)
+
+type compatRegistry struct {
+	mu      sync.RWMutex
+	dropped map[string]map[DroppedParam]bool
+	replay  map[string]ReasoningReplay
+	retried map[string]bool
+	padded  map[string]bool
+}
+
+var globalCompat = &compatRegistry{
+	dropped: map[string]map[DroppedParam]bool{},
+	replay:  map[string]ReasoningReplay{},
+	retried: map[string]bool{},
+	padded:  map[string]bool{},
+}
+
+func compatKey(providerID, modelID string) string {
+	return strings.ToLower(strings.TrimSpace(providerID)) + "\x00" + strings.ToLower(strings.TrimSpace(modelID))
+}
+
+// IsParamDropped 报告该 (provider, model) 是否已学到应撤回指定请求参数。
+func IsParamDropped(providerID, modelID string, param DroppedParam) bool {
+	k := compatKey(providerID, modelID)
+	globalCompat.mu.RLock()
+	defer globalCompat.mu.RUnlock()
+	return globalCompat.dropped[k][param]
+}
+
+// LearnDroppedParam 根据 400 错误文本识别并记住被端点拒绝的参数；仅在学到新降级时返回 true。
+func LearnDroppedParam(providerID, modelID, errText string, sent *SentParams) bool {
+	if strings.TrimSpace(errText) == "" {
+		return false
+	}
+	var hit DroppedParam
+	for _, sig := range requestParamSignals {
+		if !sig.pattern.MatchString(errText) {
+			continue
+		}
+		if sig.drop == ParamReasoningOff && sent != nil && !sent.ReasoningOff {
+			continue
+		}
+		hit = sig.drop
+		break
+	}
+	if hit == "" {
+		return false
+	}
+	k := compatKey(providerID, modelID)
+	globalCompat.mu.Lock()
+	defer globalCompat.mu.Unlock()
+	set := globalCompat.dropped[k]
+	if set == nil {
+		set = map[DroppedParam]bool{}
+		globalCompat.dropped[k] = set
+	}
+	if set[hit] {
+		return false
+	}
+	set[hit] = true
+	return true
+}
+
+// GetReasoningReplay 返回指定模型当前应采用的推理回放档位（缺省为 ReasoningReplayAll）。
+func GetReasoningReplay(providerID, modelID string) ReasoningReplay {
+	k := compatKey(providerID, modelID)
+	globalCompat.mu.RLock()
+	defer globalCompat.mu.RUnlock()
+	if v, ok := globalCompat.replay[k]; ok {
+		return v
+	}
+	return ReasoningReplayAll
+}
+
+// PadsMissingReasoning 返回 Chat Completions 历史工具助手轮缺推理时是否应补空串 reasoning_content。
+func PadsMissingReasoning(providerID, modelID string) bool {
+	k := compatKey(providerID, modelID)
+	globalCompat.mu.RLock()
+	defer globalCompat.mu.RUnlock()
+	return globalCompat.padded[k]
+}
+
+// LearnReasoningPadding 当端点报 reasoning_content must be passed back 且已在顶格档位时学会补空串。
+func LearnReasoningPadding(providerID, modelID, errText string) bool {
+	if !reasoningRequiresRe.MatchString(errText) {
+		return false
+	}
+	k := compatKey(providerID, modelID)
+	globalCompat.mu.Lock()
+	defer globalCompat.mu.Unlock()
+	cur := globalCompat.replay[k]
+	if cur == "" {
+		cur = ReasoningReplayAll
+	}
+	if cur != ReasoningReplayAll || globalCompat.padded[k] {
+		return false
+	}
+	globalCompat.padded[k] = true
+	return true
+}
+
+// LearnReasoningCompat 根据端点错误文本调整推理回放梯子（all -> handled -> omit 或一步直退 omit）。
+func LearnReasoningCompat(providerID, modelID, errText string) bool {
+	if strings.TrimSpace(errText) == "" {
+		return false
+	}
+	k := compatKey(providerID, modelID)
+	globalCompat.mu.Lock()
+	defer globalCompat.mu.Unlock()
+	cur := globalCompat.replay[k]
+	if cur == "" {
+		cur = ReasoningReplayAll
+	}
+	if reasoningRequiresRe.MatchString(errText) {
+		if cur != ReasoningReplayAll {
+			globalCompat.replay[k] = ReasoningReplayAll
+			return true
+		}
+		if !globalCompat.retried[k] {
+			globalCompat.retried[k] = true
+			return true
+		}
+		return false
+	}
+	for _, re := range reasoningRejectsFieldRe {
+		if re.MatchString(errText) {
+			if cur == ReasoningReplayOmit {
+				return false
+			}
+			globalCompat.replay[k] = ReasoningReplayOmit
+			return true
+		}
+	}
+	for _, re := range reasoningRejectsRe {
+		if re.MatchString(errText) {
+			switch cur {
+			case ReasoningReplayAll:
+				globalCompat.replay[k] = ReasoningReplayHandled
+				return true
+			case ReasoningReplayHandled:
+				globalCompat.replay[k] = ReasoningReplayOmit
+				return true
+			default:
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// ResetCompatForTest 清空全部运行期兼容学习表，仅供单元测试隔离使用。
+func ResetCompatForTest() {
+	globalCompat.mu.Lock()
+	globalCompat.dropped = map[string]map[DroppedParam]bool{}
+	globalCompat.replay = map[string]ReasoningReplay{}
+	globalCompat.retried = map[string]bool{}
+	globalCompat.padded = map[string]bool{}
+	globalCompat.mu.Unlock()
+}
+
+// ThinkSegment 表示流式 <think> 拆分器切出的单段思考或正文增量。
+type ThinkSegment struct {
+	Thinking bool
+	Text     string
+}
+
+const (
+	thinkOpenTag  = "<think>"
+	thinkCloseTag = "</think>"
+)
+
+// ThinkTagSplitter 将回复最开头（允许前导空白）的内联 <think>...</think> 流式切分为思考与正文，
+// 正确处理跨 SSE chunk 切割的标签边界，并忽略正文中间出现的讨论性 <think> 文本。
+type ThinkTagSplitter struct {
+	state uint8 // 0=start, 1=inside, 2=after, 3=text
+	held  string
+}
+
+// NewThinkTagSplitter 构造一个新的流式 <think> 拆分器。
+func NewThinkTagSplitter() *ThinkTagSplitter { return &ThinkTagSplitter{} }
+
+// Push 消费单个流式正文增量并返回可立即派发的思考/正文片段。
+func (s *ThinkTagSplitter) Push(chunk string) []ThinkSegment {
+	if chunk == "" {
+		return nil
+	}
+	if s.state == 3 {
+		return []ThinkSegment{{Thinking: false, Text: chunk}}
+	}
+	var out []ThinkSegment
+	rest := chunk
+	if s.state == 0 {
+		buffered := s.held + rest
+		trimmed := strings.TrimLeft(buffered, " \t\r\n")
+		if strings.HasPrefix(trimmed, thinkOpenTag) {
+			s.state = 1
+			s.held = ""
+			rest = trimmed[len(thinkOpenTag):]
+		} else if strings.HasPrefix(thinkOpenTag, trimmed) {
+			s.held = buffered
+			return out
+		} else {
+			s.state = 3
+			s.held = ""
+			return []ThinkSegment{{Thinking: false, Text: buffered}}
+		}
+	}
+	if s.state == 1 {
+		buffered := s.held + rest
+		idx := strings.Index(buffered, thinkCloseTag)
+		if idx < 0 {
+			keep := partialTagSuffix(buffered, thinkCloseTag)
+			s.held = buffered[len(buffered)-keep:]
+			if thinking := buffered[:len(buffered)-keep]; thinking != "" {
+				out = append(out, ThinkSegment{Thinking: true, Text: thinking})
+			}
+			return out
+		}
+		s.held = ""
+		if idx > 0 {
+			out = append(out, ThinkSegment{Thinking: true, Text: buffered[:idx]})
+		}
+		s.state = 2
+		rest = buffered[idx+len(thinkCloseTag):]
+	}
+	if s.state == 2 {
+		rest = strings.TrimLeft(rest, " \t\r\n")
+		if rest == "" {
+			return out
+		}
+		s.state = 3
+	}
+	out = append(out, ThinkSegment{Thinking: false, Text: rest})
+	return out
+}
+
+// End 在流结束时冲刷残留缓冲（未闭合 <think> 内的残留按思考交出）。
+func (s *ThinkTagSplitter) End() []ThinkSegment {
+	held := s.held
+	s.held = ""
+	if held == "" {
+		return nil
+	}
+	return []ThinkSegment{{Thinking: s.state == 1, Text: held}}
+}
+
+func partialTagSuffix(text, tag string) int {
+	maxLen := min(len(tag)-1, len(text))
+	for l := maxLen; l > 0; l-- {
+		if strings.HasSuffix(text, tag[:l]) {
+			return l
+		}
+	}
+	return 0
+}

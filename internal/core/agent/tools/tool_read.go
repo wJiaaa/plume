@@ -79,24 +79,33 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if err := json.Unmarshal(rawInput, &args); err != nil || strings.TrimSpace(args.Path) == "" {
 		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("read")}
 	}
-	// 1. 支持直接只读解析 artifact:// / scratch:// 等已注册资源协议。
+	// 1. 支持直接只读解析 artifact:// / scratch:// 等已注册资源协议；
+	// 可定位到磁盘的 scratch:// 文件复用本地读盘管线，确保图片/PDF/二进制识别与行区间 MarkFileRead 一致。
+	var abs, shown string
+	scratchRangeRead := false
 	if tc != nil && tc.Resources != nil && tc.Resources.CanResolve(args.Path) {
-		res, err := tc.Resources.Resolve(ctx, args.Path, resources.Scope{SessionID: tc.SessionID})
-		if err != nil {
-			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
+		abs, shown, scratchRangeRead = resolveScratchReadTarget(ctx, tc, args.Path, &args.Offset, &args.Limit)
+		if abs == "" {
+			res, err := tc.Resources.Resolve(ctx, args.Path, resources.Scope{SessionID: tc.SessionID})
+			if err != nil {
+				return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
+			}
+			text, lineCount := formatResourceSlice(res.Content, res.URL, args.Offset, args.Limit)
+			if res.Origin != "" {
+				text = fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
+			}
+			return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(res.URL, lineCount)}
 		}
-		text, lineCount := formatResourceSlice(res.Content, res.URL, args.Offset, args.Limit)
-		if res.Origin != "" {
-			text = fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
-		}
-		return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(res.URL, lineCount)}
 	}
 
-	abs, denied := checkReadApproval(ctx, tc, "read", args.Path)
-	if denied != nil {
-		return *denied
+	if abs == "" {
+		var denied *agent.ToolOutput
+		abs, denied = checkReadApproval(ctx, tc, "read", args.Path)
+		if denied != nil {
+			return *denied
+		}
+		shown = workspace.DisplayPath(tc.Scope.CWD, abs)
 	}
-	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
 	info, err := os.Stat(abs)
 	if err != nil {
 		msg := err.Error()
@@ -210,7 +219,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	decoded, _ := decodeTextLayout(raw)
 	allowOutline := args.Offset == 0 && args.Limit == 0 && args.CharOffset == 0 && args.CharLimit == 0 && outlineCodeExts[ext]
 	text, lineCount, partial := formatReadContent(decoded, shown, args.Offset, args.Limit, args.CharOffset, args.CharLimit, allowOutline)
-	MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, partial, true)
+	MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, partial || scratchRangeRead, true)
 	return agent.ToolOutput{
 		Content: text,
 		Summary: locales.ToolSummaryReadPathLines(shown, lineCount),

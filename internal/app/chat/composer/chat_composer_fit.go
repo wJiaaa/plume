@@ -40,18 +40,11 @@ const (
 )
 
 type ComposerFitMetrics struct {
-	InnerW              float32
-	PermFullW           float32
-	PermIconW           float32
-	ShowScreenshot      bool
-	HasMeter            bool
-	HasModel            bool
-	ModelNameW          float32
-	ModelChromeW        float32
-	ModelCompactChromeW float32
-	ThinkingW           float32
-	ThinkingIconW       float32
-	ConnectMagpieW      float32
+	InnerW, PermFullW, PermIconW, ExternalLeftW float32
+	ShowScreenshot, HasMeter, HasModel          bool
+	ModelNameW, ModelChromeW                    float32
+	ModelCompactChromeW                         float32
+	ThinkingW, ThinkingIconW, ConnectMagpieW    float32
 }
 
 // composerFitSettle 从全量展示开始逐级试探，停在第一个不再紧迫或不再溢出的级别（纯函数，对齐 fit.ts settle）。
@@ -92,6 +85,7 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 	if m.ShowScreenshot && level < ComposerFitNoMeter {
 		addLeft(ComposerBarButtonSize)
 	}
+	addLeft(m.ExternalLeftW)
 	if m.HasModel {
 		chromeW := m.ModelChromeW
 		thinkW := m.ThinkingW
@@ -136,7 +130,7 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 }
 
 // measureComposerFitLevelFor 根据当前帧目标窗格卡片宽度与各按钮文案实测宽度同步计算退让级别。
-func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool) int {
+func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
 	if cardW <= 0 {
 		return ComposerFitAll
 	}
@@ -154,6 +148,7 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		PermFullW:           48 + permTextW, // padX(14) + icon(14) + 2*gap(8) + chevron(12)
 		PermIconW:           ComposerBarButtonSize,
 		ShowScreenshot:      a.showScreenshotInComposer(isChild),
+		ExternalLeftW:       extLeftW,
 		HasMeter:            hasCtx,
 		HasModel:            hasModel,
 		ModelChromeW:        ComposerModelChromeWidth,
@@ -180,7 +175,10 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 	m := locales.In(c.Locale())
 	isChild := pc.cp.Mode == pane.ModeChild
 	ctxInfo, hasCtx := a.contextUsageForPane(pc)
-	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel)
+	bar := ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(2, 12, 10, 12).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap)
+	extItemsW := ui.Local(bar, pc.scoped("composer-ext-items-w"), func() float32 { return 0 })
+	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel, *extItemsW)
 	permIconOnly := fitLevel >= ComposerFitNoPermLabel
 	showMeter := fitLevel < ComposerFitNoMeter
 	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
@@ -191,60 +189,72 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 	reduced := a.ReduceMotion(c)
 	microSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}
 
-	ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(2, 12, 10, 12).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap).Children(func() {
-		// 左侧工具栏：附件 + 模型/推理强度，窄栏时允许模型名安全截断不挤出右侧控件。
+	bar.Children(func() {
+		steer, disabled := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled
+		// 左侧工具栏：附件 +（非 Steer 时）截图/扩展项/模型与推理强度（或只读模型徽章），窄栏由模型名截断让位。
 		ui.Row(pc.key(c, "composer-bar-left")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
 			attBtn := ui.ButtonBase(pc.key(c, "composer-attach")).Size(28, 28).Shrink(0).Radius(14).Center().
-				Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
-			p.Hover(attBtn)
+				Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
 			attFg := p.Icon
 			attTargetScale := float32(1)
-			if attBtn.Pressed() {
-				attBtn.Background(p.Elevated)
-				attFg = p.Ink
-				attTargetScale = theme.PressScaleDown
-			} else if attBtn.Hovered() {
-				attBtn.Background(p.CardHover)
-				attFg = p.Ink
-				attTargetScale = 1.04
+			if disabled {
+				attBtn.Disabled(true).Opacity(0.45)
+			} else {
+				attBtn.Cursor(ui.CursorPointer)
+				p.Hover(attBtn)
+				if attBtn.Pressed() {
+					attBtn.Background(p.Elevated)
+					attFg = p.Ink
+					attTargetScale = theme.PressScaleDown
+				} else if attBtn.Hovered() {
+					attBtn.Background(p.CardHover)
+					attFg = p.Ink
+					attTargetScale = 1.04
+				}
+				attBtn.OnClick(func() { a.openAttachmentsDialogFor(pc) })
 			}
 			if s := anim.AnimateToOrJump(attBtn, "attach-scale", attTargetScale, microSpring, reduced); s != 1 {
 				attBtn.TransformOrigin(0.5, 0.5).Scale(s, s)
 			}
 			attBtn.Children(func() {
-				kit.AnimatedIcon(c, pc.scoped("composer-attach-plus"), icons.Plus, 15, attFg, attBtn.Hovered(), reduced)
-			})
-			attBtn.OnClick(func() {
-				a.openAttachmentsDialogFor(pc)
+				kit.AnimatedIcon(c, pc.scoped("composer-attach-plus"), icons.Plus, 15, attFg, !disabled && attBtn.Hovered(), reduced)
 			})
 
-			if showMeter && a.showScreenshotInComposer(isChild) {
-				a.buildComposerScreenshotButtonFor(c, pc, p, m)
+			if !steer {
+				if showMeter && a.showScreenshotInComposer(isChild) {
+					a.buildComposerScreenshotButtonFor(c, pc, p, m)
+				}
+				*extItemsW = a.buildExternalComposerItemsFor(c, p, pc)
 			}
-			if hasModel {
+			if hasModel && pc.cp.Child.ReadOnlyModelBadge {
+				if pc.sid != "" {
+					modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, c, p, pc.cp, pc.cp.Child.ModelBadgeTip)
+				}
+			} else if hasModel && !steer {
 				modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, c, p, thinkIconOnly, pc.cp)
 				chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, c, p, thinkIconOnly, pc.cp)
-			} else {
+			} else if !steer {
 				a.buildConnectMagpieButtonFor(c, pc, p)
 			}
 		})
 
 		// 右侧工具栏：固定不收缩，权限签、上下文圆环与正圆主操作按钮稳妥贴齐卡片右内边距。
 		ui.Row(pc.key(c, "composer-bar-right")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
-			chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
-			if hasCtx && showMeter {
+			if !steer {
+				chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
+			}
+			if hasCtx && (showMeter || (steer && pc.sid != "")) {
 				a.buildContextRingTriggerFor(c, pc, ctxInfo, p)
 			}
 
-			// 发送与停止共用右侧正圆形主操作按钮（30×30，高对比度实心圆，带悬停微抬与按压微弹微动效）。
+			// 发送与停止共用右侧正圆形主操作按钮（SteerMode 下始终维持发送键，停止按钮在面板顶栏）。
 			action := ui.ButtonBase(pc.key(c, "send-stop")).Size(ComposerSendButtonSize, ComposerSendButtonSize).
 				Shrink(0).Radius(ComposerSendButtonSize / 2).Center()
 			p.Hover(action)
 			icon, iconSize, iconColor := icons.Send, float32(15), p.Float
 			sendTargetScale := float32(1)
 			switch {
-			case running:
+			case running && !steer:
 				bg := p.Ink
 				if action.Pressed() {
 					bg = p.Ink.Alpha(0.76)
@@ -262,7 +272,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 						a.host.StopCurrent()
 					}
 				})
-			case canSend:
+			case canSend && !disabled:
 				bg := p.Ink
 				if action.Pressed() {
 					bg = p.Ink.Alpha(0.76)
@@ -281,7 +291,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				action.TransformOrigin(0.5, 0.5).Scale(s, s)
 			}
 			action.Children(func() {
-				kit.AnimatedIcon(c, pc.scoped("send-stop-ico"), icon, iconSize, iconColor, (running || canSend) && action.Hovered(), reduced)
+				kit.AnimatedIcon(c, pc.scoped("send-stop-ico"), icon, iconSize, iconColor, ((running && !steer) || (canSend && !disabled)) && action.Hovered(), reduced)
 			})
 		})
 	})

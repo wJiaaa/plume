@@ -88,24 +88,52 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 	if err := reg.ActivateAll(nil); err != nil {
 		t.Fatal(err)
 	}
+	extReadyEnabled := true
+	var extToggleErr error
+	var extToggles []string
+	reg.SetExternalToggle(func(id string, enabled bool) error {
+		if extToggleErr != nil {
+			return extToggleErr
+		}
+		if id == "vendor.ext-ready" {
+			extReadyEnabled = enabled
+		}
+		state := "off"
+		if enabled {
+			state = "on"
+		}
+		extToggles = append(extToggles, id+":"+state)
+		return nil
+	})
 	reg.SetExternalProvider(func() []stateplugins.PluginOverview {
+		readyStatus := stateplugins.StatusDisabled
+		if extReadyEnabled {
+			readyStatus = stateplugins.StatusEnabled
+		}
 		return []stateplugins.PluginOverview{
 			{
-				ID:        "vendor.ext-denied",
-				Name:      "External Sandbox Tool",
-				Version:   "0.9.0",
-				Source:    stateplugins.SourceExternal,
-				Status:    stateplugins.StatusUnavailable,
-				Reason:    "isolation_unavailable: sandbox disabled",
-				ToolCount: 1,
+				ID:           "vendor.ext-denied",
+				Name:         "External Sandbox Tool",
+				Version:      "0.9.0",
+				Source:       stateplugins.SourceExternal,
+				Origin:       "market",
+				Runtime:      "native-bin",
+				Status:       stateplugins.StatusUnavailable,
+				Reason:       "isolation_unavailable: sandbox disabled",
+				ToolCount:    1,
+				Capabilities: []string{"workspace.read"},
 			},
 			{
-				ID:        "vendor.ext-ready",
-				Name:      "External Ready Tool",
-				Version:   "1.2.0",
-				Source:    stateplugins.SourceExternal,
-				Status:    stateplugins.StatusEnabled,
-				ToolCount: 3,
+				ID:           "vendor.ext-ready",
+				Name:         "External Ready Tool",
+				Version:      "1.2.0",
+				Source:       stateplugins.SourceExternal,
+				Origin:       "local",
+				Runtime:      "node",
+				Status:       readyStatus,
+				CanDisable:   true,
+				ToolCount:    3,
+				Capabilities: []string{"workspace.read", "workspace.write", "net.fetch", "store.read", "ui.publish", "model.complete"},
 			},
 		}
 	})
@@ -142,9 +170,9 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		ui.Scroll(c.Key("test-scroll")).Fill().Children(func() {
 			BuildPage(c, p, m, st, host)
 		})
-	}, 760, 720)
+	}, 760, 860)
 
-	// 1. 首帧验证内置+外部列表、状态、工具数与 isolation_unavailable 原因徽标。
+	// 1. 首帧验证内置+外部列表、状态、运行时/来源/权限摘要徽标与 isolation_unavailable 原因徽标，且不再展示只读硬编码。
 	tester.Frame()
 	for _, want := range []string{
 		m.SettingsPluginsTitle(),
@@ -155,14 +183,28 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		m.SettingsPluginsAlwaysOn(),
 		m.SettingsPluginsToolCount(2),
 		"External Sandbox Tool",
+		"Native",
+		"market",
 		"isolation_unavailable",
 		m.SettingsPluginsReasonIsolation(),
 		"External Ready Tool",
-		m.SettingsPluginsReadOnly(),
+		"Node",
+		"local",
+		"workspace.read",
+		"workspace.write",
+		"net.fetch",
+		"store.read",
+		"+2",
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("插件设置页缺少预期文本 %q，实际文本：%q", want, tester.Texts())
 		}
+	}
+	if tester.HasText("只读") || tester.HasText("Read-only") {
+		t.Fatalf("外部插件行不应再展示静态只读徽标，实际文本：%q", tester.Texts())
+	}
+	if tester.HasText("ui.publish") || tester.HasText("model.complete") {
+		t.Fatalf("权限摘要应最多展示前 4 项并以 +N 折叠溢出，实际文本：%q", tester.Texts())
 	}
 
 	// 2. 点击「配置」展开 SettingsContributor 原生配置区，再次点击收起。
@@ -215,12 +257,159 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		t.Fatalf("恢复启用失败: enabled=%v pref=%v err=%q", reg.IsEnabled("plume.split-view"), pref.PluginEnabled("plume.split-view", false), st.Error)
 	}
 
-	// 4. 切换暗色主题多帧渲染无 panic。
+	// 4. 点击外部插件开关：验证触发 host.SetEnabled、委托外部切换并支持失败报错与恢复。
+	extSwitchLabel := m.SettingsPluginsToggleLabel("External Ready Tool")
+	if err := tester.Click(extSwitchLabel); err != nil {
+		t.Fatalf("点击外部插件开关失败: %v", err)
+	}
+	tester.Frame()
+	if extReadyEnabled || pref.PluginEnabled("vendor.ext-ready", true) || len(extToggles) != 1 || extToggles[0] != "vendor.ext-ready:off" {
+		t.Fatalf("外部插件停用未生效: enabled=%v pref=%v toggles=%v", extReadyEnabled, pref.PluginEnabled("vendor.ext-ready", true), extToggles)
+	}
+	extToggleErr = errors.New("quota_exceeded")
+	if err := tester.Click(extSwitchLabel); err != nil {
+		t.Fatalf("点击外部插件重试开关失败: %v", err)
+	}
+	tester.Frame()
+	if st.Error == "" || !tester.HasText("quota_exceeded") {
+		t.Fatalf("外部插件启用失败应写入 st.Error 并展示横幅，st.Error=%q texts=%q", st.Error, tester.Texts())
+	}
+	extToggleErr = nil
+	if err := tester.Click(extSwitchLabel); err != nil {
+		t.Fatalf("外部插件恢复点击开关失败: %v", err)
+	}
+	tester.Frame()
+	if !extReadyEnabled || st.Error != "" || len(extToggles) != 2 || extToggles[1] != "vendor.ext-ready:on" {
+		t.Fatalf("外部插件恢复启用失败: enabled=%v err=%q toggles=%v", extReadyEnabled, st.Error, extToggles)
+	}
+
+	// 5. 切换暗色主题多帧渲染无 panic。
 	dark = true
 	tester.Frame()
 	tester.Frame()
 	dark = false
 	tester.Frame()
+}
+
+func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
+	st := StateFor(new(any))
+	m := locales.In("zh-Hans")
+	var toggledID string
+	var toggledVal bool
+	host := Host{
+		Reduced: true,
+		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+			return []stateplugins.PluginOverview{
+				{
+					ID:           "vendor.dep-missing",
+					Name:         "Dep Missing Plugin",
+					Version:      "2.0.0",
+					Source:       stateplugins.SourceExternal,
+					Origin:       "market",
+					Runtime:      "node",
+					Status:       stateplugins.StatusUnavailable,
+					Reason:       "dependency_missing: auth.service",
+					CanDisable:   true,
+					HasSettings:  true,
+					ToolCount:    1,
+					Capabilities: []string{"settings.read", "store.read"},
+				},
+				{
+					ID:      "vendor.quota-hit",
+					Name:    "Quota Plugin",
+					Version: "2.1.0",
+					Source:  stateplugins.SourceExternal,
+					Origin:  "env",
+					Runtime: "native-bin",
+					Status:  stateplugins.StatusUnavailable,
+					Reason:  "quota_exceeded",
+				},
+				{
+					ID:                "vendor.local-pending",
+					Name:              "Local Pending Plugin",
+					Version:           "0.1.0",
+					Source:            stateplugins.SourceExternal,
+					Origin:            "local",
+					Runtime:           "node",
+					LocalTrustPending: true,
+					Status:            stateplugins.StatusDisabled,
+				},
+				{
+					ID:                "vendor.local-changed",
+					Name:              "Local Changed Plugin",
+					Version:           "0.2.0",
+					Source:            stateplugins.SourceExternal,
+					Origin:            "local",
+					Runtime:           "native-bin",
+					LocalTrustPending: true,
+					Status:            stateplugins.StatusDisabled,
+					Reason:            "local_digest_changed",
+				},
+			}
+		},
+		SetEnabled: func(pluginID string, enabled bool) error {
+			toggledID = pluginID
+			toggledVal = enabled
+			return nil
+		},
+		BuildSettingsBody: func(pluginID string, c *ui.Context, pal theme.Palette, _ locales.Messages) bool {
+			ui.Text(c.Key("ext-settings-body-"+pluginID), "外部插件内联设置表单").FontSize(theme.FontCaption).TextColor(pal.Ink)
+			return true
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(false, ui.Hex("#3B82F6"), 0)
+		ui.Scroll(c.Key("ext-diag-scroll")).Fill().Children(func() {
+			BuildPage(c, p, m, st, host)
+		})
+	}, 780, 960)
+
+	tester.Frame()
+	for _, want := range []string{
+		"dependency_missing",
+		"auth.service",
+		"quota_exceeded",
+		"local_approval_required",
+		"local_digest_changed",
+		"env",
+		"Node",
+		"Native",
+		"settings.read",
+		"store.read",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("外部诊断与元数据缺少 %q，实际文本：%q", want, tester.Texts())
+		}
+	}
+	if tester.HasText("只读") || tester.HasText("Read-only") {
+		t.Fatalf("外部插件行不应出现只读徽标，实际文本：%q", tester.Texts())
+	}
+
+	// 验证外部插件内联配置区展开与收起。
+	if err := tester.Click(m.SettingsPluginsConfigure()); err != nil {
+		t.Fatalf("点击外部插件配置按钮失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("外部插件内联设置表单") {
+		t.Fatalf("展开外部插件配置区失败，实际文本：%q", tester.Texts())
+	}
+	if err := tester.Click(m.SettingsPluginsHideConfig()); err != nil {
+		t.Fatalf("收起外部插件配置区失败: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("外部插件内联设置表单") {
+		t.Fatal("收起后不应再展示外部插件内联设置表单")
+	}
+
+	// 验证外部插件开关点击调用 host.SetEnabled。
+	if err := tester.Click(m.SettingsPluginsToggleLabel("Dep Missing Plugin")); err != nil {
+		t.Fatalf("点击外部插件开关失败: %v", err)
+	}
+	tester.Frame()
+	if toggledID != "vendor.dep-missing" || !toggledVal {
+		t.Fatalf("期望触发 vendor.dep-missing enabled=true，实际 id=%q enabled=%v", toggledID, toggledVal)
+	}
 }
 
 func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {

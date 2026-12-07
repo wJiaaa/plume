@@ -40,6 +40,7 @@ type TurnRequest struct {
 	DisplayText         string
 	Attachments         []llm.Content
 	FileRefs            []llm.FileAttachment
+	Delivery            *session.RecordDeliveryMeta
 	Continue            bool
 	Options             llm.StreamOptions
 	Scope               workspace.Scope
@@ -70,6 +71,7 @@ type TurnCallbacks struct {
 	OnStepStart          func(step int, replySeq int)
 	OnStepSaved          func(step int, replySeq int)
 	OnSteered            func(item session.QueueItem, seq int)
+	OnDelivery           func(text string, meta *session.RecordDeliveryMeta, seq int)
 	OnCompaction         func(run session.CompactionRun)
 	OnCompactionProgress func(ev compaction.ProgressEvent)
 	OnContextEstimate    func(est session.ContextEstimate)
@@ -104,6 +106,7 @@ type Agent struct {
 	resources   *resources.Router
 	fileChanges *filechanges.Manager
 	deliveryBus *delivery.Bus
+	collabHub   *delivery.CollabHub
 	toolFilter  SessionToolFilter
 	rt          runtimeHandles
 	alwaysMu    sync.Mutex
@@ -151,33 +154,27 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	if lc.OnSessionStart != nil {
 		lc.OnSessionStart(ctx, req.SessionID, req.Scope.CWD, string(perm), req.Continue)
 	}
-	if lc.BeforeUserPrompt != nil && !req.Continue {
-		if blocked, reason := lc.BeforeUserPrompt(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), req.Text); blocked {
-			if reason == "" {
-				reason = "已由 UserPromptSubmit 钩子拦截本次发送"
-			}
-			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, reason)
-			return result, nil
-		}
+	promptAppendCtx, blockedReason, blocked := a.runBeforePromptSubmit(ctx, lc, &req, perm)
+	if blocked {
+		result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonError, blockedReason)
+		return result, nil
 	}
 	if !req.Continue {
+		a.drainHeldCollabIntoSession(ctx, req.SessionID, cb)
 		content := append([]llm.Content(nil), req.Attachments...)
 		if req.Text != "" || len(content) == 0 {
 			content = append(content, llm.Content{Type: "text", Text: req.Text})
 		}
-		user := llm.Message{Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText, Timestamp: time.Now().UnixMilli(), Attachments: append([]llm.FileAttachment(nil), req.FileRefs...)}
-		seq, err := a.store.AppendReturningSeq(ctx, req.SessionID, user)
+		user := llm.Message{Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText, Synthetic: req.Delivery != nil, Timestamp: time.Now().UnixMilli(), Attachments: append([]llm.FileAttachment(nil), req.FileRefs...)}
+		seq, err := a.store.AppendRecord(ctx, req.SessionID, session.Record{Message: user, Delivery: req.Delivery})
 		if err != nil {
 			return result, err
 		}
 		result.UserSeq = seq
 	}
 	turn := a.beginTurnObservation(ctx, &req)
-	maxSteps := req.MaxSteps
-	if maxSteps <= 0 {
-		maxSteps = defaultMaxSteps
-	}
 	toolDefs, toolMetas, hooks := a.resolveTurnTools(req, turn.isTopLevel)
+	maxSteps := resolveTurnMaxSteps(req.MaxSteps, req.SessionID, hooks)
 
 	effReadOnly := workflow.EffectiveReadOnly(ctx, a.store, req.SessionID, req.Prompt.ReadOnly)
 	req.Prompt.ReadOnly = effReadOnly
@@ -192,7 +189,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	recovery := guard.NewRecoveryTracker()
 	awaitWatch := guard.NewAwaitWatch()
 	var nextSyntheticNote string
-	pendingContinue, steeredInTurn, retryingStep := req.Continue, false, false
+	pendingContinue, steeredInTurn, retryingStep, stepEndContinues := req.Continue, false, false, 0
 	var overflow compaction.OverflowState
 	var lastReqAt time.Time
 
@@ -221,7 +218,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		now := time.Now()
 		startedAt := now.UnixMilli()
 		_, isRich := model.(RichModel)
-		prepared := a.prepareStepContext(ctx, req, perm, isRich, history, toolDefs, toolMetas, hooks, now)
+		prepared := a.prepareStepContext(ctx, req, perm, isRich, history, toolDefs, toolMetas, hooks, promptAppendCtx, now)
 		prepared.Messages = repWatch.ReplaceRepeats(prepared.Messages, repeatExcludedOriginIDs(ctxRec))
 		if steeredInTurn {
 			prepared.Messages = delivery.WithSteeringNote(prepared.Messages, false)
@@ -259,9 +256,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			lastReqAt = time.Now()
 			overflow.Reset()
 		}
-		pendingContinue = false
-		nextSyntheticNote = ""
-		steeredInTurn = false
+		pendingContinue, nextSyntheticNote, steeredInTurn, promptAppendCtx = false, "", false, ""
 		a.coerceReplyToolCalls(&reply)
 		if modelErr == nil && ctx.Err() == nil {
 			a.saveStepContextEstimate(ctx, req.SessionID, prepared, prepared.Tools, reply, cb)
@@ -312,10 +307,8 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 				return result, hErr
 			}
 			if cont {
-				if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
-					repWatch.ResetForNewUserTurn()
-					steeredInTurn = true
-					nextSyntheticNote = ""
+				if step+1 < maxSteps {
+					a.consumeStepBoundary(ctx, req, cb, false, repWatch, nil, nil, &steeredInTurn, &nextSyntheticNote)
 				}
 				continue
 			}
@@ -325,12 +318,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 
 		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || a.registry == nil {
 			a.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
-			if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
-				recovery.ResetNormalProgress()
-				repWatch.ResetForNewUserTurn()
-				wfTrack.ResetForSteer()
-				steeredInTurn = true
-				nextSyntheticNote = ""
+			if step+1 < maxSteps && a.consumeStepBoundary(ctx, req, cb, true, repWatch, recovery, wfTrack, &steeredInTurn, &nextSyntheticNote) {
 				continue
 			}
 			if step+1 < maxSteps && a.registry != nil && !req.DisableTools {
@@ -345,6 +333,13 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 					nextSyntheticNote = note
 					continue
 				}
+			}
+			if cont, stopReason, stopErr, note := a.runAfterStepEnd(ctx, req, perm, step, reply, false, true, &stepEndContinues, step+1 < maxSteps); cont {
+				nextSyntheticNote = note
+				continue
+			} else if stopReason != "" {
+				result.Stop = a.finishTurnStop(ctx, req.SessionID, stopReason, stopErr)
+				return result, nil
 			}
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
 			return result, nil
@@ -385,11 +380,13 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			result.Stop = a.finishTurnStop(ctx, req.SessionID, session.StopReasonStalled, stalledReason)
 			return result, nil
 		}
-		if step+1 < maxSteps && a.consumeSteeredBoundary(ctx, req, cb) {
-			repWatch.ResetForNewUserTurn()
-			wfTrack.ResetForSteer()
-			steeredInTurn, nextSyntheticNote = true, ""
-		} else {
+		if cont, stopReason, stopErr, note := a.runAfterStepEnd(ctx, req, perm, step, reply, true, false, &stepEndContinues, step+1 < maxSteps); stopReason != "" {
+			result.Stop = a.finishTurnStop(ctx, req.SessionID, stopReason, stopErr)
+			return result, nil
+		} else if cont && note != "" {
+			stepNote = joinStepNote(stepNote, note)
+		}
+		if step+1 >= maxSteps || !a.consumeStepBoundary(ctx, req, cb, false, repWatch, nil, wfTrack, &steeredInTurn, &nextSyntheticNote) {
 			nextSyntheticNote = stepNote
 		}
 	}

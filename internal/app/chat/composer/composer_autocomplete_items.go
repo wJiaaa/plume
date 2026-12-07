@@ -121,9 +121,10 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		SkillsLen:     len(ac.Skills),
 	}
 	var items []state.AcItem
-	hasDynamicPlugins := a.RT != nil && a.RT.Plugins != nil &&
-		((trig.Kind == state.TriggerAt && len(a.RT.Plugins.MentionContributors()) > 0) ||
-			(trig.Kind == state.TriggerSlash && len(a.RT.Plugins.CommandContributors()) > 0))
+	hasDynamicPlugins := (trig.Kind == state.TriggerSlash && a.host.EngineSlashCommands != nil) ||
+		(a.RT != nil && a.RT.Plugins != nil &&
+			((trig.Kind == state.TriggerAt && len(a.RT.Plugins.MentionContributors()) > 0) ||
+				((trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) && len(a.RT.Plugins.CommandContributors()) > 0)))
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {
@@ -156,15 +157,14 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 }
 
 func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
-	ac := pc.ac
-	q := trig.Query
+	ac, q := pc.ac, trig.Query
 	isSub, isSide := a.composerSessionRole(pc)
 	switch trig.Kind {
 	case state.TriggerSlash:
 		if isSub && !isSide {
 			return nil
 		}
-		all := a.slashCommandEntries(m, ac.Commands)
+		all := a.slashCommandEntriesFor(pc.sid, m, ac.Commands)
 		ranked := commands.RankEntries(all, q)
 		out := make([]state.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
@@ -285,7 +285,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 				Icon:      icons.Sparkles,
 			})
 		}
-		return out
+		return a.appendPluginDollarCommandItems(out, m, q)
 
 	case state.TriggerAt:
 		type scoredFile struct {

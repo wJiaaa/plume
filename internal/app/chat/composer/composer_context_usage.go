@@ -13,6 +13,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -34,12 +35,16 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 	if sessionID == "" {
 		sessionID = a.CurrentID
 	}
-	model, ok := a.contextTargetModel(sessionID)
-	if !ok || model.ContextTokens <= 0 {
-		return state.ContextUsageInfo{}, false
-	}
 	view := a.Views[sessionID]
 	if view == nil || len(view.Messages) == 0 {
+		return state.ContextUsageInfo{}, false
+	}
+	model, _ := a.contextTargetModel(sessionID)
+	winTotal := model.ContextTokens
+	if (model.Route == llm.ProviderRoutePluginEngine || winTotal <= 0) && view.ContextEstimate != nil && view.ContextEstimate.WindowTokens > 0 {
+		winTotal = view.ContextEstimate.WindowTokens
+	}
+	if winTotal <= 0 {
 		return state.ContextUsageInfo{}, false
 	}
 	lastUsageIdx, lastUsage := latestMeasuredUsage(view.Messages)
@@ -68,17 +73,10 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 		}
 	}
 	return state.ContextUsageInfo{
-		UsedTokens:      used,
-		WindowTotal:     model.ContextTokens,
-		Ratio:           float64(used) / float64(model.ContextTokens),
-		Measured:        measured,
-		CompactionCount: compactionCount,
-		Input:           inTok,
-		Output:          outTok,
-		CacheRead:       crTok,
-		CacheWrite:      cwTok,
-		Segments:        segments,
-		MemoryFiles:     memFiles,
+		UsedTokens: used, WindowTotal: winTotal, Ratio: float64(used) / float64(winTotal),
+		Measured: measured, CompactionCount: compactionCount,
+		Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok,
+		Segments: segments, MemoryFiles: memFiles,
 	}, true
 }
 
@@ -160,17 +158,22 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
 	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
 	btn := ui.ButtonBase(pc.key(c, "ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
+		Label(m.ChatContextUsageLabel()).Tooltip(tip).
 		Bind(&pc.cp.ContextBtnHandle)
 	if pc.isLegacy {
 		btn.Bind(&a.Overlays.ContextBtnHandle)
 	}
-	p.Hover(btn)
 	menuOpenHere := a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID)
-	if menuOpenHere || btn.Hovered() {
-		btn.Opacity(1.0)
+	if pc.cp.Child.ComposerDisabled {
+		btn.Disabled(true).Opacity(0.45)
 	} else {
-		btn.Opacity(0.80)
+		btn.Cursor(ui.CursorPointer)
+		p.Hover(btn)
+		if menuOpenHere || btn.Hovered() {
+			btn.Opacity(1.0)
+		} else {
+			btn.Opacity(0.80)
+		}
 	}
 
 	ratio := float32(min(max(info.Ratio, 0), 1))
@@ -186,16 +189,18 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
 		}
 	})
-	btn.OnClick(func() {
-		open := !menuOpenHere
-		a.CloseTransientPopovers()
-		a.Overlays.ContextMenuOpen = open
-		if open {
-			a.SetAnchorPane(pc.cp)
-		} else {
-			a.ClearAnchorPane()
-		}
-	})
+	if !pc.cp.Child.ComposerDisabled {
+		btn.OnClick(func() {
+			open := !menuOpenHere
+			a.CloseTransientPopovers()
+			a.Overlays.ContextMenuOpen = open
+			if open {
+				a.SetAnchorPane(pc.cp)
+			} else {
+				a.ClearAnchorPane()
+			}
+		})
+	}
 }
 
 // circleFromTop 构造从 12 点钟方向顺时针起笔的闭合圆路径（对齐 Electron ContextMeter rotate(-90) 表盘直觉）。
@@ -306,6 +311,9 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	}
 	applyHistory := func(entry composerHistoryEntry) {
 		pc.draft.AttachmentChips.Reset()
+		pc.draft.QuoteChips.Reset()
+		pc.draft.Quotes = nil
+		pc.draft.QuotePreviewID = ""
 		if len(entry.Attachments) > 0 {
 			restored := make([]state.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
@@ -320,7 +328,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
 	}
-	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && strings.TrimSpace(curText) == "")) {
+	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 && strings.TrimSpace(curText) == "")) {
 		hist := a.userInputHistoryFor(targetView)
 		if len(hist) > 0 {
 			if *pc.histCursor < 0 {
@@ -358,4 +366,28 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		return true
 	}
 	return false
+}
+
+func (a *view) buildExternalComposerItemsFor(c *ui.Context, p theme.Palette, pc paneComposer) float32 {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || pc.cp.Mode == pane.ModeChild {
+		return 0
+	}
+	rendered := false
+	row := ui.Row(pc.key(c, "composer-ext-items")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap)
+	row.Children(func() {
+		rendered = a.RT.Plugins.BuildComposerItems(c, p, pc.sid)
+	})
+	if !rendered {
+		return 0
+	}
+	return row.Bounds().W
+}
+
+func (a *view) buildExternalComposerHintFor(c *ui.Context, p theme.Palette, pc paneComposer) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasComposerHint(pc.sid) {
+		return
+	}
+	ui.Column(pc.key(c, "composer-ext-hint")).FillWidth().Padding(0, 16, 6, 16).Children(func() {
+		a.RT.Plugins.BuildComposerHint(c, p, pc.sid)
+	})
 }

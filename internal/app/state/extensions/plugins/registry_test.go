@@ -496,3 +496,299 @@ func TestRegistryConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRegistryExternalToggleDelegation(t *testing.T) {
+	reg := NewRegistry()
+
+	var changes []string
+	reg.SetStateChangeHook(func(id string, enabled bool) {
+		state := "off"
+		if enabled {
+			state = "on"
+		}
+		changes = append(changes, id+":"+state)
+	})
+
+	// 1. 未注册外部委托时，非内置 ID 必须返回 ErrPluginNotFound 且不触发状态钩子。
+	if err := reg.SetEnabled("vendor.ext-alpha", true, nil); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound without external toggle, got %v", err)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("onStateChange must not fire when external toggle is unset, got %v", changes)
+	}
+
+	// 验证 Catalog 保留外部条目的 Origin/Runtime/LocalTrustPending/Capabilities 等元数据。
+	reg.SetExternalProvider(func() []PluginOverview {
+		return []PluginOverview{
+			{
+				ID:                "vendor.ext-alpha",
+				Name:              "Ext Alpha",
+				Origin:            "local",
+				Runtime:           "node",
+				LocalTrustPending: true,
+				Status:            StatusDisabled,
+				CanDisable:        true,
+				Capabilities:      []string{"workspace.read", "net.fetch"},
+			},
+		}
+	})
+	cat := reg.Catalog(locales.Messages{})
+	if len(cat) != 1 || cat[0].Origin != "local" || cat[0].Runtime != "node" || !cat[0].LocalTrustPending || len(cat[0].Capabilities) != 2 {
+		t.Fatalf("expected external overview metadata preserved, got %+v", cat)
+	}
+
+	// 2. 注册外部委托：验证成功时在锁外执行（可重入只读接口）并触发 onStateChange。
+	var toggleErr error
+	var delegated []string
+	reg.SetExternalToggle(func(id string, enabled bool) error {
+		// 锁外调用验证：在回调内重入读取 Catalog 与 IsEnabled 不应死锁。
+		_ = reg.IsEnabled(id)
+		_ = reg.Catalog(locales.Messages{})
+		state := "off"
+		if enabled {
+			state = "on"
+		}
+		delegated = append(delegated, id+":"+state)
+		return toggleErr
+	})
+
+	if err := reg.SetEnabled("vendor.ext-alpha", true, nil); err != nil {
+		t.Fatalf("external enable failed: %v", err)
+	}
+	if err := reg.SetEnabled("vendor.ext-alpha", false, nil); err != nil {
+		t.Fatalf("external disable failed: %v", err)
+	}
+	want := []string{"vendor.ext-alpha:on", "vendor.ext-alpha:off"}
+	if !slices.Equal(delegated, want) || !slices.Equal(changes, want) {
+		t.Fatalf("unexpected external toggle trace: delegated=%v changes=%v", delegated, changes)
+	}
+
+	// 3. 外部委托失败时透传错误且不得触发 onStateChange。
+	boom := errors.New("sandbox denied")
+	toggleErr = boom
+	if err := reg.SetEnabled("vendor.ext-alpha", true, nil); !errors.Is(err, boom) {
+		t.Fatalf("expected external toggle error %v, got %v", boom, err)
+	}
+	if len(changes) != 2 {
+		t.Fatalf("onStateChange must not fire on failed external toggle, got %v", changes)
+	}
+
+	// 4. 清空委托后恢复返回 ErrPluginNotFound。
+	reg.SetExternalToggle(nil)
+	if err := reg.SetEnabled("vendor.ext-alpha", false, nil); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound after clearing external toggle, got %v", err)
+	}
+}
+
+type slotStubContributor struct {
+	id         string
+	handled    bool
+	openErr    error
+	note       SessionDeleteNote
+	hasNote    bool
+	openTrace  *[]string
+	chipTrace  *[]string
+	noteCalls  atomic.Int32
+	openerHits atomic.Int32
+}
+
+func (s *slotStubContributor) OpenLink(rawURL, _ string, _ bool) (bool, error) {
+	s.openerHits.Add(1)
+	if s.openTrace != nil {
+		*s.openTrace = append(*s.openTrace, s.id+":"+rawURL)
+	}
+	return s.handled, s.openErr
+}
+
+func (s *slotStubContributor) SessionDeleteNote(_ string) (SessionDeleteNote, bool) {
+	s.noteCalls.Add(1)
+	return s.note, s.hasNote
+}
+
+func (s *slotStubContributor) BuildComposerChips(_ *ui.Context, _ theme.Palette, sessionID string) {
+	if s.chipTrace != nil {
+		*s.chipTrace = append(*s.chipTrace, s.id+":"+sessionID)
+	}
+}
+
+type slotStubBuiltinPlugin struct {
+	manifest BuiltinManifest
+	priority int
+	slotStubContributor
+}
+
+func (p *slotStubBuiltinPlugin) Manifest() BuiltinManifest        { return p.manifest }
+func (p *slotStubBuiltinPlugin) Priority() int                    { return p.priority }
+func (p *slotStubBuiltinPlugin) Activate(HostContext) error       { return nil }
+func (p *slotStubBuiltinPlugin) Deactivate(context.Context) error { return nil }
+
+func TestRegistryStandardSlotsPriorityAndExternalContributors(t *testing.T) {
+	// nil 接收者安全检查。
+	var nilReg *Registry
+	if nilReg.LinkOpeners() != nil || nilReg.DeleteNoteContributors() != nil || nilReg.ComposerChipContributors() != nil {
+		t.Fatal("nil Registry must return nil slices")
+	}
+	nilReg.RegisterExternalContributor(ExternalContributor{ID: "noop", Contributor: &slotStubContributor{id: "noop"}})()
+	nilReg.SetExternalContributors(ExternalContributor{ID: "noop", Contributor: &slotStubContributor{id: "noop"}})
+
+	reg := NewRegistry()
+	var openTrace []string
+	var chipTrace []string
+
+	bLow := &slotStubBuiltinPlugin{
+		manifest: BuiltinManifest{ID: "plume.slot-low", DefaultEnabled: true, CanDisable: true},
+		priority: 40,
+		slotStubContributor: slotStubContributor{
+			id: "plume.slot-low", handled: true, hasNote: true,
+			note:      SessionDeleteNote{PluginID: "plume.slot-low"},
+			openTrace: &openTrace, chipTrace: &chipTrace,
+		},
+	}
+	bMid := &slotStubBuiltinPlugin{
+		manifest: BuiltinManifest{ID: "plume.slot-mid", DefaultEnabled: true, CanDisable: true},
+		priority: 20,
+		slotStubContributor: slotStubContributor{
+			id: "plume.slot-mid", handled: true, hasNote: true,
+			note:      SessionDeleteNote{PluginID: "plume.slot-mid"},
+			openTrace: &openTrace, chipTrace: &chipTrace,
+		},
+	}
+	for _, p := range []*slotStubBuiltinPlugin{bLow, bMid} {
+		if err := reg.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	collectOpenerIDs := func() []string {
+		openTrace = nil
+		for _, op := range reg.LinkOpeners() {
+			_, _ = op.OpenLink("u", "s", false)
+		}
+		return slices.Clone(openTrace)
+	}
+	collectNoteIDs := func() []string {
+		var ids []string
+		for _, dn := range reg.DeleteNoteContributors() {
+			if n, ok := dn.SessionDeleteNote("s"); ok {
+				ids = append(ids, n.PluginID)
+			}
+		}
+		return ids
+	}
+	collectChipIDs := func() []string {
+		chipTrace = nil
+		for _, ch := range reg.ComposerChipContributors() {
+			ch.BuildComposerChips(nil, theme.Palette{}, "s")
+		}
+		return slices.Clone(chipTrace)
+	}
+
+	// 1. 纯内置路径直接复用 collectContributors：按 (Priority, ID) 升序。
+	if got := collectOpenerIDs(); !slices.Equal(got, []string{"plume.slot-mid:u", "plume.slot-low:u"}) {
+		t.Fatalf("builtin LinkOpeners order mismatch: %v", got)
+	}
+	if got := collectNoteIDs(); !slices.Equal(got, []string{"plume.slot-mid", "plume.slot-low"}) {
+		t.Fatalf("builtin DeleteNoteContributors order mismatch: %v", got)
+	}
+	if got := collectChipIDs(); !slices.Equal(got, []string{"plume.slot-mid:s", "plume.slot-low:s"}) {
+		t.Fatalf("builtin ComposerChipContributors order mismatch: %v", got)
+	}
+
+	// 2. 注入高/同/低优先级外部贡献者，校验优先级合并、同优先级顺序、动态启停与幂等注销。
+	var highEnabled atomic.Bool
+	highEnabled.Store(true)
+	extHigh := &slotStubContributor{
+		id: "ext.high", handled: true, hasNote: true,
+		note: SessionDeleteNote{PluginID: "ext.high"}, openTrace: &openTrace, chipTrace: &chipTrace,
+	}
+	extSame1 := &slotStubContributor{
+		id: "ext.same-1", handled: true, hasNote: true,
+		note: SessionDeleteNote{PluginID: "ext.same-1"}, openTrace: &openTrace, chipTrace: &chipTrace,
+	}
+	extSame2 := &slotStubContributor{
+		id: "ext.same-2", handled: true, hasNote: true,
+		note: SessionDeleteNote{PluginID: "ext.same-2"}, openTrace: &openTrace, chipTrace: &chipTrace,
+	}
+	extTail := &slotStubContributor{
+		id: "ext.tail", handled: true, hasNote: true,
+		note: SessionDeleteNote{PluginID: "ext.tail"}, openTrace: &openTrace, chipTrace: &chipTrace,
+	}
+
+	_ = reg.RegisterExternalContributor(ExternalContributor{
+		ID: "ext.high", Priority: 10, Contributor: extHigh, Enabled: highEnabled.Load,
+	})
+	_ = reg.RegisterExternalContributor(ExternalContributor{ID: "ext.same-1", Priority: 20, Contributor: extSame1})
+	unregSame2 := reg.RegisterExternalContributor(ExternalContributor{ID: "ext.same-2", Priority: 20, Contributor: extSame2})
+	_ = reg.RegisterExternalContributor(ExternalContributor{ID: "ext.tail", Priority: 60, Contributor: extTail})
+
+	wantOpeners := []string{"ext.high:u", "ext.same-2:u", "ext.same-1:u", "plume.slot-mid:u", "plume.slot-low:u", "ext.tail:u"}
+	if got := collectOpenerIDs(); !slices.Equal(got, wantOpeners) {
+		t.Fatalf("merged LinkOpeners order = %v, want %v", got, wantOpeners)
+	}
+	wantNotes := []string{"ext.high", "plume.slot-mid", "ext.same-1", "ext.same-2", "plume.slot-low", "ext.tail"}
+	if got := collectNoteIDs(); !slices.Equal(got, wantNotes) {
+		t.Fatalf("merged DeleteNoteContributors order = %v, want %v", got, wantNotes)
+	}
+	wantChips := []string{"ext.high:s", "plume.slot-mid:s", "ext.same-1:s", "ext.same-2:s", "plume.slot-low:s", "ext.tail:s"}
+	if got := collectChipIDs(); !slices.Equal(got, wantChips) {
+		t.Fatalf("merged ComposerChipContributors order = %v, want %v", got, wantChips)
+	}
+
+	// 动态停用外部贡献者 + 幂等注销 + 热停用内置贡献者。
+	highEnabled.Store(false)
+	unregSame2()
+	unregSame2()
+	if err := reg.SetEnabled("plume.slot-mid", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	wantAfterDisable := []string{"ext.same-1:u", "plume.slot-low:u", "ext.tail:u"}
+	if got := collectOpenerIDs(); !slices.Equal(got, wantAfterDisable) {
+		t.Fatalf("after disable LinkOpeners = %v, want %v", got, wantAfterDisable)
+	}
+
+	// SetExternalContributors 原子替换并忽略 nil，传空彻底清除。
+	reg.SetExternalContributors(
+		ExternalContributor{ID: "ext.nil", Priority: 1, Contributor: nil},
+		ExternalContributor{ID: "ext.only", Priority: 5, Contributor: extTail},
+	)
+	if got := collectNoteIDs(); !slices.Equal(got, []string{"ext.tail", "plume.slot-low"}) {
+		t.Fatalf("after SetExternalContributors notes = %v", got)
+	}
+	reg.SetExternalContributors()
+	if got := collectNoteIDs(); !slices.Equal(got, []string{"plume.slot-low"}) {
+		t.Fatalf("after clearing externals notes = %v", got)
+	}
+}
+
+func TestRegistryStandardSlotsConcurrentRaceSafety(t *testing.T) {
+	reg := NewRegistry()
+	b := &slotStubBuiltinPlugin{
+		manifest:            BuiltinManifest{ID: "plume.slot-race", DefaultEnabled: true, CanDisable: true},
+		priority:            25,
+		slotStubContributor: slotStubContributor{id: "plume.slot-race", handled: true, hasNote: true, note: SessionDeleteNote{PluginID: "plume.slot-race"}},
+	}
+	if err := reg.Register(b); err != nil {
+		t.Fatal(err)
+	}
+	ext := &slotStubContributor{id: "ext.race", handled: true, hasNote: true, note: SessionDeleteNote{PluginID: "ext.race"}}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				unreg := reg.RegisterExternalContributor(ExternalContributor{ID: "ext.race", Priority: 10, Contributor: ext})
+				_ = reg.LinkOpeners()
+				_ = reg.DeleteNoteContributors()
+				_ = reg.ComposerChipContributors()
+				if i%5 == 0 {
+					reg.SetExternalContributors(ExternalContributor{ID: "ext.race", Priority: 10, Contributor: ext})
+				}
+				unreg()
+				_ = reg.SetEnabled("plume.slot-race", (i+idx)%2 == 0, nil)
+			}
+		}(g)
+	}
+	wg.Wait()
+}

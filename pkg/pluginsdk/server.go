@@ -1,3 +1,7 @@
+// Package pluginsdk 提供 Plume 插件体系 v2 的纯标准库 Go 服务端 SDK，
+// 实现四通道有界并发调度、双向精准取消与类型化宿主能力客户端。
+//
+// server.go 定义处理器签名、Server 构造/并发配置与协议运行入口（Serve/RunStream/Run）。
 package pluginsdk
 
 import (
@@ -7,200 +11,216 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
-// Host 是 SDK 暴露给插件 handler 的受控宿主回调接口。
-// parentId 由 SDK 自动从 handler context 绑定，插件作者无需也不能伪造身份或授权状态。
-type Host interface {
-	Request(ctx context.Context, capability pluginapi.Capability, args json.RawMessage) (pluginapi.CapabilityResult, error)
-	Publish(ctx context.Context, revision uint64, doc uischema.Document) error
-}
+// ToolHandler 处理来自宿主的单次 v2 工具调用。
+type ToolHandler func(context.Context, ToolRun) (pluginapi.ToolResult, error)
 
-// ToolHandler 处理来自宿主的单次工具调用。
-type ToolHandler func(context.Context, pluginapi.ToolCall, Host) (pluginapi.ToolResult, error)
-
-// HookHandler 处理来自宿主的只读生命周期钩子通知。
+// HookHandler 处理来自宿主的异步只读生命周期事件（hook.event）。
 type HookHandler func(context.Context, pluginapi.HookEvent) error
 
-// ActionHandler 处理用户显式触发的已验证 UI 文档动作。
-type ActionHandler func(context.Context, uischema.ActionEvent, Host) error
+// InterceptHandler 处理同步分阶段洋葱拦截请求（hook.intercept）。
+type InterceptHandler func(context.Context, pluginapi.HookInterceptRequest, *Host) (pluginapi.HookInterceptResponse, error)
 
-// Server 是原生外部插件的协议服务端，封装握手、心跳、取消、单并发业务分派与有界帧读写。
+// CommandHandler 处理 / 或 $ 动态命令执行请求（command.exec）。
+type CommandHandler func(context.Context, pluginapi.CommandExecRequest, *Host) (pluginapi.CommandExecResponse, error)
+
+// CommandListHandler 返回插件当前暴露的动态命令列表（command.list）。
+type CommandListHandler func(context.Context, *Host) ([]pluginapi.CommandDecl, error)
+
+// MentionHandler 处理输入框 @ 提及候选查询（mention.query）。
+type MentionHandler func(context.Context, pluginapi.MentionQueryRequest, *Host) (pluginapi.MentionQueryResponse, error)
+
+// ProviderHandlers 汇总模型供应商源的双向同步与终局失败处理函数。
+type ProviderHandlers struct {
+	List   func(context.Context, *Host) ([]pluginapi.ProviderInfo, error)
+	Save   func(context.Context, pluginapi.ProviderSaveRequest, *Host) error
+	Remove func(context.Context, pluginapi.ProviderRemoveRequest, *Host) error
+	Failed func(context.Context, pluginapi.ProviderFailedRequest, *Host) error
+}
+
+// ResourceHandlers 汇总单个自定义 scheme:// 只读资源的列举与读取处理函数。
+type ResourceHandlers struct {
+	List func(context.Context, pluginapi.ResourceListRequest, *Host) ([]pluginapi.ResourceEntry, error)
+	Read func(context.Context, pluginapi.ResourceReadRequest, *Host) (pluginapi.ResourceReadResponse, error)
+}
+
+// ServiceHandler 处理跨插件命名服务调用（service.call）。
+type ServiceHandler func(context.Context, pluginapi.ServiceCallRequest, *Host) (pluginapi.ServiceCallResponse, error)
+
+// SessionEventHandler 处理宿主推送的会话观察事件（session.event）。
+type SessionEventHandler func(context.Context, pluginapi.SessionEventBody) error
+
+// StateSyncHandler 处理宿主推送的 settings/store/sessionStore 状态同步通知（state.sync）。
+type StateSyncHandler func(context.Context, pluginapi.StateSyncBody) error
+
+// UIMountHandler 处理视图或原生轻槽位挂载通知/请求（ui.mount）。
+type UIMountHandler func(context.Context, pluginapi.UIMountRequest, *Host) error
+
+// UIUnmountHandler 处理视图销毁通知/请求（ui.unmount）。
+type UIUnmountHandler func(context.Context, pluginapi.UIUnmountBody, *Host) error
+
+// UIRPCHandler 处理 HTML 前端经 Bridge 转发的后端调用（ui.rpc）。
+type UIRPCHandler func(context.Context, pluginapi.UIRPCRequest, *Host) (pluginapi.UIRPCResponse, error)
+
+// UIActionHandler 处理原生轻槽位交互、菜单项点击或关闭守卫回调（ui.action）。
+type UIActionHandler func(context.Context, pluginapi.UIActionRequest, *Host) error
+
+type interceptKey struct {
+	hook  pluginapi.InterceptorHook
+	phase pluginapi.InterceptorPhase
+}
+
+// Server 是 Plume v2 原生插件协议服务端，维护四通道有界并发池与全部业务处理器注册表。
 type Server struct {
 	identity pluginapi.Identity
 
-	mu        sync.RWMutex
-	serving   bool
-	tools     map[string]ToolHandler
-	toolSpecs map[string]pluginapi.ObjectSpec
-	hooks     map[pluginapi.Hook]HookHandler
-	onAction  ActionHandler
+	mu                  sync.RWMutex
+	serving             bool
+	toolConcurrency     int
+	syncHookConcurrency int
+	uiEventConcurrency  int
+	features            []string
+
+	tools            map[string]ToolHandler
+	toolSchemas      map[string]json.RawMessage
+	toolAliases      map[string]string
+	hooks            map[pluginapi.EventHook]HookHandler
+	interceptors     map[interceptKey]InterceptHandler
+	commands         map[string]CommandHandler
+	onCommandList    CommandListHandler
+	manifestCommands []pluginapi.CommandDecl
+	onMention        MentionHandler
+	providers        *ProviderHandlers
+	resources        map[string]ResourceHandlers
+	services         map[string]ServiceHandler
+	engines          map[string]EngineHandler
+	onSessionEvent   SessionEventHandler
+	onStateSync      StateSyncHandler
+	onUIMount        UIMountHandler
+	onUIUnmount      UIUnmountHandler
+	onUIRPC          UIRPCHandler
+	onUIAction       UIActionHandler
+
+	droppedEvents atomic.Uint64
 }
 
-// New 构造绑定编译期插件身份与协议版本范围的 Server。
+// New 构造绑定编译期插件身份与 v2 协议版本范围的 Server。
+// 当 identity.API 为零值时自动补齐为 pluginapi.V2_1Range（向后兼容 v2.0 宿主）。
 func New(identity pluginapi.Identity) *Server {
+	if identity.API == (pluginapi.VersionRange{}) {
+		identity.API = pluginapi.V2_1Range
+	}
 	return &Server{
-		identity:  identity,
-		tools:     make(map[string]ToolHandler),
-		toolSpecs: make(map[string]pluginapi.ObjectSpec),
-		hooks:     make(map[pluginapi.Hook]HookHandler),
+		identity:            identity,
+		toolConcurrency:     pluginapi.DefaultToolConcurrency,
+		syncHookConcurrency: defaultSyncHookConcurrency,
+		uiEventConcurrency:  defaultUIEventConcurrency,
+		features:            []string{"channels-v2"},
+		tools:               make(map[string]ToolHandler),
+		toolSchemas:         make(map[string]json.RawMessage),
+		toolAliases:         make(map[string]string),
+		hooks:               make(map[pluginapi.EventHook]HookHandler),
+		interceptors:        make(map[interceptKey]InterceptHandler),
+		commands:            make(map[string]CommandHandler),
+		resources:           make(map[string]ResourceHandlers),
+		services:            make(map[string]ServiceHandler),
+		engines:             make(map[string]EngineHandler),
 	}
 }
 
-// WithManifest 将本地清单中的全部工具入参 Schema 绑定到 Server，
-// 使 SDK 在调用任何 ToolHandler 前独立执行 ObjectSpec.ValidateValue 入参契约校验。
-func (s *Server) WithManifest(manifest pluginapi.Manifest) error {
-	if err := manifest.Validate(); err != nil {
-		return err
-	}
-	if manifest.ID != s.identity.ID || manifest.Version != s.identity.Version {
-		return pluginapi.NewError(pluginapi.CodeIncompatible, "manifest identity does not match server identity")
+// NewV2 是 New 的显式 v2 语义别名，便于按 v2 文档示例构造服务端。
+func NewV2(identity pluginapi.Identity) *Server {
+	return New(identity)
+}
+
+// Identity 返回服务端固化的插件身份与协议版本范围。
+func (s *Server) Identity() pluginapi.Identity {
+	return s.identity
+}
+
+// ToolConcurrency 返回当前配置的工具通道并发上限（1..8）。
+func (s *Server) ToolConcurrency() int {
+	s.mu.RLock()
+	n := s.toolConcurrency
+	s.mu.RUnlock()
+	return n
+}
+
+// WithToolConcurrency 配置工具通道（tool.call、command.exec）并发上限，允许范围 1..8。
+func (s *Server) WithToolConcurrency(n int) error {
+	if n < pluginapi.MinToolConcurrency || n > pluginapi.MaxToolConcurrency {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("tool concurrency must be in %d..%d", pluginapi.MinToolConcurrency, pluginapi.MaxToolConcurrency))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.serving {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot bind manifest while server is running")
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot change tool concurrency while server is running")
 	}
-	for _, td := range manifest.Tools {
-		s.toolSpecs[td.Name] = cloneObjectSpec(td.InputSchema)
-	}
+	s.toolConcurrency = n
 	return nil
 }
 
-// Tool 注册本地工具名对应的处理函数。name 必须满足 localName 格式且不可重复注册。
-// 注意：Server.Serve 要求每一个已注册工具都已通过 WithManifest 或 ToolWithSchema 绑定合法的输入 ObjectSpec；
-// 未绑定输入 Schema 的工具会在 Serve 启动前被拒绝，且运行时分派绝不会跳过 Schema 校验。
-func (s *Server) Tool(name string, fn ToolHandler) error {
-	if !pluginapi.IsValidLocalName(name) {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid tool name %q", name))
-	}
-	if fn == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool handler must not be nil")
+// WithSyncHookConcurrency 配置同步钩子通道并发上限（默认 4，范围 1..16）。
+func (s *Server) WithSyncHookConcurrency(n int) error {
+	if n < 1 || n > 16 {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "sync hook concurrency must be in 1..16")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.serving {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot register tool while server is running")
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot change sync hook concurrency while server is running")
 	}
-	if _, exists := s.tools[name]; exists {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate tool handler %q", name))
-	}
-	s.tools[name] = fn
+	s.syncHookConcurrency = n
 	return nil
 }
 
-// ToolWithSchema 注册本地工具处理函数并显式绑定其入参 ObjectSpec，
-// SDK 在进入 fn 前校验入参契约（宿主仍继续独立复验）。
-func (s *Server) ToolWithSchema(name string, inputSchema pluginapi.ObjectSpec, fn ToolHandler) error {
-	if !pluginapi.IsValidLocalName(name) {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid tool name %q", name))
-	}
-	if fn == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool handler must not be nil")
-	}
-	if err := inputSchema.Validate(); err != nil {
-		return err
+// WithUIEventConcurrency 配置界面与事件通道并发上限（默认 8，范围 1..32）。
+func (s *Server) WithUIEventConcurrency(n int) error {
+	if n < 1 || n > 32 {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "ui/event concurrency must be in 1..32")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.serving {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot register tool while server is running")
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot change ui/event concurrency while server is running")
 	}
-	if _, exists := s.tools[name]; exists {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate tool handler %q", name))
-	}
-	s.tools[name] = fn
-	s.toolSpecs[name] = cloneObjectSpec(inputSchema)
+	s.uiEventConcurrency = n
 	return nil
 }
 
-func cloneObjectSpec(spec pluginapi.ObjectSpec) pluginapi.ObjectSpec {
-	cp := pluginapi.ObjectSpec{
-		Type:                 spec.Type,
-		AdditionalProperties: spec.AdditionalProperties,
+// WithFeatures 配置握手响应回显的特性标记列表（最多 32 项）。
+func (s *Server) WithFeatures(features ...string) error {
+	if len(features) > 32 {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "features exceeds 32 items")
 	}
-	if len(spec.Properties) > 0 {
-		cp.Properties = make(map[string]pluginapi.FieldSpec, len(spec.Properties))
-		for k, v := range spec.Properties {
-			cp.Properties[k] = v
+	cp := make([]string, len(features))
+	for i, f := range features {
+		if f == "" || len(f) > 64 {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid feature flag")
 		}
-	}
-	if len(spec.Required) > 0 {
-		cp.Required = append([]string(nil), spec.Required...)
-	}
-	return cp
-}
-
-// On 注册只读生命周期钩子处理函数。
-func (s *Server) On(hook pluginapi.Hook, fn HookHandler) error {
-	if !pluginapi.ValidHook(hook) {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported hook %q", hook))
-	}
-	if fn == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "hook handler must not be nil")
+		cp[i] = f
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.serving {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot register hook while server is running")
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot change features while server is running")
 	}
-	if _, exists := s.hooks[hook]; exists {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate hook handler %q", hook))
-	}
-	s.hooks[hook] = fn
+	s.features = cp
 	return nil
 }
 
-// OnAction 注册声明式 UI 动作处理函数。
-func (s *Server) OnAction(fn ActionHandler) error {
-	if fn == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "action handler must not be nil")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.serving {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "cannot register action handler while server is running")
-	}
-	if s.onAction != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "action handler already registered")
-	}
-	s.onAction = fn
-	return nil
+// DroppedEvents 返回因界面与事件通道满载而被有界丢弃的异步通知累计次数。
+func (s *Server) DroppedEvents() uint64 {
+	return s.droppedEvents.Load()
 }
 
-func (s *Server) getTool(name string) ToolHandler {
-	s.mu.RLock()
-	fn := s.tools[name]
-	s.mu.RUnlock()
-	return fn
-}
-
-func (s *Server) getToolSpec(name string) (pluginapi.ObjectSpec, bool) {
-	s.mu.RLock()
-	spec, ok := s.toolSpecs[name]
-	s.mu.RUnlock()
-	return spec, ok
-}
-
-func (s *Server) getHook(hook pluginapi.Hook) HookHandler {
-	s.mu.RLock()
-	fn := s.hooks[hook]
-	s.mu.RUnlock()
-	return fn
-}
-
-func (s *Server) getAction() ActionHandler {
-	s.mu.RLock()
-	fn := s.onAction
-	s.mu.RUnlock()
-	return fn
-}
-
-// Serve 在给定的双向流 in/out 上运行 Plume v1 协议主循环，直至收到 shutdown、stdin EOF、协议错误或 ctx 取消。
+// Serve 在给定的双向流 in/out 上运行 Plume v2 协议主循环，直至收到 shutdown、stdin EOF、协议错误或 ctx 取消。
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -241,7 +261,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	case <-readDone:
 	}
 
-	// 退出 Serve 前先取消并等待在途业务处理协程收尾，避免调用方重启或关闭资源时发生竞态。
+	// 退出 Serve 前先取消并等待全部在途处理器协程收尾，确保调用方重启或关闭资源时无竞态。
 	p.cancelSession()
 	p.businessWG.Wait()
 	p.writer.close()
@@ -250,7 +270,6 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	p.mu.Lock()
 	termErr := p.termErr
 	p.mu.Unlock()
-
 	if termErr != nil {
 		return termErr
 	}
@@ -263,6 +282,11 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		return ctx.Err()
 	}
 	return nil
+}
+
+// RunStream 是 Serve 的流式别名，便于内存管道测试与自定义传输层调用。
+func (s *Server) RunStream(ctx context.Context, in io.Reader, out io.Writer) error {
+	return s.Serve(ctx, in, out)
 }
 
 // Run 封装 os.Stdin 与 os.Stdout 调用 Serve。
@@ -280,13 +304,82 @@ func (s *Server) validateRegisteredToolSchemasLocked() error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		spec, ok := s.toolSpecs[name]
-		if !ok {
-			return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("tool %q is missing an input schema; bind it via ToolWithSchema or WithManifest before Serve", name))
+		schema, ok := s.toolSchemas[name]
+		if !ok || len(schema) == 0 {
+			return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("tool %q is missing a JSON schema; pass it to Tool or bind via WithManifest", name))
 		}
-		if err := spec.Validate(); err != nil {
+		if err := pluginapi.ValidateJSONSchema(schema); err != nil {
 			return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("tool %q has invalid input schema: %v", name, err))
 		}
 	}
 	return nil
+}
+
+func (s *Server) copyFeatures() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.features) == 0 {
+		return nil
+	}
+	cp := make([]string, len(s.features))
+	copy(cp, s.features)
+	return cp
+}
+
+func cloneRaw(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	cp := make(json.RawMessage, len(raw))
+	copy(cp, raw)
+	return cp
+}
+
+func isValidCommandKey(name string) bool {
+	if len(name) == 0 {
+		return false
+	}
+	if name[0] == '/' || name[0] == '$' {
+		name = name[1:]
+	}
+	if len(name) == 0 || len(name) > 32 || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if c := name[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidServiceName(s string) bool {
+	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] == '.' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') || (c == '.' && s[i-1] == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidResourceScheme(s string) bool {
+	if len(s) < 2 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	switch strings.ToLower(s) {
+	case "http", "https", "file", "data", "blob", "javascript", "ws", "wss",
+		"plume", "plume-plugin-ui", "media", "artifact", "scratch":
+		return false
+	default:
+		return true
+	}
 }

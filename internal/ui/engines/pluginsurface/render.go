@@ -1,5 +1,4 @@
-// 声明式插件 UI 表面（card / panel / form / settings）的原生 MyGo 停靠区渲染投影。
-// 全面复用 internal/ui/{atoms/action,atoms/display,molecules/form} 原子组件，保证插件界面与宿主应用视觉与主题过渡完全一致。
+// render.go 实现 12 类原生轻槽位的零 WebView 自适应渲染入口（紧凑行、轻条幅、轻徽标与轻卡片）。
 package pluginsurface
 
 import (
@@ -10,207 +9,310 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
-
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildDock 仅在存在合法合批快照时使用原生组件投影 card/panel/form/settings，
-// 空快照时零节点输出，绝不影响原有主界面、欢迎页与右侧面板布局。
-func (st *State) BuildDock(c *ui.Context, p Palette) {
-	if st == nil || len(st.surfaces) == 0 {
-		return
+// BuildSlot 按原生轻槽位类型自适应渲染当前活跃快照；对应槽位为空时零节点输出并返回 false。
+func (st *State) BuildSlot(c *ui.Context, p Palette, slot uischema.SlotKind) bool {
+	if st == nil || !slot.IsNativeSlot() {
+		return false
 	}
-	ui.Column(c.Key("plugin-surfaces-dock")).Width(308).Shrink(0).FillHeight().
-		Background(p.Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(p.Line).Children(func() {
-		layout.NativeScroll(c, p, "plugin-surfaces-scroll", &st.scroll, layout.NativeScrollOptions{
-			TopInset:    4,
-			BottomInset: 4,
-		}, func() {
-			ui.Column(c).Padding(theme.Space12, theme.Space12, theme.Space16, theme.Space12).Gap(theme.Space10).Children(func() {
-				for _, s := range st.surfaces {
-					st.buildSingleSurface(c, p, s)
-				}
-			})
+	items := st.slotSurfaces(slot)
+	if len(items) == 0 {
+		return false
+	}
+	switch slot {
+	case uischema.SlotComposerChip,
+		uischema.SlotComposerItem,
+		uischema.SlotSessionToolbar,
+		uischema.SlotTurnFooter,
+		uischema.SlotReplyAction:
+		ui.Row(c.Key("pslot-" + string(slot))).Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			for _, s := range items {
+				st.buildInlineSurface(c, p, s)
+			}
 		})
-	})
+	case uischema.SlotSessionMark:
+		ui.Row(c.Key("pslot-" + string(slot))).Wrap().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
+			for _, s := range items {
+				st.buildMarkSurface(c, p, s)
+			}
+		})
+	case uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote:
+		ui.Column(c.Key("pslot-" + string(slot))).FillWidth().Gap(theme.Space6).Children(func() {
+			for _, s := range items {
+				st.buildBannerSurface(c, p, s)
+			}
+		})
+	default:
+		ui.Column(c.Key("pslot-" + string(slot))).FillWidth().Gap(theme.Space8).Children(func() {
+			for _, s := range items {
+				st.BuildSurfaceCard(c, p, s)
+			}
+		})
+	}
+	return true
 }
 
-func (st *State) buildSingleSurface(c *ui.Context, p Palette, s Surface) {
-	doc := s.Document
-	// 控件键纳入实例代际与文档修订，确保后台换代/换修订后旧按下按钮不会复用新控件身份触发新修订动作。
-	keyPrefix := fmt.Sprintf("psurf-%s-%s-%s-r%d", s.Owner, s.Generation, doc.ID, s.Revision)
-	ownerLabel := strings.TrimSpace(s.OwnerName)
-	if ownerLabel == "" {
-		ownerLabel = s.Owner
+// BuildEnvSections 渲染挂载在指定会话环境卡片位置（EnvPosition）的环境区块；为空时零节点输出并返回 false。
+func (st *State) BuildEnvSections(c *ui.Context, p Palette, pos uischema.EnvPosition) bool {
+	if st == nil || !pos.Valid() {
+		return false
 	}
+	items := st.envSectionSurfaces(pos)
+	if len(items) == 0 {
+		return false
+	}
+	ui.Column(c.Key("pslot-env-" + string(pos))).FillWidth().Gap(theme.Space8).Children(func() {
+		for _, s := range items {
+			st.BuildSurfaceCard(c, p, s)
+		}
+	})
+	return true
+}
+
+// BuildNativeSettings 渲染指定纯 Go 插件的 native_settings 原生配置表单；为空时零节点输出并返回 false。
+func (st *State) BuildNativeSettings(c *ui.Context, p Palette, owner string) bool {
+	if st == nil || owner == "" {
+		return false
+	}
+	items := st.nativeSettingsSurfaces(owner)
+	if len(items) == 0 {
+		return false
+	}
+	ui.Column(c.Key("pslot-settings-" + owner)).FillWidth().Gap(theme.Space10).Children(func() {
+		for _, s := range items {
+			st.BuildSurfaceCard(c, p, s)
+		}
+	})
+	return true
+}
+
+// BuildSurfaceCard 渲染单份原生轻文档卡片，完整呈现来源标识、标题副标题、12 类声明式节点及校验反馈。
+func (st *State) BuildSurfaceCard(c *ui.Context, p Palette, s Surface) {
+	doc := s.Document
+	keyPrefix := surfaceKeyPrefix(s)
+	ownerLabel := surfaceOwnerLabel(s)
 
 	variant := display.CardSurface
-	if doc.Kind == uischema.KindPanel || doc.Kind == uischema.KindSettings {
+	if doc.Slot == uischema.SlotNativeSettings || doc.Slot == uischema.SlotEnvSection {
 		variant = display.CardElevated
 	}
 
-	display.Card(c, p, display.CardSpec{
+	card := display.Card(c, p, display.CardSpec{
 		Key:     keyPrefix,
 		Variant: variant,
-		PadY:    theme.Space12,
+		PadY:    theme.Space10,
 		PadX:    theme.Space12,
 		Gap:     theme.Space8,
 	}, func() {
-		// 宿主统一标注来源插件名与表面类型，防止插件冒充宿主系统提示。
 		ui.Row(c.Key(keyPrefix + "-meta")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, "插件 · "+ownerLabel).FontSize(11).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
-			ui.Text(c, string(doc.Kind)).FontSize(theme.FontMicro).TextColor(p.InkFaint).SingleLine()
+			ui.Text(c, "插件 · "+ownerLabel).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).
+				TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+			if badge := strings.TrimSpace(doc.Badge); badge != "" {
+				display.Badge(c, p, display.BadgeSpec{
+					Key:      keyPrefix + "-badge",
+					Text:     badge,
+					Tone:     display.BadgeNeutral,
+					FontSize: theme.FontMicro,
+				})
+			}
 		})
-		ui.Text(c, doc.Title).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-
-		switch doc.Kind {
-		case uischema.KindCard, uischema.KindPanel:
-			st.buildBlocks(c, p, keyPrefix, doc.Body)
-		case uischema.KindForm, uischema.KindSettings:
-			st.buildFields(c, p, keyPrefix, s)
+		if title := strings.TrimSpace(doc.Title); title != "" {
+			ui.Text(c, title).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 		}
-
-		if draft := st.drafts[draftKey(s.Owner, doc.ID)]; draft != nil && draft.validationError != "" {
-			ui.Text(c, draft.validationError).FontSize(theme.FontCaption).TextColor(p.Danger)
+		if sub := strings.TrimSpace(doc.Subtitle); sub != "" {
+			ui.Text(c, sub).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
 		}
+		st.buildNodes(c, p, keyPrefix, s, doc.Nodes, false)
+		st.buildValidationSummary(c, p, s)
+	})
+	if doc.Disabled {
+		card.Opacity(0.55)
+	}
+	if tip := strings.TrimSpace(doc.Tooltip); tip != "" {
+		card.Tooltip(tip)
+	}
+}
 
-		if len(doc.Actions) > 0 {
-			ui.Row(c.Key(keyPrefix + "-actions")).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-				for _, act := range doc.Actions {
-					tone := action.ToneSecondary
-					if act.EffectiveStyle() == uischema.StylePrimary {
-						tone = action.ToneAccent
+func (st *State) buildInlineSurface(c *ui.Context, p Palette, s Surface) {
+	doc := s.Document
+	keyPrefix := surfaceKeyPrefix(s)
+	if len(doc.Nodes) == 0 {
+		label := inlineLabel(doc)
+		if label == "" {
+			return
+		}
+		owner, gen, docID, rev := s.Owner, s.Generation, doc.ID, s.Revision
+		action.Chip(c, p, action.ChipSpec{
+			Key:      keyPrefix + "-chip",
+			Label:    label,
+			Tooltip:  inlineTooltip(s),
+			Height:   theme.HeightXS,
+			PadX:     theme.Space8,
+			FontSize: theme.FontLabel,
+			Disabled: doc.Disabled,
+			OnClick: func() {
+				_ = st.submitUIAction(owner, gen, docID, rev, docID, false)
+			},
+		})
+		return
+	}
+
+	row := ui.Row(c.Key(keyPrefix)).AlignItems(ui.Center).Wrap().Gap(theme.Space6)
+	if doc.Disabled {
+		row.Opacity(0.55)
+	}
+	if tip := inlineTooltip(s); tip != "" {
+		row.Tooltip(tip)
+	}
+	row.Children(func() {
+		if title := strings.TrimSpace(doc.Title); title != "" {
+			ui.Text(c, title).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine()
+		}
+		if badge := strings.TrimSpace(doc.Badge); badge != "" {
+			display.Badge(c, p, display.BadgeSpec{
+				Key:      keyPrefix + "-badge",
+				Text:     badge,
+				Tone:     display.BadgeNeutral,
+				FontSize: theme.FontMicro,
+			})
+		}
+		st.buildNodes(c, p, keyPrefix, s, doc.Nodes, true)
+		st.buildValidationSummary(c, p, s)
+	})
+}
+
+func (st *State) buildMarkSurface(c *ui.Context, p Palette, s Surface) {
+	doc := s.Document
+	keyPrefix := surfaceKeyPrefix(s)
+	if len(doc.Nodes) == 0 {
+		label := inlineLabel(doc)
+		if label == "" {
+			return
+		}
+		el := display.Badge(c, p, display.BadgeSpec{
+			Key:      keyPrefix + "-mark",
+			Text:     label,
+			Tone:     display.BadgeInfo,
+			Dot:      true,
+			FontSize: theme.FontMicro,
+		})
+		if tip := inlineTooltip(s); tip != "" {
+			el.Tooltip(tip)
+		}
+		return
+	}
+	row := ui.Row(c.Key(keyPrefix)).AlignItems(ui.Center).Wrap().Gap(theme.Space4)
+	if tip := inlineTooltip(s); tip != "" {
+		row.Tooltip(tip)
+	}
+	row.Children(func() {
+		if label := inlineLabel(doc); label != "" {
+			display.Badge(c, p, display.BadgeSpec{
+				Key:      keyPrefix + "-mark",
+				Text:     label,
+				Tone:     display.BadgeInfo,
+				Dot:      true,
+				FontSize: theme.FontMicro,
+			})
+		}
+		st.buildNodes(c, p, keyPrefix, s, doc.Nodes, true)
+	})
+}
+
+func (st *State) buildBannerSurface(c *ui.Context, p Palette, s Surface) {
+	doc := s.Document
+	keyPrefix := surfaceKeyPrefix(s)
+	bg := p.Card
+	border := p.LineSoft
+	if doc.Slot == uischema.SlotDeleteNote {
+		bg = p.Danger.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix))
+		border = p.Danger.Alpha(theme.Lerp(0.24, 0.34, p.DarkMix))
+	}
+	banner := ui.Column(c.Key(keyPrefix)).FillWidth().Padding(theme.Space8, theme.Space10).Gap(theme.Space4).
+		Radius(p.RBtn).Background(bg).Border(1, border)
+	if doc.Disabled {
+		banner.Opacity(0.55)
+	}
+	if tip := strings.TrimSpace(doc.Tooltip); tip != "" {
+		banner.Tooltip(tip)
+	}
+	banner.Children(func() {
+		title := strings.TrimSpace(doc.Title)
+		badge := strings.TrimSpace(doc.Badge)
+		if title != "" || badge != "" {
+			ui.Row(c.Key(keyPrefix + "-hd")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				if title != "" {
+					titleCol := p.Ink
+					if doc.Slot == uischema.SlotDeleteNote {
+						titleCol = p.Danger
 					}
-					owner, gen, docID, displayedRev, actID := s.Owner, s.Generation, doc.ID, s.Revision, act.ID
-					action.Button(c, p, action.ButtonSpec{
-						Key:   keyPrefix + "-act-" + act.ID,
-						Label: act.Label,
-						Tone:  tone,
-						Size:  action.SizeMD,
-						OnClick: func() {
-							_ = st.SubmitActionForRevision(owner, gen, docID, displayedRev, actID)
-						},
+					ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
+						TextColor(titleCol).Grow(1).MinWidth(0)
+				}
+				if badge != "" {
+					tone := display.BadgeNeutral
+					if doc.Slot == uischema.SlotDeleteNote {
+						tone = display.BadgeDanger
+					}
+					display.Badge(c, p, display.BadgeSpec{
+						Key:      keyPrefix + "-badge",
+						Text:     badge,
+						Tone:     tone,
+						FontSize: theme.FontMicro,
 					})
 				}
 			})
 		}
-	})
-}
-
-func (st *State) buildBlocks(c *ui.Context, p Palette, keyPrefix string, blocks []uischema.Block) {
-	ui.Column(c.Key(keyPrefix + "-body")).FillWidth().Gap(theme.Space6).Children(func() {
-		for i, blk := range blocks {
-			bKey := fmt.Sprintf("%s-blk-%d", keyPrefix, i)
-			switch blk.Kind {
-			case uischema.BlockText:
-				// 文本严格原样按纯文本渲染，禁止 HTML/Markdown/脚本执行。
-				ui.Text(c, blk.Text).FontSize(theme.FontControl).LineHeight(1.45).TextColor(p.Ink)
-			case uischema.BlockBadge:
-				display.Badge(c, p, display.BadgeSpec{
-					Key:  bKey,
-					Text: blk.Text,
-					Tone: mapBadgeTone(blk.EffectiveTone()),
-					Dot:  true,
-				})
-			}
+		if sub := strings.TrimSpace(doc.Subtitle); sub != "" {
+			ui.Text(c, sub).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
 		}
+		st.buildNodes(c, p, keyPrefix, s, doc.Nodes, false)
+		st.buildValidationSummary(c, p, s)
 	})
 }
 
-func (st *State) buildFields(c *ui.Context, p Palette, keyPrefix string, s Surface) {
-	draft := st.drafts[draftKey(s.Owner, s.Document.ID)]
-	if draft == nil {
+func (st *State) buildValidationSummary(c *ui.Context, p Palette, s Surface) {
+	if st == nil {
 		return
 	}
-	ui.Column(c.Key(keyPrefix + "-fields")).FillWidth().Gap(theme.Space8).Children(func() {
-		for _, fld := range s.Document.Fields {
-			fKey := keyPrefix + "-fld-" + fld.ID
-			switch fld.Kind {
-			case uischema.FieldText:
-				ptr := draft.textValues[fld.ID]
-				if ptr == nil {
-					initVal, _ := fld.StringValue()
-					ptr = &initVal
-					draft.textValues[fld.ID] = ptr
-				}
-				form.Field(c, p, form.FieldSpec{
-					Key:      fKey,
-					Label:    fld.Label,
-					Required: fld.Required,
-				}, func() {
-					form.TextField(c, p, form.TextFieldSpec{
-						BoxKey:   fKey + "-box",
-						InputKey: fKey + "-input",
-						Value:    ptr,
-						Label:    fld.Label,
-						Height:   theme.HeightDefault,
-					})
-				})
-
-			case uischema.FieldToggle:
-				val := draft.boolValues[fld.ID]
-				fieldID := fld.ID
-				row := p.Hover(ui.ButtonBase(c.Key(fKey)).FillWidth().Height(theme.HeightDefault).Padding(0, theme.Space8).Radius(p.RBtn).
-					Cursor(ui.CursorPointer).Label(fld.Label))
-				bg := ui.Transparent
-				if row.Hovered() {
-					bg = p.CardHover
-				}
-				row.Background(bg).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-						ui.Text(c, fld.Label).FontSize(theme.FontControl).TextColor(p.Ink).Grow(1).MinWidth(0)
-						stateLabel := "关"
-						tone := display.BadgeNeutral
-						if val {
-							stateLabel = "开"
-							tone = display.BadgeInfo
-						}
-						display.Badge(c, p, display.BadgeSpec{Text: stateLabel, Tone: tone})
-					})
-				})
-				row.OnClick(func() {
-					draft.boolValues[fieldID] = !draft.boolValues[fieldID]
-				})
-
-			case uischema.FieldSelect:
-				cur := draft.selectValues[fld.ID]
-				fieldID := fld.ID
-				form.Field(c, p, form.FieldSpec{
-					Key:   fKey,
-					Label: fld.Label,
-				}, func() {
-					ui.Row(c.Key(fKey + "-opts")).FillWidth().Wrap().Gap(theme.Space6).Children(func() {
-						for _, opt := range fld.Options {
-							optID := opt.ID
-							action.Chip(c, p, action.ChipSpec{
-								Key:      fKey + "-opt-" + opt.ID,
-								Label:    opt.Label,
-								Selected: cur == opt.ID,
-								Accent:   true,
-								OnClick: func() {
-									draft.selectValues[fieldID] = optID
-								},
-							})
-						}
-					})
-				})
-			}
-		}
-	})
+	if draft := st.drafts[draftKey(s.Owner, s.Document.ID)]; draft != nil && draft.validationError != "" {
+		ui.Text(c, draft.validationError).FontSize(theme.FontCaption).TextColor(p.Danger)
+	}
 }
 
-func mapBadgeTone(tone uischema.Tone) display.BadgeTone {
-	switch tone {
-	case uischema.ToneInfo:
-		return display.BadgeInfo
-	case uischema.ToneSuccess:
-		return display.BadgeSuccess
-	case uischema.ToneWarning:
-		return display.BadgeWarning
-	default:
-		return display.BadgeNeutral
+func surfaceKeyPrefix(s Surface) string {
+	return fmt.Sprintf("psurf-%s-%s-%s-r%d", s.Owner, s.Generation, s.Document.ID, s.Revision)
+}
+
+func surfaceOwnerLabel(s Surface) string {
+	if label := strings.TrimSpace(s.OwnerName); label != "" {
+		return label
 	}
+	return s.Owner
+}
+
+func inlineLabel(doc uischema.Document) string {
+	title := strings.TrimSpace(doc.Title)
+	badge := strings.TrimSpace(doc.Badge)
+	switch {
+	case title != "" && badge != "":
+		return title + " · " + badge
+	case title != "":
+		return title
+	default:
+		return badge
+	}
+}
+
+func inlineTooltip(s Surface) string {
+	if tip := strings.TrimSpace(s.Document.Tooltip); tip != "" {
+		return tip
+	}
+	if owner := surfaceOwnerLabel(s); owner != "" {
+		return "插件 · " + owner
+	}
+	return ""
 }

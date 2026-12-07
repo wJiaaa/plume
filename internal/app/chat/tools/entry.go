@@ -2,13 +2,19 @@
 package tools
 
 import (
+	"encoding/json"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -54,12 +60,21 @@ func BuildApprovalBannerFor(a *state.App, h *Host, c *ui.Context, p theme.Palett
 }
 
 func BuildPlanApprovalCard(a *state.App, h *Host, c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPlanApprovalCardFor(c, a.ActivePane(), pa, extraCount, p)
+	v := &view{App: a, host: h.orEmpty()}
+	cp := a.ActivePane()
+	if v.tryBuildPluginRequestCard(c, cp, pa, "", extraCount, p) {
+		return
+	}
+	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 }
 
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
+	v := &view{App: a, host: h.orEmpty()}
+	if v.tryBuildPluginRequestCard(c, cp, pa, "", extraCount, p) {
+		return
+	}
+	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 }
 
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
@@ -120,48 +135,256 @@ func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	(&view{App: a}).resolveApproval(id, dec)
 }
 
-// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划），供主窗与独立会话窗隔离使用。
-func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.HumanRequestKind {
-	if a == nil {
-		return ""
+// ToolLineExpandField 描述外部插件 ToolLineRule 求值返回的单个展开详情键值字段。
+type ToolLineExpandField struct {
+	Label string
+	Value string
+	Kind  string
+}
+
+type cachedToolJSONEntry struct {
+	raw string
+	val map[string]any
+}
+
+var toolJSONMapCache atomic.Pointer[[]cachedToolJSONEntry]
+
+func decodeToolJSONMap(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
+		return nil
 	}
-	for _, pa := range a.Overlays.Approvals {
-		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
-			if pa.Kind == "" {
-				return statewf.RequestKindApproval
+	key := string(raw)
+	if len(key) <= 32*1024 {
+		if snap := toolJSONMapCache.Load(); snap != nil {
+			for _, e := range *snap {
+				if e.raw == key {
+					return e.val
+				}
 			}
-			return pa.Kind
 		}
 	}
-	return ""
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	if len(key) <= 32*1024 {
+		var prev []cachedToolJSONEntry
+		if snap := toolJSONMapCache.Load(); snap != nil {
+			prev = *snap
+		}
+		keep := min(len(prev), 63)
+		next := make([]cachedToolJSONEntry, 1+keep)
+		next[0] = cachedToolJSONEntry{raw: key, val: m}
+		copy(next[1:], prev[:keep])
+		toolJSONMapCache.Store(&next)
+	}
+	return m
 }
 
-// ActiveHumanRequestKindForCurrent 返回当前会话队首待响应请求类型（审批 / 问答 / 计划），无则返回空串。
-func ActiveHumanRequestKindForCurrent(a *state.App) statewf.HumanRequestKind {
-	if a == nil {
-		return ""
+func toolLangFromMessages(m locales.Messages) string {
+	if strings.Contains(m.MenuAboutApp(), "关于") {
+		return "zh-Hans"
 	}
-	return ActiveHumanRequestKindForSession(a, a.CurrentID)
+	return "en"
 }
 
-// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan 或活跃的 MCP Elicitation 交互卡（阻止全局 Esc 抢跑停机）。
-func HasActiveHumanCardForCurrent(a *state.App) bool {
-	if a == nil {
-		return false
+// EvalToolExpandFields 对外部插件注册的 ToolLineRule 求值并返回展开详情字段（零 IPC）。
+func EvalToolExpandFields(m locales.Messages, tc *state.ToolCallEntry) []ToolLineExpandField {
+	if tc == nil {
+		return nil
 	}
-	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
+	if evalPtr := toolLineEval.Load(); evalPtr != nil && *evalPtr != nil {
+		args := tc.EnsureParsedArgs()
+		if _, _, _, fields, ok := (*evalPtr)(tc.Name, toolLangFromMessages(m), decodeToolJSONMap(args.Effective), decodeToolJSONMap(tc.Details)); ok && len(fields) > 0 {
+			return fields
+		}
+	}
+	return nil
+}
+
+type detailKVRow struct {
+	label string
+	value string
+	kind  string
+}
+
+func (a *view) renderToolMetaKVCard(c *ui.Context, itemKey string, rows []detailKVRow, p theme.Palette) {
+	ui.Column(c.Key(itemKey+"-meta")).FillWidth().Padding(7, 10).Gap(4).Radius(p.RBtn).
+		Background(p.Card).Border(1, p.LineSoft).Children(func() {
+		for _, r := range rows {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, r.label).FontSize(12).TextColor(p.InkFaint).Width(68).Shrink(0)
+				valEl := ui.Text(c, r.value).FontSize(12).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
+				if r.kind == "code" || r.kind == "path" {
+					valEl.Font(a.ResolvedCodeFont())
+				}
+			})
+		}
+	})
+}
+
+// isProtectedRequestCard 复用核心权威判定 agent.IsProtectedApproval，拦截提权审批与写入 Plume DataDir 的高敏审批，严禁交由外部 request_card 插件呈现。
+func isProtectedRequestCard(a *state.App, pa *state.PendingApproval) bool {
+	if pa == nil || pa.Req.IsEscalation {
 		return true
 	}
-	for _, pa := range a.Overlays.Approvals {
-		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
-			if pa.Kind == statewf.RequestKindPlan {
-				return true
-			}
-			if pa.Req.ID != "" && pa.Req.ID == a.Overlays.CollapsedApprovalID {
-				return false
-			}
-			return pa.Kind == statewf.RequestKindQuestion
-		}
+	if pa.Kind == statewf.RequestKindOffer {
+		return false
 	}
-	return false
+	var scope workspace.Scope
+	if a != nil {
+		sid := pa.Req.SessionID
+		if sid == "" {
+			sid = a.CurrentID
+		}
+		scope.CWD = a.SessionCWD(sid)
+		if proj := a.ProjectForSession(sid); proj != nil {
+			scope.ExtraRoots = proj.ExtraFolders()
+		}
+		scope.DataDir = a.DataDir
+	}
+	isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
+	return isEsc || isDataDir
+}
+
+func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, extraCount int, p theme.Palette) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
+		return false
+	}
+	sid := pa.Req.SessionID
+	if sid == "" {
+		sid = paneSessionID(a.App, cp)
+	}
+	paneID := ""
+	if cp != nil {
+		paneID = cp.ID
+	}
+	kind := "approval"
+	var payload json.RawMessage
+	switch {
+	case pa.Kind == statewf.RequestKindOffer:
+		kind = string(statewf.RequestKindOffer)
+		payload, _ = json.Marshal(map[string]any{"title": pa.Req.Title})
+	case pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil:
+		kind = "ask_user"
+		payload, _ = json.Marshal(pa.AskPayload)
+	case pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil:
+		kind = "plan_approval"
+		payload, _ = json.Marshal(pa.PlanPayload)
+	default:
+		obj := map[string]any{
+			"reason":      pa.Req.Reason,
+			"detail":      pa.Req.Detail,
+			"diffPath":    pa.Req.DiffPath,
+			"subject":     pa.Req.Subject,
+			"allowAlways": pa.Req.AllowAlways && !a.IsStewardActiveNow(),
+		}
+		if len(pa.Req.ToolInput) > 0 && json.Valid(pa.Req.ToolInput) {
+			obj["toolInput"] = pa.Req.ToolInput
+		}
+		payload, _ = json.Marshal(obj)
+	}
+	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, c, cp)
+	req := stateplugins.RequestCardReq{
+		PaneID:        paneID,
+		SessionID:     sid,
+		RequestID:     pa.Req.ID,
+		CallID:        pa.Req.CallID,
+		Kind:          kind,
+		ToolName:      pa.Req.ToolName,
+		Title:         pa.Req.Title,
+		Summary:       pa.Req.Summary,
+		Payload:       payload,
+		ExtraCount:    extraCount,
+		ExpiresAt:     pa.ExpiresAt,
+		Popout:        popout,
+		WindowID:      windowID,
+		NewWebView:    newWV,
+		BuildFallback: func() {},
+	}
+	rc := a.RT.Plugins.FindRequestCardContributor(req)
+	if rc == nil {
+		return false
+	}
+	rendered := false
+	wrap := ui.Column(paneKey(cp, c, "plugin-reqcard-"+pa.Req.ID)).FillWidth()
+	if srcLabel != "" {
+		wrap.Gap(4)
+	}
+	wrap.Children(func() {
+		if srcLabel != "" {
+			buildApprovalSourceBadge(c, paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
+		}
+		rendered = rc.BuildRequestCard(c, p, req)
+	})
+	if !rendered && srcLabel != "" {
+		wrap.Height(0).Clip()
+	}
+	return rendered
+}
+
+// formatSubagentToolLabel 格式化子任务与协作会话工具（stop_subagent / yield / spawn_session / hand_off_to_session / dismiss_task / archive_session）标签。
+func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCallLabel, bool) {
+	if tc == nil {
+		return ToolCallLabel{}, false
+	}
+	raw := tc.EffectiveInput()
+	switch tc.Name {
+	case "spawn_session":
+		verb := "Suggesting a chat"
+		if zh {
+			verb = "建议新会话"
+		}
+		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+	case "hand_off_to_session":
+		verb := "Handed off to a new chat"
+		if zh {
+			verb = "移交给新会话"
+		}
+		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+	case "dismiss_task":
+		verb := "Withdrew a suggestion"
+		if zh {
+			verb = "撤回建议"
+		}
+		return ToolCallLabel{Verb: verb}, true
+	case "archive_session":
+		verb := "Archived the chat"
+		if zh {
+			verb = "归档会话"
+		}
+		return ToolCallLabel{Verb: verb}, true
+	case "stop_subagent":
+		verb := "Stopped a subtask"
+		if running {
+			verb = "Stopping a subtask"
+		}
+		if zh {
+			verb = "停止子任务"
+			if running {
+				verb = "正在停止子任务"
+			}
+		}
+		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "description"))
+		if subj == "" {
+			if ag := strings.TrimSpace(ExtractToolJSONString(tc.Details, "agent")); ag != "" {
+				subj = "@" + ag
+			}
+		}
+		return ToolCallLabel{Verb: verb, Subject: subj}, true
+	case "yield":
+		verb := "Submitted result"
+		if running {
+			verb = "Submitting result"
+		}
+		if zh {
+			verb = "提交结果"
+			if running {
+				verb = "正在提交结果"
+			}
+		}
+		return ToolCallLabel{Verb: verb}, true
+	default:
+		return ToolCallLabel{}, false
+	}
 }

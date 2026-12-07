@@ -17,135 +17,328 @@ func testPalette(dark bool) Palette {
 	return theme.Compute(dark, ui.Hex("#339cff"), 0.6)
 }
 
-func testSurfaceView(st *State) func(*ui.Context) {
+type recordedSubmission struct {
+	owner string
+	gen   string
+	ev    uischema.ActionEvent
+}
+
+func testAllSlotsView(st *State, settingsOwner string, rendered *map[string]bool) func(*ui.Context) {
 	return func(c *ui.Context) {
 		p := testPalette(c.Theme().Dark)
 		c.Root().Background(p.Shell)
-		ui.Row(c.Key("test-root")).Fill().Children(func() {
-			ui.Box(c.Key("test-main")).Grow(1).FillHeight()
-			st.BuildDock(c, p)
+		ui.Column(c.Key("test-slots-root")).Fill().Padding(theme.Space8, theme.Space12).Gap(theme.Space6).Children(func() {
+			mark := func(name string, ok bool) {
+				if rendered != nil {
+					(*rendered)[name] = ok
+				}
+			}
+			mark("session_mark", st.BuildSlot(c, p, uischema.SlotSessionMark))
+			mark("welcome_line", st.BuildSlot(c, p, uischema.SlotWelcomeLine))
+			mark("session_toolbar", st.BuildSlot(c, p, uischema.SlotSessionToolbar))
+			mark("composer_above", st.BuildSlot(c, p, uischema.SlotComposerAbove))
+			mark("composer_chip", st.BuildSlot(c, p, uischema.SlotComposerChip))
+			mark("composer_item", st.BuildSlot(c, p, uischema.SlotComposerItem))
+			mark("composer_hint", st.BuildSlot(c, p, uischema.SlotComposerHint))
+			mark("turn_footer", st.BuildSlot(c, p, uischema.SlotTurnFooter))
+			mark("reply_action", st.BuildSlot(c, p, uischema.SlotReplyAction))
+			mark("delete_note", st.BuildSlot(c, p, uischema.SlotDeleteNote))
+			mark("env_top", st.BuildEnvSections(c, p, uischema.EnvPositionTop))
+			mark("env_after_tools", st.BuildEnvSections(c, p, uischema.EnvPositionAfterTools))
+			mark("native_settings", st.BuildNativeSettings(c, p, settingsOwner))
 		})
 	}
 }
 
-func TestPluginSurfacesFourKindsLightDarkDraftAndValidation(t *testing.T) {
+func TestSlotIndexingSortingAndFiltering(t *testing.T) {
+	var nilState *State
+	if nilState.HasSurfaces() || nilState.HasSlot(uischema.SlotComposerChip) {
+		t.Fatal("nil state must report empty")
+	}
+	if nilState.Surfaces() != nil || nilState.SurfacesForSlot(uischema.SlotComposerChip) != nil ||
+		nilState.EnvSectionsForPosition(uischema.EnvPositionTop) != nil || nilState.NativeSettingsFor("a") != nil {
+		t.Fatal("nil state queries must return nil")
+	}
+
+	st := NewState(nil)
+	if st.HasSurfaces() || st.HasSlot(uischema.SlotComposerAbove) {
+		t.Fatal("fresh state must report empty")
+	}
+
+	st.SetSurfaces([]Surface{
+		{
+			Owner: "plugin.b", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotComposerChip, ID: "chip_z", Title: "Z", Priority: 10},
+		},
+		{
+			Owner: "plugin.a", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotComposerChip, ID: "chip_b", Title: "B", Priority: 10},
+		},
+		{
+			Owner: "plugin.a", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotComposerChip, ID: "chip_a", Title: "A", Priority: 10},
+		},
+		{
+			Owner: "plugin.c", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotComposerChip, ID: "chip_first", Title: "First", Priority: -5},
+		},
+		{
+			Owner: "plugin.env", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotEnvSection, ID: "env_default", Title: "默认位置"},
+		},
+		{
+			Owner: "plugin.env", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotEnvSection, ID: "env_top", Title: "顶部位置", Position: uischema.EnvPositionTop},
+		},
+		{
+			Owner: "plugin.env", Generation: "g1", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotEnvSection, ID: "env_after", Title: "工具后", Position: uischema.EnvPositionAfterTools, Priority: -1},
+		},
+		{
+			Owner: "plugin.a", Generation: "g1", Revision: 1,
+			Document: uischema.Document{
+				SchemaVersion: 2, Slot: uischema.SlotNativeSettings, ID: "cfg_a", Title: "A 设置",
+				Nodes: []uischema.Node{{Kind: uischema.NodeText, Text: "a"}},
+			},
+		},
+		{
+			Owner: "plugin.b", Generation: "g1", Revision: 1,
+			Document: uischema.Document{
+				SchemaVersion: 2, Slot: uischema.SlotNativeSettings, ID: "cfg_b", Title: "B 设置",
+				Nodes: []uischema.Node{{Kind: uischema.NodeText, Text: "b"}},
+			},
+		},
+	})
+
+	if !st.HasSurfaces() || !st.HasSlot(uischema.SlotComposerChip) || st.HasSlot(uischema.SlotReplyAction) {
+		t.Fatal("HasSurfaces / HasSlot mismatch")
+	}
+
+	chips := st.SurfacesForSlot(uischema.SlotComposerChip)
+	wantChipOrder := []string{"chip_first", "chip_a", "chip_b", "chip_z"}
+	if len(chips) != len(wantChipOrder) {
+		t.Fatalf("expected %d chips, got %d", len(wantChipOrder), len(chips))
+	}
+	for i, wantID := range wantChipOrder {
+		if chips[i].Document.ID != wantID {
+			t.Fatalf("chip[%d] = %q, want %q", i, chips[i].Document.ID, wantID)
+		}
+	}
+
+	// 验证返回副本不可污染内部状态。
+	chips[0].Document.Title = "mutated"
+	if st.SurfacesForSlot(uischema.SlotComposerChip)[0].Document.Title != "First" {
+		t.Fatal("SurfacesForSlot must return cloned snapshots")
+	}
+
+	// 验证 EnvPosition 筛选与缺省归入 after_tools。
+	topEnv := st.EnvSectionsForPosition(uischema.EnvPositionTop)
+	if len(topEnv) != 1 || topEnv[0].Document.ID != "env_top" {
+		t.Fatalf("unexpected top env sections: %+v", topEnv)
+	}
+	afterEnv := st.EnvSectionsForPosition(uischema.EnvPositionAfterTools)
+	if len(afterEnv) != 2 || afterEnv[0].Document.ID != "env_after" || afterEnv[1].Document.ID != "env_default" {
+		t.Fatalf("unexpected after_tools env sections: %+v", afterEnv)
+	}
+	if st.EnvSectionsForPosition(uischema.EnvPosition("invalid")) != nil {
+		t.Fatal("invalid EnvPosition must return nil")
+	}
+
+	// 验证 NativeSettingsFor 按插件隔离。
+	cfgA := st.NativeSettingsFor("plugin.a")
+	if len(cfgA) != 1 || cfgA[0].Document.ID != "cfg_a" {
+		t.Fatalf("unexpected plugin.a settings: %+v", cfgA)
+	}
+	if len(st.NativeSettingsFor("plugin.missing")) != 0 {
+		t.Fatal("unknown owner must return empty settings")
+	}
+}
+
+func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		mode := "light"
 		if dark {
 			mode = "dark"
 		}
 		t.Run(mode, func(t *testing.T) {
-			var submitted []struct {
-				owner string
-				gen   string
-				ev    uischema.ActionEvent
-			}
+			var submitted []recordedSubmission
 			dataDir := t.TempDir()
 			st := NewState(func(owner, generation string, ev uischema.ActionEvent) error {
-				submitted = append(submitted, struct {
-					owner string
-					gen   string
-					ev    uischema.ActionEvent
-				}{owner: owner, gen: generation, ev: ev})
+				submitted = append(submitted, recordedSubmission{owner: owner, gen: generation, ev: ev})
 				return nil
 			})
 
-			tester := ui.NewTester(testSurfaceView(st), 1240, 760)
+			rendered := map[string]bool{}
+			tester := ui.NewTester(testAllSlotsView(st, "fixture.ui", &rendered), 1240, 1400)
 			tester.SetDark(dark)
 			tester.Frame()
 
-			// 空快照时不应出现插件停靠区。
+			// 空快照时所有槽位返回 false 且零节点输出。
+			for name, ok := range rendered {
+				if ok {
+					t.Fatalf("empty state must not render slot %q", name)
+				}
+			}
 			if tester.HasText("插件 ·") {
-				t.Fatalf("empty plugin snapshots must not render plugin dock: %q", tester.Texts())
+				t.Fatalf("empty plugin snapshots must produce zero nodes: %q", tester.Texts())
 			}
 
 			rawScript := "<script>alert('xss')</script>"
-			surfaces := []Surface{
+			st.SetSurfaces([]Surface{
 				{
 					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
 					Document: uischema.Document{
-						SchemaVersion: 1, Kind: uischema.KindCard, ID: "card_1", Title: "卡片摘要",
-						Body: []uischema.Block{
-							{Kind: uischema.BlockText, Text: rawScript},
-							{Kind: uischema.BlockBadge, Text: "状态正常", Tone: uischema.ToneSuccess},
-						},
-						Actions: []uischema.Action{{ID: "ack", Label: "确认卡片", Style: uischema.StylePrimary}},
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionMark, ID: "mark_1",
+						Title: "已同步", Tooltip: "会话同步标记",
 					},
 				},
 				{
-					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 2,
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
 					Document: uischema.Document{
-						SchemaVersion: 1, Kind: uischema.KindPanel, ID: "panel_1", Title: "诊断面板",
-						Body: []uischema.Block{
-							{Kind: uischema.BlockBadge, Text: "告警提示", Tone: uischema.ToneWarning},
-							{Kind: uischema.BlockText, Text: "只读诊断文本"},
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotWelcomeLine, ID: "welcome_1",
+						Title: "欢迎提示", Subtitle: "连接就绪",
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionToolbar, ID: "toolbar_1",
+						Nodes: []uischema.Node{
+							{Kind: uischema.NodeButton, ID: "sync_now", Label: "立即同步", Style: uischema.StyleSecondary},
+						},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotComposerAbove, ID: "card_1", Title: "卡片摘要",
+						Nodes: []uischema.Node{
+							{Kind: uischema.NodeText, Text: rawScript},
+							{Kind: uischema.NodeBadge, Text: "状态正常", Tone: uischema.ToneSuccess},
+							{Kind: uischema.NodeButton, ID: "ack", Label: "确认卡片", Style: uischema.StylePrimary},
 						},
 					},
 				},
 				{
 					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 3,
 					Document: uischema.Document{
-						SchemaVersion: 1, Kind: uischema.KindForm, ID: "form_1", Title: "过滤表单",
-						Fields: []uischema.Field{
-							{Kind: uischema.FieldText, ID: "keyword", Label: "关键词", Required: true, Value: "plume"},
-							{Kind: uischema.FieldToggle, ID: "strict", Label: "严格匹配", Value: true},
-							{Kind: uischema.FieldSelect, ID: "scope", Label: "范围", Value: "all", Options: []uischema.Option{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotComposerAbove, ID: "form_1", Title: "过滤表单",
+						Nodes: []uischema.Node{
+							{Kind: uischema.NodeInput, ID: "keyword", Label: "关键词", Required: true, Value: "plume"},
+							{Kind: uischema.NodeToggle, ID: "strict", Label: "严格匹配", Value: true},
+							{Kind: uischema.NodeSelect, ID: "scope", Label: "范围", Value: "all", Options: []uischema.Option{
 								{ID: "all", Label: "全部"},
 								{ID: "open", Label: "仅打开"},
 							}},
+							{Kind: uischema.NodeButton, ID: "apply", Label: "应用过滤", Style: uischema.StylePrimary},
 						},
-						Actions: []uischema.Action{{ID: "apply", Label: "应用过滤", Style: uischema.StylePrimary}},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotComposerChip, ID: "chip_quick",
+						Title: "快捷模式", Badge: "Beta",
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotTurnFooter, ID: "footer_1",
+						Nodes: []uischema.Node{{Kind: uischema.NodeText, Text: "由插件校验通过", Muted: true}},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotReplyAction, ID: "reply_copy",
+						Nodes: []uischema.Node{{Kind: uischema.NodeButton, ID: "send_ticket", Label: "转存工单", Style: uischema.StyleGhost}},
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotDeleteNote, ID: "del_warn",
+						Title: "外部引用提醒", Subtitle: "删除会话将同时清理远端缓存",
+					},
+				},
+				{
+					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 2,
+					Document: uischema.Document{
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotEnvSection, ID: "env_1",
+						Title: "诊断面板", Position: uischema.EnvPositionTop,
+						Nodes: []uischema.Node{
+							{Kind: uischema.NodeBadge, Text: "告警提示", Tone: uischema.ToneWarning},
+							{Kind: uischema.NodeText, Text: "只读诊断文本"},
+						},
 					},
 				},
 				{
 					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 4,
 					Document: uischema.Document{
-						SchemaVersion: 1, Kind: uischema.KindSettings, ID: "settings_1", Title: "插件设置",
-						Fields: []uischema.Field{
-							{Kind: uischema.FieldToggle, ID: "compact", Label: "紧凑模式", Value: false},
+						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotNativeSettings, ID: "settings_1", Title: "插件设置",
+						Nodes: []uischema.Node{
+							{Kind: uischema.NodeToggle, ID: "compact", Label: "紧凑模式", Value: false},
+							{Kind: uischema.NodeButton, ID: "save", Label: "保存插件设置", Style: uischema.StylePrimary},
 						},
-						Actions: []uischema.Action{{ID: "save", Label: "保存插件设置", Style: uischema.StylePrimary}},
 					},
 				},
-			}
-
-			st.SetSurfaces(surfaces)
+			})
 			tester.Frame()
 
-			// 1. 宿主来源标注、四种表面标题、原样纯文本均正常呈现。
-			for _, want := range []string{"插件 · 示例插件", "卡片摘要", rawScript, "状态正常", "诊断面板", "过滤表单", "插件设置"} {
+			for _, want := range []string{
+				"已同步", "欢迎提示", "连接就绪", "立即同步",
+				"插件 · 示例插件", "卡片摘要", rawScript, "状态正常",
+				"过滤表单", "快捷模式 · Beta", "由插件校验通过",
+				"转存工单", "外部引用提醒", "诊断面板", "告警提示", "插件设置",
+			} {
 				if !tester.HasText(want) {
-					t.Fatalf("missing expected surface text %q in %q", want, tester.Texts())
+					t.Fatalf("missing expected slot text %q in %q", want, tester.Texts())
 				}
 			}
+			if rendered["composer_item"] || rendered["composer_hint"] || rendered["env_after_tools"] {
+				t.Fatalf("unpopulated slots must still return false, got %+v", rendered)
+			}
 
-			// 2. 推进多帧、hover 与滚动，不得自动触发任何动作提交（防视图重建重复提交）。
+			// 推进多帧与 hover 不得误触发动作提交。
 			for range 5 {
 				tester.Advance(16 * time.Millisecond)
-				tester.Move(1100, 260)
-				tester.Scroll(1100, 260, 0, 40)
+				tester.Move(300, 260)
 				tester.Frame()
 			}
 			if len(submitted) != 0 {
-				t.Fatalf("view rebuilds/scroll/hover must never trigger plugin actions, got %d", len(submitted))
+				t.Fatalf("rebuilds/hover must never trigger actions, got %d", len(submitted))
 			}
 
-			// 3. 点击卡片动作：values 必须为空对象 {}，并携带绘制时的实例代际 "g1"。
+			// 点击极简无 Nodes 的 composer_chip：应以 doc.ID 作为 actionID 提交。
+			if err := tester.Click("快捷模式 · Beta"); err != nil {
+				t.Fatalf("click composer chip failed: %v", err)
+			}
+			if len(submitted) != 1 || submitted[0].ev.Slot != uischema.SlotComposerChip ||
+				submitted[0].ev.DocumentID != "chip_quick" || submitted[0].ev.ActionID != "chip_quick" {
+				t.Fatalf("unexpected chip submission: %+v", submitted)
+			}
+
+			// 点击卡片动作按钮与工具栏/回复动作按钮。
 			if err := tester.Click("确认卡片"); err != nil {
 				t.Fatalf("click card action failed: %v", err)
 			}
-			if len(submitted) != 1 || submitted[0].gen != "g1" || submitted[0].ev.ActionID != "ack" || len(submitted[0].ev.Values) != 0 {
-				t.Fatalf("unexpected card action submission: %+v", submitted)
+			if err := tester.Click("转存工单"); err != nil {
+				t.Fatalf("click reply_action failed: %v", err)
 			}
-			// 若携带旧代际调用 SubmitActionForGeneration，必须被拒且绝不触发回调。
+			if len(submitted) != 3 || submitted[1].ev.ActionID != "ack" || submitted[2].ev.ActionID != "send_ticket" {
+				t.Fatalf("unexpected action submissions: %+v", submitted)
+			}
+
+			// 旧代际拒投。
 			if err := st.SubmitActionForGeneration("fixture.ui", "g0-stale", "card_1", "ack"); err == nil {
 				t.Fatal("stale generation submission must be rejected")
 			}
-			if len(submitted) != 1 {
+			if len(submitted) != 3 {
 				t.Fatalf("stale generation must not invoke callback, got %d", len(submitted))
 			}
 
-			// 4. 在表单中把 toggle 切为 false（有效开关值），切换 select 到 "仅打开"，显式提交。
+			// 修改表单 toggle/select 并提交。
 			if err := tester.Click("严格匹配"); err != nil {
 				t.Fatalf("click toggle failed: %v", err)
 			}
@@ -155,91 +348,205 @@ func TestPluginSurfacesFourKindsLightDarkDraftAndValidation(t *testing.T) {
 			if err := tester.Click("应用过滤"); err != nil {
 				t.Fatalf("click form submit failed: %v", err)
 			}
-			if len(submitted) != 2 {
-				t.Fatalf("expected 2 submissions, got %d", len(submitted))
+			if len(submitted) != 4 {
+				t.Fatalf("expected 4 submissions, got %d", len(submitted))
 			}
-			ev := submitted[1].ev
-			if ev.DocumentID != "form_1" || ev.Revision != 3 || ev.ActionID != "apply" {
-				t.Fatalf("unexpected form action metadata: %+v", ev)
-			}
-			if string(ev.Values["strict"]) != "false" || string(ev.Values["scope"]) != `"open"` || string(ev.Values["keyword"]) != `"plume"` {
-				t.Fatalf("unexpected form action values: %+v", ev.Values)
+			ev := submitted[3].ev
+			if ev.DocumentID != "form_1" || ev.Revision != 3 || ev.ActionID != "apply" ||
+				string(ev.Values["strict"]) != "false" || string(ev.Values["scope"]) != `"open"` || string(ev.Values["keyword"]) != `"plume"` {
+				t.Fatalf("unexpected form submission: %+v", ev)
 			}
 
-			// 5. 必填文本置全空白后提交：必须本地拦截并显示提示，绝不触发回调。
+			// 必填文本置空白提交：本地拦截并显示内联与汇总错误提示。
 			draft := st.drafts[draftKey("fixture.ui", "form_1")]
-			*draft.textValues["keyword"] = "   \t  "
+			*draft.textValues["keyword"] = "  \t "
 			tester.Frame()
 			if err := tester.Click("应用过滤"); err != nil {
 				t.Fatalf("click invalid form submit failed: %v", err)
 			}
 			tester.Frame()
-			if len(submitted) != 2 {
-				t.Fatalf("blank required text must NOT dispatch action, got %d submissions", len(submitted))
+			if len(submitted) != 4 {
+				t.Fatalf("blank required text must NOT dispatch action, got %d", len(submitted))
 			}
-			if !tester.HasText("请检查必填字段与有效选项") {
-				t.Fatalf("expected validation error message on blank required text, texts=%q", tester.Texts())
+			if !tester.HasText("请检查必填字段与有效选项") || !tester.HasText("此项为必填") {
+				t.Fatalf("expected inline and summary validation errors, texts=%q", tester.Texts())
 			}
 
-			// 6. 插件设置（settings）带 false 开关值显式提交：有效且绝不写入 preferences.json。
+			// native_settings 提交且绝不触碰 preferences.json。
 			if err := st.SubmitAction("fixture.ui", "settings_1", "save"); err != nil {
-				t.Fatalf("settings submit with false toggle failed: %v", err)
+				t.Fatalf("settings submit failed: %v", err)
 			}
-			if len(submitted) != 3 || string(submitted[2].ev.Values["compact"]) != "false" {
+			if len(submitted) != 5 || string(submitted[4].ev.Values["compact"]) != "false" {
 				t.Fatalf("unexpected settings submission: %+v", submitted)
 			}
 			if _, err := os.Stat(filepath.Join(dataDir, "preferences.json")); !os.IsNotExist(err) {
-				t.Fatalf("plugin settings draft/submit must not touch global preferences.json: err=%v", err)
+				t.Fatalf("plugin settings must not touch preferences.json: err=%v", err)
 			}
 
-			// 7. 清空快照（进程退出/窗口关闭）：停靠区立即消失且旧草稿被清除。
-			st.SetSurfaces(nil)
-			tester.Frame()
-			if tester.HasText("插件 · 示例插件") || len(st.drafts) != 0 {
-				t.Fatalf("clearing surfaces must remove dock and drafts: texts=%q drafts=%d", tester.Texts(), len(st.drafts))
-			}
-			if err := st.SubmitAction("fixture.ui", "form_1", "apply"); err == nil {
-				t.Fatal("submitting action for cleared surface must fail")
-			}
-
-			// 8. 验证 JSON 编码值与 uischema 契约一致。
-			rawEv, err := json.Marshal(submitted[1].ev)
+			// 校验发出的 ActionEvent 严格符合 uischema 契约。
+			rawEv, err := json.Marshal(submitted[3].ev)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := uischema.DecodeActionEvent(rawEv); err != nil {
 				t.Fatalf("emitted action event failed strict decode: %v", err)
 			}
+
+			// 清空快照后所有槽位与草稿归零。
+			st.SetSurfaces(nil)
+			tester.Frame()
+			if tester.HasText("插件 · 示例插件") || len(st.drafts) != 0 {
+				t.Fatalf("clearing surfaces must remove all slots and drafts: texts=%q drafts=%d", tester.Texts(), len(st.drafts))
+			}
+			if err := st.SubmitAction("fixture.ui", "form_1", "apply"); err == nil {
+				t.Fatal("submitting cleared surface must fail")
+			}
+		})
+	}
+}
+
+func TestAllTwelveNodeKindsAndAttributes(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		mode := "light"
+		if dark {
+			mode = "dark"
+		}
+		t.Run(mode, func(t *testing.T) {
+			var submitted []recordedSubmission
+			st := NewState(func(owner, generation string, ev uischema.ActionEvent) error {
+				submitted = append(submitted, recordedSubmission{owner: owner, gen: generation, ev: ev})
+				return nil
+			})
+
+			surface := Surface{
+				Owner: "fixture.nodes", OwnerName: "全节点插件", Generation: "g2", Revision: 7,
+				Document: uischema.Document{
+					SchemaVersion: uischema.SchemaVersion,
+					Slot:          uischema.SlotNativeSettings,
+					ID:            "all_nodes",
+					Title:         "全量节点展示",
+					Subtitle:      "覆盖 12 类节点与属性",
+					Badge:         "v2",
+					Nodes: []uischema.Node{
+						{Kind: uischema.NodeText, Text: "等宽语义文本", Mono: true, Tone: uischema.ToneInfo, Tooltip: "文本提示"},
+						{Kind: uischema.NodeText, Text: "柔和静音说明", Muted: true},
+						{Kind: uischema.NodeBadge, Text: "危险徽标", Tone: uischema.ToneDanger},
+						{
+							Kind: uischema.NodeRow, Gap: 10, Align: "between", Wrap: true,
+							Children: []uischema.Node{
+								{Kind: uischema.NodeButton, ID: "btn_disabled", Label: "禁用动作", Style: uischema.StyleDanger, Disabled: true},
+								{Kind: uischema.NodeButton, ID: "btn_gesture", Label: "手势提交", Style: uischema.StylePrimary, RequiresGesture: true},
+								{Kind: uischema.NodeButton, ID: "btn_ghost", Label: "轻操作", Style: uischema.StyleGhost},
+							},
+						},
+						{
+							Kind: uischema.NodeStack, Gap: 6, Align: "start",
+							Children: []uischema.Node{
+								{Kind: uischema.NodeInput, ID: "api_secret", Label: "访问密钥", Placeholder: "sk-...", Secret: true, Value: "sec-123"},
+								{Kind: uischema.NodeInput, ID: "notes", Label: "备注内容", Placeholder: "输入多行备注", Multiline: true, Value: "第一行"},
+								{Kind: uischema.NodeToggle, ID: "locked_flag", Label: "只读开关", Value: true, Disabled: true},
+								{Kind: uischema.NodeSelect, ID: "env", Label: "环境", Value: "prod", Options: []uischema.Option{
+									{ID: "dev", Label: "开发"},
+									{ID: "prod", Label: "生产"},
+								}},
+							},
+						},
+						{Kind: uischema.NodeProgress, Label: "同步进度", Value: 42, Max: 100, Tone: uischema.ToneSuccess},
+						{Kind: uischema.NodeProgress, Label: "扫描任务", Indeterminate: true, Tone: uischema.ToneInfo},
+						{
+							Kind: uischema.NodeCallout, Title: "风险提示", Text: "操作将同步远端索引", Tone: uischema.ToneWarning,
+							Children: []uischema.Node{
+								{Kind: uischema.NodeText, Text: "提示块子说明", Muted: true},
+							},
+						},
+						{Kind: uischema.NodeDivider},
+						{Kind: uischema.NodeDivider, Label: "元数据"},
+						{Kind: uischema.NodeKV, Key: "提交哈希", Value: "9f86d08", Mono: true, Tone: uischema.ToneSuccess},
+					},
+				},
+			}
+			st.SetSurfaces([]Surface{surface})
+
+			tester := ui.NewTester(func(c *ui.Context) {
+				p := testPalette(c.Theme().Dark)
+				c.Root().Background(p.Shell)
+				ui.Column(c.Key("nodes-root")).Fill().Padding(theme.Space12, theme.Space12).Children(func() {
+					st.BuildSurfaceCard(c, p, surface)
+				})
+			}, 960, 1200)
+			tester.SetDark(dark)
+			tester.Frame()
+
+			for _, want := range []string{
+				"全量节点展示", "覆盖 12 类节点与属性", "等宽语义文本", "柔和静音说明",
+				"危险徽标", "禁用动作", "手势提交", "轻操作",
+				"访问密钥", "备注内容", "只读开关", "环境",
+				"同步进度", "42%", "扫描任务", "进行中",
+				"风险提示", "操作将同步远端索引", "提示块子说明",
+				"元数据", "提交哈希", "9f86d08",
+			} {
+				if !tester.HasText(want) {
+					t.Fatalf("missing expected node text %q in %q", want, tester.Texts())
+				}
+			}
+
+			// 禁用按钮点击与直接提交均不得触发回调。
+			_ = tester.Click("禁用动作")
+			if err := st.SubmitAction("fixture.nodes", "all_nodes", "btn_disabled"); err == nil {
+				t.Fatal("disabled button submission must fail")
+			}
+			if len(submitted) != 0 {
+				t.Fatalf("disabled button must not submit, got %+v", submitted)
+			}
+
+			// RequiresGesture 按钮无手势直接提交必须被拒，但 UI 真实点击必须自动附带合法手势令牌通过。
+			if err := st.SubmitAction("fixture.nodes", "all_nodes", "btn_gesture"); err == nil {
+				t.Fatal("requiresGesture button without gesture token must fail")
+			}
+			if err := tester.Click("手势提交"); err != nil {
+				t.Fatalf("click gesture button failed: %v", err)
+			}
+			if len(submitted) != 1 || submitted[0].ev.GestureToken == "" {
+				t.Fatalf("expected UI click to populate gestureToken, got %+v", submitted)
+			}
+			rawEv, err := json.Marshal(submitted[0].ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := uischema.DecodeActionEvent(rawEv); err != nil {
+				t.Fatalf("gesture action event failed strict decode: %v", err)
+			}
 		})
 	}
 }
 
 func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
-	var submitted []struct {
-		owner string
-		gen   string
-		ev    uischema.ActionEvent
-	}
+	var submitted []recordedSubmission
 	st := NewState(func(owner, generation string, ev uischema.ActionEvent) error {
-		submitted = append(submitted, struct {
-			owner string
-			gen   string
-			ev    uischema.ActionEvent
-		}{owner: owner, gen: generation, ev: ev})
+		submitted = append(submitted, recordedSubmission{owner: owner, gen: generation, ev: ev})
 		return nil
 	})
 
-	tester := ui.NewTester(testSurfaceView(st), 1240, 760)
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := testPalette(c.Theme().Dark)
+		c.Root().Background(p.Shell)
+		ui.Column(c.Key("rev-root")).Fill().Padding(theme.Space12, theme.Space12).Children(func() {
+			st.BuildSlot(c, p, uischema.SlotComposerAbove)
+		})
+	}, 960, 640)
+
 	makeCard := func(rev uint64, text string) []Surface {
 		return []Surface{{
 			Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: rev,
 			Document: uischema.Document{
-				SchemaVersion: 1,
-				Kind:          uischema.KindCard,
+				SchemaVersion: uischema.SchemaVersion,
+				Slot:          uischema.SlotComposerAbove,
 				ID:            "card_1",
 				Title:         "卡片摘要",
-				Body:          []uischema.Block{{Kind: uischema.BlockText, Text: text}},
-				Actions:       []uischema.Action{{ID: "ack", Label: "确认操作", Style: uischema.StylePrimary}},
+				Nodes: []uischema.Node{
+					{Kind: uischema.NodeText, Text: text},
+					{Kind: uischema.NodeButton, ID: "ack", Label: "确认操作", Style: uischema.StylePrimary},
+				},
 			},
 		}}
 	}

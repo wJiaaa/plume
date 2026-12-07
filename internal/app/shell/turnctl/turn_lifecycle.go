@@ -135,6 +135,12 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	if a.CurrentID == "" {
 		deskwin.MigrateDraftPanelState(a, summary.ID)
 		a.CurrentID = summary.ID
+		if a.RT != nil {
+			a.RT.SetCurrentSessionID(summary.ID)
+		}
+		if t.Sessions != nil && t.Sessions.OnSessionChanged != nil {
+			t.Sessions.OnSessionChanged(summary.ID)
+		}
 		a.History[a.HistoryIdx] = summary.ID
 	}
 	shellbuiltin.PublishSessionOpened(a, summary.ID)
@@ -183,6 +189,15 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		reply.Usage = &u
 		reply.OutputTokens = stored.Usage.Output
 	}
+	if stored.FileChanges != nil {
+		fc := *stored.FileChanges
+		reply.FileChanges = &fc
+		a.AgentRuntime.Workflow.EnsureInit()
+		a.AgentRuntime.Workflow.Delivery.Bump()
+		if len(fc.IDs) > 0 && view.Id != "" {
+			turnhost.RefreshWorkspaceAfterDiskChange(a, t.TurnHost, a.SessionCWD(view.Id), "")
+		}
+	}
 	if reply.Thinking != "" {
 		reply.ThinkingOpen = false
 	}
@@ -190,13 +205,21 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		view.Cancel()
 		view.Cancel = nil
 	}
+	view.ActiveToolStep = ""
+	view.LastToolName = ""
+	view.LastToolSummary = ""
 	a.SyncKeepAwake()
 	if view.Id != "" {
 		outcome := "completed"
-		if reply.Stopped {
+		switch {
+		case reply.Stopped || res.Stop.Reason == session.StopReasonAborted:
 			outcome = "cancelled"
-		} else if err != nil || stored.StopReason == llm.StopError {
+		case err != nil || stored.StopReason == llm.StopError || res.Stop.Reason == session.StopReasonError:
 			outcome = "failed"
+		case res.Stop.Reason == session.StopReasonMaxTurns:
+			outcome = "max_turns"
+		case res.Stop.Reason == session.StopReasonStalled:
+			outcome = "stalled"
 		}
 		shellbuiltin.PublishTurnFinished(a, view.Id, outcome)
 	}
@@ -233,7 +256,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		view.PendingSendNow = nil
 		t.UnsteerSessionQueue(view, false)
 		if model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id); ok {
-			t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+			t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
 			return
 		}
 		t.PrependToQueue(view, *next)
@@ -247,12 +270,18 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 				a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
 			}
 			t.RemoveQueueItemDB(view.Id, next.ID)
-			t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+			t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
 			return
 		}
 	}
 	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
 	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
+		if view.Id != "" && a.RT != nil && a.RT.CollabHub != nil && a.RT.CollabHub.ReadyCount(view.Id) > 0 && t.WakeCollabSession != nil {
+			t.WakeCollabSession(view.Id)
+			if view.Cancel != nil {
+				return
+			}
+		}
 		t.ScheduleIdleCompactionForView(view)
 	}
 

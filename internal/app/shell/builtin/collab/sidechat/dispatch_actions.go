@@ -4,7 +4,6 @@ package sidechat
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"strings"
 	"time"
 
@@ -119,6 +118,11 @@ func (p *Plugin) listSideChatSpawnedSessions(ctx context.Context, sideID string)
 }
 
 func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
+	if st == nil || st.BusyDest != "" || st.Destination != "" {
+		return
+	}
+	st.BusyDest = "main"
+	defer func() { st.BusyDest = "" }()
 	ctrl := &appParentController{plugin: p}
 	item, err := ctrl.EnqueueFromChild(context.Background(), payload.ParentID, payload.ChildID, payload.Title, payload.Instruction)
 	if err != nil {
@@ -144,6 +148,11 @@ func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *
 
 // dispatchToExistingPeer 替用户向当前侧边聊天发送一条消息，触发其调用 send_to_session 工具（不再绕过侧边聊天直发 PeerLetter）。
 func (p *Plugin) dispatchToExistingPeer(target session.Summary, payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState, tr sideMessages) {
+	if st == nil || st.BusyDest != "" || st.Destination != "" {
+		return
+	}
+	st.BusyDest = "existing:" + target.ID
+	defer func() { st.BusyDest = "" }()
 	targetTitle := strings.TrimSpace(target.Title)
 	if targetTitle == "" {
 		targetTitle = target.ID
@@ -158,6 +167,11 @@ func (p *Plugin) dispatchToExistingPeer(target session.Summary, payload sidechat
 }
 
 func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
+	if st == nil || st.BusyDest != "" || st.Destination != "" {
+		return
+	}
+	st.BusyDest = "new"
+	defer func() { st.BusyDest = "" }()
 	parent, _ := p.lookupSessionUI(payload.ParentID)
 	chosenModel := strings.TrimSpace(st.ModelID)
 	if chosenModel == "" {
@@ -231,6 +245,11 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 }
 
 func (p *Plugin) dispatchDoHere(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
+	if st == nil || st.BusyDest != "" || st.Destination != "" {
+		return
+	}
+	st.BusyDest = "here"
+	defer func() { st.BusyDest = "" }()
 	if payload.ChildID != "" {
 		p.sendToSessionView(payload.ChildID, payload.Instruction, nil, nil)
 	}
@@ -270,27 +289,6 @@ func (p *Plugin) inspectDispatchedNewSession(st *dispatchCardUIState) (running, 
 		}
 	}
 	return false, false, ""
-}
-
-// buildRunningShimmerOverlay 在「开新会话」收束单行运行中时叠加柔和扫光条（遵守减弱动效与主题红线）。
-func buildRunningShimmerOverlay(c *ui.Context, pal theme.Palette, key string, reduced bool) {
-	box := ui.Box(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(pal.RSM).Clip()
-	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if r.W <= 0 || r.H <= 0 {
-			return
-		}
-		if reduced {
-			painter.Fill(r, pal.Accent.Alpha(0.08), pal.RSM)
-			return
-		}
-		painter.AnimationFrameRate(30)
-		phase := float32(math.Mod(float64(painter.Now().UnixMilli()), 1800.0) / 1800.0)
-		pulse := float32(0.5 + 0.5*math.Sin(float64(phase)*2*math.Pi))
-		painter.Fill(r, pal.Accent.Alpha(0.04+0.05*pulse), pal.RSM)
-		bandW := max(float32(36), r.W*0.28)
-		bandX := r.X - bandW + (r.W+bandW*2)*phase
-		painter.Fill(ui.Rect{X: bandX, Y: r.Y, W: bandW, H: r.H}, pal.Accent.Alpha(0.11), pal.RSM)
-	})
 }
 
 func (p *Plugin) dispatchCardState(cardKey string, payload sidechatdomain.DispatchCardPayload) *dispatchCardUIState {

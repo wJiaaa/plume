@@ -226,3 +226,43 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 		}
 	}
 }
+
+// buildReadOnlyModelBadgeFor 渲染子智能体插话输入框右下角的只读模型徽章（对齐 Electron ChildComposer ModelBadge）。
+func (a *view) buildReadOnlyModelBadgeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, tip string) {
+	m := locales.In(c.Locale())
+	model, label := a.composerModelTriggerLabelFor(cp)
+	if strings.TrimSpace(label) == "" {
+		return
+	}
+	brand := modelBrandOf(model)
+	if strings.TrimSpace(tip) == "" {
+		tip = m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+	}
+	keyCtx := func(name string) *ui.Context {
+		if cp != nil {
+			return cp.Key(c, name)
+		}
+		return c.Key(name)
+	}
+	var thinkLabel string
+	if model.SupportsThinking {
+		effort := a.thinkingEffortForPane(cp)
+		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
+		if idx := kit.ThinkingOptionIndex(effort, options); idx >= 0 && idx < len(options) && effort != "" && effort != "off" {
+			thinkLabel = options[idx].Label(m)
+		}
+	}
+	row := ui.Row(keyCtx("composer-model-readonly")).Height(28).Shrink(1).MinWidth(0).MaxWidth(240).
+		Padding(0, 8, 0, 8).Gap(5).AlignItems(ui.Center).Clip().Tooltip(tip)
+	if cp != nil && cp.Child.ComposerDisabled {
+		row.Opacity(0.55)
+	}
+	row.Children(func() {
+		kit.BuildModelBrandIcon(c, brand, 13, p)
+		ui.Text(c, label).FontSize(13).FontWeight(400).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
+		if thinkLabel != "" {
+			ui.Text(c, "·").FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
+			ui.Text(c, thinkLabel).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
+		}
+	})
+}

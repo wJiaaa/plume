@@ -1,4 +1,4 @@
-// market_remote.go 负责从远端（或测试本机回环）安全拉取 marketplace.json 目录索引、README 与 PNG 图标，
+// market_remote.go 负责从远端（或测试本机回环）安全拉取 registry-v2.json 目录索引、README 与 PNG 图标，
 // 提供 5 分钟 TTL 缓存、大小上限与断网保旧降级能力。
 package market
 
@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	// DefaultCatalogURL 是官方 plume-plugins GitHub Pages 市场索引地址。
-	DefaultCatalogURL = "https://wjiaaa.github.io/plume-plugins/marketplace.json"
-	// CacheTTL 是市场索引内存缓存有效期（对齐 Electron 5 分钟策略）。
+	// DefaultCatalogURL 是官方 plume-market GitHub Pages v2 市场索引地址。
+	DefaultCatalogURL = "https://wjiaaa.github.io/plume-market/registry-v2.json"
+	// CacheTTL 是市场索引内存缓存有效期（5 分钟）。
 	CacheTTL = 5 * time.Minute
 
 	maxIndexBytes   int64 = 8 * 1024 * 1024
@@ -134,7 +134,7 @@ func (c *Client) NeedsRefresh() bool {
 	return !c.loaded || c.now().Sub(c.fetchedAt) >= CacheTTL
 }
 
-// FetchCatalog 拉取并解析远端 marketplace.json；失败时保留上次已加载条目并记录错误。
+// FetchCatalog 拉取并解析远端 registry-v2.json；失败时保留上次已加载条目并记录错误。
 func (c *Client) FetchCatalog(ctx context.Context, force bool) (CatalogSnapshot, error) {
 	if c == nil {
 		return CatalogSnapshot{}, errors.New("market: nil client")

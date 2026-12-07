@@ -23,7 +23,7 @@ import (
 	subagentsdomain "plume/internal/plugin/builtin/collab/subagents"
 )
 
-func findAccessBoundsWithin(t *ui.Tester, label string, container ui.Rect) (ui.Rect, bool) {
+func findAccessInfoWithin(t *ui.Tester, label string, container ui.Rect) (ui.AccessInfo, bool) {
 	for _, info := range t.AccessAll() {
 		if info.Name != label || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
 			continue
@@ -31,10 +31,15 @@ func findAccessBoundsWithin(t *ui.Tester, label string, container ui.Rect) (ui.R
 		cx := info.Bounds.X + info.Bounds.W/2
 		cy := info.Bounds.Y + info.Bounds.H/2
 		if cx >= container.X && cx <= container.X+container.W && cy >= container.Y && cy <= container.Y+container.H {
-			return info.Bounds, true
+			return info, true
 		}
 	}
-	return ui.Rect{}, false
+	return ui.AccessInfo{}, false
+}
+
+func findAccessBoundsWithin(t *ui.Tester, label string, container ui.Rect) (ui.Rect, bool) {
+	info, ok := findAccessInfoWithin(t, label, container)
+	return info.Bounds, ok
 }
 
 func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
@@ -264,7 +269,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("粘贴图片到活跃子智能体不应污染主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
 	}
 
-	// 3. 子任务结束后切为只读态：VisibleChildPanes 清空，窗口级 dispatchFileDrop 落在该面板上被拦截且不误挂主聊天。
+	// 3. 子任务结束后切为完成禁用态：VisibleChildPanes 清空，禁用态输入框附件按钮不可点击，窗口级 dispatchFileDrop 被拦截且不误挂主聊天。
 	task.State = subagentsdomain.TaskDone
 	if err := saPlugin.Registry().Store().SaveTask(task); err != nil {
 		t.Fatalf("更新子任务完成态失败: %v", err)
@@ -274,8 +279,25 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("只读子智能体不应登记可写子窗格，got=%d", len(h.app.Composer.VisibleChildPanes))
 	}
 	m := locales.In("zh-Hans")
-	if r, ok := findAccessBoundsWithin(h.tester, m.AppAttachDialogTitle(), h.app.Panels.PanelRect); ok {
-		t.Fatalf("只读子智能体不应渲染附件按钮（%s），got=%+v", m.AppAttachDialogTitle(), r)
+	attInfo, ok := findAccessInfoWithin(h.tester, m.AppAttachDialogTitle(), h.app.Panels.PanelRect)
+	if !ok {
+		t.Fatalf("完成态子智能体应保留禁用态 SteerMode 附件按钮（%s）", m.AppAttachDialogTitle())
+	}
+	if !attInfo.Disabled {
+		t.Fatalf("完成态子智能体附件按钮必须处于禁用态，got=%+v", attInfo)
+	}
+	pickCalls := 0
+	h.app.Host.OpenFileDialog = func(_ mygo.OpenDialogOptions) ([]string, error) {
+		pickCalls++
+		return []string{specPath}, nil
+	}
+	h.tester.ClickAt(attInfo.Bounds.X+attInfo.Bounds.W/2, attInfo.Bounds.Y+attInfo.Bounds.H/2)
+	h.settle()
+	if pickCalls != 0 {
+		t.Fatalf("点击完成态禁用附件按钮不应打开选文件弹窗，pickCalls=%d", pickCalls)
+	}
+	if len(saPane.Composer.Attachments) != 2 {
+		t.Fatalf("点击完成态禁用附件按钮不应追加子窗格附件，got=%d", len(saPane.Composer.Attachments))
 	}
 	panelCenterX := h.app.Panels.PanelRect.X + h.app.Panels.PanelRect.W/2
 	panelCenterY := h.app.Panels.PanelRect.Y + h.app.Panels.PanelRect.H/2

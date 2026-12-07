@@ -1,12 +1,14 @@
-// steward.go 定义向后兼容的 V1.1 受控「插件代管会话（Steward）」协议类型、未核实转话标识与校验规则。
+// Plume v2 受控「插件代管会话（Steward）」作用域、状态快照、未核实转话校验与会话观察事件。
 package pluginapi
 
 import (
+	"encoding/json"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-// StewardObserveScope 描述插件对会话的观察范围（对齐 Electron observe: "all"）。
+// StewardObserveScope 描述插件对会话的观察范围（"" 或 "all"）。
 type StewardObserveScope string
 
 const (
@@ -14,13 +16,23 @@ const (
 	StewardObserveAll  StewardObserveScope = "all"
 )
 
-// StewardManageScope 描述插件对会话的独占管理范围（对齐 Electron manage: "sessions"）。
+// ValidStewardObserveScope 报告 s 是否为合法的 v2 会话观察范围。
+func ValidStewardObserveScope(s StewardObserveScope) bool {
+	return s == StewardObserveNone || s == StewardObserveAll
+}
+
+// StewardManageScope 描述插件对会话的独占管理范围（"" 或 "sessions"）。
 type StewardManageScope string
 
 const (
 	StewardManageNone     StewardManageScope = ""
 	StewardManageSessions StewardManageScope = "sessions"
 )
+
+// ValidStewardManageScope 报告 s 是否为合法的 v2 会话代管范围。
+func ValidStewardManageScope(s StewardManageScope) bool {
+	return s == StewardManageNone || s == StewardManageSessions
+}
 
 // StewardControlState 描述宿主当前独占的插件代管会话状态快照（不可变纯值）。
 type StewardControlState struct {
@@ -65,10 +77,10 @@ func (n StewardTurnNotice) Validate() error {
 	if !isValidPluginID(n.PluginID) {
 		return NewError(CodeInvalidArgument, "invalid steward pluginId")
 	}
-	if n.DisplayName != "" && !isValidStewardText(n.DisplayName, 80) {
+	if n.DisplayName != "" && !isValidDisplayText(n.DisplayName, 1, 80) {
 		return NewError(CodeInvalidArgument, "invalid steward displayName")
 	}
-	if n.RelayOrigin != "" && !isValidStewardText(n.RelayOrigin, 128) {
+	if n.RelayOrigin != "" && !isValidDisplayText(n.RelayOrigin, 1, 128) {
 		return NewError(CodeInvalidArgument, "invalid steward relayOrigin")
 	}
 	if !n.Unverified {
@@ -77,19 +89,32 @@ func (n StewardTurnNotice) Validate() error {
 	return nil
 }
 
-func isValidStewardText(s string, maxRunes int) bool {
-	if len(s) == 0 || !utf8.ValidString(s) {
-		return false
+// SessionEventBody 是宿主发往观察者的 session.event 通知载荷。
+type SessionEventBody struct {
+	Event     string          `json:"event"`
+	SessionID string          `json:"sessionId"`
+	Draft     string          `json:"draft,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+// DecodeSessionEventBody 严格解码 session.event 通知载荷。
+func DecodeSessionEventBody(raw json.RawMessage) (SessionEventBody, error) {
+	root, err := parseWireObject(raw, CodeInvalidArgument, "session.event", []string{"event", "sessionId"}, []string{"draft", "payload"})
+	if err != nil {
+		return SessionEventBody{}, err
 	}
-	n := 0
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-		n++
-		if n > maxRunes {
-			return false
-		}
+	r := strictjson.FieldReader{Node: root}
+	ev := SessionEventBody{
+		Event:     r.ReqStr("event"),
+		SessionID: r.ReqStr("sessionId"),
+		Draft:     r.OptStr("draft"),
+		Payload:   r.RawMax("payload", false, false, MaxPayloadBytes),
 	}
-	return true
+	if r.Err != nil {
+		return SessionEventBody{}, NewError(CodeInvalidArgument, "session.event: "+r.Err.Error())
+	}
+	if !isValidOpaqueRef(ev.Event) || !isValidOpaqueRef(ev.SessionID) {
+		return SessionEventBody{}, NewError(CodeInvalidArgument, "invalid session.event event or sessionId")
+	}
+	return ev, nil
 }

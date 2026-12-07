@@ -77,6 +77,11 @@ func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.
 		a.buildAskHeader(c, cp, reqID, headline, isMulti, extraCount, expiryText, collapsed, collapsedPtr, pa.Answering, reduced, m, p)
 
 		anim.PlumeCollapsibleBlock(c, paneScopedKey(cp, "ask-collapse-"+reqID), !collapsed, reduced, func() {
+			if strings.TrimSpace(ap.ActionURL) != "" {
+				ui.Box(c).FillWidth().Padding(2, 16, 4, 16).Children(func() {
+					buildAskActionURLRow(c, cp, a, pa, p)
+				})
+			}
 			if len(ap.Options) > 0 {
 				anim.NativeScroll(c, p, paneScopedKey(cp, "ask-scroll-"+reqID), &st.scroll, anim.NativeScrollOptions{
 					Reduced:     reduced,

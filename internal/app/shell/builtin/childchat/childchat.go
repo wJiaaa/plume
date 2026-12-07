@@ -15,20 +15,27 @@ import (
 
 const defaultPaneID = "child-pane"
 
-// Options 描述单帧渲染子会话聊天窗格的隔离标识、尺寸、只读模式、可选插槽、输入框占位文案与审批认领钩子。
+// Options 描述单帧渲染子会话聊天窗格的隔离标识、尺寸、只读/插话模式、可选插槽、输入框占位文案与审批认领钩子。
 type Options struct {
-	PaneID            string
-	SessionID         string
-	Width             float32
-	Height            float32
-	ReadOnly          bool
-	Popout            bool
-	Placeholder       string
-	HeaderSlot        func(c *ui.Context, p theme.Palette)
-	EmptySlot         func(c *ui.Context, p theme.Palette)
-	AboveComposerSlot func(c *ui.Context, p theme.Palette)
-	ClaimApprovals    bool
-	OnClaim           func(sessionID, owner string) func()
+	PaneID             string
+	SessionID          string
+	Width              float32
+	Height             float32
+	ReadOnly           bool
+	SteerMode          bool
+	ComposerDisabled   bool
+	ReadOnlyModelBadge bool
+	ModelBadgeTip      string
+	Popout             bool
+	Placeholder        string
+	HeaderSlot         func(c *ui.Context, p theme.Palette)
+	EmptySlot          func(c *ui.Context, p theme.Palette)
+	AboveComposerSlot  func(c *ui.Context, p theme.Palette)
+	RenderFirstUserMsg func(c *ui.Context, p theme.Palette, msgText string, msgID int, maxW float32) bool
+	RenderTurnFooter   func(c *ui.Context, p theme.Palette, maxW float32)
+	FilterReplyText    func(msgID int, isLastReply bool, text string) string
+	ClaimApprovals     bool
+	OnClaim            func(sessionID, owner string) func()
 }
 
 type paneEntry struct {
@@ -104,6 +111,11 @@ func (cp *ChildPane) Lookup(paneID string) *pane.ChatPane {
 		return entry.pane
 	}
 	return nil
+}
+
+// BuildMarkdown 复用主会话当前主题渲染静态只读 Markdown 正文（供子智能体任务简报与最终报告卡片使用）。
+func BuildMarkdown(a *state.App, c *ui.Context, key, text string) {
+	transcript.BuildStaticMarkdown(a, c, key, text)
 }
 
 // FocusComposer 将键盘焦点移至指定 PaneID 对应的子会话输入框。
@@ -216,13 +228,23 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 	chatPane.Mode = pane.ModeChild
 	chatPane.SessionID = opts.SessionID
 	chatPane.Composer.PlaceholderOverride = opts.Placeholder
+	chatPane.Child = pane.ChildHooks{
+		SteerMode:          opts.SteerMode,
+		ComposerDisabled:   opts.ComposerDisabled,
+		ReadOnlyModelBadge: opts.ReadOnlyModelBadge,
+		ModelBadgeTip:      opts.ModelBadgeTip,
+		RenderFirstUserMsg: opts.RenderFirstUserMsg,
+		RenderTurnFooter:   opts.RenderTurnFooter,
+		FilterReplyText:    opts.FilterReplyText,
+	}
 	if opts.Width > 0 {
 		chatPane.StageW = opts.Width
 	}
 	cp.syncClaim(a, entry, id, opts)
 
 	root := ui.Column(c.Key("childchat-root-" + id)).Background(p.Shell).Clip()
-	if opts.Width > 0 {
+	// 仅在显式定宽高（独立定框测试）时锁定宽度；停靠面板与弹出窗由外层容器掌宽，避免单帧滞后引发右溢裁切或右侧空缝。
+	if opts.Width > 0 && opts.Height > 0 {
 		root.Width(opts.Width).Shrink(0)
 	} else {
 		root.Grow(1).MinWidth(0).FillWidth()
@@ -246,7 +268,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 		}
 
 		// 默认读写模式且无额外空态或输入框上方插槽时直接委托 BuildChatPaneFor（完整复用拖放与 ModeChild 管线）。
-		if !opts.ReadOnly && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
+		if !opts.ReadOnly && !opts.ComposerDisabled && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
 			ui.Row(chatPane.Key(c, "childchat-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 				transcript.BuildChatPaneFor(a, cp.host, c, p, chatPane)
 			})
@@ -260,7 +282,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 		chatPane.PaneRect = paneEl.Bounds()
 		modalOpen := cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
 		dragOver := false
-		if !opts.ReadOnly {
+		if !opts.ReadOnly && !opts.ComposerDisabled {
 			if !opts.Popout {
 				a.RegisterVisibleChildPane(chatPane)
 			}

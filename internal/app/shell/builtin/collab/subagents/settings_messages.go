@@ -1,7 +1,8 @@
-// settings_messages.go 提供子智能体设置页与编辑器所需的双语界面文案、平台废纸篓称谓、形象名称表与定义哨兵错误映射。
+// settings_messages.go 提供子智能体设置页、角色映射、结构化字段/严重度样式表与任务元数据解析辅助。
 package subagents
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
@@ -10,11 +11,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/icons"
 )
 
 type settingsMsg struct {
@@ -303,4 +306,64 @@ func matchesAgentQuery(def domain.RoleSpec, needle string) bool {
 	return !def.AllTools && slices.ContainsFunc(def.Tools, func(t string) bool {
 		return strings.Contains(strings.ToLower(t), needle)
 	})
+}
+
+func roleIcon(roleName string) *ui.SVG {
+	switch strings.ToLower(strings.TrimSpace(roleName)) {
+	case "explore":
+		return icons.Compass
+	case "review":
+		return icons.Eye
+	case "verify":
+		return icons.ShieldCheck
+	case "plan":
+		return icons.ListTodo
+	case "plan-review":
+		return icons.ListChecks
+	case "simple":
+		return icons.Zap
+	case "reason":
+		return icons.Brain
+	default:
+		return icons.Bot
+	}
+}
+
+type cardTaskMeta struct {
+	TaskID      string `json:"taskId"`
+	SessionID   string `json:"sessionId"`
+	Agent       string `json:"agent"`
+	Description string `json:"description"`
+	State       string `json:"state"`
+}
+
+func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
+	var meta cardTaskMeta
+	if len(req.Details) > 0 {
+		_ = json.Unmarshal(req.Details, &meta)
+	}
+	if len(req.Input) > 0 {
+		var in struct {
+			ID           string `json:"id"`
+			Description  string `json:"description"`
+			SubagentType string `json:"subagent_type"`
+			Resume       string `json:"resume"`
+		}
+		if json.Unmarshal(req.Input, &in) == nil {
+			if meta.TaskID == "" {
+				if in.ID != "" {
+					meta.TaskID = in.ID
+				} else if in.Resume != "" {
+					meta.TaskID = in.Resume
+				}
+			}
+			if meta.Description == "" {
+				meta.Description = in.Description
+			}
+			if meta.Agent == "" && in.SubagentType != "" {
+				meta.Agent = in.SubagentType
+			}
+		}
+	}
+	return meta
 }

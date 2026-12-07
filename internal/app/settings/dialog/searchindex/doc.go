@@ -57,6 +57,7 @@ type Icons struct {
 	ChevronDown  *ui.SVG
 	ChevronUp    *ui.SVG
 	Close        *ui.SVG
+	Copy         *ui.SVG
 }
 
 // Resolve 补齐默认图标。
@@ -86,6 +87,7 @@ func (ic Icons) Resolve() Icons {
 		ChevronDown:  pick(ic.ChevronDown, icons.ChevronDown),
 		ChevronUp:    pick(ic.ChevronUp, icons.ChevronUp),
 		Close:        pick(ic.Close, icons.Close),
+		Copy:         pick(ic.Copy, icons.Copy),
 	}
 }
 
@@ -135,38 +137,53 @@ type Labels struct {
 	Cancel                 string
 
 	// 索引库与语言服务页文案
-	IndexTitle           string
-	IndexSubtitle        string
-	WorkspaceLabel       string
-	NoWorkspaceHint      string
-	RebuildAction        string
-	RebuildingAction     string
-	StatFilesLabel       string
-	StatSymbolsLabel     string
-	StatCacheLabel       string
-	CacheHitText         string
-	CacheReadyText       string
-	CacheColdText        string
-	SkippedSummary       func(large, binary int) string
-	TruncatedTitle       string
-	TruncatedDetail      string
-	LanguagesTitle       string
-	NoLanguagesHint      string
-	TrySearchTitle       string
-	TrySearchPlaceholder string
-	TrySearchAction      string
-	QueryTooShort        string
-	SearchNoResults      string
-	SearchMatchSummary   func(shown, total int) string
-	IndexerUnavailable   string
-
-	// LSP 探测状态卡片文案
-	LSPTitle        string
-	LSPSubtitle     string
-	LSPRefresh      string
-	LSPFoundBadge   string
-	LSPMissingBadge string
-	LSPRunningBadge func(pid int) string
+	IndexTitle             string
+	IndexSubtitle          string
+	IndexSectionTitle      string
+	WorkspaceLabel         string
+	NoWorkspaceHint        string
+	RebuildAction          string
+	RebuildingAction       string
+	StatFilesLabel         string
+	StatSymbolsLabel       string
+	StatCacheLabel         string
+	CacheHitText           string
+	CacheHitSub            string
+	CacheReadyText         string
+	CacheReadySub          string
+	CacheColdText          string
+	CacheColdSub           string
+	SkippedSummary         func(large, binary int) string
+	CapacitySummary        func(pct int) string
+	TruncatedTitle         string
+	TruncatedDetail        string
+	LanguagesTitle         string
+	NoLanguagesHint        string
+	TrySearchTitle         string
+	TrySearchPlaceholder   string
+	TrySearchAction        string
+	SearchLiveHint         string
+	QueryTooShort          string
+	SearchNoResults        string
+	SearchMatchSummary     func(shown, total int) string
+	IndexerUnavailable     string
+	LSPTitle               string
+	LSPSubtitle            string
+	LSPRefresh             string
+	LSPProbingText         string
+	LSPReadySummary        func(ready, total int) string
+	LSPFoundBadge          string
+	LSPMissingBadge        string
+	LSPRunningBadge        func(pid int) string
+	LSPNeedsPrefix         string
+	LSPInstallGuideAction  string
+	LSPCollapseGuideAction string
+	LSPInstallGuideHint    string
+	CopyAction             string
+	CopyPathAction         string
+	CopiedStatus           string
+	CopyCmdToast           string
+	CopyPathToast          string
 }
 
 // DefaultLabels 返回网页搜索页与索引库页默认中文文案。
@@ -218,28 +235,36 @@ func DefaultLabels() Labels {
 		TrustNote:              "搜索会将查询发往所选服务商；返回结果一律视为外部不可信数据，不会作为 Agent 指令执行。",
 		Cancel:                 "取消",
 
-		IndexTitle:       "索引库与语言服务",
-		IndexSubtitle:    "浏览工作区正则符号索引统计与实时试搜，并查看本机 LSP 语言服务器探测状态。",
-		WorkspaceLabel:   "当前工作区",
-		NoWorkspaceHint:  "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。",
-		RebuildAction:    "重建索引",
-		RebuildingAction: "正在重建…",
-		StatFilesLabel:   "已索引文件",
-		StatSymbolsLabel: "总符号数",
-		StatCacheLabel:   "缓存状态",
-		CacheHitText:     "命中内存缓存",
-		CacheReadyText:   "已构建（10 分钟有效）",
-		CacheColdText:    "尚未构建",
+		IndexTitle:        "索引库与语言服务",
+		IndexSubtitle:     "管理工作区符号索引与本机 LSP 服务器。缺失语言服务时自动降级为符号索引与文本搜索。",
+		IndexSectionTitle: "工作区符号索引",
+		WorkspaceLabel:    "当前工作区",
+		NoWorkspaceHint:   "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。",
+		RebuildAction:     "重建索引",
+		RebuildingAction:  "正在重建…",
+		StatFilesLabel:    "已索引文件",
+		StatSymbolsLabel:  "符号定义",
+		StatCacheLabel:    "缓存状态",
+		CacheHitText:      "已就绪",
+		CacheHitSub:       "命中内存快照",
+		CacheReadyText:    "已构建",
+		CacheReadySub:     "10 分钟后自动失效",
+		CacheColdText:     "尚未构建",
+		CacheColdSub:      "点击重建索引扫描",
 		SkippedSummary: func(large, binary int) string {
-			return fmt.Sprintf("跳过大文件 %d · 二进制 %d", large, binary)
+			return fmt.Sprintf("跳过 %d 大文件 · %d 二进制", large, binary)
+		},
+		CapacitySummary: func(pct int) string {
+			return fmt.Sprintf("%d%% 容量占用", pct)
 		},
 		TruncatedTitle:       "已达 40,000 符号索引上限（已截断）",
 		TruncatedDetail:      "工作区定义数量超出单库上限 40,000，部分文件或符号未纳入索引；查找遗漏符号时请结合 grep 或缩小路径范围。",
 		LanguagesTitle:       "语言分布",
-		NoLanguagesHint:      "构建索引后将在此显示各语言符号分布。",
+		NoLanguagesHint:      "构建索引后将在此显示各语言符号占比。",
 		TrySearchTitle:       "符号试搜",
-		TrySearchPlaceholder: "输入至少 2 个字符试搜符号名（支持前缀、驼峰缩写与模糊匹配）",
+		TrySearchPlaceholder: "试搜符号名（至少 2 个字符，支持前缀、驼峰缩写与模糊匹配）",
 		TrySearchAction:      "试搜",
+		SearchLiveHint:       "实时检索",
 		QueryTooShort:        "请输入至少 2 个字符",
 		SearchNoResults:      "未找到匹配的符号定义。",
 		SearchMatchSummary: func(shown, total int) string {
@@ -248,14 +273,24 @@ func DefaultLabels() Labels {
 			}
 			return fmt.Sprintf("共匹配 %d 个符号", total)
 		},
-		IndexerUnavailable: "符号索引器尚未初始化。",
-
-		LSPTitle:        "语言服务（LSP）探测状态",
-		LSPSubtitle:     "按需懒启动各语言官方服务器；缺失服务器时工具将自动降级为符号索引与文本搜索，安装后立即可用。",
-		LSPRefresh:      "重新探测",
-		LSPFoundBadge:   "已检测到",
-		LSPMissingBadge: "未安装",
-		LSPRunningBadge: func(pid int) string { return fmt.Sprintf("运行中 PID %d", pid) },
+		IndexerUnavailable:     "符号索引器尚未初始化。",
+		LSPTitle:               "语言服务（LSP）",
+		LSPSubtitle:            "按需懒启动各语言官方服务器，安装后重新探测即可生效。",
+		LSPRefresh:             "重新探测",
+		LSPProbingText:         "探测中…",
+		LSPReadySummary:        func(ready, total int) string { return fmt.Sprintf("%d / %d 已就绪", ready, total) },
+		LSPFoundBadge:          "已就绪",
+		LSPMissingBadge:        "未安装",
+		LSPRunningBadge:        func(pid int) string { return fmt.Sprintf("PID %d", pid) },
+		LSPNeedsPrefix:         "需要 ",
+		LSPInstallGuideAction:  "安装指引",
+		LSPCollapseGuideAction: "收起",
+		LSPInstallGuideHint:    "在终端安装以下任一服务器后，点击「重新探测」即可生效：",
+		CopyAction:             "复制",
+		CopyPathAction:         "复制路径",
+		CopiedStatus:           "已复制",
+		CopyCmdToast:           "已复制安装命令",
+		CopyPathToast:          "已复制服务器路径",
 	}
 }
 
@@ -306,8 +341,14 @@ func (l Labels) ResolveForLocale(locale string) Labels {
 	if l.SkippedSummary == nil {
 		l.SkippedSummary = d.SkippedSummary
 	}
+	if l.CapacitySummary == nil {
+		l.CapacitySummary = d.CapacitySummary
+	}
 	if l.SearchMatchSummary == nil {
 		l.SearchMatchSummary = d.SearchMatchSummary
+	}
+	if l.LSPReadySummary == nil {
+		l.LSPReadySummary = d.LSPReadySummary
 	}
 	if l.LSPRunningBadge == nil {
 		l.LSPRunningBadge = d.LSPRunningBadge
@@ -339,6 +380,7 @@ type IndexHost struct {
 	QuerySymbols     func(ctx context.Context, workspaceRoot string, opts symbols.QueryOptions) (symbols.SearchResult, error)
 	OnRebuildIndex   func(ctx context.Context, workspaceRoot string) (symbols.IndexStats, error)
 	OnOpenFileAtLine func(filePath string, line int)
+	OnCopyText       func(text, toastMsg string)
 	ProbeLSP         func(workspaceRoot string) []LSPProbeStatus
 	LSPOverrides     map[corelsp.Language]corelsp.ServerSpec
 	LSPEnvFunc       func() []string

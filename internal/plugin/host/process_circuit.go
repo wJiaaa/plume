@@ -1,10 +1,15 @@
-// 外部插件滑动窗口熔断器与半开探针状态机。
+// 外部插件滑动窗口熔断器、半开探针状态机及 externalPlugin 故障记账与退休实例摘除。
 package pluginhost
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/plugin/host/transport"
+	"plume/internal/plugin/host/trust"
 )
 
 // circuitBreaker 跟踪单插件 30s 滑动窗口内基础设施失败次数，满 3 次开路 30s，到期后允许一次半开探针。
@@ -107,4 +112,260 @@ func (cb *circuitBreaker) recordInfraFailure(now time.Time, token string, wasPro
 		return true
 	}
 	return false
+}
+
+// --- externalPlugin 状态机与熔断记账（绝不持 L2 取 L1） ---
+
+func (p *externalPlugin) idleFallbackStateLocked() RuntimeState {
+	if p.current == nil || p.current.Disabled() {
+		return StateQuarantined
+	}
+	if p.userDisabled {
+		return StateDisabledByUser
+	}
+	if p.waitingDeps {
+		return StateWaitingDeps
+	}
+	return StateDiscovered
+}
+
+func (p *externalPlugin) checkCallableLocked() (*trust.DiscoveredPlugin, *pluginapi.Error) {
+	cand := p.current
+	if cand == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "plugin unavailable")
+	}
+	if cand.Disabled() {
+		return nil, pluginapi.NewError(cand.DisabledCode, normalizeDisabledReason(cand))
+	}
+	if p.userDisabled {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin is disabled by user")
+	}
+	if p.waitingDeps {
+		msg := p.waitingDepsWhy
+		if msg == "" {
+			msg = "plugin is waiting for required dependencies"
+		}
+		return nil, pluginapi.NewError(pluginapi.CodeDependencyMissing, msg)
+	}
+	return cand, nil
+}
+
+func (p *externalPlugin) acquireBreakerProbe() (bool, *pluginapi.Error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.breaker.tryAcquireProbe(p.host.clock.Now())
+}
+
+func (p *externalPlugin) finishStartNeutral(isProbe bool) {
+	p.mu.Lock()
+	p.breaker.releaseProbeNeutral(isProbe)
+	if p.state == StateStarting {
+		p.state = p.idleFallbackStateLocked()
+	}
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) finishStartInfraFailure(isProbe bool, token string) {
+	now := p.host.clock.Now()
+	p.mu.Lock()
+	opened := p.breaker.recordInfraFailure(now, token, isProbe)
+	if opened {
+		p.state = StateOpenCircuit
+	} else if p.state == StateStarting {
+		p.state = p.idleFallbackStateLocked()
+	}
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) finishNeutralProbe(isProbe bool) {
+	if !isProbe {
+		return
+	}
+	p.mu.Lock()
+	p.breaker.releaseProbeNeutral(true)
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) recordCallSuccess(isProbe bool) {
+	p.mu.Lock()
+	p.breaker.recordSuccess(isProbe)
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) recordCallOutcome(inst *runningInstance, isProbe bool, callErr error, userCancelled, localAborted bool, token string) {
+	perr := transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
+	if userCancelled {
+		p.finishNeutralProbe(isProbe)
+		return
+	}
+	isInfra := false
+	switch perr.Code {
+	case pluginapi.CodeProcessExited, pluginapi.CodeProtocolError:
+		isInfra = true
+	case pluginapi.CodeDeadlineExceeded:
+		isInfra = localAborted
+	}
+	if !isInfra {
+		p.finishNeutralProbe(isProbe)
+		return
+	}
+	if perr.Code == pluginapi.CodeProcessExited && inst != nil {
+		token = inst.instanceFailToken
+		inst.failRecorded.Store(true)
+		go inst.terminate(false, 0)
+		p.detachInstance(inst)
+	}
+
+	now := p.host.clock.Now()
+	p.mu.Lock()
+	opened := p.breaker.recordInfraFailure(now, token, isProbe)
+	if opened {
+		p.state = StateOpenCircuit
+	}
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) onInstanceFailure(inst *runningInstance, token string, _ bool) {
+	now := p.host.clock.Now()
+	p.mu.Lock()
+	if p.activeInst == inst {
+		p.activeInst = nil
+		p.resetDynamicToolsLocked()
+	}
+	p.removeRetiredLocked(inst)
+	opened := p.breaker.recordInfraFailure(now, token, false)
+	if opened {
+		p.state = StateOpenCircuit
+	} else if open, _ := p.breaker.isOpen(now); open {
+		p.state = StateOpenCircuit
+	} else if p.activeInst == nil && p.state != StateQuarantined && p.state != StateDisabledByUser && p.state != StateWaitingDeps {
+		p.state = p.idleFallbackStateLocked()
+	}
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) detachInstance(inst *runningInstance) {
+	p.mu.Lock()
+	if p.activeInst == inst {
+		p.activeInst = nil
+		p.resetDynamicToolsLocked()
+		if open, _ := p.breaker.isOpen(p.host.clock.Now()); open {
+			p.state = StateOpenCircuit
+		} else if p.state != StateQuarantined && p.state != StateDisabledByUser && p.state != StateWaitingDeps {
+			p.state = p.idleFallbackStateLocked()
+		}
+	}
+	p.removeRetiredLocked(inst)
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) resetDynamicToolsLocked() {
+	if !p.hasDynamicTools {
+		return
+	}
+	p.hasDynamicTools = false
+	p.dynamicTools = nil
+	p.tools, p.toolAliases = toolMapsFromCand(p.current)
+}
+
+func (p *externalPlugin) removeRetiredLocked(inst *runningInstance) {
+	for i, r := range p.retired {
+		if r == inst {
+			p.retired = append(p.retired[:i], p.retired[i+1:]...)
+			return
+		}
+	}
+}
+
+func (h *Host) handleCallError(
+	callerCtx, callCtx context.Context,
+	ep *externalPlugin,
+	inst *runningInstance,
+	isProbe bool,
+	callErr error,
+	callToken string,
+	killOnLocalDeadline bool,
+) {
+	perr := transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
+	userCancelled := errors.Is(callerCtx.Err(), context.Canceled) && perr.Code == pluginapi.CodeCancelled
+	localDeadline := errors.Is(callCtx.Err(), context.DeadlineExceeded) ||
+		(perr.Code == pluginapi.CodeDeadlineExceeded && (strings.Contains(perr.Message, "idle timeout") || strings.Contains(perr.Message, "maximum duration")))
+	localAborted := userCancelled || localDeadline
+
+	ep.recordCallOutcome(inst, isProbe, callErr, userCancelled, localAborted, callToken)
+	if killOnLocalDeadline && localDeadline && inst != nil {
+		grace := h.cfg.CancelGrace
+		if grace <= 0 {
+			grace = defaultCancelGrace
+		}
+		time.AfterFunc(grace, func() {
+			inst.crashAndCleanup(false, callToken)
+		})
+	}
+}
+
+func mapContextErr(ctx context.Context) *pluginapi.Error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "request deadline exceeded")
+	}
+	return pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled")
+}
+
+func collectAndClearRunningLocked(ep *externalPlugin, toCancels *[]context.CancelFunc, toStop *[]*runningInstance) {
+	if ep.startCancel != nil {
+		*toCancels = append(*toCancels, ep.startCancel)
+		ep.clearStartingLocked()
+	}
+	if ep.activeInst != nil {
+		*toStop = append(*toStop, ep.activeInst)
+		ep.activeInst = nil
+	}
+	if len(ep.retired) > 0 {
+		*toStop = append(*toStop, ep.retired...)
+		ep.retired = nil
+	}
+}
+
+func (p *externalPlugin) isAutoStartCandidateLocked() bool {
+	return p.current != nil &&
+		!p.current.Disabled() &&
+		!p.userDisabled &&
+		!p.waitingDeps &&
+		p.activeInst == nil &&
+		p.state != StateReady &&
+		p.state != StateStarting &&
+		p.current.Manifest.Activation.EffectiveMode() == pluginapi.ActivationOnStartup
+}
+
+func (h *Host) startAutoPlugin(ctx context.Context, ep *externalPlugin) error {
+	if h == nil || ep == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	if !h.launcher.Available() {
+		return pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "OS isolation backend is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if h.lifeCtx != nil && ctx != h.lifeCtx {
+		stop := context.AfterFunc(h.lifeCtx, cancel)
+		defer stop()
+	}
+	if err := checkPreAbortedContext(runCtx); err != nil {
+		return err
+	}
+	isProbe, cbErr := ep.acquireBreakerProbe()
+	if cbErr != nil {
+		return cbErr
+	}
+	startCtx, cancelStart := context.WithTimeout(runCtx, defaultAutoStartTimeout)
+	defer cancelStart()
+	_, startErr := ep.ensureReadyInstance(runCtx, startCtx, isProbe)
+	if startErr != nil {
+		return startErr
+	}
+	ep.recordCallSuccess(isProbe)
+	return nil
 }

@@ -12,27 +12,60 @@ import (
 )
 
 const (
-	chipLinkPrefix         = "plume-chip://"
-	chipMaxWidth   float32 = 240
-	chipMinMaxW    float32 = 96
-	chipMarginX    float32 = 2
-	chipPadX       float32 = 5
-	chipIconGap    float32 = 4
+	chipLinkPrefix            = "plume-chip://"
+	chipMaxWidth      float32 = 240
+	quoteChipMaxWidth float32 = 380
+	chipMinMaxW       float32 = 96
+	chipMarginX       float32 = 2
+	chipPadX          float32 = 5
+	quoteChipMarginX  float32 = 1
+	quoteChipPadX     float32 = 3
+	chipIconGap       float32 = 4
 )
 
-// InlineChip 描述嵌入富文本正文中的一枚原子占位芯片（如图片或文件附件）。
+// ChipStyle 控制内联原子芯片的视觉形态与截断策略。
+type ChipStyle uint8
+
+const (
+	// ChipStylePill 默认灰底胶囊（图片/文件附件，文件名中间截断）。
+	ChipStylePill ChipStyle = iota
+	// ChipStyleQuote 轻量行内引文令牌（常态透明底、强调色开双引号与正文、尾部截断、悬停/激活时柔和着色）。
+	ChipStyleQuote
+)
+
+// InlineChip 描述嵌入富文本正文中的一枚原子占位芯片（如图片、文件附件或对话引用）。
 type InlineChip struct {
-	ID        string
-	Label     string
+	ID    string
+	Label string
+	// Token 可选：写入外部 Markdown 占位符【Token】的内部标识；为空时回退 Label。
+	Token string
+	// CopyText 可选：剪贴板外拷时的纯文本替换；为空时回退 PlaceholderFor(PlaceholderToken())。
+	CopyText  string
+	Style     ChipStyle
 	Icon      *ui.SVG
 	IconColor ui.Color
+	// TextColor 可选：芯片正文与默认图标颜色；为空时按 Style 使用主题默认色。
+	TextColor ui.Color
+	// MaxWidth 可选：单枚芯片最大宽度上限；<=0 时按 Style 采用默认值。
+	MaxWidth float32
+	// Active 为 true 时保持悬停态底色高亮（例如预览弹层正锚定在该芯片上）。
+	Active bool
 	// Muted 为 true 时将图标降透明至 0.42（对齐仅发送文件名/路径的 bodiless 附件视觉）。
 	Muted bool
 }
 
+// PlaceholderToken 返回该芯片写入外部 Markdown 占位符【…】的内部标识。
+func (c InlineChip) PlaceholderToken() string {
+	if c.Token != "" {
+		return c.Token
+	}
+	return c.Label
+}
+
 // ChipMeta 挂载在 richtext.Attachment.Data 上，用于识别该内联对象属于输入框原子芯片。
 type ChipMeta struct {
-	ID string
+	ID       string
+	CopyText string
 }
 
 // ChipPlaceholderHit 记录正文 UTF-8 字节区间 [Start, End) 命中的内联芯片占位符。
@@ -43,14 +76,19 @@ type ChipPlaceholderHit struct {
 }
 
 type chipVisual struct {
-	chip     InlineChip
-	display  string
-	layout   *ui.TextLayout
-	textW    float32
-	textH    float32
-	iconSize float32
-	width    float32
-	height   float32
+	chip         InlineChip
+	display      string
+	layout       *ui.TextLayout
+	fontSize     float32
+	textW        float32
+	textH        float32
+	textBaseline float32
+	ascent       float32
+	descent      float32
+	pillPadY     float32
+	iconSize     float32
+	width        float32
+	height       float32
 }
 
 type drawnChipRect struct {
@@ -94,7 +132,8 @@ func scanChipPlaceholdersWithTaken(text string, chips []InlineChip, taken []bool
 		label := text[afterOpen:end]
 		matched := -1
 		for i, ch := range chips {
-			if !taken[i] && ch.Label != "" && ch.Label == label {
+			tok := ch.PlaceholderToken()
+			if !taken[i] && tok != "" && tok == label {
 				matched = i
 				break
 			}
@@ -228,6 +267,42 @@ func TruncateChipLabel(label string, maxTextW float32, font ui.Font) (string, *u
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		cand := string(stemRunes[:mid]) + "…" + ext
+		l := ui.ShapeText(cand, font, 0)
+		if w, _ := l.Size(); w <= maxTextW {
+			best, bestL = cand, l
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	bw, bh := bestL.Size()
+	return best, bestL, bw, bh
+}
+
+// TruncateChipLabelEnd 在 maxTextW 宽度上限内对正文摘要做尾部截断并追加省略号，供行内引文令牌使用。
+func TruncateChipLabelEnd(label string, maxTextW float32, font ui.Font) (string, *ui.TextLayout, float32, float32) {
+	if label == "" {
+		label = " "
+	}
+	full := ui.ShapeText(label, font, 0)
+	fw, fh := full.Size()
+	if maxTextW <= 0 || fw <= maxTextW {
+		return label, full, fw, fh
+	}
+	runes := []rune(label)
+	if len(runes) <= 1 {
+		return label, full, fw, fh
+	}
+	lo, hi := 1, len(runes)-1
+	best := string(runes[:1]) + "…"
+	bestL := ui.ShapeText(best, font, 0)
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cand := strings.TrimRight(string(runes[:mid]), " \t")
+		if cand == "" {
+			cand = string(runes[:mid])
+		}
+		cand += "…"
 		l := ui.ShapeText(cand, font, 0)
 		if w, _ := l.Size(); w <= maxTextW {
 			best, bestL = cand, l

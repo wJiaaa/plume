@@ -24,11 +24,22 @@ func (a *view) currentSessionModelID() string {
 	return a.sessionModelIDFor(a.CurrentID)
 }
 
-// explicitSessionModelIDFor 返回会话自身、空白页草稿或项目配置显式指定的模型 ID；未显式指定返回空串。
+// explicitSessionModelIDFor 返回会话自身、子会话父链、空白页草稿或项目配置显式指定的模型 ID；未显式指定返回空串。
 func (a *view) explicitSessionModelIDFor(sessionID string) string {
+	return a.explicitSessionModelIDDepth(sessionID, 0)
+}
+
+func (a *view) explicitSessionModelIDDepth(sessionID string, depth int) string {
 	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok && s.Model != "" {
-			return s.Model
+		if s, ok := a.FindSession(sessionID); ok {
+			if s.Model != "" {
+				return s.Model
+			}
+			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
+				if pm := a.explicitSessionModelIDDepth(pid, depth+1); pm != "" {
+					return pm
+				}
+			}
 		}
 	} else if a.Composer.DraftModelID != "" {
 		return a.Composer.DraftModelID
@@ -115,9 +126,18 @@ func (a *view) thinkingEffortForPane(cp *state.ChatPane) llm.ThinkingEffort {
 }
 
 func (a *view) thinkingEffortForSession(sessionID string) llm.ThinkingEffort {
+	return a.thinkingEffortForSessionDepth(sessionID, 0)
+}
+
+func (a *view) thinkingEffortForSessionDepth(sessionID string, depth int) llm.ThinkingEffort {
 	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok && s.ThinkingEffort != "" {
-			return parseThinkingEffort(s.ThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+		if s, ok := a.FindSession(sessionID); ok {
+			if s.ThinkingEffort != "" {
+				return parseThinkingEffort(s.ThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+			}
+			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
+				return a.thinkingEffortForSessionDepth(pid, depth+1)
+			}
 		}
 	} else if a.Composer.DraftThinkingEffort != "" {
 		return parseThinkingEffort(a.Composer.DraftThinkingEffort, a.Prefs.ResolvedThinkingEffort())

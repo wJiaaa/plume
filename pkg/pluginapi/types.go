@@ -1,3 +1,4 @@
+// Plume 插件协议 v2 常量、版本协商、插件身份、事件/拦截/能力枚举与公共路径标识符校验。
 package pluginapi
 
 import (
@@ -8,51 +9,70 @@ import (
 )
 
 const (
-	// ProtocolVersion 为线协议主版本。
-	ProtocolVersion = 1
-	// ManifestVersion 为清单格式版本。
-	ManifestVersion = 1
+	// ProtocolVersion 为 v2 线协议主版本。
+	ProtocolVersion = 2
+	// ManifestVersion 为 v2 清单格式版本。
+	ManifestVersion = 2
+	// ManifestSignatureDomainV2 是 v2 清单 Ed25519 签名的固定域前缀。
+	ManifestSignatureDomainV2 = "plume.plugin.manifest.v2\x00"
 
-	// MaxManifestBytes 是单个 manifest.json 的最大字节数（64 KiB）。
-	MaxManifestBytes = 64 * 1024
-	// MaxToolPayloadBytes 是单次 tool.call 入参或出参 JSON 的最大字节数（64 KiB）。
-	MaxToolPayloadBytes = 64 * 1024
-	// MaxFrameBytes 是单条线协议 JSON 帧的最大字节数（256 KiB，不含末尾 LF）。
-	MaxFrameBytes = 256 * 1024
-	// MaxJSONDepth 是所有严格 JSON 解析器的最大嵌套深度。
-	MaxJSONDepth = 16
+	// 清单、签名、载荷、线帧与运行产物大小硬上限。
+	MaxManifestBytes    = 128 * 1024
+	MaxSigBytes         = 1024
+	MaxPayloadBytes     = 256 * 1024
+	MaxToolPayloadBytes = MaxPayloadBytes
+	// MaxStdioChunkBytes 为 process.stdio 单块原始字节上限（180 KiB 对应 base64 240 KiB < 256 KiB MaxPayloadBytes）。
+	MaxStdioChunkBytes    = 180 * 1024
+	MaxFrameBytes         = 1024 * 1024
+	MaxNodeBundleBytes    = 32 * 1024 * 1024
+	MaxUIAssetsTotalBytes = 32 * 1024 * 1024
+	MaxBinaryBytes        = 256 * 1024 * 1024
+	MaxJSONDepth          = 16
 
-	// MaxErrorMessageRunes 是 Error.Message 的最大 Unicode 码点数。
-	MaxErrorMessageRunes = 256
-	// MaxObjectProperties 是封闭平面对象最多允许的属性数。
-	MaxObjectProperties = 32
-	// MaxStringFieldRunes 是平面对象中 string 字段值的最大 Unicode 码点数。
-	MaxStringFieldRunes = 4096
-	// MinSafeInt 和 MaxSafeInt 是精确安全整数范围 ±(2^53 - 1)。
-	MinSafeInt int64 = -9007199254740991
-	MaxSafeInt int64 = 9007199254740991
+	// 错误文案与精确安全整数 ±(2^53 - 1) 边界。
+	MaxErrorMessageRunes       = 256
+	MinSafeInt           int64 = -9007199254740991
+	MaxSafeInt           int64 = 9007199254740991
 
-	// MinTimeoutMs / MaxTimeoutMs 是线协议信封 timeoutMs 的合法范围。
-	MinTimeoutMs = 1
-	MaxTimeoutMs = 30000
-	// MinToolTimeoutMs 是清单中工具 timeoutMs 的下限。
-	MinToolTimeoutMs = 50
-	// DefaultToolTimeoutMs 是未声明 timeoutMs 时的默认工具超时（5s）。
-	DefaultToolTimeoutMs = 5000
-	// DefaultBusyRetryAfterMs 是 busy 错误的默认重试提示毫秒数。
+	// 线协议超时（1ms..30m，覆盖 human.request 30 分钟非审批提问预算）、默认重试退避与并发/内存上限。
+	MinTimeoutMs            = 1
+	MaxTimeoutMs            = 1800000
+	MinToolTimeoutMs        = 50
+	DefaultToolTimeoutMs    = 30000
 	DefaultBusyRetryAfterMs = 100
+	MinToolConcurrency      = 1
+	DefaultToolConcurrency  = 4
+	MaxToolConcurrency      = 8
+	DefaultMemoryMB         = 256
+	MaxMemoryMB             = 512
 
-	// MaxToolsPerManifest / MaxHooksPerManifest / MaxCapabilitiesPerManifest 是清单数组上限。
-	MaxToolsPerManifest        = 32
-	MaxHooksPerManifest        = 3
-	MaxCapabilitiesPerManifest = 7
+	// 清单各声明数组的静态条数上限。
+	MaxToolsPerManifest        = 64
+	MaxUIAssetsPerManifest     = 256
+	MaxUISlotsPerManifest      = 32
+	MaxCapabilitiesPerManifest = 32
+	MaxEventsPerManifest       = 16
+	MaxInterceptorsPerManifest = 16
+	MaxCommandsPerManifest     = 32
+	MaxResourcesPerManifest    = 16
+	MaxServicesPerManifest     = 16
+	MaxInjectPerManifest       = 16
+	MaxEnginesPerManifest      = 8
+	MaxBinariesPerCap          = 16
+	MaxEngineSystemPromptBytes = 64 * 1024
+	MaxEngineBriefingBytes     = 128 * 1024
+	MaxEngineMCPServers        = 16
+	MaxEngineMCPHeaders        = 16
 )
 
-// V1Range 是 Plume v1.0 宿主与 SDK 共同支持的 API 版本区间 [1.0, 1.0]。
-var V1Range = VersionRange{Major: 1, MinMinor: 0, MaxMinor: 0}
+// V2_0Range 是 Plume v2.0 协议版本区间 [2.0, 2.0]。
+var V2_0Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}
 
-// V1_1Range 是 Plume v1.1 宿主向后兼容支持的 API 版本区间 [1.0, 1.1]（兼容 v1.0 插件并新增 Steward 会话代管能力）。
-var V1_1Range = VersionRange{Major: 1, MinMinor: 0, MaxMinor: 1}
+// V2_1Range 是 Plume v2.1 协议版本区间 [2.0, 2.1]（向后兼容 v2.0 插件）。
+var V2_1Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}
+
+// HostAPIRange 是当前宿主支持的 v2 API 版本区间。
+var HostAPIRange = V2_1Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -60,10 +80,8 @@ type Version struct {
 	Minor uint16 `json:"minor"`
 }
 
-// String 返回形如 "1.0" 的版本字符串。
-func (v Version) String() string {
-	return fmt.Sprintf("%d.%d", v.Major, v.Minor)
-}
+// String 返回形如 "2.0" 的版本字符串。
+func (v Version) String() string { return fmt.Sprintf("%d.%d", v.Major, v.Minor) }
 
 // VersionRange 表示同一主版本下支持的次版本闭区间 [MinMinor, MaxMinor]。
 type VersionRange struct {
@@ -72,10 +90,10 @@ type VersionRange struct {
 	MaxMinor uint16 `json:"maxMinor"`
 }
 
-// Validate 校验版本区间本身是否合法。
+// Validate 校验版本区间本身是否合法（v2 纯净协议仅接受 Major == 2）。
 func (r VersionRange) Validate() error {
-	if r.Major == 0 {
-		return NewError(CodeIncompatible, "api major version must be >= 1")
+	if r.Major != ProtocolVersion {
+		return NewError(CodeIncompatible, fmt.Sprintf("api major version must be %d", ProtocolVersion))
 	}
 	if r.MinMinor > r.MaxMinor {
 		return NewError(CodeIncompatible, "api minMinor exceeds maxMinor")
@@ -84,7 +102,7 @@ func (r VersionRange) Validate() error {
 }
 
 // Negotiate 计算宿主与对端版本区间的最高兼容次版本。
-// 任一区间非法、主版本不同或次版本无交集均返回 CodeIncompatible。
+// 任一区间非法、主版本非 2 或次版本无交集均返回 CodeIncompatible。
 func Negotiate(host, peer VersionRange) (Version, error) {
 	if err := host.Validate(); err != nil {
 		return Version{}, err
@@ -110,14 +128,13 @@ func Negotiate(host, peer VersionRange) (Version, error) {
 }
 
 // Identity 描述插件在编译期固化的身份、正式版本与支持的协议范围。
-// 它独立于二进制 SHA-256 摘要以避免编译期自引用。
 type Identity struct {
 	ID      string       `json:"id"`
 	Version string       `json:"version"`
 	API     VersionRange `json:"api"`
 }
 
-// Validate 校验插件身份字段是否满足格式与版本区间约束。
+// Validate 校验插件身份字段是否满足格式与 v2 版本区间约束。
 func (id Identity) Validate() error {
 	if !isValidPluginID(id.ID) {
 		return NewError(CodeInvalidManifest, "invalid plugin id")
@@ -125,25 +142,27 @@ func (id Identity) Validate() error {
 	if !isValidSemverRelease(id.Version) {
 		return NewError(CodeInvalidManifest, "invalid plugin version")
 	}
-	if id.API.Major != 1 || id.API.MinMinor > id.API.MaxMinor {
-		return NewError(CodeIncompatible, "invalid api version range")
-	}
-	return nil
+	return id.API.Validate()
 }
 
-// Hook 是 v1 冻结的只读生命周期钩子类型。
-type Hook string
+// EventHook 是 v2 异步只读生命周期事件名称枚举。
+type EventHook string
 
 const (
-	HookSessionOpened Hook = "session.opened"
-	HookSessionClosed Hook = "session.closed"
-	HookTurnFinished  Hook = "turn.finished"
+	EventSessionOpened   EventHook = "session.opened"
+	EventSessionClosed   EventHook = "session.closed"
+	EventSessionDeleted  EventHook = "session.deleted"
+	EventSessionArchived EventHook = "session.archived"
+	EventSessionStopped  EventHook = "session.stopped"
+	EventContextReset    EventHook = "context.reset"
+	EventTurnFinished    EventHook = "turn.finished"
 )
 
-// ValidHook 报告 h 是否为 v1 支持的钩子名称。
-func ValidHook(h Hook) bool {
+// ValidEventHook 报告 h 是否为 v2 支持的异步只读事件名称。
+func ValidEventHook(h EventHook) bool {
 	switch h {
-	case HookSessionOpened, HookSessionClosed, HookTurnFinished:
+	case EventSessionOpened, EventSessionClosed, EventSessionDeleted,
+		EventSessionArchived, EventSessionStopped, EventContextReset, EventTurnFinished:
 		return true
 	default:
 		return false
@@ -161,123 +180,161 @@ const (
 
 // ValidHookOutcome 报告 o 是否为合法的 turn.finished 终态。
 func ValidHookOutcome(o HookOutcome) bool {
-	switch o {
-	case OutcomeCompleted, OutcomeCancelled, OutcomeFailed:
+	return o == OutcomeCompleted || o == OutcomeCancelled || o == OutcomeFailed
+}
+
+// InterceptorHook 是 v2 六大分阶段洋葱拦截钩子名称枚举。
+type InterceptorHook string
+
+const (
+	InterceptPromptSubmit   InterceptorHook = "prompt.submit"
+	InterceptModelContext   InterceptorHook = "model.context"
+	InterceptToolApprove    InterceptorHook = "tool.approve"
+	InterceptToolExecute    InterceptorHook = "tool.execute"
+	InterceptStepEnd        InterceptorHook = "step.end"
+	InterceptContextCompact InterceptorHook = "context.compact"
+)
+
+// ValidInterceptorHook 报告 h 是否为合法的 v2 同步拦截钩子名。
+func ValidInterceptorHook(h InterceptorHook) bool {
+	switch h {
+	case InterceptPromptSubmit, InterceptModelContext, InterceptToolApprove,
+		InterceptToolExecute, InterceptStepEnd, InterceptContextCompact:
 		return true
 	default:
 		return false
 	}
 }
 
-// HookEvent 是宿主发往已 Ready 且声明该 hook 的插件实例的只读事件。
+// InterceptorPhase 表示同步洋葱拦截器的订阅或触发阶段。
+type InterceptorPhase string
+
+const (
+	PhaseBefore InterceptorPhase = "before"
+	PhaseAfter  InterceptorPhase = "after"
+	PhaseBoth   InterceptorPhase = "both"
+)
+
+// ValidInterceptorPhase 报告 p 是否为合法的拦截阶段声明。
+func ValidInterceptorPhase(p InterceptorPhase) bool {
+	return p == PhaseBefore || p == PhaseAfter || p == PhaseBoth
+}
+
+// Capability 是 v2 受控宿主能力声明枚举（覆盖 12 类能力域）。
+type Capability string
+
+const (
+	CapToolsList          Capability = "tools.list"
+	CapToolsSync          Capability = "tools.sync"
+	CapApprovalRequest    Capability = "approval.request"
+	CapApprovalAskLayer   Capability = "approval.ask_layer"
+	CapHumanRequest       Capability = "human.request"
+	CapWorkspaceRead      Capability = "workspace.read"
+	CapWorkspaceWrite     Capability = "workspace.write"
+	CapWorkspaceFileLock  Capability = "workspace.file_read_lock"
+	CapWorkspaceFileWrite Capability = "workspace.file_commit"
+	CapWorkspaceGit       Capability = "workspace.git"
+	CapScratchWrite       Capability = "scratch.write"
+	CapArtifactSpill      Capability = "artifact.spill"
+	CapChangesInclude     Capability = "changes.include"
+	CapChangesManage      Capability = "changes.manage"
+	CapProcessExec        Capability = "process.exec"
+	CapProcessEscalate    Capability = "process.escalate"
+	CapProcessStdio       Capability = "process.stdio"
+	CapBgJobsTrack        Capability = "bgjobs.track"
+	CapWakeupsSchedule    Capability = "wakeups.schedule"
+	CapDeliverySend       Capability = "delivery.send"
+	CapParentEnqueue      Capability = "parent.enqueue"
+	CapSettingsRead       Capability = "settings.read"
+	CapSettingsWrite      Capability = "settings.write"
+	CapStoreRead          Capability = "store.read"
+	CapStoreWrite         Capability = "store.write"
+	CapSessionStoreRead   Capability = "session_store.read"
+	CapSessionStoreWrite  Capability = "session_store.write"
+	CapSecretsSeal        Capability = "secrets.seal"
+	CapSecretsUnseal      Capability = "secrets.unseal"
+	CapSessionsRead       Capability = "sessions.read"
+	CapSessionsWrite      Capability = "sessions.write"
+	CapSessionsSubsession Capability = "sessions.subsession"
+	CapSessionObserveAll  Capability = "session.observe.all"
+	CapSessionManage      Capability = "session.manage"
+	CapModelComplete      Capability = "model.complete"
+	CapModelImage         Capability = "model.image"
+	CapUsageScan          Capability = "usage.scan"
+	CapMediaRW            Capability = "media.rw"
+	CapResourcesRegister  Capability = "resources.register"
+	CapNetFetch           Capability = "net.fetch"
+	CapSystemTrash        Capability = "system.trash"
+	CapUIPublish          Capability = "ui.publish"
+	CapUIHostAction       Capability = "ui.host_action"
+)
+
+// ValidCapability 报告 c 是否为 v2 支持的受控能力名称。
+func ValidCapability(c Capability) bool {
+	switch c {
+	case CapToolsList, CapToolsSync, CapApprovalRequest, CapApprovalAskLayer, CapHumanRequest,
+		CapWorkspaceRead, CapWorkspaceWrite, CapWorkspaceFileLock, CapWorkspaceFileWrite, CapWorkspaceGit,
+		CapScratchWrite, CapArtifactSpill, CapChangesInclude, CapChangesManage,
+		CapProcessExec, CapProcessEscalate, CapProcessStdio,
+		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend, CapParentEnqueue,
+		CapSettingsRead, CapSettingsWrite, CapStoreRead, CapStoreWrite, CapSessionStoreRead, CapSessionStoreWrite,
+		CapSecretsSeal, CapSecretsUnseal,
+		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionObserveAll, CapSessionManage,
+		CapModelComplete, CapModelImage, CapUsageScan,
+		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
+		CapUIPublish, CapUIHostAction:
+		return true
+	default:
+		return false
+	}
+}
+
+// HookEvent 是宿主发往插件的异步只读生命周期事件载荷。
 type HookEvent struct {
-	Name       Hook        `json:"name"`
-	EventID    string      `json:"eventId"`
-	SessionRef string      `json:"sessionRef"`
-	TurnRef    string      `json:"turnRef,omitempty"`
-	Outcome    HookOutcome `json:"outcome,omitempty"`
+	Name      EventHook       `json:"name"`
+	EventID   string          `json:"eventId"`
+	SessionID string          `json:"sessionId"`
+	TurnID    string          `json:"turnId,omitempty"`
+	Outcome   HookOutcome     `json:"outcome,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
 // Validate 校验钩子事件结构及 turn.finished 专属字段约束。
 func (e HookEvent) Validate() error {
-	if !ValidHook(e.Name) {
-		return NewError(CodeInvalidArgument, "unsupported hook name")
+	if !ValidEventHook(e.Name) {
+		return NewError(CodeInvalidArgument, "unsupported hook event name")
 	}
-	if !isValidOpaqueRef(e.EventID) {
-		return NewError(CodeInvalidArgument, "invalid eventId")
+	if !isValidOpaqueRef(e.EventID) || !isValidOpaqueRef(e.SessionID) {
+		return NewError(CodeInvalidArgument, "invalid eventId or sessionId")
 	}
-	if !isValidOpaqueRef(e.SessionRef) {
-		return NewError(CodeInvalidArgument, "invalid sessionRef")
-	}
-	if e.Name == HookTurnFinished {
-		if !isValidOpaqueRef(e.TurnRef) {
-			return NewError(CodeInvalidArgument, "turn.finished requires valid turnRef")
+	if e.Name == EventTurnFinished {
+		if !isValidOpaqueRef(e.TurnID) || !ValidHookOutcome(e.Outcome) {
+			return NewError(CodeInvalidArgument, "turn.finished requires valid turnId and outcome")
 		}
-		if !ValidHookOutcome(e.Outcome) {
-			return NewError(CodeInvalidArgument, "turn.finished requires valid outcome")
-		}
-	} else if e.TurnRef != "" || e.Outcome != "" {
-		return NewError(CodeInvalidArgument, "turnRef and outcome are only valid for turn.finished")
+	} else if e.TurnID != "" || e.Outcome != "" {
+		return NewError(CodeInvalidArgument, "turnId and outcome are only valid for turn.finished")
+	}
+	if len(e.Payload) > MaxPayloadBytes {
+		return NewError(CodeInvalidArgument, "hook.event payload exceeds 256 KiB limit")
 	}
 	return nil
 }
 
-// Capability 是 v1 冻结的受控宿主能力声明枚举。
-type Capability string
-
-const (
-	CapUIPublish         Capability = "ui.publish"
-	CapWorkspaceRead     Capability = "workspace.read"
-	CapWorkspaceWrite    Capability = "workspace.write"
-	CapProcessExec       Capability = "process.exec"
-	CapApprovalRequest   Capability = "approval.request"
-	CapSessionObserveAll Capability = "session.observe.all"
-	CapSessionManage     Capability = "session.manage"
-)
-
-// ValidCapability 报告 c 是否为 v1.x 支持的受控能力名称。
-func ValidCapability(c Capability) bool {
-	switch c {
-	case CapUIPublish, CapWorkspaceRead, CapWorkspaceWrite, CapProcessExec, CapApprovalRequest, CapSessionObserveAll, CapSessionManage:
-		return true
-	default:
-		return false
-	}
+// HookInterceptRequest 是宿主发往插件的同步分阶段洋葱拦截请求载荷。
+type HookInterceptRequest struct {
+	Hook      InterceptorHook  `json:"hook"`
+	Phase     InterceptorPhase `json:"phase"`
+	SessionID string           `json:"sessionId,omitempty"`
+	Payload   json.RawMessage  `json:"payload"`
 }
 
-// CapabilityRequest 是插件发往宿主的受控能力请求。
-type CapabilityRequest struct {
-	ParentID   string          `json:"parentId"`
-	Capability Capability      `json:"capability"`
-	Arguments  json.RawMessage `json:"arguments"`
-}
-
-// CapabilityResult 是宿主对受控能力请求的返回值。
-type CapabilityResult struct {
-	Value json.RawMessage `json:"value"`
-}
-
-// ToolCall 是宿主发往插件的单次工具调用载荷。
-type ToolCall struct {
-	CallID string          `json:"callId"`
-	Tool   string          `json:"tool"`
-	Input  json.RawMessage `json:"input"`
-}
-
-// ToolResult 是插件返回给宿主的工具执行结果。
-type ToolResult struct {
-	Output json.RawMessage `json:"output"`
-}
-
-// HelloRequest 是宿主向刚启动的插件发送的唯一首请求载荷。
-type HelloRequest struct {
-	PluginID       string       `json:"pluginId"`
-	PluginVersion  string       `json:"pluginVersion"`
-	ManifestSHA256 string       `json:"manifestSha256"`
-	API            VersionRange `json:"api"`
-	Nonce          string       `json:"nonce"`
-}
-
-// HelloResponse 是插件对 hello 请求的握手应答载荷。
-type HelloResponse struct {
-	PluginID       string  `json:"pluginId"`
-	PluginVersion  string  `json:"pluginVersion"`
-	ManifestSHA256 string  `json:"manifestSha256"`
-	Selected       Version `json:"selected"`
-	Nonce          string  `json:"nonce"`
-}
-
-// CancelBody 是双向 cancel 通知的载荷。
-type CancelBody struct {
-	RequestID string `json:"requestId"`
-}
-
-// UIPublishBody 是插件发往宿主的 ui.publish 通知载荷。
-// Document 保留为原始 JSON 对象字节，由宿主与 SDK 交由 uischema 独立解码校验。
-type UIPublishBody struct {
-	ParentID string          `json:"parentId"`
-	Revision uint64          `json:"revision"`
-	Document json.RawMessage `json:"document"`
+// HookInterceptResponse 是插件对同步拦截钩子的决策响应载荷。
+type HookInterceptResponse struct {
+	Action       string          `json:"action,omitempty"`
+	Patch        json.RawMessage `json:"patch,omitempty"`
+	Block        bool            `json:"block,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	ShortCircuit json.RawMessage `json:"shortCircuit,omitempty"`
 }
 
 // IsBuiltinNamespace 报告插件 ID 是否落在 Plume 保留的内置命名空间 plume.* 中。
@@ -285,12 +342,34 @@ func IsBuiltinNamespace(id string) bool {
 	return id == "plume" || strings.HasPrefix(id, "plume.")
 }
 
-func isValidOpaqueRef(s string) bool {
-	if len(s) == 0 || len(s) > 128 || !utf8.ValidString(s) {
+// IsValidLocalName 校验工具名与本地标识符是否符合 ^[a-z][a-z0-9_]{0,31}$。
+func IsValidLocalName(s string) bool {
+	if len(s) == 0 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
 		return false
 	}
-	for _, r := range s {
+	for i := 1; i < len(s); i++ {
+		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// IsSafeRelativePath 校验相对路径安全（拒绝绝对路径、反斜杠、空段、"."、".."、冒号与控制字符）。
+func IsSafeRelativePath(p string) bool {
+	if len(p) == 0 || len(p) > 256 || !utf8.ValidString(p) {
+		return false
+	}
+	if p[0] == '/' || p[len(p)-1] == '/' || strings.ContainsAny(p, `\:`) {
+		return false
+	}
+	for _, r := range p {
 		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
 	}

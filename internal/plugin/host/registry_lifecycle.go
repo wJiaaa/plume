@@ -1,178 +1,382 @@
-// 外部插件单并发槽管理、熔断结果记账、故障清理与退休实例摘除。
+// 宿主级回调注册、用户启停（SetUserEnabled）、依赖门控（SetWaitingDeps）、服务冲突诊断、本地信任审批与动态工具同步。
 package pluginhost
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/plugin/host/transport"
+	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/host/trust"
 )
 
-// --- externalPlugin 状态机与单并发槽操作（绝不持 L2 取 L1） ---
-
-func (p *externalPlugin) acquireBusinessSlot() (bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	isProbe, cbErr := p.breaker.tryAcquireProbe(p.host.clock.Now())
-	if cbErr != nil {
-		return false, cbErr
+// SetCapabilityRouter 动态绑定或替换受控能力下游路由器（经宿主 capgate 统一鉴权与限流）。
+func (h *Host) SetCapabilityRouter(r capgate.Router) {
+	if h == nil {
+		return
 	}
-	if p.slotBusy {
-		p.breaker.releaseProbeNeutral(isProbe)
-		return false, pluginapi.NewError(pluginapi.CodeBusy, "plugin is busy with an active request")
-	}
-	p.slotBusy = true
-	if p.activeInst != nil {
-		p.activeInst.mu.Lock()
-		p.activeInst.activeBusiness = true
-		p.activeInst.inflightBusiness++
-		p.activeInst.mu.Unlock()
-	}
-	return isProbe, nil
+	h.cbMu.Lock()
+	h.capRouter = r
+	h.cbMu.Unlock()
 }
 
-func (p *externalPlugin) tryAcquireHookSlot(inst *runningInstance) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.slotBusy || p.activeInst != inst {
-		return false
+// SetToolsSyncCallback 注册插件运行期 tools.sync 动态工具变更回调。
+func (h *Host) SetToolsSyncCallback(fn func(pluginID string, tools []pluginapi.ToolDef)) {
+	if h == nil {
+		return
 	}
-	p.slotBusy = true
-	inst.mu.Lock()
-	inst.activeBusiness = true
-	inst.inflightBusiness++
-	inst.mu.Unlock()
-	return true
+	h.cbMu.Lock()
+	h.onToolsSync = fn
+	h.cbMu.Unlock()
 }
 
-func (p *externalPlugin) releaseSlot(inst *runningInstance, touchActivity bool) {
-	now := p.host.clock.Now()
-	p.mu.Lock()
-	p.slotBusy = false
-	target := inst
-	if target == nil {
-		target = p.activeInst
+// SetHostActionCallback 注册插件 ui.host_action 宿主界面动作回调。
+func (h *Host) SetHostActionCallback(fn func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)) {
+	if h == nil {
+		return
 	}
-	if target != nil {
-		target.mu.Lock()
-		target.activeBusiness = false
-		if target.inflightBusiness > 0 {
-			target.inflightBusiness--
+	h.cbMu.Lock()
+	h.onHostAction = fn
+	h.cbMu.Unlock()
+}
+
+// SetUIHTMLPublishCallback 注册插件 HTML 视图增量状态推送回调。
+func (h *Host) SetUIHTMLPublishCallback(fn func(pluginID string, body pluginapi.UIPublishBody)) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	h.onUIHTMLPublish = fn
+	h.cbMu.Unlock()
+}
+
+// SetServiceCallCallback 注册跨插件命名服务调用路由器回调。
+func (h *Host) SetServiceCallCallback(fn func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	h.onServiceCall = fn
+	h.cbMu.Unlock()
+}
+
+// SetProviderChangedCallback 注册插件模型供应商源变更通知回调。
+func (h *Host) SetProviderChangedCallback(fn func(pluginID string, body pluginapi.ProviderChangedBody)) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	h.onProviderChanged = fn
+	h.cbMu.Unlock()
+}
+
+// SetStateSyncCallback 注册插件 state.sync 状态同步回调。
+func (h *Host) SetStateSyncCallback(fn func(pluginID string, body pluginapi.StateSyncBody)) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	h.onStateSync = fn
+	h.cbMu.Unlock()
+}
+
+// SetNodeBinaryResolver 注入托管 Node 可执行文件解析器（透传启动 ctx 供 Node 轨插件按需下载并填充 LaunchPolicy.NodeBinaryPath）。
+func (h *Host) SetNodeBinaryResolver(fn func(context.Context) (string, error)) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	h.nodeBinaryResolver = fn
+	h.cbMu.Unlock()
+}
+
+// SetUserEnabled 按用户意图启用或停用指定外部插件。
+// 停用时立即切换为 StateDisabledByUser、撤销在途启动、优雅回收运行进程并同步刷新目录与 Steward 状态。
+func (h *Host) SetUserEnabled(_ context.Context, pluginID string, enabled bool) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+
+	var (
+		toCancels []context.CancelFunc
+		toStop    []*runningInstance
+	)
+
+	h.mu.Lock()
+	if h.closed.Load() {
+		h.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	ep := h.externals[id]
+	if ep == nil {
+		h.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin not found")
+	}
+
+	ep.mu.Lock()
+	if !enabled {
+		ep.userDisabled = true
+		collectAndClearRunningLocked(ep, &toCancels, &toStop)
+		ep.resetDynamicToolsLocked()
+		if ep.current != nil && !ep.current.Disabled() {
+			ep.state = StateDisabledByUser
 		}
-		if touchActivity {
-			target.lastBusinessAt = now
-		}
-		target.mu.Unlock()
-	}
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) finishStartNeutral(isProbe bool) {
-	p.mu.Lock()
-	p.breaker.releaseProbeNeutral(isProbe)
-	if p.state == StateStarting {
-		p.state = StateDiscovered
-	}
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) finishStartInfraFailure(isProbe bool, token string) {
-	now := p.host.clock.Now()
-	p.mu.Lock()
-	opened := p.breaker.recordInfraFailure(now, token, isProbe)
-	if opened {
-		p.state = StateOpenCircuit
 	} else {
-		p.state = StateDiscovered
-	}
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) finishNeutralProbe(isProbe bool) {
-	if !isProbe {
-		return
-	}
-	p.mu.Lock()
-	p.breaker.releaseProbeNeutral(true)
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) recordCallSuccess(isProbe bool) {
-	p.mu.Lock()
-	p.breaker.recordSuccess(isProbe)
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) recordCallOutcome(inst *runningInstance, isProbe bool, callErr error, userCancelled, localAborted bool, token string) {
-	perr := transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
-	if userCancelled {
-		p.finishNeutralProbe(isProbe)
-		return
-	}
-	// 仅基础设施失败计入熔断：
-	// - 对端正常返回的业务/终态 deadline_exceeded/cancelled（localAborted == false）不作为宿主强杀超时；
-	// - 宿主实际调用超时（localAborted == true 且 CodeDeadlineExceeded）、意外退出（CodeProcessExited）、协议故障（CodeProtocolError）计入熔断。
-	isInfra := false
-	switch perr.Code {
-	case pluginapi.CodeProcessExited, pluginapi.CodeProtocolError:
-		isInfra = true
-	case pluginapi.CodeDeadlineExceeded:
-		isInfra = localAborted
-	}
-	if !isInfra {
-		p.finishNeutralProbe(isProbe)
-		return
-	}
-
-	if perr.Code == pluginapi.CodeProcessExited && inst != nil {
-		token = inst.instanceFailToken
-		inst.failRecorded.Store(true)
-		go inst.terminate(false, 0)
-		p.detachInstance(inst)
-	}
-
-	now := p.host.clock.Now()
-	p.mu.Lock()
-	opened := p.breaker.recordInfraFailure(now, token, isProbe)
-	if opened {
-		p.state = StateOpenCircuit
-	}
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) onInstanceFailure(inst *runningInstance, token string, _ bool) {
-	now := p.host.clock.Now()
-	p.mu.Lock()
-	if p.activeInst == inst {
-		p.activeInst = nil
-	}
-	p.removeRetiredLocked(inst)
-	opened := p.breaker.recordInfraFailure(now, token, false)
-	if opened {
-		p.state = StateOpenCircuit
-	} else if p.activeInst == nil && p.state != StateQuarantined {
-		p.state = StateDiscovered
-	}
-	p.mu.Unlock()
-}
-
-func (p *externalPlugin) detachInstance(inst *runningInstance) {
-	p.mu.Lock()
-	if p.activeInst == inst {
-		p.activeInst = nil
-		if open, _ := p.breaker.isOpen(p.host.clock.Now()); open {
-			p.state = StateOpenCircuit
-		} else if p.state != StateQuarantined {
-			p.state = StateDiscovered
+		ep.userDisabled = false
+		if ep.state == StateDisabledByUser {
+			ep.state = ep.idleFallbackStateLocked()
 		}
 	}
-	p.removeRetiredLocked(inst)
-	p.mu.Unlock()
+	ep.mu.Unlock()
+
+	h.rebuildCatalogLocked()
+	h.mu.Unlock()
+
+	if !enabled {
+		h.stopInstancesAsync(toCancels, toStop)
+		if h.uiBatch != nil {
+			h.uiBatch.InvalidatePlugin(id, "")
+		}
+		h.reconcileStewardAfterRefresh()
+	}
+	return nil
 }
 
-func (p *externalPlugin) removeRetiredLocked(inst *runningInstance) {
-	for i, r := range p.retired {
-		if r == inst {
-			p.retired = append(p.retired[:i], p.retired[i+1:]...)
-			return
+// SetWaitingDeps 设置或解除插件的跨插件命名服务依赖等待状态（StateWaitingDeps）。
+func (h *Host) SetWaitingDeps(pluginID string, waiting bool, reason string) {
+	if h == nil || h.closed.Load() {
+		return
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return
+	}
+
+	var (
+		toCancels []context.CancelFunc
+		toStop    []*runningInstance
+	)
+
+	h.mu.Lock()
+	if h.closed.Load() {
+		h.mu.Unlock()
+		return
+	}
+	ep := h.externals[id]
+	if ep == nil {
+		h.mu.Unlock()
+		return
+	}
+
+	trimmedReason := strings.TrimSpace(reason)
+	ep.mu.Lock()
+	prevReason := ep.waitingDepsWhy
+	ep.waitingDeps = waiting
+	ep.waitingDepsWhy = trimmedReason
+	if waiting {
+		collectAndClearRunningLocked(ep, &toCancels, &toStop)
+		ep.resetDynamicToolsLocked()
+		if ep.current != nil && !ep.current.Disabled() && !ep.userDisabled {
+			ep.state = StateWaitingDeps
 		}
+	} else if ep.state == StateWaitingDeps {
+		ep.state = ep.idleFallbackStateLocked()
+	}
+	ep.mu.Unlock()
+
+	h.rebuildCatalogLocked()
+	h.mu.Unlock()
+
+	if waiting {
+		h.stopInstancesAsync(toCancels, toStop)
+		h.reconcileStewardAfterRefresh()
+		if trimmedReason != "" && trimmedReason != prevReason {
+			h.reportDiagnostic("waiting_deps", id, errors.New(trimmedReason))
+		}
+	}
+}
+
+// SetServiceConflict 记录或清除跨插件命名服务冲突诊断（diagnostic 为空时清除该服务的历史冲突记录），并上报宿主诊断告警。
+func (h *Host) SetServiceConflict(serviceName, diagnostic string) {
+	if h == nil || h.closed.Load() {
+		return
+	}
+	svc := strings.TrimSpace(serviceName)
+	if svc == "" {
+		return
+	}
+	diag := strings.TrimSpace(diagnostic)
+
+	changed := false
+	h.mu.Lock()
+	if !h.closed.Load() {
+		if h.serviceConflicts == nil {
+			h.serviceConflicts = make(map[string]string)
+		}
+		if diag == "" {
+			delete(h.serviceConflicts, svc)
+		} else if h.serviceConflicts[svc] != diag {
+			h.serviceConflicts[svc] = diag
+			changed = true
+		}
+	}
+	h.mu.Unlock()
+
+	if diag != "" && changed {
+		h.reportDiagnostic("service_conflict", svc, errors.New(diag))
+	}
+}
+
+// ServiceConflicts 返回当前记录的跨插件命名服务冲突诊断只读快照副本（serviceName -> 诊断说明）。
+func (h *Host) ServiceConflicts() map[string]string {
+	if h == nil {
+		return map[string]string{}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[string]string, len(h.serviceConflicts))
+	for svc, diag := range h.serviceConflicts {
+		out[svc] = diag
+	}
+	return out
+}
+
+// ApproveLocalTrust 在用户显式审阅权限后将本地/开发插件的目录与摘要指纹写入 trusted-local.json 并刷新目录使其就绪。
+func (h *Host) ApproveLocalTrust(ctx context.Context, pluginID string, devMode bool) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	if h.localTrust == nil {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "local trust store is not configured")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+
+	h.mu.RLock()
+	ep := h.externals[id]
+	h.mu.RUnlock()
+	if ep == nil {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin not found")
+	}
+
+	ep.mu.Lock()
+	cand := ep.current
+	if cand == nil {
+		ep.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin candidate not found")
+	}
+	snap := *cand
+	ep.mu.Unlock()
+
+	if snap.Origin != OriginLocal && snap.Origin != OriginEnvPath {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "local trust approval only applies to local or env plugins")
+	}
+	if snap.Manifest.ID == "" || snap.ManifestSHA256 == "" {
+		code := snap.DisabledCode
+		if code == "" {
+			code = pluginapi.CodeUntrusted
+		}
+		return pluginapi.NewError(code, "plugin manifest failed validation and cannot be approved")
+	}
+
+	artifactSHA := snap.ArtifactSHA256
+	if artifactSHA == "" {
+		_, sha, err := trust.VerifyArtifactFile(snap.DirPath, snap.Manifest)
+		if err != nil {
+			return err
+		}
+		artifactSHA = sha
+	}
+	uiDigest := snap.UIAssetsDigest
+	if uiDigest == "" && len(snap.Manifest.UIAssets) > 0 {
+		d, err := trust.VerifyUIAssets(snap.DirPath, snap.Manifest.UIAssets)
+		if err != nil {
+			return err
+		}
+		uiDigest = d
+	}
+
+	granted := make([]string, 0, len(snap.Manifest.Capabilities))
+	for _, cg := range snap.Manifest.Capabilities {
+		granted = append(granted, string(cg.Name))
+	}
+	rec := trust.LocalTrustRecord{
+		PluginID:       snap.ID,
+		OriginDir:      snap.DirPath,
+		ManifestSHA256: snap.ManifestSHA256,
+		ArtifactSHA256: artifactSHA,
+		UIAssetsDigest: uiDigest,
+		DevMode:        devMode,
+		GrantedCaps:    granted,
+		ApprovedAt:     h.clock.Now().UTC().Format(time.RFC3339),
+	}
+	if err := h.localTrust.Approve(rec); err != nil {
+		return err
+	}
+	_, err := h.Refresh(ctx)
+	return err
+}
+
+// RevokeLocalTrust 撤销指定本地/开发插件的指纹信任并立即刷新宿主回收其运行实例。
+func (h *Host) RevokeLocalTrust(ctx context.Context, pluginID string) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+	}
+	if h.localTrust == nil {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "local trust store is not configured")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+	if err := h.localTrust.Revoke(id); err != nil {
+		return err
+	}
+	_, err := h.Refresh(ctx)
+	return err
+}
+
+func (h *Host) applyToolsSync(pluginID string, inst *runningInstance, tools []pluginapi.ToolDef) {
+	if h == nil || h.closed.Load() {
+		return
+	}
+	cloned := cloneToolDefs(tools)
+	updated := false
+
+	h.mu.Lock()
+	if !h.closed.Load() {
+		if ep := h.externals[pluginID]; ep != nil {
+			ep.mu.Lock()
+			if ep.activeInst == inst && !ep.userDisabled && !ep.waitingDeps {
+				ep.dynamicTools = cloned
+				ep.hasDynamicTools = true
+				ep.tools, ep.toolAliases = buildToolMaps(cloned)
+				updated = true
+			}
+			ep.mu.Unlock()
+		}
+		if updated {
+			h.rebuildCatalogLocked()
+		}
+	}
+	h.mu.Unlock()
+
+	if !updated {
+		return
+	}
+	h.cbMu.RLock()
+	cb := h.onToolsSync
+	h.cbMu.RUnlock()
+	if cb != nil {
+		cb(pluginID, cloneToolDefs(cloned))
 	}
 }

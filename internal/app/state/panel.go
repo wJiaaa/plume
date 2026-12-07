@@ -306,6 +306,7 @@ type PanelHeaderState struct {
 	LastActiveLabel   string
 	LastPanelOpen     bool
 	LastMaximized     bool
+	LastMaxMoving     bool
 	LastScrollMaxX    float32
 	LastScrollViewW   float32
 	LastWheelAt       time.Time
@@ -365,4 +366,18 @@ func (s *SkinStudioState) DismissQuickPopover() {
 	s.QuickPopoverOpen = false
 	s.QuickHoverSince = time.Time{}
 	s.QuickLeaveSince = time.Time{}
+}
+
+// OpenImageLightboxFor 在指定窗格所属窗口中打开全屏图片灯箱并关闭所有临时弹层。
+func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index int) {
+	if len(images) == 0 {
+		return
+	}
+	if index < 0 || index >= len(images) {
+		index = 0
+	}
+	a.CloseTransientPopovers()
+	cp := make([]LightboxImage, len(images))
+	copy(cp, images)
+	a.Overlays.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
 }

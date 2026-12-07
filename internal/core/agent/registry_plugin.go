@@ -2,6 +2,7 @@
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -88,6 +89,23 @@ func (r *Registry) RegisterPluginHook(pluginID string, h Hook) {
 		pluginID: pid,
 		hook:     h,
 	})
+}
+
+// RemovePluginHook 移除指定插件命名空间下的单个具名钩子；空 pluginID 或空 hookName 忽略。
+func (r *Registry) RemovePluginHook(pluginID, hookName string) {
+	pid, name := strings.TrimSpace(pluginID), strings.TrimSpace(hookName)
+	if r == nil || pid == "" || name == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := make([]hookEntry, 0, len(r.hooks))
+	for _, entry := range r.hooks {
+		if entry.pluginID != pid || strings.TrimSpace(entry.hook.Name) != name {
+			kept = append(kept, entry)
+		}
+	}
+	r.hooks = kept
 }
 
 // SetPluginEnabled 在运行期热启用或热停用指定插件注册的全部工具与钩子；空 pluginID（核心）忽略。
@@ -244,6 +262,9 @@ func (r *Registry) enabledHooks() []Hook {
 		}
 		out = append(out, entry.hook)
 	}
+	slices.SortStableFunc(out, func(a, b Hook) int {
+		return cmp.Compare(a.Order, b.Order)
+	})
 	return out
 }
 

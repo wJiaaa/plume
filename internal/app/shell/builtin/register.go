@@ -30,6 +30,7 @@ import (
 	webpreview "plume/internal/app/shell/builtin/web/preview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -63,6 +64,7 @@ type Host struct {
 	OpenSessionWindow                  func(sessionID string)
 	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error
 	PlumeEditorTheme                   func(pal theme.Palette, bg ui.Color) *editor.Theme
+	PumpIdleQueueHead                  func(v *state.SessionView) (string, bool)
 	PushDraftToSessionWindow           func(sessionID, text string)
 	RefreshGitStatusFor                func(cwd string, force bool)
 	RemoveQueueItem                    func(v *state.SessionView, itemID string)
@@ -93,7 +95,7 @@ func (h *Host) orEmpty() *Host {
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单：
-// 包含 Phase 7 协作/分屏/定时任务、Phase 8 工作树/拉取请求与 Phase 9/10 浏览器/交互网页/SSH/统计/每日一句/生图画廊/全局截屏。
+// 涵盖协作/分屏/定时任务、工作树/拉取请求与浏览器/交互网页/SSH/统计/每日一句/生图画廊/全局截屏分组。
 func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 	sh := h.orEmpty()
 	// 仅在宿主实际提供回调时按 sh 指针动态转发：既保留 nil 语义使可选回退（如 SubmitComposer）生效，
@@ -139,6 +141,7 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			ChildChat:                          sh.ChildChat,
 			ContinueSession:                    sh.ContinueSession,
 			OpenSession:                        sh.OpenSession,
+			PumpIdleQueueHead:                  sh.PumpIdleQueueHead,
 			RemoveQueueItem:                    sh.RemoveQueueItem,
 			SendMessageToViewWithDelivery:      sendWithDelivery,
 			SendQueueItemNow:                   sh.SendQueueItemNow,
@@ -244,6 +247,9 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, h *Host, list ...s
 	var persistReady atomic.Bool
 
 	AttachExternalRuntime(reg, rt)
+	if rt != nil && a.RT != nil && a.RT.Agent != nil && a.RT.Agent.Registry() != nil {
+		rt.BindAgent(a.RT.Agent.Registry())
+	}
 	attachStateSync(a, reg, &persistReady)
 	a.AgentRuntime.PluginToggleFn = func(pluginID string, enabled bool) error {
 		return SetPluginEnabled(a, sh, pluginID, enabled)
@@ -265,7 +271,7 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, h *Host, list ...s
 
 	// 先同步各插件初始启用开关与会话工具过滤器，再 ActivateAll，使各插件打开持久化存储与运行时后再注册工具/钩子，
 	// 避免 agent.Registry 绑定到 Activate 之前的临时内存实例。
-	prepareAgentPluginStates(a, reg, registered)
+	prepareAgentPluginStates(a, reg, rt, registered)
 
 	if actErr := reg.ActivateAll(func(pluginID string) stateplugins.HostContext {
 		return NewHostContext(a, sh, reg, pluginID)
@@ -273,14 +279,31 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, h *Host, list ...s
 		errs = append(errs, actErr)
 	}
 
-	syncAgentContributions(a, reg, registered)
+	syncAgentContributions(a, reg, rt, registered)
 
 	// 启动阶段完成激活后再开启偏好自动持久化，避免每次冷启动无改动覆盖 preferences.json。
 	persistReady.Store(true)
 	return errors.Join(errs...)
 }
 
-func prepareAgentPluginStates(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin) {
+func combineSessionToolFilter(reg *stateplugins.Registry, rt *pluginruntime.Runtime) agent.SessionToolFilter {
+	builtinFilter := reg.SessionToolFilter()
+	if rt == nil {
+		return builtinFilter
+	}
+	extFilter := rt.ToolFilter()
+	return func(sessionID string, t agent.Tool) bool {
+		if builtinFilter != nil && !builtinFilter(sessionID, t) {
+			return false
+		}
+		if extFilter != nil && !extFilter(sessionID, t) {
+			return false
+		}
+		return true
+	}
+}
+
+func prepareAgentPluginStates(a *state.App, reg *stateplugins.Registry, rt *pluginruntime.Runtime, list []stateplugins.BuiltinPlugin) {
 	if a == nil || a.RT == nil || a.RT.Agent == nil || a.RT.Agent.Registry() == nil {
 		return
 	}
@@ -292,17 +315,20 @@ func prepareAgentPluginStates(a *state.App, reg *stateplugins.Registry, list []s
 		id := p.Manifest().ID
 		agentReg.SetPluginEnabled(id, reg.IsEnabled(id))
 	}
-	a.RT.Agent.SetSessionToolFilter(reg.SessionToolFilter())
+	a.RT.Agent.SetSessionToolFilter(combineSessionToolFilter(reg, rt))
 }
 
-func syncAgentContributions(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin) {
+func syncAgentContributions(a *state.App, reg *stateplugins.Registry, rt *pluginruntime.Runtime, list []stateplugins.BuiltinPlugin) {
 	if a == nil || a.RT == nil || a.RT.Agent == nil || a.RT.Agent.Registry() == nil {
 		return
 	}
 	for _, p := range list {
 		syncPluginAgentContribution(a, reg, p)
 	}
-	a.RT.Agent.SetSessionToolFilter(reg.SessionToolFilter())
+	if rt != nil {
+		rt.SyncAgentTools()
+	}
+	a.RT.Agent.SetSessionToolFilter(combineSessionToolFilter(reg, rt))
 }
 
 func syncPluginAgentContribution(a *state.App, reg *stateplugins.Registry, p stateplugins.BuiltinPlugin) {
@@ -349,5 +375,6 @@ func Shutdown(ctx context.Context, a *state.App) error {
 	}
 	reg := a.RT.Plugins
 	reg.SetExternalEventHook(nil)
+	reg.SetExternalToggle(nil)
 	return reg.ShutdownAll(ctx)
 }
