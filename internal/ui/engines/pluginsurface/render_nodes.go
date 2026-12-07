@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -12,46 +13,46 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (st *State) buildNodes(c *ui.Context, p Palette, keyPrefix string, s Surface, nodes []uischema.Node, compact bool) {
+func (st *State) buildNodes(p Palette, keyPrefix string, surf Surface, nodes []uischema.Node, compact bool) {
 	if len(nodes) == 0 {
 		return
 	}
 	var draft *draftState
 	if st != nil {
-		draft = st.drafts[draftKey(s.Owner, s.Document.ID)]
+		draft = st.drafts[draftKey(surf.Owner, surf.Document.ID)]
 	}
 	for i, n := range nodes {
 		nKey := fmt.Sprintf("%s-n%d", keyPrefix, i)
 		switch n.Kind {
 		case uischema.NodeText:
-			renderTextNode(c, p, nKey, n, compact)
+			renderTextNode(p, nKey, n, compact)
 		case uischema.NodeBadge:
-			renderBadgeNode(c, p, nKey, n)
+			renderBadgeNode(p, nKey, n)
 		case uischema.NodeButton:
-			st.renderButtonNode(c, p, nKey, s, n, compact)
+			st.renderButtonNode(p, nKey, surf, n, compact)
 		case uischema.NodeToggle:
-			renderToggleNode(c, p, nKey, s, n, draft, compact)
+			renderToggleNode(p, nKey, surf, n, draft, compact)
 		case uischema.NodeInput:
-			renderInputNode(c, p, nKey, s, n, draft)
+			renderInputNode(p, nKey, surf, n, draft)
 		case uischema.NodeSelect:
-			renderSelectNode(c, p, nKey, s, n, draft)
+			renderSelectNode(p, nKey, surf, n, draft)
 		case uischema.NodeRow:
-			st.renderRowNode(c, p, nKey, s, n, compact)
+			st.renderRowNode(p, nKey, surf, n, compact)
 		case uischema.NodeStack:
-			st.renderStackNode(c, p, nKey, s, n, compact)
+			st.renderStackNode(p, nKey, surf, n, compact)
 		case uischema.NodeProgress:
-			renderProgressNode(c, p, nKey, n)
+			renderProgressNode(p, nKey, n)
 		case uischema.NodeCallout:
-			st.renderCalloutNode(c, p, nKey, s, n)
+			st.renderCalloutNode(p, nKey, surf, n)
 		case uischema.NodeDivider:
-			renderDividerNode(c, p, nKey, n)
+			renderDividerNode(p, nKey, n)
 		case uischema.NodeKV:
-			renderKVNode(c, p, nKey, n)
+			renderKVNode(p, nKey, n)
 		}
 	}
 }
 
-func renderTextNode(c *ui.Context, p Palette, key string, n uischema.Node, compact bool) {
+func renderTextNode(p Palette, key string, n uischema.Node, compact bool) {
 	fontSize := theme.FontControl
 	if compact {
 		fontSize = theme.FontSmall
@@ -60,10 +61,11 @@ func renderTextNode(c *ui.Context, p Palette, key string, n uischema.Node, compa
 	if n.Href != "" && n.Tone == "" && !n.Muted {
 		col = p.Accent
 	}
-	el := ui.Text(c.Key(key), n.Text).FontSize(fontSize).LineHeight(1.45).TextColor(col)
+	attrs := []s.Attr{s.FontSize(fontSize), s.LineHeight(1.45), s.TextColor(col)}
 	if n.Mono {
-		el.Font("monospace")
+		attrs = append(attrs, s.Font("monospace"))
 	}
+	el := ui.Text(n.Text).Key(key).Style(attrs...)
 	if n.Tooltip != "" {
 		el.Tooltip(n.Tooltip)
 	} else if n.Href != "" {
@@ -71,8 +73,8 @@ func renderTextNode(c *ui.Context, p Palette, key string, n uischema.Node, compa
 	}
 }
 
-func renderBadgeNode(c *ui.Context, p Palette, key string, n uischema.Node) {
-	el := display.Badge(c, p, display.BadgeSpec{
+func renderBadgeNode(p Palette, key string, n uischema.Node) {
+	el := display.Badge(p, display.BadgeSpec{
 		Key:  key,
 		Text: n.Text,
 		Tone: mapBadgeTone(n.EffectiveTone()),
@@ -83,7 +85,7 @@ func renderBadgeNode(c *ui.Context, p Palette, key string, n uischema.Node) {
 	}
 }
 
-func (st *State) renderRowNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, compact bool) {
+func (st *State) renderRowNode(p Palette, key string, surf Surface, n uischema.Node, compact bool) {
 	gap := theme.Space8
 	if compact {
 		gap = theme.Space6
@@ -91,48 +93,49 @@ func (st *State) renderRowNode(c *ui.Context, p Palette, key string, s Surface, 
 	if n.Gap > 0 {
 		gap = float32(n.Gap)
 	}
-	row := ui.Row(c.Key(key)).Gap(gap)
+	attrs := []s.Attr{s.Gap(gap), rowAlignAttr(n.Align)}
 	if !compact {
-		row.FillWidth()
+		attrs = append(attrs, s.Width(s.Fill))
 	}
 	if n.Wrap {
-		row.Wrap()
+		attrs = append(attrs, s.Wrap(true))
 	}
-	applyRowAlign(row, n.Align)
-	row.Children(func() {
-		st.buildNodes(c, p, key, s, n.Children, compact)
+	ui.Row().Key(key).Style(attrs...).Children(func() {
+		st.buildNodes(p, key, surf, n.Children, compact)
 	})
 }
 
-func (st *State) renderStackNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, compact bool) {
+func (st *State) renderStackNode(p Palette, key string, surf Surface, n uischema.Node, compact bool) {
 	gap := theme.Space6
 	if n.Gap > 0 {
 		gap = float32(n.Gap)
 	}
-	col := ui.Column(c.Key(key)).FillWidth().Gap(gap)
-	applyStackAlign(col, n.Align)
-	col.Children(func() {
-		st.buildNodes(c, p, key, s, n.Children, compact)
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(gap), stackAlignAttr(n.Align)).Children(func() {
+		st.buildNodes(p, key, surf, n.Children, compact)
 	})
 }
 
-func renderProgressNode(c *ui.Context, p Palette, key string, n uischema.Node) {
+func renderProgressNode(p Palette, key string, n uischema.Node) {
 	fillCol := progressToneColor(p, n.Tone)
-	col := ui.Column(c.Key(key)).FillWidth().Gap(theme.Space4)
+	col := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4))
 	if n.Tooltip != "" {
 		col.Tooltip(n.Tooltip)
 	}
 	col.Children(func() {
 		if n.Indeterminate {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.Space6).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space6)).Children(func() {
 				if n.Label != "" {
-					ui.Text(c, n.Label).FontSize(theme.FontCaption).TextColor(p.InkMuted)
+					ui.Text(n.Label).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
 				}
-				ui.Text(c, "进行中").FontSize(theme.FontLabel).TextColor(p.InkFaint)
+				ui.Text("进行中").Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
 			})
-			ui.Box(c.Key(key + "-track")).FillWidth().Height(6).Radius(3).Background(p.Line).Clip().Children(func() {
-				ui.Box(c.Key(key + "-indet")).Height(6).WidthPercent(36).Radius(3).
-					Background(fillCol.Alpha(theme.Lerp(0.55, 0.70, p.DarkMix)))
+			ui.Box().Key(key+"-track").Style(
+				s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(p.Line), s.Overflow(s.Clip),
+			).Children(func() {
+				ui.Box().Key(key+"-indet").Style(
+					s.Height(6), s.Width(s.Percent(36)), s.Radius(3),
+					s.Background(fillCol.Alpha(theme.Lerp(0.55, 0.70, p.DarkMix))),
+				)
 			})
 			return
 		}
@@ -149,89 +152,101 @@ func renderProgressNode(c *ui.Context, p Palette, key string, n uischema.Node) {
 			ratio = float32(r)
 		}
 		pctText := fmt.Sprintf("%d%%", int(ratio*100+0.5))
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.Space6).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space6)).Children(func() {
 			if n.Label != "" {
-				ui.Text(c, n.Label).FontSize(theme.FontCaption).TextColor(p.InkMuted)
+				ui.Text(n.Label).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
 			}
-			ui.Text(c, pctText).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkMuted)
+			ui.Text(pctText).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkMuted))
 		})
-		ui.Box(c.Key(key + "-track")).FillWidth().Height(6).Radius(3).Background(p.Line).Clip().Children(func() {
-			ui.Box(c.Key(key + "-fill")).Height(6).WidthPercent(ratio * 100).Radius(3).Background(fillCol)
+		ui.Box().Key(key+"-track").Style(
+			s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(p.Line), s.Overflow(s.Clip),
+		).Children(func() {
+			ui.Box().Key(key+"-fill").Style(
+				s.Height(6), s.Width(s.Percent(ratio*100)), s.Radius(3), s.Background(fillCol),
+			)
 		})
 	})
 }
 
-func (st *State) renderCalloutNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node) {
+func (st *State) renderCalloutNode(p Palette, key string, surf Surface, n uischema.Node) {
 	accent, bg, border := calloutColors(p, n.EffectiveTone())
-	ui.Row(c.Key(key)).FillWidth().Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
-		AlignItems(ui.Start).Radius(p.RBtn).Background(bg).Border(1, border).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Margin(5, 0, 0, 0).Background(accent).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+	ui.Row().Key(key).Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space8),
+		s.Align(s.Start), s.Radius(p.RBtn), s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
+	).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Margin(5, 0, 0, 0), s.Background(accent), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			if n.Title != "" {
-				ui.Text(c, n.Title).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+				ui.Text(n.Title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 			}
 			if n.Text != "" {
-				ui.Text(c, n.Text).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+				ui.Text(n.Text).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 			}
 			if len(n.Children) > 0 {
-				st.buildNodes(c, p, key, s, n.Children, false)
+				st.buildNodes(p, key, surf, n.Children, false)
 			}
 		})
 	})
 }
 
-func renderDividerNode(c *ui.Context, p Palette, key string, n uischema.Node) {
+func renderDividerNode(p Palette, key string, n uischema.Node) {
 	if n.Label != "" {
-		display.DividerRow(c, p, display.DividerRowSpec{Key: key, Text: n.Label})
+		display.DividerRow(p, display.DividerRowSpec{Key: key, Text: n.Label})
 		return
 	}
-	ui.Box(c.Key(key)).FillWidth().Height(1).Background(p.LineSoft)
+	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(1), s.Background(p.LineSoft))
 }
 
-func renderKVNode(c *ui.Context, p Palette, key string, n uischema.Node) {
+func renderKVNode(p Palette, key string, n uischema.Node) {
 	val, _ := n.StringValue()
-	row := ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.Space8)
+	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8))
 	if n.Tooltip != "" {
 		row.Tooltip(n.Tooltip)
 	} else if n.Href != "" {
 		row.Tooltip(n.Href)
 	}
 	row.Children(func() {
-		ui.Text(c, n.Key).FontSize(theme.FontCaption).TextColor(p.InkMuted).Shrink(0)
-		valEl := ui.Text(c, val).FontSize(theme.FontCaption).TextColor(nodeTextColor(p, n.Tone, false)).Grow(1).MinWidth(0)
-		if n.Mono {
-			valEl.Font("monospace")
+		ui.Text(n.Key).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.NoShrink(true))
+		valAttrs := []s.Attr{
+			s.FontSize(theme.FontCaption),
+			s.TextColor(nodeTextColor(p, n.Tone, false)),
+			s.Grow(1),
+			s.MinWidth(0),
 		}
+		if n.Mono {
+			valAttrs = append(valAttrs, s.Font("monospace"))
+		}
+		ui.Text(val).Style(valAttrs...)
 	})
 }
 
-func applyRowAlign(row ui.Element, align string) {
+func rowAlignAttr(align string) s.Attr {
 	switch align {
 	case "start":
-		row.AlignItems(ui.Start)
+		return s.Align(s.Start)
 	case "end":
-		row.AlignItems(ui.End)
+		return s.Align(s.End)
 	case "stretch":
-		row.AlignItems(ui.Stretch)
+		return s.Align(s.Stretch)
 	case "between":
-		row.AlignItems(ui.Center).Justify(ui.SpaceBetween)
+		return s.Of(s.Align(s.Center), s.Justify(s.SpaceBetween))
 	default:
-		row.AlignItems(ui.Center)
+		return s.Align(s.Center)
 	}
 }
 
-func applyStackAlign(col ui.Element, align string) {
+func stackAlignAttr(align string) s.Attr {
 	switch align {
 	case "start":
-		col.AlignItems(ui.Start)
+		return s.Align(s.Start)
 	case "center":
-		col.AlignItems(ui.Center)
+		return s.Align(s.Center)
 	case "end":
-		col.AlignItems(ui.End)
+		return s.Align(s.End)
 	case "between":
-		col.Justify(ui.SpaceBetween)
+		return s.Justify(s.SpaceBetween)
 	default:
-		col.AlignItems(ui.Stretch)
+		return s.Align(s.Stretch)
 	}
 }
 
@@ -250,7 +265,7 @@ func mapBadgeTone(tone uischema.Tone) display.BadgeTone {
 	}
 }
 
-func nodeTextColor(p Palette, tone uischema.Tone, muted bool) ui.Color {
+func nodeTextColor(p Palette, tone uischema.Tone, muted bool) s.Color {
 	switch tone {
 	case uischema.ToneInfo:
 		return p.Accent
@@ -268,7 +283,7 @@ func nodeTextColor(p Palette, tone uischema.Tone, muted bool) ui.Color {
 	}
 }
 
-func progressToneColor(p Palette, tone uischema.Tone) ui.Color {
+func progressToneColor(p Palette, tone uischema.Tone) s.Color {
 	switch tone {
 	case uischema.ToneSuccess:
 		return p.Ok
@@ -283,7 +298,7 @@ func progressToneColor(p Palette, tone uischema.Tone) ui.Color {
 	}
 }
 
-func calloutColors(p Palette, tone uischema.Tone) (accent, bg, border ui.Color) {
+func calloutColors(p Palette, tone uischema.Tone) (accent, bg, border s.Color) {
 	switch tone {
 	case uischema.ToneInfo:
 		accent = p.Accent

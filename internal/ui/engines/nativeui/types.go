@@ -1,11 +1,17 @@
 // Package nativeui 实现 Plume 原生界面块（```ui）的 L2 声明式 DSL 解析、安全求值、
-// 4 大硬门限校验、22 类原生 MyGo 组件渲染、状态序列化、复制转 Markdown 表格与 :followup 解析。
-// 本包零 *app / 业务领域包依赖，严格遵循主题平滑过渡与 MyGo 交互契约。
+// 4 大硬门限校验、22 类原生 MyGo 1.0 Retained 组件渲染、信号化状态序列化、复制转 Markdown 表格与 :followup 解析。
+// 本包零 *app / 业务领域包依赖，严格遵循主题平滑过渡与 MyGo 1.0 信号驱动交互契约。
 //
-// types.go 定义 22 类白名单组件、4 大硬门限常量、AST 节点与渲染配置类型。
+// types.go 定义 22 类白名单组件、4 大硬门限常量、AST 节点、渲染配置与通用值转换辅助。
 package nativeui
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
 
 // 四大硬门限常量：任一越界一律整块退回源码并产出诊断，绝不静默截断。
 const (
@@ -167,12 +173,194 @@ func (l Labels) withDefaults() Labels {
 }
 
 // RenderOptions 控制原生界面块的标识、交互权限、持久化回调与按钮回发回调。
+// 当 InteractiveFunc 非空时优先响应式追踪交互权限变更，否则使用静态 Interactive。
 type RenderOptions struct {
-	Key           string
-	PaneKey       string
-	Interactive   bool // 仅顶层助手完整回复为 true；用户气泡、流式未完与中断后必须为 false
-	ReducedMotion bool
-	Labels        Labels
-	OnStateChange func(raw json.RawMessage)
-	OnSend        func(displayText, modelText string) bool
+	Key             string
+	PaneKey         string
+	Interactive     bool        // 仅顶层助手完整回复为 true；用户气泡、流式未完与中断后必须为 false
+	InteractiveFunc func() bool // 可选响应式交互权限判定，非空时优先于 Interactive
+	ReducedMotion   bool
+	Labels          Labels
+	OnStateChange   func(raw json.RawMessage)
+	OnSend          func(displayText, modelText string) bool
+}
+
+// --- 类型转换与通用值辅助 ---
+
+func formatAny(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case float64:
+		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
+			return strconv.FormatInt(int64(x), 10)
+		}
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case []any:
+		parts := make([]string, 0, len(x))
+		for _, it := range x {
+			parts = append(parts, formatAny(it))
+		}
+		return strings.Join(parts, ", ")
+	default:
+		b, err := json.Marshal(x)
+		if err != nil {
+			return fmt.Sprint(x)
+		}
+		return string(b)
+	}
+}
+
+func toFloat(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return f
+	case bool:
+		if x {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func toBool(v any) bool {
+	return isTruthy(v)
+}
+
+func isTruthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case float64:
+		return x != 0 && !math.IsNaN(x)
+	case int:
+		return x != 0
+	case string:
+		s := strings.TrimSpace(strings.ToLower(x))
+		return s != "" && s != "false" && s != "0"
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	default:
+		return true
+	}
+}
+
+func toSlice(v any) []any {
+	if v == nil {
+		return nil
+	}
+	if arr, ok := v.([]any); ok {
+		return arr
+	}
+	if s, ok := v.(string); ok {
+		s = strings.TrimSpace(s)
+		if strings.HasPrefix(s, "[") {
+			var arr []any
+			if json.Unmarshal([]byte(s), &arr) == nil {
+				return arr
+			}
+		}
+		if s != "" {
+			parts := strings.Split(s, ",")
+			out := make([]any, 0, len(parts))
+			for _, p := range parts {
+				if t := strings.TrimSpace(p); t != "" {
+					out = append(out, t)
+				}
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+func compareValues(a, b any, op string) bool {
+	_, sa := a.(string)
+	_, sb := b.(string)
+	if sa || sb {
+		fa, fb := formatAny(a), formatAny(b)
+		switch op {
+		case "==":
+			return fa == fb
+		case "!=":
+			return fa != fb
+		case "<":
+			return fa < fb
+		case "<=":
+			return fa <= fb
+		case ">":
+			return fa > fb
+		case ">=":
+			return fa >= fb
+		}
+	}
+	na, nb := toFloat(a), toFloat(b)
+	switch op {
+	case "==":
+		return na == nb
+	case "!=":
+		return na != nb
+	case "<":
+		return na < nb
+	case "<=":
+		return na <= nb
+	case ">":
+		return na > nb
+	case ">=":
+		return na >= nb
+	}
+	return false
+}
+
+func propString(props map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := props[k]; ok && v != nil {
+			if s := formatAny(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func propBool(props map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, ok := props[k]; ok {
+			return toBool(v)
+		}
+	}
+	return false
+}
+
+func propFloat(props map[string]any, fallback float64, keys ...string) float64 {
+	for _, k := range keys {
+		if v, ok := props[k]; ok && v != nil {
+			return toFloat(v)
+		}
+	}
+	return fallback
 }

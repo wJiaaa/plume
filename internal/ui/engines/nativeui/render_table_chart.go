@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
@@ -100,7 +101,7 @@ func extractCellText(row any, key string, colIdx int) string {
 	return ""
 }
 
-func (r *renderCtx) renderTable(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderTable(n *ResolvedNode) {
 	p := r.p
 	rows := toSlice(n.Props["rows"])
 	cols := extractTableColumns(n.Props["columns"])
@@ -125,7 +126,7 @@ func (r *renderCtx) renderTable(c *ui.Context, n *ResolvedNode) {
 		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: 1}
 	}
 	key := r.nextKey("table")
-	table.Table(c, p, table.TableSpec{
+	table.Table(p, table.TableSpec{
 		Key:       key,
 		Label:     propString(n.Props, "title", "label"),
 		Columns:   specCols,
@@ -135,7 +136,7 @@ func (r *renderCtx) renderTable(c *ui.Context, n *ResolvedNode) {
 		Reduced:   r.opts.ReducedMotion,
 		RenderCell: func(rowIdx, colIdx int) {
 			txt := extractCellText(rows[rowIdx], cols[colIdx].Key, colIdx)
-			ui.Text(c, txt).FontSize(theme.FontSmall).TextColor(p.Ink).SingleLine().Selectable()
+			ui.Text(txt).Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink), s.SingleLine(true)).Selectable()
 		},
 	})
 }
@@ -156,8 +157,8 @@ func extractSeriesKeys(raw any) []string {
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, it := range v {
-			if s := strings.TrimSpace(formatAny(it)); s != "" {
-				out = append(out, s)
+			if txt := strings.TrimSpace(formatAny(it)); txt != "" {
+				out = append(out, txt)
 			}
 		}
 		return out
@@ -165,9 +166,9 @@ func extractSeriesKeys(raw any) []string {
 	return nil
 }
 
-func chartSeriesColors(p theme.Palette) [6]ui.Color {
+func chartSeriesColors(p theme.Palette) [6]s.Color {
 	mix := theme.Lerp(0.08, 0.14, p.DarkMix)
-	return [6]ui.Color{
+	return [6]s.Color{
 		p.Accent,
 		p.Ok,
 		p.Violet,
@@ -177,7 +178,7 @@ func chartSeriesColors(p theme.Palette) [6]ui.Color {
 	}
 }
 
-func (r *renderCtx) renderChart(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderChart(n *ResolvedNode) {
 	p := r.p
 	kind := strings.ToLower(propString(n.Props, "kind", "type"))
 	if kind == "" {
@@ -226,20 +227,22 @@ func (r *renderCtx) renderChart(c *ui.Context, n *ResolvedNode) {
 
 	colors := chartSeriesColors(p)
 	key := r.nextKey("chart")
-	card := ui.Column(c.Key(key)).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft)
+	card := ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8),
+		s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+	)
 	card.Children(func() {
 		if title != "" || len(yKeys) > 1 {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(theme.Space8).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {
 				if title != "" {
-					ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+					ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 				}
 				if len(yKeys) > 1 {
-					ui.Row(c).Gap(theme.Space10).Wrap().Children(func() {
+					ui.Row().Style(s.Gap(theme.Space10), s.Wrap(true)).Children(func() {
 						for si, yk := range yKeys {
-							ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-								ui.Box(c).Size(8, 8).Radius(2).Background(colors[si%len(colors)])
-								ui.Text(c, yk).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine()
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+								ui.Box().Style(s.Width(8), s.Height(8), s.Radius(2), s.Background(colors[si%len(colors)]))
+								ui.Text(yk).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true))
 							})
 						}
 					})
@@ -247,10 +250,10 @@ func (r *renderCtx) renderChart(c *ui.Context, n *ResolvedNode) {
 			})
 		}
 		if kind == "pie" {
-			renderPieChartNative(c, p, key, xLabels, seriesVals[0], unit, colors, height)
+			renderPieChartNative(p, key, xLabels, seriesVals[0], unit, colors, height)
 			return
 		}
-		renderCartesianChartNative(c, p, key, kind, xLabels, yKeys, seriesVals, minVal, maxVal, unit, colors, height)
+		renderCartesianChartNative(p, key, kind, xLabels, yKeys, seriesVals, minVal, maxVal, unit, colors, height)
 	})
 }
 
@@ -266,7 +269,7 @@ func extractCellRaw(row any, key string, colIdx int) any {
 	return nil
 }
 
-func renderCartesianChartNative(c *ui.Context, p theme.Palette, key, kind string, xLabels, yKeys []string, seriesVals [][]float64, minVal, maxVal float64, unit string, colors [6]ui.Color, height float32) {
+func renderCartesianChartNative(p theme.Palette, key, kind string, xLabels, yKeys []string, seriesVals [][]float64, minVal, maxVal float64, unit string, colors [6]s.Color, height float32) {
 	xScale := chart.NewBand(xLabels...).Padding(0.25, 0.1)
 	yScale := chart.NewLinear(min(minVal, 0), maxVal).Nice(4)
 	if unit != "" {
@@ -285,11 +288,12 @@ func renderCartesianChartNative(c *ui.Context, p theme.Palette, key, kind string
 	axes := chart.Axes{
 		Left:   yTicks,
 		Bottom: xTicks,
+		Gap:    theme.Space8,
 		Label: func(_ chart.Side, t chart.Tick) {
-			ui.Text(c, t.Label).FontSize(theme.FontMicro).FontFeatures("tnum").TextColor(p.InkFaint).NoWrap()
+			ui.Text(t.Label).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.NoWrap(true))
 		},
 	}
-	chart.Plot(c.Key(key+"-plot"), axes, func(area ui.Element) {
+	chart.Plot(axes, func(area ui.Element) {
 		area.Draw(func(painter *ui.Painter, rect ui.Rect) {
 			for _, tk := range yTicks {
 				yy := chart.Y(rect, tk.At)
@@ -324,14 +328,14 @@ func renderCartesianChartNative(c *ui.Context, p theme.Palette, key, kind string
 						sp.Hi = sp.Lo + subW
 					}
 					tip := fmt.Sprintf("%s · %s: %s%s", xLabels[i], yKeys[si], formatAny(vals[i]), unit)
-					chart.Rect(c, sp, yScale.Span(0, vals[i])).Background(colors[si%len(colors)]).Radius(3).Tooltip(tip)
+					chart.Rect(sp, yScale.Span(0, vals[i])).Style(s.Background(colors[si%len(colors)]), s.Radius(3)).Tooltip(tip)
 				}
 			}
 		}
-	}).FillWidth().Height(height).Gap(theme.Space8)
+	}).Key(key+"-plot").Style(s.Width(s.Fill), s.Height(height))
 }
 
-func renderPieChartNative(c *ui.Context, p theme.Palette, key string, labels []string, values []float64, unit string, colors [6]ui.Color, height float32) {
+func renderPieChartNative(p theme.Palette, key string, labels []string, values []float64, unit string, colors [6]s.Color, height float32) {
 	safeVals := make([]float64, len(values))
 	total := 0.0
 	for i, v := range values {
@@ -345,8 +349,8 @@ func renderPieChartNative(c *ui.Context, p theme.Palette, key string, labels []s
 		total = 1
 	}
 	ringDim := min(height, 180)
-	ui.Row(c.Key(key + "-pie")).FillWidth().AlignItems(ui.Center).Gap(theme.Space20).Wrap().Children(func() {
-		ui.Box(c).Size(ringDim, ringDim).Shrink(0).Draw(func(painter *ui.Painter, rect ui.Rect) {
+	ui.Row().Key(key+"-pie").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space20), s.Wrap(true)).Children(func() {
+		ui.Box().Style(s.Width(ringDim), s.Height(ringDim), s.NoShrink(true)).Draw(func(painter *ui.Painter, rect ui.Rect) {
 			cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
 			outer := min(rect.W, rect.H) * 0.46
 			inner := outer * 0.45
@@ -354,14 +358,15 @@ func renderPieChartNative(c *ui.Context, p theme.Palette, key string, labels []s
 				painter.FillPath(chart.Sector(cx, cy, inner, outer, sl), colors[i%len(colors)])
 			}
 		})
-		ui.Column(c).Grow(1).MinWidth(120).Gap(theme.Space6).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(120), s.Gap(theme.Space6)).Children(func() {
 			for i, lbl := range labels {
 				pct := int(math.Round(max(0.0, safeVals[i]) / total * 100))
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					ui.Box(c).Size(9, 9).Radius(2).Background(colors[i%len(colors)]).Shrink(0)
-					ui.Text(c, lbl).FontSize(theme.FontSmall).TextColor(p.Ink).Grow(1).MinWidth(0).SingleLine()
-					ui.Text(c, fmt.Sprintf("%s%s (%d%%)", formatAny(safeVals[i]), unit, pct)).
-						FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkMuted).SingleLine()
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+					ui.Box().Style(s.Width(9), s.Height(9), s.Radius(2), s.Background(colors[i%len(colors)]), s.NoShrink(true))
+					ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					ui.Text(fmt.Sprintf("%s%s (%d%%)", formatAny(safeVals[i]), unit, pct)).Style(
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkMuted), s.SingleLine(true),
+					)
 				})
 			}
 		})
