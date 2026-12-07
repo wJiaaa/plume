@@ -755,7 +755,16 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 		t.Fatalf("re-enabled plugin must restore persisted tasks, got %d", len(h.plugin.Store().List()))
 	}
 
-	// 并发安全验证（-race）。
+	// 并发安全验证（-race）：绑定单线程串行 UI 队列模拟真机 Window.Update，确保后台多协程触发 OnSessionEvent 时 UI 信号始终在唯一 UI 线程更新。
+	uiCh := make(chan func(), 256)
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for fn := range uiCh {
+			fn()
+		}
+	}()
+	h.app.RT.BindDispatch(func(fn func()) { uiCh <- fn })
 	var wg sync.WaitGroup
 	zh := locales.In("zh-Hans")
 	for i := 0; i < 4; i++ {
@@ -772,6 +781,9 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	h.app.RT.BindDispatch(func(fn func()) {})
+	close(uiCh)
+	<-uiDone
 }
 
 func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {

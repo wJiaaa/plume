@@ -103,17 +103,28 @@ func (a *view) scheduleRailMeterClose() {
 }
 
 func (a *view) buildRailMeterPopover(p theme.Palette) {
-	ui.Dynamic(func() {
+	type meterPopKey struct {
+		shownID string
+		ver     uint64
+	}
+	keyMemo := ui.NewMemo(func() meterPopKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		_ = a.Signals.Watch(kit.DomainPlugins)
+		ver := a.Signals.Watch(kit.DomainPlugins)
 		rm := &a.SessionList.RailMeter
 		if a.hasRailMeterPopoverBlocker() || rm.ShownID == "" {
+			return meterPopKey{}
+		}
+		return meterPopKey{shownID: rm.ShownID, ver: ver}
+	})
+	ui.DynamicOn(keyMemo.Get, func(k meterPopKey) {
+		if k.shownID == "" {
 			return
 		}
+		rm := &a.SessionList.RailMeter
 		var active state.RailMeterItem
 		found := false
 		for _, it := range a.visibleRailMeters() {
-			if it.ID == rm.ShownID {
+			if it.ID == k.shownID {
 				active, found = it, true
 				break
 			}
