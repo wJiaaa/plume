@@ -1,4 +1,4 @@
-// sidebar_body_slide.go 实现侧栏中部主体「物理滑轨」左右方向感切换动画状态机与双层并行视口渲染。
+// sidebar_body_slide.go 实现侧栏中部主体「轻推淡入」（方案 A）左右方向感切换动画状态机与双层视口渲染。
 package rail
 
 import (
@@ -7,20 +7,21 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-const sidebarBodySlideSettleThreshold = float64(0.9985)
-
-var (
-	// sidebarBodySlideSpring 采用 280ms 临界阻尼弹簧（零过冲），保证整栏推拉沉稳干脆。
-	sidebarBodySlideSpring = ui.SpringOptions{
-		Duration: 280 * time.Millisecond,
-		Bounce:   0,
-	}
-	sidebarBodySlideSettle = sidebarBodySlideSpring.SettleTime()
+const (
+	// 方案 A（轻推淡入）位移与节奏参数：旧页 110ms 反向轻撤 18px 淡出并立即卸载，新页 220ms 沿方向轻推 26px 淡入。
+	sidebarSlideEnterDist     = float32(26)
+	sidebarSlideExitDist      = float32(18)
+	sidebarSlideEnterDuration = 220 * time.Millisecond
+	sidebarSlideExitDuration  = 110 * time.Millisecond
+	sidebarSlideEnterFadeRate = float32(1.35)
 )
+
+var sidebarSlideExitEase = ui.CubicBezier(0.4, 0, 1, 1)
 
 // sidebarBodyTarget 描述侧栏中部主体要呈现的目标身份：id 为空表示默认会话侧栏，非空为插件自定义侧栏 pageID。
 type sidebarBodyTarget struct {
@@ -28,28 +29,30 @@ type sidebarBodyTarget struct {
 	contrib state.RailPageSidebarContributor
 }
 
-// sidebarBodySlideState 归属视口 ui.Local 的滑轨状态机，自动隔离常驻侧栏与窄窗抽屉。
+// sidebarBodySlideState 归属视口 ui.Local 的过渡状态机，自动隔离常驻侧栏与窄窗抽屉。
 type sidebarBodySlideState struct {
-	initialized    bool
-	current        sidebarBodyTarget
-	navOrder       int
-	leaving        sidebarBodyTarget
-	leavingActive  bool
-	leavingStartTx float32
-	enterFromTx    float32
-	direction      float32
-	startedAt      time.Time
-	lastInTx       float32
+	initialized       bool
+	current           sidebarBodyTarget
+	navOrder          int
+	leaving           sidebarBodyTarget
+	transitionActive  bool
+	leavingStartTx    float32
+	leavingStartAlpha float32
+	direction         float32
+	startedAt         time.Time
+	lastInTx          float32
+	lastInAlpha       float32
 }
 
 func (st *sidebarBodySlideState) clearTransition() {
 	st.leaving = sidebarBodyTarget{}
-	st.leavingActive = false
+	st.transitionActive = false
 	st.leavingStartTx = 0
-	st.enterFromTx = 0
+	st.leavingStartAlpha = 0
 	st.direction = 0
 	st.startedAt = time.Time{}
 	st.lastInTx = 0
+	st.lastInAlpha = 1
 }
 
 // sidebarBodySlideReq 聚合单帧渲染侧栏主体视口所需的只读上下文与复用目录。
@@ -83,7 +86,7 @@ func indexOfShortcutID(items []sidebarShortcutItem, id string) int {
 	return -1
 }
 
-// resolveSidebarNavOrder 按「顶部胶囊栏 → 快捷列表 → 全量目录」顺序解析入口位置索引，决定滑轨左右方向。
+// resolveSidebarNavOrder 按「顶部胶囊栏 → 快捷列表 → 全量目录」顺序解析入口位置索引，决定左右切换方向。
 func resolveSidebarNavOrder(activeID string, topNav, list, catalog []sidebarShortcutItem) int {
 	if activeID == "" {
 		return 0
@@ -100,12 +103,13 @@ func resolveSidebarNavOrder(activeID string, topNav, list, catalog []sidebarShor
 	return 0
 }
 
-// syncTarget 更新滑轨目标并在主体真正切换时启动或平滑打断过渡动画；同主体切换仅同步顺序索引不触发位移。
+// syncTarget 更新过渡目标并在主体真正切换时启动或平滑打断动画；同主体切换仅同步顺序索引不触发位移。
 func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder int, sidebarW float32, reduced bool, now time.Time) {
 	if !st.initialized {
 		st.initialized = true
 		st.current = next
 		st.navOrder = nextOrder
+		st.lastInAlpha = 1
 		return
 	}
 	if next.id == st.current.id {
@@ -129,31 +133,30 @@ func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder in
 	}
 
 	prevCurrent := st.current
-	wasActive := st.leavingActive
+	wasActive := st.transitionActive
 
 	st.leaving = prevCurrent
 	st.current = next
 	st.navOrder = nextOrder
 	st.direction = dir
-	st.leavingActive = true
+	st.transitionActive = true
 	st.startedAt = now
 
 	if wasActive {
-		// 连点打断：退场层从当前中段承接滑出，新入场层贴紧其外缘（leavingStartTx + dir*sidebarW），
-		// 在三页连点与 A->B->A 折返场景下均恒满足 |inTx(p)-outTx(p)| == sidebarW，透明毛玻璃下零重叠零缝隙。
+		// 连点/折返打断：退场层从上一帧入场层的真实位移与透明度无缝接力，避免跳位与亮度闪跳。
 		st.leavingStartTx = st.lastInTx
-		st.enterFromTx = st.leavingStartTx + dir*sidebarW
+		st.leavingStartAlpha = st.lastInAlpha
 		return
 	}
 	st.leavingStartTx = 0
-	st.enterFromTx = dir * sidebarW
+	st.leavingStartAlpha = 1
 }
 
-// buildSidebarBodySlide 在固定顶栏与底栏之间的裁剪视口中渲染侧栏主体，并在不同主体切换时驱动 100% 宽度并排推拉。
+// buildSidebarBodySlide 在固定顶栏与底栏之间的裁剪视口中渲染侧栏主体，并在不同主体切换时驱动方案 A 轻推淡入。
 func (a *view) buildSidebarBodySlide(c *ui.Context, p theme.Palette, m locales.Messages, req sidebarBodySlideReq) {
 	viewport := ui.Box(c.Key(req.keyPrefix + "sidebar-body-viewport")).Grow(1).MinHeight(0).FillWidth().Clip()
 	st := ui.Local(viewport, "sidebar-body-slide", func() sidebarBodySlideState {
-		return sidebarBodySlideState{}
+		return sidebarBodySlideState{lastInAlpha: 1}
 	})
 
 	next := sidebarBodyTarget{}
@@ -165,30 +168,42 @@ func (a *view) buildSidebarBodySlide(c *ui.Context, p theme.Palette, m locales.M
 	st.syncTarget(next, nextOrder, req.sidebarW, req.reduced, now)
 
 	var (
-		inTx     float32
-		outTx    float32
-		inAlpha  = float32(1)
-		outAlpha = float32(1)
+		showLeaving bool
+		outTx       float32
+		outAlpha    float32
+		inTx        float32
+		inAlpha     = float32(1)
 	)
-	if st.leavingActive {
+	if st.transitionActive {
 		elapsed := now.Sub(st.startedAt)
-		rawP := sidebarBodySlideSpring.Progress(elapsed)
-		if elapsed >= sidebarBodySlideSettle || rawP >= sidebarBodySlideSettleThreshold {
+		if elapsed >= sidebarSlideEnterDuration {
 			st.clearTransition()
 		} else {
-			prog := float32(max(0.0, min(1.0, rawP)))
-			outTarget := -st.direction * req.sidebarW
-			outTx = st.leavingStartTx + (outTarget-st.leavingStartTx)*prog
-			inTx = st.enterFromTx * (1 - prog)
-			inAlpha = min(float32(1), 0.72+0.28*min(float32(1), prog*1.4))
-			outAlpha = max(float32(0), 1-0.45*prog)
+			if elapsed < sidebarSlideExitDuration && st.leavingStartAlpha > 0.01 {
+				pOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitDuration)))
+				eOut := sidebarSlideExitEase(pOut)
+				exitDir := -st.direction
+				outTarget := exitDir * sidebarSlideExitDist
+				if exitDir*st.leavingStartTx > 0 {
+					// 折返打断时退场层已位于退场侧，沿退场方向顺势再撤出 18px（在 0 点与常规路径连续，绝不倒车或粘滞）。
+					outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
+				}
+				outTx = st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut
+				outAlpha = max(float32(0), st.leavingStartAlpha*(1-eOut))
+				showLeaving = outAlpha > 0.005
+			}
+			pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
+			eIn := anim.EasePlumeOut(pIn)
+			inTx = st.direction * sidebarSlideEnterDist * (1 - eIn)
+			inAlpha = min(float32(1), pIn*sidebarSlideEnterFadeRate)
 			st.lastInTx = inTx
+			st.lastInAlpha = inAlpha
 			c.AnimationFrame()
 		}
 	}
 
 	viewport.Children(func() {
-		if st.leavingActive {
+		if showLeaving {
 			outPane := ui.Column(c.Key(req.keyPrefix+"sb-body-pane-"+bodyPaneKey(st.leaving.id))).
 				Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				ZIndex(1).IgnoreInput(true).
@@ -197,9 +212,10 @@ func (a *view) buildSidebarBodySlide(c *ui.Context, p theme.Palette, m locales.M
 				a.renderSidebarBodyTarget(c, p, m, req, st.leaving)
 			})
 		}
+
 		inPane := ui.Column(c.Key(req.keyPrefix + "sb-body-pane-" + bodyPaneKey(st.current.id))).
 			Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		if st.leavingActive {
+		if st.transitionActive {
 			inPane.ZIndex(2).Translate(inTx, 0).Opacity(inAlpha)
 		}
 		inPane.Children(func() {
