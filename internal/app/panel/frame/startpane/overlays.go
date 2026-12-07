@@ -4,6 +4,7 @@ package startpane
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -20,26 +21,36 @@ const (
 )
 
 // BuildOverlays 在主窗口浮层树中按需渲染开始页打开的自定义分区菜单或插件子菜单。
-func BuildOverlays(c *ui.Context, p theme.Palette, st *state.StartPaneState, data ViewData, host Host) {
-	if st == nil || !st.HasOpenMenu() {
+func BuildOverlays(p theme.Palette, st *state.StartPaneState, data ViewData, host Host) {
+	if st == nil {
 		return
 	}
-	lbl := LabelsFor(c.Locale())
-	if st.CustomizeMenuOpen {
-		buildCustomizePopover(c, p, st, data, lbl, host)
-	}
-	if st.PluginsMenuOpen {
-		buildPluginsPopover(c, p, st, data, lbl, host)
-	}
+	lbl := LabelsFor(ui.Current().Locale())
+	rev, notify := resolveStartPaneRev(host)
+
+	ui.Show(func() bool {
+		_ = rev.Get()
+		return st.CustomizeMenuOpen
+	}, func() {
+		buildCustomizePopover(p, st, data, lbl, host, rev, notify)
+	})
+
+	ui.Show(func() bool {
+		_ = rev.Get()
+		return st.PluginsMenuOpen
+	}, func() {
+		buildPluginsPopover(p, st, data, lbl, host, notify)
+	})
 }
 
 func buildCustomizePopover(
-	c *ui.Context,
 	p theme.Palette,
 	st *state.StartPaneState,
 	data ViewData,
 	lbl Labels,
 	host Host,
+	rev *ui.Signal[uint64],
+	notify func(),
 ) {
 	counts := make(map[SectionID]int, len(data.Sections))
 	for _, sec := range data.Sections {
@@ -52,14 +63,9 @@ func buildCustomizePopover(
 		st.CustomizeMenuIdx = -1
 	}
 
-	hiddenCount := 0
-	if host.HiddenCount != nil {
-		hiddenCount = host.HiddenCount()
-	}
-
-	overlay.Popover(c, p, overlay.PopoverSpec{
+	overlay.Popover(p, overlay.PopoverSpec{
 		Key:             data.KeyPrefix + "panel-start-customize-menu",
-		AnchorHandle:    st.CustomizeBtnHandle,
+		Anchor:          st.CustomizeBtnHandle,
 		Placement:       overlay.PlacementBottom,
 		Align:           overlay.AlignEnd,
 		Width:           customizePopoverWidth,
@@ -72,103 +78,132 @@ func buildCustomizePopover(
 		OnClose: func() {
 			st.CustomizeMenuOpen = false
 			st.CustomizeMenuIdx = -1
+			notify()
 		},
 		OnCard: func(card ui.Element) {
-			card.Focusable().FocusRing(false).Bind(&st.CustomizeMenuHandle)
-			hitEsc := card.OverlayShortcut(0, ui.KeyEscape)
-			hitDown := card.OverlayShortcut(0, ui.KeyDown)
-			hitUp := card.OverlayShortcut(0, ui.KeyUp)
-			hitHome := card.OverlayShortcut(0, ui.KeyHome)
-			hitEnd := card.OverlayShortcut(0, ui.KeyEnd)
-			hitConfirm := card.OverlayShortcut(0, ui.KeyEnter) || card.OverlayShortcut(0, ui.KeySpace)
-			switch {
-			case hitEsc:
+			card.Focusable().FocusRing(false).Ref(&st.CustomizeMenuHandle)
+			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				st.CustomizeMenuOpen = false
 				st.CustomizeMenuIdx = -1
-				st.CustomizeBtnHandle.Focus(c)
-			case hitConfirm && st.CustomizeMenuIdx >= 0 && st.CustomizeMenuIdx < total:
-				if host.ToggleSectionHidden != nil {
-					host.ToggleSectionHidden(SectionCatalog[st.CustomizeMenuIdx].ID)
+				notify()
+				if st.CustomizeBtnHandle.Valid() {
+					st.CustomizeBtnHandle.Focus()
 				}
-			case hitHome && total > 0:
-				st.CustomizeMenuIdx = 0
-			case hitEnd && total > 0:
-				st.CustomizeMenuIdx = total - 1
-			case hitDown && total > 0:
-				st.CustomizeMenuIdx = (st.CustomizeMenuIdx + 1) % total
-			case hitUp && total > 0:
-				if st.CustomizeMenuIdx <= 0 {
+			})
+			card.OverlayShortcut(0, ui.KeyDown, func() {
+				if total > 0 {
+					st.CustomizeMenuIdx = (st.CustomizeMenuIdx + 1) % total
+					notify()
+				}
+			})
+			card.OverlayShortcut(0, ui.KeyUp, func() {
+				if total > 0 {
+					if st.CustomizeMenuIdx <= 0 {
+						st.CustomizeMenuIdx = total - 1
+					} else {
+						st.CustomizeMenuIdx--
+					}
+					notify()
+				}
+			})
+			card.OverlayShortcut(0, ui.KeyHome, func() {
+				if total > 0 {
+					st.CustomizeMenuIdx = 0
+					notify()
+				}
+			})
+			card.OverlayShortcut(0, ui.KeyEnd, func() {
+				if total > 0 {
 					st.CustomizeMenuIdx = total - 1
-				} else {
-					st.CustomizeMenuIdx--
+					notify()
+				}
+			})
+			confirm := func() {
+				if st.CustomizeMenuIdx >= 0 && st.CustomizeMenuIdx < total && host.ToggleSectionHidden != nil {
+					host.ToggleSectionHidden(SectionCatalog[st.CustomizeMenuIdx].ID)
+					notify()
 				}
 			}
+			card.OverlayShortcut(0, ui.KeyEnter, confirm)
+			card.OverlayShortcut(0, ui.KeySpace, confirm)
 		},
 		Header: func() {
-			ui.Row(c.Key(data.KeyPrefix+"panel-start-customize-hdr")).FillWidth().
-				Padding(theme.Space8, theme.Space10, theme.Space2, theme.Space10).
-				AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, lbl.CustomizeSections).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).
-					TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
-				if hiddenCount > 0 && host.ShowAllSections != nil {
-					reset := ui.ButtonBase(c.Key(data.KeyPrefix+"panel-start-customize-reset")).
-						Height(20).Padding(0, theme.Space4).Radius(p.RSM).Cursor(ui.CursorPointer).
-						Label(lbl.ShowAllSections)
-					fg := p.Accent
-					if reset.Hovered() {
-						p.Hover(reset.Background(p.CardHover))
-					} else {
-						p.Hover(reset.Background(ui.Transparent))
-					}
+			ui.Row().Key(data.KeyPrefix+"panel-start-customize-hdr").Style(
+				s.Width(s.Fill),
+				s.Padding(theme.Space8, theme.Space10, theme.Space2, theme.Space10),
+				s.Align(s.Center), s.Gap(theme.Space6),
+			).Children(func() {
+				ui.Text(lbl.CustomizeSections).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+					s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
+				ui.Show(func() bool {
+					_ = rev.Get()
+					return host.ShowAllSections != nil && host.HiddenCount != nil && host.HiddenCount() > 0
+				}, func() {
+					reset := ui.ButtonBase().Key(data.KeyPrefix+"panel-start-customize-reset").
+						Label(lbl.ShowAllSections).Style(
+						s.Height(20), s.Padding(0, theme.Space4), s.Radius(p.RSM),
+						s.Cursor(s.CursorPointer), s.Align(s.Center),
+						s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
+						theme.HoverAttr(p.Animating),
+					)
 					reset.Children(func() {
-						ui.Text(c, lbl.ShowAllSections).FontSize(11).FontWeight(theme.WeightMedium).
-							TextColor(fg).SingleLine()
+						ui.Text(lbl.ShowAllSections).Style(
+							s.FontSize(11), s.FontWeight(theme.WeightMedium),
+							s.TextColor(p.Accent), s.SingleLine(true),
+						)
 					})
 					reset.OnClick(func() {
 						host.ShowAllSections()
+						notify()
 					})
-				}
+				})
 			})
 		},
 		Body: func(_ ui.Element) {
-			for i, spec := range SectionCatalog {
-				itemSpec := spec
-				visible := host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
-				badge := ""
-				if cnt := counts[itemSpec.ID]; cnt > 0 {
-					badge = strconv.Itoa(cnt)
+			ui.Dynamic(func() {
+				_ = rev.Get()
+				for i, spec := range SectionCatalog {
+					itemSpec := spec
+					visible := host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
+					badge := ""
+					if cnt := counts[itemSpec.ID]; cnt > 0 {
+						badge = strconv.Itoa(cnt)
+					}
+					idx := i
+					title := lbl.SectionTitle(itemSpec.ID)
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key:       data.KeyPrefix + "panel-start-cust-item-" + string(itemSpec.ID),
+						Title:     title,
+						Label:     lbl.ToggleSectionAria(title),
+						TitleSize: theme.FontBody,
+						Badge:     badge,
+						Selected:  visible,
+						Active:    st.CustomizeMenuIdx == idx,
+						OnHover: func() {
+							st.CustomizeMenuIdx = idx
+						},
+						OnClick: func() {
+							if host.ToggleSectionHidden != nil {
+								host.ToggleSectionHidden(itemSpec.ID)
+								notify()
+							}
+						},
+					})
 				}
-				idx := i
-				title := lbl.SectionTitle(itemSpec.ID)
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:       data.KeyPrefix + "panel-start-cust-item-" + string(itemSpec.ID),
-					Title:     title,
-					Label:     lbl.ToggleSectionAria(title),
-					TitleSize: theme.FontBody,
-					Badge:     badge,
-					Selected:  visible,
-					Active:    st.CustomizeMenuIdx == idx,
-					OnHover: func() {
-						st.CustomizeMenuIdx = idx
-					},
-					OnClick: func() {
-						if host.ToggleSectionHidden != nil {
-							host.ToggleSectionHidden(itemSpec.ID)
-						}
-					},
-				})
-			}
+			})
 		},
 	})
 }
 
 func buildPluginsPopover(
-	c *ui.Context,
 	p theme.Palette,
 	st *state.StartPaneState,
 	data ViewData,
 	lbl Labels,
 	host Host,
+	notify func(),
 ) {
 	var panels, pages []PluginMenuItem
 	for _, it := range data.PluginItems {
@@ -179,9 +214,9 @@ func buildPluginsPopover(
 		}
 	}
 
-	overlay.Popover(c, p, overlay.PopoverSpec{
+	overlay.Popover(p, overlay.PopoverSpec{
 		Key:          data.KeyPrefix + "panel-start-plugins-menu",
-		AnchorHandle: st.PluginsBtnHandle,
+		Anchor:       st.PluginsBtnHandle,
 		Placement:    overlay.PlacementBottom,
 		Align:        overlay.AlignEnd,
 		Width:        pluginsPopoverWidth,
@@ -193,22 +228,26 @@ func buildPluginsPopover(
 		OnClose: func() {
 			st.PluginsMenuOpen = false
 			st.PluginsMenuIdx = -1
+			notify()
 		},
 		OnCard: func(card ui.Element) {
-			card.Focusable().FocusRing(false).Bind(&st.PluginsMenuHandle)
-			if card.OverlayShortcut(0, ui.KeyEscape) {
+			card.Focusable().FocusRing(false).Ref(&st.PluginsMenuHandle)
+			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				st.PluginsMenuOpen = false
 				st.PluginsMenuIdx = -1
-				st.PluginsBtnHandle.Focus(c)
-			}
+				notify()
+				if st.PluginsBtnHandle.Valid() {
+					st.PluginsBtnHandle.Focus()
+				}
+			})
 		},
 		Body: func(_ ui.Element) {
 			hasItems := len(panels) > 0 || len(pages) > 0
 			if len(panels) > 0 {
-				overlay.MenuSection(c, p, data.KeyPrefix+"start-plug-panels-hdr", lbl.PluginsGroupPanels, theme.Space2)
+				overlay.MenuSection(p, data.KeyPrefix+"start-plug-panels-hdr", lbl.PluginsGroupPanels, theme.Space2)
 				for _, raw := range panels {
 					item := raw
-					overlay.MenuItem(c, p, overlay.MenuItemSpec{
+					overlay.MenuItem(p, overlay.MenuItemSpec{
 						Key:          data.KeyPrefix + "start-plug-panel-" + item.Key,
 						Title:        item.Title,
 						Tooltip:      item.Description,
@@ -216,8 +255,9 @@ func buildPluginsPopover(
 						TrailingText: item.ShortcutHint,
 						OnClick: func() {
 							st.PluginsMenuOpen = false
+							notify()
 							if item.OnClick != nil {
-								item.OnClick(c)
+								item.OnClick()
 							}
 						},
 					})
@@ -228,10 +268,10 @@ func buildPluginsPopover(
 				if len(panels) > 0 {
 					topPad = theme.Space6
 				}
-				overlay.MenuSection(c, p, data.KeyPrefix+"start-plug-pages-hdr", lbl.PluginsGroupPages, topPad)
+				overlay.MenuSection(p, data.KeyPrefix+"start-plug-pages-hdr", lbl.PluginsGroupPages, topPad)
 				for _, raw := range pages {
 					item := raw
-					overlay.MenuItem(c, p, overlay.MenuItemSpec{
+					overlay.MenuItem(p, overlay.MenuItemSpec{
 						Key:          data.KeyPrefix + "start-plug-page-" + item.Key,
 						Title:        item.Title,
 						Tooltip:      item.Description,
@@ -239,30 +279,33 @@ func buildPluginsPopover(
 						TrailingText: item.ShortcutHint,
 						OnClick: func() {
 							st.PluginsMenuOpen = false
+							notify()
 							if item.OnClick != nil {
-								item.OnClick(c)
+								item.OnClick()
 							}
 						},
 					})
 				}
 			}
 			if !hasItems {
-				ui.Box(c.Key(data.KeyPrefix+"start-plug-empty")).FillWidth().
-					Padding(theme.Space8, theme.Space10).Children(func() {
-					ui.Text(c, lbl.PluginsEmpty).FontSize(theme.FontLabel).TextColor(p.InkFaint)
+				ui.Box().Key(data.KeyPrefix+"start-plug-empty").Style(
+					s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10),
+				).Children(func() {
+					ui.Text(lbl.PluginsEmpty).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
 				})
 			}
 			if host.OpenPluginMarket != nil {
-				ui.Box(c).FillWidth().Padding(theme.Space4, theme.Space6).Children(func() {
-					ui.Box(c).FillWidth().Height(1).Background(p.LineFloat)
+				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(p.LineFloat))
 				})
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
+				overlay.MenuItem(p, overlay.MenuItemSpec{
 					Key:   data.KeyPrefix + "start-plug-market",
 					Title: lbl.OpenPluginMarket,
 					Icon:  icons.Store,
 					OnClick: func() {
 						st.PluginsMenuOpen = false
-						host.OpenPluginMarket(c)
+						notify()
+						host.OpenPluginMarket()
 					},
 				})
 			}

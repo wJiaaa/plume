@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/llm"
@@ -17,18 +15,18 @@ import (
 
 // CollectCallbacks 定义由 panel/frame 注入的全部只读定位与打开回调（零跨垂直域反向依赖）。
 type CollectCallbacks struct {
-	LaunchKind          func(c *ui.Context, kind state.PanelTabKind)
-	OpenTasksPanel      func(c *ui.Context, locateJobID string)
-	OpenGitPanel        func(c *ui.Context)
-	OpenFilePreview     func(c *ui.Context, path string)
-	OpenPlanPanel       func(c *ui.Context, sid, reqID, title, filePath, md string)
-	OpenImagesLightbox  func(c *ui.Context, imgs []llm.Content, index int)
+	LaunchKind          func(kind state.PanelTabKind)
+	OpenTasksPanel      func(locateJobID string)
+	OpenGitPanel        func()
+	OpenFilePreview     func(path string)
+	OpenPlanPanel       func(sid, reqID, title, filePath, md string)
+	OpenImagesLightbox  func(imgs []llm.Content, index int)
 	OpenURL             func(rawURL, sid string, forceExternal bool) error
-	OpenBrowserOmnibox  func(c *ui.Context, sid, cwd, raw string)
-	OpenPullRequest     func(c *ui.Context, prKey string)
-	OpenSubagentTask    func(c *ui.Context, sid, taskID string)
-	OpenSideChatSession func(c *ui.Context, parentID, sideID string)
-	OpenPreviewArtifact func(c *ui.Context, sid, snapID string)
+	OpenBrowserOmnibox  func(sid, cwd, raw string)
+	OpenPullRequest     func(prKey string)
+	OpenSubagentTask    func(sid, taskID string)
+	OpenSideChatSession func(parentID, sideID string)
+	OpenPreviewArtifact func(sid, snapID string)
 	CanOpenGitPanel     bool
 }
 
@@ -42,9 +40,9 @@ func CollectAllSections(
 ) []SectionSnapshot {
 	h := harvestSessionCached(a, sid, cwd)
 	return []SectionSnapshot{
-		BuildPRSection(p, plug.PullRequests, cb.OpenPullRequest, func(ctx *ui.Context) {
+		BuildPRSection(p, plug.PullRequests, cb.OpenPullRequest, func() {
 			if cb.OpenPullRequest != nil {
-				cb.OpenPullRequest(ctx, "")
+				cb.OpenPullRequest("")
 			}
 		}),
 		collectSubagentsSection(a, sid, plug.Subagents, cb),
@@ -91,13 +89,13 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 			Icon:       icons.Bot,
 			Tone:       tone,
 			Running:    t.Running,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if cb.OpenSubagentTask != nil && tid != "" {
-					cb.OpenSubagentTask(ctx, sid, tid)
+					cb.OpenSubagentTask(sid, tid)
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(ctx, state.PanelTabKind("subagents"))
+					cb.LaunchKind(state.PanelTabKind("subagents"))
 				}
 			},
 		})
@@ -125,9 +123,9 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 				SearchText: title,
 				Icon:       icons.Bot,
 				Running:    isRun,
-				OnClick: func(ctx *ui.Context) {
+				OnClick: func() {
 					if cb.LaunchKind != nil {
-						cb.LaunchKind(ctx, state.PanelTabKind("subagents"))
+						cb.LaunchKind(state.PanelTabKind("subagents"))
 					}
 				},
 			})
@@ -138,9 +136,9 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 		Items:      items,
 		TotalCount: len(items),
 		Running:    running,
-		OnViewAll: func(ctx *ui.Context) {
+		OnViewAll: func() {
 			if cb.LaunchKind != nil {
-				cb.LaunchKind(ctx, state.PanelTabKind("subagents"))
+				cb.LaunchKind(state.PanelTabKind("subagents"))
 			}
 		},
 	}
@@ -172,13 +170,13 @@ func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) 
 			SearchText: title,
 			Icon:       icons.MessagesSquare,
 			Running:    isRun,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if cb.OpenSideChatSession != nil {
-					cb.OpenSideChatSession(ctx, sid, childID)
+					cb.OpenSideChatSession(sid, childID)
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(ctx, state.PanelTabKind("side-chat"))
+					cb.LaunchKind(state.PanelTabKind("side-chat"))
 				}
 			},
 		})
@@ -188,9 +186,9 @@ func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) 
 		Items:      items,
 		TotalCount: len(items),
 		Running:    running,
-		OnViewAll: func(ctx *ui.Context) {
+		OnViewAll: func() {
 			if cb.LaunchKind != nil {
-				cb.LaunchKind(ctx, state.PanelTabKind("side-chat"))
+				cb.LaunchKind(state.PanelTabKind("side-chat"))
 			}
 		},
 	}
@@ -253,9 +251,9 @@ func collectBgTasksSection(a *state.App, sid string, cb CollectCallbacks) Sectio
 			Icon:       ic,
 			Tone:       tone,
 			Running:    isRun,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if cb.OpenTasksPanel != nil {
-					cb.OpenTasksPanel(ctx, jobID)
+					cb.OpenTasksPanel(jobID)
 				}
 			},
 		})
@@ -265,9 +263,9 @@ func collectBgTasksSection(a *state.App, sid string, cb CollectCallbacks) Sectio
 		Items:      items,
 		TotalCount: len(items),
 		Running:    anyRunning,
-		OnViewAll: func(ctx *ui.Context) {
+		OnViewAll: func() {
 			if cb.OpenTasksPanel != nil {
-				cb.OpenTasksPanel(ctx, "")
+				cb.OpenTasksPanel("")
 			}
 		},
 	}
@@ -285,9 +283,9 @@ func collectGoalsSection(a *state.App, sid string, plans []harvestPlan, cb Colle
 			Tooltip:    pl.filePath,
 			SearchText: pl.title + " " + pl.filePath,
 			Icon:       icons.ListChecks,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if cb.OpenPlanPanel != nil {
-					cb.OpenPlanPanel(ctx, sid, "", pl.title, pl.filePath, pl.markdown)
+					cb.OpenPlanPanel(sid, "", pl.title, pl.filePath, pl.markdown)
 				}
 			},
 		})
@@ -317,9 +315,9 @@ func collectGoalsSection(a *state.App, sid string, plans []harvestPlan, cb Colle
 				SearchText: title + " " + w.Prompt + " " + w.CronExpr,
 				Icon:       icons.AlarmClock,
 				Running:    w.Running,
-				OnClick: func(ctx *ui.Context) {
+				OnClick: func() {
 					if cb.OpenTasksPanel != nil {
-						cb.OpenTasksPanel(ctx, "")
+						cb.OpenTasksPanel("")
 					}
 				},
 			})

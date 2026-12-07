@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -63,7 +64,7 @@ type QuickEntry struct {
 	Description  string
 	Icon         *ui.SVG
 	ShortcutHint string
-	OnClick      func(c *ui.Context)
+	OnClick      func()
 }
 
 // PluginMenuItem 描述收纳在「插件 >」子菜单里的扩展面板或插件独立页入口。
@@ -74,7 +75,7 @@ type PluginMenuItem struct {
 	Icon         *ui.SVG
 	ShortcutHint string
 	Group        string // "panel" 或 "page"
-	OnClick      func(c *ui.Context)
+	OnClick      func()
 }
 
 // ItemTone 表示动态分区条目右侧微状态点/标签的语义色调。
@@ -97,10 +98,10 @@ type SectionItem struct {
 	Tooltip    string
 	SearchText string // 额外供实时搜索匹配的完整路径/URL/关键词
 	Icon       *ui.SVG
-	IconColor  ui.Color // 零值时沿用默认中性图标色
+	IconColor  s.Color // 零值时沿用默认中性图标色
 	Tone       ItemTone
 	Running    bool
-	OnClick    func(c *ui.Context)
+	OnClick    func()
 }
 
 // SectionSnapshot 汇总单个动态分区在本帧的渲染数据。
@@ -110,7 +111,7 @@ type SectionSnapshot struct {
 	TotalCount   int // 0 时取 len(Items)，允许超限截断时仍展示真实总数（如 730）
 	Running      bool
 	ViewAllLabel string // 可选：在展开态提供跳转到专属面板的二级入口文案
-	OnViewAll    func(c *ui.Context)
+	OnViewAll    func()
 }
 
 // Count 返回分区的对外展示总数。
@@ -134,12 +135,15 @@ type ViewData struct {
 
 // Host 定义开始页所需的显式行为回调（零跨业务域反向依赖）。
 type Host struct {
+	// Revision 为开始页与浮层共享的响应式修订号（通常传入 a.Signals.Signal(kit.DomainPanel)）。
+	Revision            *ui.Signal[uint64]
+	OnNotify            func()
 	IsSectionHidden     func(id SectionID) bool
 	ToggleSectionHidden func(id SectionID)
 	ShowAllSections     func()
 	HiddenCount         func() int
-	OpenBrowserOmnibox  func(c *ui.Context, raw string)
-	OpenPluginMarket    func(c *ui.Context)
+	OpenBrowserOmnibox  func(raw string)
+	OpenPluginMarket    func()
 }
 
 // Labels 承载开始页全部中英文双语界面文案。

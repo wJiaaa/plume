@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -12,6 +13,19 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 	tmp := t.TempDir()
@@ -21,21 +35,27 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 	}
 
 	a := &state.App{}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.PlanReviews["req-1"] = &statewf.PlanReviewState{
+		SessionID: "s1",
+		RequestID: "req-1",
+	}
 	tab := &state.PanelTab{
 		Id:   1,
 		Kind: state.PanelPlan,
 		Plan: &statewf.PlanPanelState{
 			SessionID: "s1",
+			RequestID: "req-1",
 			Title:     "实施计划",
 			FilePath:  planPath,
 			Markdown:  "# 实施计划\n\n第一段说明正文。\n",
 		},
 	}
-	v := &view{App: a, host: &Host{}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.buildPlanPane(c, tab, p)
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildPlanPane(a, &Host{}, tab, p)
 	}, 1400, 720)
 	tt.Frame()
 	tt.Frame()
@@ -64,4 +84,46 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 	if !tt.HasText(m.PreviewOpenDefault()) {
 		t.Fatalf("展开外部应用菜单后应展示系统默认打开项，画面=%q", tt.Texts())
 	}
+
+	// 关闭外部应用菜单后再切换文档/源码视图。
+	if err := tt.Click("切换外部应用"); err != nil {
+		t.Fatalf("点击外部区域收起外部应用菜单失败: %v", err)
+	}
+	tt.Frame()
+
+	// 验证等批态添加与删除评论。
+	if err := tt.Focus(m.PlanAddCommentPlaceholder()); err != nil {
+		t.Fatalf("聚焦评论输入框失败: %v", err)
+	}
+	tt.Type("补充回滚方案")
+	tt.Frame()
+	if err := tt.Click(m.PlanAddCommentButton()); err != nil {
+		t.Fatalf("点击添加评论按钮失败: %v", err)
+	}
+	tt.Frame()
+	rev := a.AgentRuntime.Workflow.PlanReviews["req-1"]
+	if len(rev.Comments) != 1 || rev.Comments[0].Note != "补充回滚方案" {
+		t.Fatalf("应新增 1 条评论，got=%+v", rev.Comments)
+	}
+	if !tt.HasText("补充回滚方案") {
+		t.Fatalf("界面应展示新增评论，画面=%q", tt.Texts())
+	}
+
+	// 验证文档/源码模式切换。
+	if err := tt.Click(m.PlanViewSourceTip()); err != nil {
+		t.Fatalf("切换源码视图失败: %v", err)
+	}
+	tt.Frame()
+	if !tab.Plan.ShowSource {
+		t.Fatalf("点击源码切换按钮后 ShowSource 应为 true")
+	}
+	if err := tt.Click(m.PlanViewDocumentTip()); err != nil {
+		t.Fatalf("切回文档视图失败: %v", err)
+	}
+	tt.Frame()
+	if tab.Plan.ShowSource {
+		t.Fatalf("再次点击后 ShowSource 应恢复 false")
+	}
+
+	assertNoReactiveIssues(t, tt)
 }

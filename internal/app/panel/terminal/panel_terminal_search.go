@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
@@ -113,18 +114,19 @@ func (a *view) panelTabNeedsCloseConfirm(tab *state.PanelTab) bool {
 	return extractTerminalProcessNameForDir(tab.Title, tab.Dir) != ""
 }
 
-func (a *view) openTerminalSearch(c *ui.Context, tab *state.PanelTab) {
+func (a *view) openTerminalSearch(tab *state.PanelTab) {
 	if tab == nil || tab.Term == nil {
 		return
 	}
 	tab.SearchOpen = true
-	if c != nil {
-		tab.SearchHandle.Focus(c)
-		c.Invalidate()
+	tab.SearchFocusPending = true
+	a.Signals.Notify(kit.DomainPanel)
+	if tab.SearchHandle.Valid() {
+		tab.SearchHandle.Focus()
 	}
 }
 
-func (a *view) closeTerminalSearch(c *ui.Context, tab *state.PanelTab) {
+func (a *view) closeTerminalSearch(tab *state.PanelTab) {
 	if tab == nil {
 		return
 	}
@@ -133,12 +135,9 @@ func (a *view) closeTerminalSearch(c *ui.Context, tab *state.PanelTab) {
 	if tab.Term != nil {
 		tab.Term.EndSearch()
 	}
-	if c != nil {
-		tab.SearchHandle.CancelFocus(c)
-		if tab.Term != nil {
-			tab.Handle.Focus(c)
-		}
-		c.Invalidate()
+	a.Signals.Notify(kit.DomainPanel)
+	if tab.Term != nil && tab.Handle.Valid() {
+		tab.Handle.Focus()
 	}
 }
 
@@ -147,7 +146,7 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 		return false
 	}
 	runUI := func(fn func()) {
-		if a.RT.HasDispatch() {
+		if a.RT != nil && a.RT.HasDispatch() {
 			a.RT.Dispatch(fn)
 			return
 		}
@@ -159,7 +158,10 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 		runUI(func() {
 			tab.SearchOpen = true
 			tab.SearchFocusPending = true
-			a.host.NotifyPopoutWindows()
+			a.Signals.Notify(kit.DomainPanel)
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
 		})
 		return true
 	}
@@ -169,27 +171,32 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 		switch key {
 		case ui.KeyS:
 			runUI(func() {
-				if a.host.HasBlockingNavModal(false, false) {
+				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false) {
 					return
 				}
-				a.host.ToggleSidebarClean()
+				if a.host.ToggleSidebarClean != nil {
+					a.host.ToggleSidebarClean()
+				}
 			})
 		case ui.KeyP:
 			runUI(func() {
-				if a.host.HasBlockingNavModal(false, false) {
+				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false) {
 					return
 				}
 				a.CloseTransientPopovers()
-				a.host.FocusPreviewPanel(nil)
+				if a.host.FocusPreviewPanel != nil {
+					a.host.FocusPreviewPanel()
+				}
 			})
 		case ui.KeyU:
 			runUI(func() {
-				if a.host.HasBlockingNavModal(true, true) {
+				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
 					return
 				}
 				a.CloseTransientPopovers()
 				a.Overlays.CmdKOpen = false
 				a.Settings.SettingsOpen = true
+				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			})
 		}
 		return true
@@ -258,12 +265,14 @@ func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
 		return true
 	}
 	openPreview := func() {
-		a.host.OpenFilePreviewAtLine(nil, resolved, line)
+		if a.host.OpenFilePreviewAtLine != nil {
+			a.host.OpenFilePreviewAtLine(resolved, line)
+		}
 		if a.Host.FocusMainWindow != nil {
 			a.Host.FocusMainWindow()
 		}
 	}
-	if a.RT.HasDispatch() {
+	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(openPreview)
 	} else {
 		openPreview()

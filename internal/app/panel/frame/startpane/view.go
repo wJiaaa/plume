@@ -3,8 +3,8 @@ package startpane
 
 import (
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -21,72 +21,110 @@ const (
 	omniboxRadius     float32 = 18
 	sectionRowHeight  float32 = 30
 	quickRowHeight    float32 = theme.HeightLG
-	colorAnimDuration         = 160 * time.Millisecond
 )
 
+func resolveStartPaneRev(host Host) (*ui.Signal[uint64], func()) {
+	rev := host.Revision
+	if rev == nil {
+		rev = ui.NewSignal[uint64](0)
+	}
+	notify := func() {
+		if host.OnNotify != nil {
+			host.OnNotify()
+		}
+		if host.Revision == nil || host.OnNotify == nil {
+			rev.Set(rev.Peek() + 1)
+		}
+	}
+	return rev, notify
+}
+
 // Build 渲染水平居中的右侧面板「开始」页内容区。
-func Build(c *ui.Context, p theme.Palette, st *state.StartPaneState, data ViewData, host Host) {
+func Build(p theme.Palette, st *state.StartPaneState, data ViewData, host Host) {
 	if st == nil {
 		return
 	}
+	c := ui.Current()
 	lbl := LabelsFor(c.Locale())
 	reduced := p.Reduced || data.Reduced
-	colorAnim := ui.Animation{Duration: colorAnimDuration, Ease: ui.EaseOut, NonMotion: true}
+	rev, notify := resolveStartPaneRev(host)
+	querySig := ui.NewSignal(st.Query)
 
-	filteredQuick := FilterQuickEntries(data.Quick, data.PluginItems, st.Query)
-	filteredSec := BuildFilteredSections(data.Sections, host.IsSectionHidden, st.Query, lbl)
-	searching := strings.TrimSpace(st.Query) != ""
+	ui.Watch(rev.Get, func(_, _ uint64) {
+		if st.Query != querySig.Peek() {
+			querySig.Set(st.Query)
+		}
+	})
 
-	layout.NativeScroll(c, p, data.ScrollKey, data.Scroll, layout.NativeScrollOptions{
+	scrollSt := data.Scroll
+	if scrollSt == nil {
+		scrollSt = ui.NewScrollState()
+	}
+
+	layout.NativeScroll(p, data.ScrollKey, scrollSt, layout.NativeScrollOptions{
 		Reduced:     reduced,
 		TopInset:    6,
 		BottomInset: 10,
 	}, func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c.Key(data.KeyPrefix+"panel-start-inner")).FillWidth().MaxWidth(startPaneMaxWidth).
-				Padding(theme.Space16, theme.Space16, theme.Space24, theme.Space16).Gap(theme.Space2).Children(func() {
-				buildSearchHeader(c, p, st, data.KeyPrefix, lbl, filteredQuick, filteredSec.Sections, host)
+		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			ui.Column().Key(data.KeyPrefix+"panel-start-inner").Style(
+				s.Width(s.Fill), s.MaxWidth(startPaneMaxWidth),
+				s.Padding(theme.Space16, theme.Space16, theme.Space24, theme.Space16),
+				s.Gap(theme.Space2),
+			).Children(func() {
+				buildSearchHeader(p, st, data, lbl, querySig, rev, notify, host)
 
-				ui.Box(c).Height(theme.Space6).Shrink(0)
+				ui.Box().Style(s.Height(theme.Space6), s.NoShrink(true))
 
-				if len(filteredQuick) > 0 {
-					buildQuickEntries(c, p, data.KeyPrefix, filteredQuick, colorAnim, reduced)
-				}
-				if !searching {
-					buildPluginsRow(c, p, st, data.KeyPrefix, lbl, colorAnim, reduced)
-				}
+				ui.Dynamic(func() {
+					_ = rev.Get()
+					q := querySig.Get()
+					filteredQuick := FilterQuickEntries(data.Quick, data.PluginItems, q)
+					filteredSec := BuildFilteredSections(data.Sections, host.IsSectionHidden, q, lbl)
+					searching := strings.TrimSpace(q) != ""
 
-				for _, sec := range filteredSec.Sections {
-					buildDynamicSection(c, p, st, data.KeyPrefix, sec, lbl, searching, colorAnim, reduced)
-				}
+					if len(filteredQuick) > 0 {
+						buildQuickEntries(p, data.KeyPrefix, filteredQuick, reduced)
+					}
+					if !searching {
+						buildPluginsRow(p, st, data.KeyPrefix, lbl, notify, reduced)
+					}
 
-				if searching && len(filteredQuick) == 0 && len(filteredSec.Sections) == 0 {
-					buildBrowserFallbackRow(c, p, data.KeyPrefix, st.Query, lbl, host, colorAnim, reduced)
-				} else if !searching && filteredSec.HasAnyNonEmpty && len(filteredSec.Sections) == 0 && filteredSec.HiddenNonEmpty > 0 {
-					buildAllHiddenBanner(c, p, data.KeyPrefix, lbl, host)
-				}
+					for _, sec := range filteredSec.Sections {
+						buildDynamicSection(p, st, data.KeyPrefix, sec, lbl, searching, notify, reduced)
+					}
+
+					if searching && len(filteredQuick) == 0 && len(filteredSec.Sections) == 0 {
+						buildBrowserFallbackRow(p, data.KeyPrefix, q, lbl, host, reduced)
+					} else if !searching && filteredSec.HasAnyNonEmpty && len(filteredSec.Sections) == 0 && filteredSec.HiddenNonEmpty > 0 {
+						buildAllHiddenBanner(p, data.KeyPrefix, lbl, host, notify)
+					}
+				})
 			})
 		})
 	})
 }
 
 func buildSearchHeader(
-	c *ui.Context,
 	p theme.Palette,
 	st *state.StartPaneState,
-	keyPrefix string,
+	data ViewData,
 	lbl Labels,
-	filteredQuick []QuickEntry,
-	filteredSections []SectionSnapshot,
+	querySig *ui.Signal[string],
+	rev *ui.Signal[uint64],
+	notify func(),
 	host Host,
 ) {
-	ui.Row(c.Key(keyPrefix + "panel-start-search-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			_, _ = form.TextField(c, p, form.TextFieldSpec{
+	keyPrefix := data.KeyPrefix
+	ui.Row().Key(keyPrefix+"panel-start-search-row").Style(
+		s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6),
+	).Children(func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			_, _ = form.TextField(p, form.TextFieldSpec{
 				BoxKey:      keyPrefix + "panel-start-search-box",
 				InputKey:    keyPrefix + "panel-start-search-input",
 				ClearKey:    keyPrefix + "panel-start-search-clear",
-				Value:       &st.Query,
+				Value:       querySig,
 				Label:       lbl.SearchPlaceholder,
 				Placeholder: lbl.SearchPlaceholder,
 				ClearLabel:  lbl.ClearSearch,
@@ -98,14 +136,24 @@ func buildSearchHeader(
 				CardBg:      true,
 				FocusAccent: true,
 				Clearable:   true,
-				Handle:      &st.QueryHandle,
+				Ref:         &st.QueryHandle,
+				OnChange: func(v string) {
+					st.Query = v
+					notify()
+				},
 				OnTextKey: func(k ui.TextKey) bool {
 					switch k.Key {
 					case ui.KeyEnter:
-						return HandleOmniboxSubmit(c, st.Query, filteredQuick, filteredSections, host)
+						curQ := k.Text()
+						st.Query = curQ
+						fq := FilterQuickEntries(data.Quick, data.PluginItems, curQ)
+						fs := BuildFilteredSections(data.Sections, host.IsSectionHidden, curQ, lbl)
+						return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)
 					case ui.KeyEscape:
-						if strings.TrimSpace(st.Query) != "" {
+						if strings.TrimSpace(querySig.Peek()) != "" {
 							st.Query = ""
+							querySig.Set("")
+							notify()
 							return true
 						}
 					}
@@ -114,128 +162,140 @@ func buildSearchHeader(
 			})
 		})
 
-		action.IconButton(c, p, action.IconSpec{
-			Key:        keyPrefix + "panel-start-customize-btn",
-			Icon:       icons.MoreVertical,
-			Label:      lbl.CustomizeSections,
-			Tooltip:    lbl.CustomizeSections,
-			Size:       30,
-			IconSize:   15,
-			Radius:     15,
-			Active:     st.CustomizeMenuOpen,
-			ShrinkZero: true,
-			Handle:     &st.CustomizeBtnHandle,
-			OnClick: func() {
-				next := !st.CustomizeMenuOpen
-				st.CloseMenus()
-				st.CustomizeMenuOpen = next
-			},
+		ui.DynamicOn(func() bool {
+			_ = rev.Get()
+			return st.CustomizeMenuOpen
+		}, func(active bool) {
+			action.IconButton(p, action.IconSpec{
+				Key:        keyPrefix + "panel-start-customize-btn",
+				Icon:       icons.MoreVertical,
+				Label:      lbl.CustomizeSections,
+				Tooltip:    lbl.CustomizeSections,
+				Size:       30,
+				IconSize:   15,
+				Radius:     15,
+				Active:     active,
+				ShrinkZero: true,
+				Ref:        &st.CustomizeBtnHandle,
+				OnClick: func() {
+					next := !st.CustomizeMenuOpen
+					st.CloseMenus()
+					st.CustomizeMenuOpen = next
+					notify()
+				},
+			})
 		})
 	})
 }
 
 func buildQuickEntries(
-	c *ui.Context,
 	p theme.Palette,
 	keyPrefix string,
 	entries []QuickEntry,
-	colorAnim ui.Animation,
 	reduced bool,
 ) {
+	hoverAttr := theme.HoverAttr(p.Animating)
 	for _, item := range entries {
 		entry := item
 		rowKey := keyPrefix + "panel-start-item-" + entry.Key
-		row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(quickRowHeight).
-			Padding(0, theme.Space10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(entry.Title)
+		row := ui.ButtonBase().Key(rowKey).Group().Label(entry.Title).Style(
+			s.Width(s.Fill), s.Height(quickRowHeight),
+			s.Padding(0, theme.Space10), s.Radius(p.RBtn),
+			s.Cursor(s.CursorPointer),
+			s.Background(s.Transparent),
+			s.Hover(s.Background(p.CardHover)),
+			s.Pressed(s.Background(p.Elevated)),
+			hoverAttr,
+		)
 		if entry.Description != "" {
-			theme.AttachTooltip(c, row, entry.Description, theme.TooltipLeft)
+			theme.AttachTooltip(row, entry.Description, theme.TooltipLeft)
 		}
-		hovered := row.Hovered()
-		pressed := row.Pressed()
-		bg := ui.Transparent
-		if pressed {
-			bg = p.Elevated
-		} else if hovered {
-			bg = p.CardHover
-		}
-		p.Hover(row.Background(bg))
-		theme.ApplyPressMotion(row, pressed, reduced)
-
-		targetIconFg := p.Icon
-		targetHintFg := p.InkFaint
-		if hovered || pressed {
-			targetIconFg = p.Ink
-			targetHintFg = p.InkMuted
-		}
-		iconFg := p.AnimateColor(row, "icon-fg", targetIconFg, colorAnim)
-		hintFg := p.AnimateColor(row, "hint-fg", targetHintFg, colorAnim)
+		theme.ApplyPressMotion(row, reduced)
 
 		row.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-				ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
-					action.AnimatedIcon(c, keyPrefix+"panel-start-ic-"+entry.Key, entry.Icon, 15, iconFg, hovered, reduced)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
+				ui.Box().Style(
+					s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+					s.TextColor(p.Icon), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)),
+					hoverAttr,
+				).Children(func() {
+					action.AnimatedIconGroup(keyPrefix+"panel-start-ic-"+entry.Key, entry.Icon, 15, s.Color{}, reduced)
 				})
-				ui.Text(c, entry.Title).FontSize(theme.FontBody).FontWeight(theme.WeightRegular).
-					TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(entry.Title).Style(
+					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
+					s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
 				if entry.ShortcutHint != "" {
-					ui.Text(c, entry.ShortcutHint).FontSize(theme.FontLabel).FontFeatures("tnum").
-						TextColor(hintFg).SingleLine().Shrink(0)
+					ui.Text(entry.ShortcutHint).Style(
+						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
+						s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)), s.GroupPressed(s.TextColor(p.InkMuted)),
+						hoverAttr, s.SingleLine(true), s.NoShrink(true),
+					)
 				}
 			})
 		})
 		row.OnClick(func() {
 			if entry.OnClick != nil {
-				entry.OnClick(c)
+				entry.OnClick()
 			}
 		})
 	}
 }
 
 func buildPluginsRow(
-	c *ui.Context,
 	p theme.Palette,
 	st *state.StartPaneState,
 	keyPrefix string,
 	lbl Labels,
-	colorAnim ui.Animation,
+	notify func(),
 	reduced bool,
 ) {
-	row := ui.ButtonBase(c.Key(keyPrefix+"panel-start-plugins-btn")).FillWidth().Height(quickRowHeight).
-		Padding(0, theme.Space10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(lbl.PluginsEntry).
-		Bind(&st.PluginsBtnHandle)
-	hovered := row.Hovered()
-	pressed := row.Pressed()
-	bg := ui.Transparent
-	if pressed || st.PluginsMenuOpen {
-		bg = p.Elevated
-	} else if hovered {
-		bg = p.CardHover
+	hoverAttr := theme.HoverAttr(p.Animating)
+	baseBg := s.Transparent
+	iconBase := p.Icon
+	chevBase := p.InkFaint
+	if st.PluginsMenuOpen {
+		baseBg = p.Elevated
+		iconBase = p.Ink
+		chevBase = p.InkMuted
 	}
-	p.Hover(row.Background(bg))
-	theme.ApplyPressMotion(row, pressed, reduced)
 
-	targetIconFg := p.Icon
-	targetChevronFg := p.InkFaint
-	if hovered || pressed || st.PluginsMenuOpen {
-		targetIconFg = p.Ink
-		targetChevronFg = p.InkMuted
-	}
-	iconFg := p.AnimateColor(row, "icon-fg", targetIconFg, colorAnim)
-	chevronFg := p.AnimateColor(row, "chev-fg", targetChevronFg, colorAnim)
+	row := ui.ButtonBase().Key(keyPrefix+"panel-start-plugins-btn").Group().
+		Label(lbl.PluginsEntry).Ref(&st.PluginsBtnHandle).Style(
+		s.Width(s.Fill), s.Height(quickRowHeight),
+		s.Padding(0, theme.Space10), s.Radius(p.RBtn),
+		s.Cursor(s.CursorPointer),
+		s.Background(baseBg),
+		s.Hover(s.Background(p.CardHover)),
+		s.Pressed(s.Background(p.Elevated)),
+		hoverAttr,
+	)
+	theme.ApplyPressMotion(row, reduced)
 
 	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-			ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
-				action.AnimatedIcon(c, keyPrefix+"panel-start-ic-plugins", icons.Puzzle, 15, iconFg, hovered, reduced)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
+			ui.Box().Style(
+				s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+				s.TextColor(iconBase), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)),
+				hoverAttr,
+			).Children(func() {
+				action.AnimatedIconGroup(keyPrefix+"panel-start-ic-plugins", icons.Puzzle, 15, s.Color{}, reduced)
 			})
-			ui.Text(c, lbl.PluginsEntry).FontSize(theme.FontBody).FontWeight(theme.WeightRegular).
-				TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			ui.Icon(c, icons.Chevron).Size(13, 13).TextColor(chevronFg).Shrink(0)
+			ui.Text(lbl.PluginsEntry).Style(
+				s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
+				s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			)
+			ui.Icon(icons.Chevron).Style(
+				s.Width(13), s.Height(13), s.NoShrink(true),
+				s.TextColor(chevBase), s.GroupHover(s.TextColor(p.InkMuted)), s.GroupPressed(s.TextColor(p.InkMuted)),
+				hoverAttr,
+			)
 		})
 	})
 	row.OnClick(func() {
 		next := !st.PluginsMenuOpen
 		st.CloseMenus()
 		st.PluginsMenuOpen = next
+		notify()
 	})
 }

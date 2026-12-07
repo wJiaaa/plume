@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
@@ -35,7 +36,7 @@ func (a *view) filesEffectiveSelection(st *state.FilesPanelState, fallback strin
 	return out
 }
 
-func (a *view) startFilesCreate(c *ui.Context, st *state.FilesPanelState, baseDir string, isDir bool) {
+func (a *view) startFilesCreate(st *state.FilesPanelState, baseDir string, isDir bool) {
 	if st == nil {
 		return
 	}
@@ -46,12 +47,13 @@ func (a *view) startFilesCreate(c *ui.Context, st *state.FilesPanelState, baseDi
 	st.CreatingDir = isDir
 	st.CreateBaseDir = baseDir
 	st.NewFileDraft = ""
-	if c != nil {
-		st.NewFileInput.Focus(c)
+	a.Signals.Notify(kit.DomainPanel)
+	if st.NewFileInput.Valid() {
+		st.NewFileInput.Focus()
 	}
 }
 
-func (a *view) startFilesRename(c *ui.Context, st *state.FilesPanelState, target string) {
+func (a *view) startFilesRename(st *state.FilesPanelState, target string) {
 	if st == nil || target == "" {
 		return
 	}
@@ -62,12 +64,10 @@ func (a *view) startFilesRename(c *ui.Context, st *state.FilesPanelState, target
 	st.RenamingPath = target
 	st.RenameDraft = filepath.Base(target)
 	st.RenameFocusPending = true
-	if c != nil {
-		c.Invalidate()
-	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
-func (a *view) commitFilesRename(c *ui.Context, st *state.FilesPanelState) {
+func (a *view) commitFilesRename(st *state.FilesPanelState) {
 	if st == nil || st.RenamingPath == "" {
 		return
 	}
@@ -75,6 +75,7 @@ func (a *view) commitFilesRename(c *ui.Context, st *state.FilesPanelState) {
 	newName := strings.TrimSpace(st.RenameDraft)
 	st.RenamingPath = ""
 	st.RenameDraft = ""
+	defer a.Signals.Notify(kit.DomainPanel)
 	if newName == "" || newName == "." || newName == ".." || newName == filepath.Base(oldPath) || strings.ContainsAny(newName, `/\`) {
 		return
 	}
@@ -111,9 +112,6 @@ func (a *view) commitFilesRename(c *ui.Context, st *state.FilesPanelState) {
 	}
 	a.repathPreviewTabs(oldPath, newPath)
 	a.refreshFilesPanel(st)
-	if c != nil {
-		c.Invalidate()
-	}
 }
 
 func (a *view) copyFilesToClipboard(st *state.FilesPanelState, paths []string, cut bool) {
@@ -135,9 +133,10 @@ func (a *view) copyFilesToClipboard(st *state.FilesPanelState, paths []string, c
 	} else {
 		a.PushToast(ui.Toast{Title: locales.FilesCopyCountToast(len(filtered))})
 	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
-func (a *view) duplicateFilePaths(c *ui.Context, st *state.FilesPanelState, paths []string) {
+func (a *view) duplicateFilePaths(st *state.FilesPanelState, paths []string) {
 	if st == nil || len(paths) == 0 {
 		return
 	}
@@ -159,12 +158,9 @@ func (a *view) duplicateFilePaths(c *ui.Context, st *state.FilesPanelState, path
 		st.SelectedPath = dst
 	}
 	a.refreshFilesPanel(st)
-	if c != nil {
-		c.Invalidate()
-	}
 }
 
-func (a *view) moveOrCopyFilePaths(c *ui.Context, st *state.FilesPanelState, srcs []string, dstDir string, cut, overwrite bool) bool {
+func (a *view) moveOrCopyFilePaths(st *state.FilesPanelState, srcs []string, dstDir string, cut, overwrite bool) bool {
 	if st == nil || len(srcs) == 0 || dstDir == "" {
 		return false
 	}
@@ -199,7 +195,8 @@ func (a *view) moveOrCopyFilePaths(c *ui.Context, st *state.FilesPanelState, src
 					Cut:    cut,
 					Name:   filepath.Base(dst),
 				}
-				if a.RT.HasDispatch() {
+				a.Signals.Notify(kit.DomainOverlays)
+				if a.RT != nil && a.RT.HasDispatch() {
 					a.RT.Dispatch(func() {})
 				}
 				if a.Host.FocusMainWindow != nil {
@@ -235,9 +232,6 @@ func (a *view) moveOrCopyFilePaths(c *ui.Context, st *state.FilesPanelState, src
 		a.PushToast(ui.Toast{Title: locales.FilesCopyCountToast(done), Type: "success"})
 	}
 	a.refreshFilesPanel(st)
-	if c != nil {
-		c.Invalidate()
-	}
 	return done > 0
 }
 
@@ -255,10 +249,10 @@ func (a *view) handleFilesDropCopy(st *state.FilesPanelState, paths []string) bo
 			}
 		}
 	}
-	return a.moveOrCopyFilePaths(nil, st, paths, dstDir, false, false)
+	return a.moveOrCopyFilePaths(st, paths, dstDir, false, false)
 }
 
-func (a *view) trashFilePaths(c *ui.Context, st *state.FilesPanelState, paths []string) {
+func (a *view) trashFilePaths(st *state.FilesPanelState, paths []string) {
 	if st == nil || len(paths) == 0 {
 		return
 	}
@@ -279,7 +273,7 @@ func (a *view) trashFilePaths(c *ui.Context, st *state.FilesPanelState, paths []
 		return
 	}
 	// 先关闭受影响的预览标签并释放音视频句柄，避免 Windows 下文件被自身句柄占锁导致移入废纸篓失败。
-	a.closePreviewTabsUnder(c, valid)
+	a.closePreviewTabsUnder(valid)
 	removed := make([]string, 0, len(valid))
 	for _, p := range valid {
 		if err := mygo.Shell.TrashItem(p); err != nil {
@@ -313,7 +307,8 @@ func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []st
 		return
 	}
 	a.Overlays.FileDeleteConfirm = &state.FileDeleteConfirmState{St: st, Paths: valid}
-	if a.RT.HasDispatch() {
+	a.Signals.Notify(kit.DomainOverlays)
+	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})
 	}
 	if a.Host.FocusMainWindow != nil {
@@ -321,12 +316,13 @@ func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []st
 	}
 }
 
-func (a *view) confirmPermanentDeleteFiles(c *ui.Context) {
+func (a *view) confirmPermanentDeleteFiles() {
 	dc := a.Overlays.FileDeleteConfirm
 	if dc == nil {
 		return
 	}
 	a.Overlays.FileDeleteConfirm = nil
+	a.Signals.Notify(kit.DomainOverlays)
 	roots := a.allowedFilesRoots(dc.St)
 	valid := make([]string, 0, len(dc.Paths))
 	for _, p := range dc.Paths {
@@ -339,7 +335,7 @@ func (a *view) confirmPermanentDeleteFiles(c *ui.Context) {
 		return
 	}
 	// 先关闭受影响的预览标签并释放媒体文件句柄，避免 Windows 占锁报错。
-	a.closePreviewTabsUnder(c, valid)
+	a.closePreviewTabsUnder(valid)
 	removed := make([]string, 0, len(valid))
 	for _, p := range valid {
 		if err := os.RemoveAll(p); err != nil {

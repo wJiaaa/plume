@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/frame/startpane"
@@ -20,6 +21,19 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/icons"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 func TestLooksLikeDirectURLAndExtractors(t *testing.T) {
 	urlCases := map[string]bool{
@@ -67,6 +81,8 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		st := &state.StartPaneState{}
 		spPrefs := prefs.StartPanePrefs{}
+		rev := ui.NewSignal[uint64](0)
+		bump := func() { rev.Set(rev.Peek() + 1) }
 
 		var (
 			launchedQuick  string
@@ -105,7 +121,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 						Running:    id == startpane.SectionBackgroundTasks && j == 1,
 						Trailing:   fmt.Sprintf("#%d", j),
 						SearchText: itTitle + " " + sub,
-						OnClick: func(_ *ui.Context) {
+						OnClick: func() {
 							clickedSection = string(id) + ":" + itTitle
 						},
 					})
@@ -123,38 +139,43 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 		data := startpane.ViewData{
 			ScrollKey: "test-start-scroll",
 			Quick: []startpane.QuickEntry{
-				{Key: "git", Title: "Git", Icon: icons.GitBranch, ShortcutHint: "⌘⇧R", OnClick: func(*ui.Context) { launchedQuick = "git" }},
-				{Key: "files", Title: "项目文件", Icon: icons.Folder, ShortcutHint: "⌘P", OnClick: func(*ui.Context) { launchedQuick = "files" }},
-				{Key: "terminal", Title: "终端", Icon: icons.SquareTerminal, ShortcutHint: "⌃`", OnClick: func(*ui.Context) { launchedQuick = "terminal" }},
-				{Key: "browser", Title: "浏览器", Icon: icons.Compass, ShortcutHint: "⌘⇧B", OnClick: func(*ui.Context) { launchedQuick = "browser" }},
+				{Key: "git", Title: "Git", Icon: icons.GitBranch, ShortcutHint: "⌘⇧R", OnClick: func() { launchedQuick = "git" }},
+				{Key: "files", Title: "项目文件", Icon: icons.Folder, ShortcutHint: "⌘P", OnClick: func() { launchedQuick = "files" }},
+				{Key: "terminal", Title: "终端", Icon: icons.SquareTerminal, ShortcutHint: "⌃`", OnClick: func() { launchedQuick = "terminal" }},
+				{Key: "browser", Title: "浏览器", Icon: icons.Compass, ShortcutHint: "⌘⇧B", OnClick: func() { launchedQuick = "browser" }},
 			},
 			PluginItems: []startpane.PluginMenuItem{
-				{Key: "ext-chart", Title: "图表扩展", Icon: icons.BarChart3, Group: "panel", OnClick: func(*ui.Context) { launchedQuick = "ext-chart" }},
-				{Key: "page-gallery", Title: "AI 画廊", Icon: icons.FileImage, Group: "page", OnClick: func(*ui.Context) { openedRailPage = "gallery" }},
+				{Key: "ext-chart", Title: "图表扩展", Icon: icons.BarChart3, Group: "panel", OnClick: func() { launchedQuick = "ext-chart" }},
+				{Key: "page-gallery", Title: "AI 画廊", Icon: icons.FileImage, Group: "page", OnClick: func() { openedRailPage = "gallery" }},
 			},
 			Sections: makeSections(),
 			Reduced:  true,
 		}
 		host := startpane.Host{
+			Revision:            rev,
 			IsSectionHidden:     func(id startpane.SectionID) bool { return spPrefs.IsSectionHidden(string(id)) },
 			ToggleSectionHidden: func(id startpane.SectionID) { spPrefs = spPrefs.ToggleSectionHidden(string(id)) },
 			ShowAllSections:     func() { spPrefs = spPrefs.ShowAllSections() },
 			HiddenCount:         func() int { return spPrefs.HiddenCount() },
-			OpenBrowserOmnibox:  func(_ *ui.Context, raw string) { openedBrowser = raw },
-			OpenPluginMarket:    func(*ui.Context) { openedMarket = true },
+			OpenBrowserOmnibox:  func(raw string) { openedBrowser = raw },
+			OpenPluginMarket:    func() { openedMarket = true },
 		}
 
 		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		const winW, winH = 820, 760
-		tester := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(p.Shell).Children(func() {
-				startpane.Build(c, p, st, data, host)
-				startpane.BuildOverlays(c, p, st, data, host)
+		localeReady := ui.NewSignal(false)
+		tester := ui.NewTester(func() {
+			ui.Show(localeReady, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+					startpane.Build(p, st, data, host)
+					startpane.BuildOverlays(p, st, data, host)
+				})
 			})
 		}, winW, winH)
 		tester.SetLocale("zh-Hans")
+		localeReady.Set(true)
 		tester.Frame()
 		tester.Frame()
 
@@ -227,7 +248,6 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 			menuImg := tester.Image()
 			x0 := int(firstItemRect.X) + 8
 			x1 := int(firstItemRect.X+firstItemRect.W) - 8
-			// 取菜单卡片顶部内衬纯背景像素作为基准色（兼容深/浅色任意透明度合成），确认标题下方无任何横贯分隔线。
 			refBg := menuImg.RGBAAt(x0, max(0, int(titleRect.Y)-3))
 			for y := int(titleRect.Y+titleRect.H) + 1; y < int(firstItemRect.Y)-1; y++ {
 				diffCnt := 0
@@ -275,6 +295,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 		}
 		// 关闭自定义菜单。
 		st.CloseMenus()
+		bump()
 		tester.Frame()
 
 		// 4. 验证「插件 >」子菜单（含扩展面板、扩展工作区页与插件市场）。
@@ -313,6 +334,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 
 		// 5. 验证实时搜索过滤 + 穿透插件项 + 回车响应（网址直达 / 首条匹配 / 无匹配浏览器搜索）。
 		st.Query = "图表"
+		bump()
 		tester.Frame()
 		if !tester.HasText("图表扩展") {
 			t.Fatalf("dark=%v 搜索应穿透收纳在插件子菜单里的条目", dark)
@@ -323,18 +345,19 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 		// 模拟回车命中首条匹配。
 		filteredQuick := startpane.FilterQuickEntries(data.Quick, data.PluginItems, st.Query)
 		filteredSec := startpane.BuildFilteredSections(data.Sections, host.IsSectionHidden, st.Query, lbl)
-		if !startpane.HandleOmniboxSubmit(nil, st.Query, filteredQuick, filteredSec.Sections, host) || launchedQuick != "ext-chart" {
+		if !startpane.HandleOmniboxSubmit(st.Query, filteredQuick, filteredSec.Sections, host) || launchedQuick != "ext-chart" {
 			t.Fatalf("dark=%v 搜索词回车应触发首条匹配 ext-chart，实际=%q", dark, launchedQuick)
 		}
 
 		// 输入明确网址 -> 回车直接走内置浏览器。
-		if !startpane.HandleOmniboxSubmit(nil, "https://go.dev/doc", filteredQuick, filteredSec.Sections, host) || openedBrowser != "https://go.dev/doc" {
+		if !startpane.HandleOmniboxSubmit("https://go.dev/doc", filteredQuick, filteredSec.Sections, host) || openedBrowser != "https://go.dev/doc" {
 			t.Fatalf("dark=%v 明确网址回车应直达内置浏览器，实际=%q", dark, openedBrowser)
 		}
 
 		// 无本地匹配时展示「在内置浏览器搜索」兜底行并可点击触发。
 		openedBrowser = ""
 		st.Query = "quantum entanglement xyz"
+		bump()
 		tester.Frame()
 		if err := tester.Click(lbl.SearchInBrowser("quantum entanglement xyz")); err != nil {
 			t.Fatalf("dark=%v 无匹配时应渲染浏览器兜底建议行并可点击: %v", dark, err)
@@ -346,6 +369,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 
 		// 点击动态分区具体条目回调。
 		st.Query = "live_2.go"
+		bump()
 		tester.Frame()
 		if err := tester.Click("live_2.go"); err != nil {
 			t.Fatalf("dark=%v 点击搜索命中的动态分区条目失败: %v", dark, err)
@@ -357,6 +381,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 
 		// 验证悬停态触发动画与背景高亮。
 		st.Query = ""
+		bump()
 		tester.Frame()
 		termRect, ok := tester.Find("终端")
 		if !ok {
@@ -365,7 +390,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 		before := tester.Image()
 		sx, sy := int(termRect.X+termRect.W/2), int(termRect.Y+termRect.H/2)
 		br, bg, bb, _ := before.At(sx, sy).RGBA()
-		tester.Move(termRect.X+termRect.W/2, termRect.Y+termRect.H/2)
+		tester.MoveTo(ui.Point{X: termRect.X + termRect.W/2, Y: termRect.Y + termRect.H/2})
 		tester.Frame()
 		tester.Advance(200 * time.Millisecond)
 		tester.Frame()
@@ -374,6 +399,8 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 		if br == ar && bg == ag && bb == ab {
 			t.Fatalf("dark=%v 悬停快捷入口应产生背景高亮变化", dark)
 		}
+
+		assertNoReactiveIssues(t, tester)
 	}
 }
 

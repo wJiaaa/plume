@@ -2,7 +2,6 @@
 package terminal
 
 import (
-	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
@@ -10,12 +9,12 @@ import (
 // Host 定义终端面板所需的最小跨大域回调契约。
 type Host struct {
 	ClosePanelWindow                   func(pw *state.PanelPopoutWindow, cleanup bool)
-	FocusPreviewPanel                  func(c *ui.Context)
-	ForceClosePanelTab                 func(c *ui.Context, id int)
+	FocusPreviewPanel                  func()
+	ForceClosePanelTab                 func(id int)
 	HasBlockingNavModal                func(allowSettings, allowCmdK bool) bool
 	NewTerminalTab                     func() *state.PanelTab
 	NotifyPopoutWindows                func()
-	OpenFilePreviewAtLine              func(c *ui.Context, filePath string, line int)
+	OpenFilePreviewAtLine              func(filePath string, line int)
 	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error
 	SyncCurrentSessionPanelPersistence func()
 	ToggleSidebarClean                 func()
@@ -33,16 +32,16 @@ type view struct {
 	host *Host
 }
 
-func BuildTerminalCloseConfirmDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildTerminalCloseConfirmDialog(c, p)
+func BuildTerminalCloseConfirmDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalCloseConfirmDialog(p)
 }
 
-func BuildTerminalPane(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenW float32) {
-	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(c, tab, p, frozenW)
+func BuildTerminalPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenW float32) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, p, frozenW)
 }
 
-func BuildTerminalRenameDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildTerminalRenameDialog(c, p)
+func BuildTerminalRenameDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalRenameDialog(p)
 }
 
 func CommitTerminalRename(a *state.App, h *Host) {
@@ -53,12 +52,12 @@ func HandleTerminalOpenLink(a *state.App, h *Host, tab *state.PanelTab, raw stri
 	return (&view{App: a, host: h.orEmpty()}).handleTerminalOpenLink(tab, raw)
 }
 
-func OpenTerminalRenameDialog(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab) {
-	(&view{App: a, host: h.orEmpty()}).openTerminalRenameDialog(c, tab)
+func OpenTerminalRenameDialog(a *state.App, h *Host, tab *state.PanelTab) {
+	(&view{App: a, host: h.orEmpty()}).openTerminalRenameDialog(tab)
 }
 
-func OpenTerminalSearch(a *state.App, c *ui.Context, tab *state.PanelTab) {
-	(&view{App: a}).openTerminalSearch(c, tab)
+func OpenTerminalSearch(a *state.App, tab *state.PanelTab) {
+	(&view{App: a}).openTerminalSearch(tab)
 }
 
 func PanelTabNeedsCloseConfirm(a *state.App, tab *state.PanelTab) bool {
@@ -69,12 +68,12 @@ func ResolveTerminalFileLink(a *state.App, tab *state.PanelTab, raw string) (str
 	return (&view{App: a}).resolveTerminalFileLink(tab, raw)
 }
 
-func RestartTerminalTab(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab) {
-	(&view{App: a, host: h.orEmpty()}).restartTerminalTab(c, tab)
+func RestartTerminalTab(a *state.App, h *Host, tab *state.PanelTab) {
+	(&view{App: a, host: h.orEmpty()}).restartTerminalTab(tab)
 }
 
-func RunCommandInTerminal(a *state.App, h *Host, c *ui.Context, raw string) {
-	(&view{App: a, host: h.orEmpty()}).runCommandInTerminal(c, raw)
+func RunCommandInTerminal(a *state.App, h *Host, raw string) {
+	(&view{App: a, host: h.orEmpty()}).runCommandInTerminal(raw)
 }
 
 func StartTerminal(a *state.App, h *Host, tab *state.PanelTab) {

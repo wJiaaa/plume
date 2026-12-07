@@ -1,4 +1,4 @@
-// panel_plan_comments.go 承载计划面板等批态序号评论区、多计划下拉切换弹层与已批计划收集逻辑。
+// panel_plan_comments.go 承载计划面板等批态序号评论区、选区引文提取与已批计划收集逻辑。
 package plan
 
 import (
@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -21,102 +21,181 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildPlanReviewCommentBar(c *ui.Context, tabID int, st *statewf.PlanPanelState, rev *statewf.PlanReviewState, selectedQuote string, quoteInput, noteInput *string, p theme.Palette, m locales.Messages) {
-	ui.Column(c.Key(fmt.Sprintf("plan-review-bar-%d", tabID))).Shrink(0).FillWidth().
-		Padding(10, 12).Gap(8).Background(p.Card).BorderWidth(1, 0, 0, 0).BorderColor(p.Line).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.PlanReviewCommentsCount(len(rev.Comments))).FontSize(12).FontWeight(500).TextColor(p.Ink).Grow(1).MinWidth(0)
-			if selectedQuote != "" {
-				kit.SmallPillButton(c, fmt.Sprintf("plan-use-sel-%d", tabID), m.PlanUseSelectionButton(), p, true, func() {
-					*quoteInput = selectedQuote
-				})
-			}
+func (a *view) buildPlanReviewCommentBar(
+	tab *state.PanelTab,
+	revTick func() uint64,
+	selectedQuote, quoteInput, noteInput *ui.Signal[string],
+	bump func(),
+	p theme.Palette,
+	m locales.Messages,
+) {
+	tabID := tab.Id
+	cmScroll := ui.NewScrollState()
+
+	currentReview := func() (*statewf.PlanPanelState, *statewf.PlanReviewState) {
+		st := tab.Plan
+		if st == nil {
+			return nil, nil
+		}
+		_, rev, _ := a.syncPlanMetadata(st)
+		return st, rev
+	}
+
+	addComment := func() {
+		_, rev := currentReview()
+		if rev == nil {
+			return
+		}
+		note := strings.TrimSpace(noteInput.Peek())
+		if note == "" {
+			return
+		}
+		rev.Comments = append(rev.Comments, statewf.PlanComment{
+			ID:    fmt.Sprintf("pc-%d", time.Now().UnixNano()),
+			Quote: strings.TrimSpace(quoteInput.Peek()),
+			Note:  note,
 		})
-		if len(rev.Comments) > 0 {
-			layout.NativeScroll(c, p, fmt.Sprintf("plan-cm-scroll-%d", tabID), nil, layout.NativeScrollOptions{
+		quoteInput.Set("")
+		noteInput.Set("")
+		bump()
+	}
+
+	ui.Column().Key(fmt.Sprintf("plan-review-bar-%d", tabID)).Style(
+		s.NoShrink(true), s.Width(s.Fill), s.Padding(10, 12), s.Gap(8),
+		s.Background(p.Card), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.Line),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Dynamic(func() {
+				_ = revTick()
+				_, rev := currentReview()
+				cnt := 0
+				if rev != nil {
+					cnt = len(rev.Comments)
+				}
+				ui.Text(m.PlanReviewCommentsCount(cnt)).Style(
+					s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
+				)
+				if sel := selectedQuote.Get(); sel != "" {
+					kit.SmallPillButton(fmt.Sprintf("plan-use-sel-%d", tabID), m.PlanUseSelectionButton(), p, false, func() {
+						quoteInput.Set(sel)
+					})
+				}
+			})
+		})
+
+		ui.Show(func() bool {
+			_ = revTick()
+			_, rev := currentReview()
+			return rev != nil && len(rev.Comments) > 0
+		}, func() {
+			layout.NativeScroll(p, fmt.Sprintf("plan-cm-scroll-%d", tabID), cmScroll, layout.NativeScrollOptions{
 				MaxHeight:   160,
 				GuardNested: true,
-				Reduced:     a.ReduceMotion(c),
+				Reduced:     a.ReduceMotion(),
 				TopInset:    4,
 				BottomInset: 4,
 			}, func() {
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					for idx, cm := range rev.Comments {
-						cIdx := idx
-						ui.Row(c.Key(fmt.Sprintf("plan-panel-cm-%d-%d", tabID, cIdx))).FillWidth().Padding(4, 8).Gap(6).
-							Radius(p.RSM).Background(p.Shell).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(18, 18).Radius(9).Background(p.AccentDim).Center().Shrink(0).Children(func() {
-								ui.Text(c, fmt.Sprintf("%d", cIdx+1)).FontSize(11).FontFeatures("tnum").TextColor(p.Accent).SingleLine()
-							})
-							desc := cm.Note
-							if cm.Quote != "" {
-								desc = fmt.Sprintf("「%s」 %s", cm.Quote, cm.Note)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					ui.Dynamic(func() {
+						_ = revTick()
+						_, rev := currentReview()
+						if rev == nil {
+							return
+						}
+						for idx, cm := range rev.Comments {
+							cIdx := idx
+							cmID := cm.ID
+							rowKey := fmt.Sprintf("plan-panel-cm-%d-%d", tabID, cIdx)
+							if cmID != "" {
+								rowKey = fmt.Sprintf("plan-panel-cm-%d-%s", tabID, cmID)
 							}
-							ui.Text(c, desc).FontSize(12).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0).Tooltip(desc)
-							action.IconButton(c, p, action.IconSpec{
-								Key:      fmt.Sprintf("plan-panel-cm-rm-%d-%d", tabID, cIdx),
-								Icon:     icons.Close,
-								Label:    m.CommonCancel(),
-								Size:     18,
-								IconSize: 10,
-								Radius:   p.RSM,
-								OnClick: func() {
-									rev.Comments = append(rev.Comments[:cIdx], rev.Comments[cIdx+1:]...)
-								},
+							ui.Row().Key(rowKey).Style(
+								s.Width(s.Fill), s.Padding(4, 8), s.Gap(6),
+								s.Radius(p.RSM), s.Background(p.Shell),
+								s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+							).Children(func() {
+								ui.Box().Style(
+									s.Width(18), s.Height(18), s.Radius(9),
+									s.Background(p.AccentDim), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+								).Children(func() {
+									ui.Text(fmt.Sprintf("%d", cIdx+1)).Style(
+										s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(p.Accent), s.SingleLine(true),
+									)
+								})
+								desc := cm.Note
+								if cm.Quote != "" {
+									desc = fmt.Sprintf("「%s」 %s", cm.Quote, cm.Note)
+								}
+								ui.Text(desc).Tooltip(desc).Style(
+									s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+								)
+								action.IconButton(p, action.IconSpec{
+									Key:      rowKey + "-rm",
+									Icon:     icons.Close,
+									Label:    m.CommonCancel(),
+									Size:     18,
+									IconSize: 10,
+									Radius:   p.RSM,
+									OnClick: func() {
+										rev.RemoveComment(cmID, cIdx)
+										bump()
+									},
+								})
 							})
-						})
-					}
+						}
+					})
 				})
 			})
-		}
+		})
 
-		addComment := func() {
-			note := strings.TrimSpace(*noteInput)
-			if note == "" {
-				return
-			}
-			rev.Comments = append(rev.Comments, statewf.PlanComment{
-				ID:    fmt.Sprintf("pc-%d", time.Now().UnixNano()),
-				Quote: strings.TrimSpace(*quoteInput),
-				Note:  note,
-			})
-			*quoteInput = ""
-			*noteInput = ""
-		}
-		if strings.TrimSpace(*quoteInput) != "" {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "“"+strings.TrimSpace(*quoteInput)+"”").FontSize(11.5).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
-				action.IconButton(c, p, action.IconSpec{
+		ui.Show(func() bool { return strings.TrimSpace(quoteInput.Get()) != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string {
+					return "“" + strings.TrimSpace(quoteInput.Get()) + "”"
+				}).Style(s.FontSize(11.5), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				action.IconButton(p, action.IconSpec{
 					Key:      fmt.Sprintf("plan-clear-q-%d", tabID),
 					Icon:     icons.Close,
 					Label:    m.CommonCancel(),
 					Size:     16,
 					IconSize: 10,
 					Radius:   p.RSM,
-					OnClick:  func() { *quoteInput = "" },
+					OnClick:  func() { quoteInput.Set("") },
 				})
 			})
-		}
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).MinWidth(0).Padding(5, 8).Radius(p.RBtn).Background(p.Shell).Border(1, p.Line).Children(func() {
-				inp := ui.TextInputBase(c.Key(fmt.Sprintf("plan-cm-in-%d", tabID)), noteInput).Bind(&st.CommentInputHandle).
-					FillWidth().FontSize(12).TextColor(p.Ink).Placeholder(m.PlanAddCommentPlaceholder()).PlaceholderColor(p.InkFaint).
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(
+				s.Grow(1), s.MinWidth(0), s.Padding(5, 8), s.Radius(p.RBtn),
+				s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.Line),
+			).Children(func() {
+				ti := ui.TextInputBase(noteInput).
+					Placeholder(m.PlanAddCommentPlaceholder()).
+					OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyEnter && k.Mods == 0 {
+							addComment()
+							return true
+						}
+						return false
+					})
+				inp := ti.Key(fmt.Sprintf("plan-cm-in-%d", tabID)).
+					Label(m.PlanAddCommentPlaceholder()).
+					Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint)).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				inp.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						addComment()
-						return true
-					}
-					return false
-				})
+				if tab.Plan != nil {
+					inp.Ref(&tab.Plan.CommentInputHandle)
+				}
 			})
-			action.Button(c, p, action.ButtonSpec{
-				Key:      fmt.Sprintf("plan-cm-add-%d", tabID),
-				Label:    m.PlanAddCommentButton(),
-				Tone:     action.TonePrimary,
-				Size:     action.SizeSM,
-				Disabled: strings.TrimSpace(*noteInput) == "",
-				OnClick:  addComment,
+			ui.DynamicOn(func() bool { return strings.TrimSpace(noteInput.Get()) == "" }, func(disabled bool) {
+				action.Button(p, action.ButtonSpec{
+					Key:      fmt.Sprintf("plan-cm-add-%d", tabID),
+					Label:    m.PlanAddCommentButton(),
+					Tone:     action.TonePrimary,
+					Size:     action.SizeSM,
+					Disabled: disabled,
+					OnClick:  addComment,
+				})
 			})
 		})
 	})
@@ -134,63 +213,6 @@ func pendingPlanForSession(a *state.App, sessionID string) *state.PendingApprova
 		}
 	}
 	return nil
-}
-
-func (a *view) buildPlanPickerPopover(c *ui.Context, tabID int, st *statewf.PlanPanelState, pending *state.PendingApproval, p theme.Palette, m locales.Messages) {
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          fmt.Sprintf("plan-picker-%d", tabID),
-		AnchorHandle: st.PickerBtnHandle,
-		Placement:    kit.PopoverBottom,
-		Align:        kit.PopoverAlignStart,
-		Width:        kit.PopoverWidthWide,
-		Label:        m.PlanPanelTab(),
-		OnClose:      func() { st.PickerOpen = false },
-		Body: func(_ ui.Element) {
-			if pending != nil && pending.PlanPayload != nil {
-				pp := pending.PlanPayload
-				reqID := pending.Req.ID
-				label := pp.Title
-				if strings.TrimSpace(label) == "" {
-					label = m.PlanPanelTab()
-				}
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:      fmt.Sprintf("plan-pick-pending-%d", tabID),
-					Icon:     icons.FileText,
-					Label:    label,
-					Selected: st.RequestID != "" && st.RequestID == reqID,
-					OnClick: func() {
-						st.Title = pp.Title
-						st.FilePath = pp.File
-						st.Markdown = pp.Plan
-						st.RequestID = reqID
-						st.Loading = false
-						st.Scroll.Y = 0
-						st.PickerOpen = false
-						a.loadPlanContentIfNeeded(st)
-					},
-				})
-			}
-			for idx, item := range st.Plans {
-				pl := item
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:      fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
-					Icon:     icons.FileText,
-					Label:    pl.Title,
-					Selected: st.RequestID == "" && pl.File == st.FilePath,
-					OnClick: func() {
-						st.Title = pl.Title
-						st.FilePath = pl.File
-						st.Markdown = pl.Plan
-						st.RequestID = ""
-						st.Loading = false
-						st.Scroll.Y = 0
-						st.PickerOpen = false
-						a.loadPlanContentIfNeeded(st)
-					},
-				})
-			}
-		},
-	})
 }
 
 func collectApprovedPlansCached(a *state.App, view *state.SessionView) []statewf.ApprovedPlanEntry {
@@ -268,10 +290,10 @@ func extractSelectedPlanQuote(docEl ui.Element) string {
 	var out []string
 	for _, part := range parts {
 		runes := []rune(part.Text)
-		s := min(max(part.Start, 0), len(runes))
-		e := min(max(part.End, s), len(runes))
-		if e > s {
-			if t := strings.TrimSpace(string(runes[s:e])); t != "" {
+		start := min(max(part.Start, 0), len(runes))
+		end := min(max(part.End, start), len(runes))
+		if end > start {
+			if t := strings.TrimSpace(string(runes[start:end])); t != "" {
 				out = append(out, t)
 			}
 		}
@@ -281,77 +303,4 @@ func extractSelectedPlanQuote(docEl ui.Element) string {
 		return string(r[:120]) + "…"
 	}
 	return joined
-}
-
-func (a *view) openPlanFileExternal(path string) {
-	if strings.TrimSpace(path) == "" {
-		return
-	}
-	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-	if pref != kit.PreferredEditorReveal {
-		if ed, ok := kit.PreferredEditorFor(pref); ok {
-			if err := kit.OpenPathInEditor(ed, path, 0); err != nil {
-				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-			return
-		}
-	}
-	if err := mygo.Shell.OpenPath(path); err != nil {
-		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-	}
-}
-
-func (a *view) buildPlanExternalAppMenu(c *ui.Context, tabID int, filePath string, anchor ui.Handle, open *bool, p theme.Palette, m locales.Messages) {
-	editors := kit.DetectInstalledEditors()
-	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          fmt.Sprintf("plan-ext-pop-%d", tabID),
-		AnchorHandle: anchor,
-		Placement:    kit.PopoverBottom,
-		Align:        kit.PopoverAlignEnd,
-		Width:        200,
-		Role:         ui.RoleMenu,
-		Label:        "切换外部应用",
-		OnClose:      func() { *open = false },
-		Body: func(_ ui.Element) {
-			for _, item := range editors {
-				ed := item
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
-					Icon:     icons.ExternalLink,
-					Label:    ed.Name,
-					Selected: pref == ed.ID,
-					OnClick: func() {
-						*open = false
-						a.Prefs.PreferredEditor = ed.ID
-						a.SavePreferences()
-						if err := kit.OpenPathInEditor(ed, filePath, 0); err != nil {
-							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-						}
-					},
-				})
-			}
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-				Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
-				Icon:     icons.FileText,
-				Label:    m.PreviewOpenDefault(),
-				Selected: pref == "",
-				OnClick: func() {
-					*open = false
-					if err := mygo.Shell.OpenPath(filePath); err != nil {
-						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-					}
-				},
-			})
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-				Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
-				Icon:  icons.FolderOpen,
-				Label: kit.PreferredEditorRevealLabel(m),
-				OnClick: func() {
-					*open = false
-					mygo.Shell.ShowItemInFolder(filePath)
-				},
-			})
-		},
-	})
 }

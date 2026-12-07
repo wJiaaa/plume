@@ -4,8 +4,6 @@ package startpane
 import (
 	"net"
 	"strings"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // LooksLikeDirectURL 判断用户输入是否属于明确的网页地址、本地回环地址或本地 HTML 文件路径。
@@ -197,7 +195,7 @@ func BuildFilteredSections(raw []SectionSnapshot, hiddenFn func(SectionID) bool,
 }
 
 // FirstMatchAction 返回当前筛选结果中的第一条可执行动作（快捷入口优先，其次首个命中分区首条）。
-func FirstMatchAction(quick []QuickEntry, sections []SectionSnapshot) func(*ui.Context) {
+func FirstMatchAction(quick []QuickEntry, sections []SectionSnapshot) func() {
 	for _, q := range quick {
 		if q.OnClick != nil {
 			return q.OnClick
@@ -217,24 +215,24 @@ func FirstMatchAction(quick []QuickEntry, sections []SectionSnapshot) func(*ui.C
 // 1. 明确网址或本地 HTML 直接在内置浏览器打开；
 // 2. 普通关键词优先触发首条本地匹配项；
 // 3. 无本地匹配项时用内置浏览器发起网页搜索。
-func HandleOmniboxSubmit(c *ui.Context, raw string, quick []QuickEntry, sections []SectionSnapshot, host Host) bool {
+func HandleOmniboxSubmit(raw string, quick []QuickEntry, sections []SectionSnapshot, host Host) bool {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return false
 	}
 	if LooksLikeDirectURL(trimmed) {
 		if host.OpenBrowserOmnibox != nil {
-			host.OpenBrowserOmnibox(c, trimmed)
+			host.OpenBrowserOmnibox(trimmed)
 			return true
 		}
 		return false
 	}
 	if act := FirstMatchAction(quick, sections); act != nil {
-		act(c)
+		act()
 		return true
 	}
 	if host.OpenBrowserOmnibox != nil {
-		host.OpenBrowserOmnibox(c, trimmed)
+		host.OpenBrowserOmnibox(trimmed)
 		return true
 	}
 	return false
