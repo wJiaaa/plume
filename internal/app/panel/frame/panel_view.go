@@ -89,9 +89,31 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 	})
 }
 
+// defaultSessionPanelWidth 基于与侧栏开合/拖拽无关的窗口基准宽计算未拖过宽度时的默认面板宽：
+// 宽窗（>= CompactWindowWidth）按默认侧栏宽折算参考工作区，避免收起或拖动侧栏时右侧面板跳宽；
+// 窄窗（无常驻侧栏）直接按窗口净宽计算。
+func defaultSessionPanelWidth(windowWidth float32, splitActive bool) float32 {
+	if windowWidth <= 0 {
+		return kit.PanelDefaultWidth
+	}
+	var refAvail float32
+	if windowWidth < kit.CompactWindowWidth {
+		refAvail = max(float32(0), windowWidth-2*kit.CardInset)
+	} else {
+		refAvail = max(float32(0), windowWidth-kit.SidebarDefaultWidth-kit.CardInset)
+	}
+	if refAvail <= 0 {
+		return kit.PanelDefaultWidth
+	}
+	if splitActive {
+		return min(kit.PanelDefaultWidth, float32(math.Round(float64(refAvail*splitPanelDefaultShare))))
+	}
+	return float32(math.Round(float64(refAvail * paneDefaultShare)))
+}
+
 // sessionPanelPreferredWidth 严格按当前会话解析面板宽度，不再读写全局 Prefs.PanelWidth 互相覆盖；
-// 已建会话未拖过宽度时单屏默认占工作区可用宽 40%，双分屏下默认占 30%（上限 420px）；空白页（sid == ""）沿用 Prefs.PanelWidth。
-func (a *view) sessionPanelPreferredWidth(sid string, available float32, splitActive bool) float32 {
+// 已建会话未拖过宽度时按窗口基准宽取单屏 40% / 双分屏 30%（上限 420px）；空白页（sid == ""）沿用 Prefs.PanelWidth。
+func (a *view) sessionPanelPreferredWidth(sid string, windowWidth float32, splitActive bool) float32 {
 	minW := kit.PanelMinWidth
 	if splitActive {
 		minW = splitPanelMinWidth
@@ -112,13 +134,7 @@ func (a *view) sessionPanelPreferredWidth(sid string, available float32, splitAc
 			return max(saved.Width, minW)
 		}
 	}
-	if available > 0 {
-		if splitActive {
-			return min(kit.PanelDefaultWidth, float32(math.Round(float64(available*splitPanelDefaultShare))))
-		}
-		return float32(math.Round(float64(available * paneDefaultShare)))
-	}
-	return kit.PanelDefaultWidth
+	return defaultSessionPanelWidth(windowWidth, splitActive)
 }
 
 func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState {

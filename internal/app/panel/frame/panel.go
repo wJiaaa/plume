@@ -9,7 +9,6 @@
 package frame
 
 import (
-	"math"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -225,7 +224,7 @@ func panelTabTooltip(tab *state.PanelTab, m locales.Messages) string {
 }
 
 // panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；严格按会话独立记忆，
-// 未拖过宽度时单屏默认占可用宽 40%，双分屏下默认占可用宽 30%（上限 420px）以给左右分屏留足拖动余量。
+// 未拖过宽度时按不随侧栏开合变化的窗口基准宽取单屏 40% / 双分屏 30%（上限 420px），仅在触碰当前可用空间上限时钳制。
 func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
 	splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
 	if windowWidth <= 0 {
@@ -240,7 +239,7 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 	if available <= 0 {
 		return 0, 0, 0
 	}
-	preferred := a.sessionPanelPreferredWidth(a.CurrentID, available, splitActive)
+	preferred := a.sessionPanelPreferredWidth(a.CurrentID, windowWidth, splitActive)
 	contentMin, panelMin := kit.ContentMinWidth, kit.PanelMinWidth
 	if splitActive {
 		splitMin := splitPaneMinWidth*2 + 2
@@ -266,11 +265,6 @@ func (a *view) finishPanelDrag() {
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
 func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32) (width float32, active bool) {
 	m := locales.In(c.Locale())
-	leftInset := float32(0)
-	if sidebarW <= 0 {
-		leftInset = kit.CardInset
-	}
-	avail := max(float32(0), winW-sidebarW-leftInset-kit.CardInset)
 	prefPtr := &a.Prefs.PanelWidth
 	defW := kit.PanelDefaultWidth
 	onCommit := a.SavePreferences
@@ -282,10 +276,7 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 		st := a.ensureSessionPanelWidthSlot(a.CurrentID)
 		prefPtr = &st.Width
 		splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
-		defaultTarget := float32(math.Round(float64(avail * paneDefaultShare)))
-		if splitActive {
-			defaultTarget = min(kit.PanelDefaultWidth, float32(math.Round(float64(avail*splitPanelDefaultShare))))
-		}
+		defaultTarget := defaultSessionPanelWidth(winW, splitActive)
 		defW = min(maxPanelW, max(minPanelW, defaultTarget))
 		onCommit = a.host.SyncCurrentSessionPanelPersistence
 		onReset = func() {
