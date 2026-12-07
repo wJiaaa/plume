@@ -263,7 +263,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
 		h.app.Prefs.ReduceMotion = "off"
-		h.app.SidebarOpen = false
+		// 无左侧 48px 活动栏时，760px（>= CompactWindowWidth 保留全屏按钮）展开侧栏后主卡片可用宽 504px (< 720px)，触发单屏上下堆叠。
+		h.app.SidebarOpen = true
 		h.app.Panels.PanelOpen = false
 		h.tester.SetSize(760, 660)
 		h.settle()

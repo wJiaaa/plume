@@ -172,10 +172,27 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 
-	// 1. 左侧活动栏通知铃已移除，确认不再渲染活动栏通知按钮。
-	if _, ok := h.tester.Find("通知"); ok {
-		t.Fatal("已移除左侧活动栏，不应再渲染旧活动栏通知按钮")
+	// 1. 侧栏左下角底栏通知按钮：点击弹出通知菜单且停在按钮上方，不越出窗口边界。
+	notifyBtn, ok := h.tester.Find("通知")
+	if !ok {
+		t.Fatal("找不到侧栏底栏通知按钮")
 	}
+	if err := h.tester.Click("通知"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	notifyCard, ok := h.tester.Find("暂无待查看通知")
+	if !ok {
+		t.Fatal("点击底栏通知按钮后未弹出通知菜单")
+	}
+	if notifyCard.Y+notifyCard.H > notifyBtn.Y+1 {
+		t.Fatalf("底栏通知菜单应位于按钮上方：card=%v btn=%v", notifyCard, notifyBtn)
+	}
+	if notifyCard.Y < kit.PopoverEdgeMargin-1 || notifyCard.Y+notifyCard.H > 760-kit.PopoverEdgeMargin+1 {
+		t.Fatalf("通知菜单越出窗口上下边界：card=%v", notifyCard)
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
 
 	// 2. 顶行标题右侧「⋯」会话菜单：贴在 28×28 按钮下方 8px、左缘对齐。
 	titleBtn, ok := h.tester.Find("会话操作")

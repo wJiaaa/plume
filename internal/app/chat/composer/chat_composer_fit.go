@@ -143,8 +143,8 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 	isChild := pc.cp.Mode == pane.ModeChild
 
 	metrics := ComposerFitMetrics{
-		// 内卡片左右各 1px 边框 + 工具栏 Padding(2, 12, 10, 12) 左右共 24px。
-		InnerW:              cardW - 2 - 24,
+		// 内卡片左右各 1px 边框 + 工具栏 Padding(2, 16, 10, 12) 左右共 28px。
+		InnerW:              cardW - 2 - 28,
 		PermFullW:           48 + permTextW, // padX(14) + icon(14) + 2*gap(8) + chevron(12)
 		PermIconW:           ComposerBarButtonSize,
 		ShowScreenshot:      a.showScreenshotInComposer(isChild),
@@ -175,7 +175,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 	m := locales.In(c.Locale())
 	isChild := pc.cp.Mode == pane.ModeChild
 	ctxInfo, hasCtx := a.contextUsageForPane(pc)
-	bar := ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(2, 12, 10, 12).
+	bar := ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(2, 16, 10, 12).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap)
 	extItemsW := ui.Local(bar, pc.scoped("composer-ext-items-w"), func() float32 { return 0 })
 	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel, *extItemsW)

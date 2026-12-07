@@ -852,8 +852,8 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 	if !ok || toggleOpen.X != toggleClosed.X || toggleOpen.Y != toggleClosed.Y {
 		t.Fatalf("面板开关开合时应原地不动：closed=%v open=%v", toggleClosed, toggleOpen)
 	}
-	if !h.tester.HasText("开始") || !h.tester.HasText("打开面板") || !h.tester.HasText("在会话工作区运行命令") {
-		t.Fatalf("打开后应渲染开始页标签与面板卡片，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("开始") || !h.tester.HasText("终端") || !h.tester.HasText("关闭开始") {
+		t.Fatalf("打开后应渲染开始页标签与极简面板入口列表，画面上是 %q", h.tester.Texts())
 	}
 	if _, ok := h.tester.Find("打开项目文件"); ok {
 		t.Fatal("顶行不应再出现独立的文件树快捷按钮，应统一收进 + 菜单")

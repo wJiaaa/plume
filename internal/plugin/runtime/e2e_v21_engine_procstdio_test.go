@@ -267,6 +267,9 @@ func e2eV21CopyACPPlugin(t *testing.T, dataDir string) string {
 	wd, err := os.Getwd()
 	e2eMust(t, err, "getwd")
 	srcRoot := filepath.Join(filepath.Clean(filepath.Join(wd, "..", "..", "..")), "plugins", e2eV21ACPPluginID)
+	if _, statErr := os.Stat(filepath.Join(srcRoot, "manifest.json")); errors.Is(statErr, os.ErrNotExist) {
+		t.Skipf("bundled plugin %s not present at %s; skipping v2.1 real sandbox E2E test", e2eV21ACPPluginID, srcRoot)
+	}
 	dstRoot := filepath.Join(dataDir, "local-plugins", e2eV21ACPPluginID)
 	var distSHA string
 	for _, rel := range []string{"manifest.json", "dist/index.mjs", "ui/settings.css", "ui/settings.html", "ui/settings.js"} {

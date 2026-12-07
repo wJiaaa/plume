@@ -659,6 +659,11 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	}
 
 	swRect := findVibrancySwitch()
+	if swRect.Y > 620 {
+		h.app.Settings.SettingsScroll.Y = swRect.Y - 360
+		h.settle()
+		swRect = findVibrancySwitch()
+	}
 	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
 	h.settle()
 	if h.app.Prefs.VibrancyEnabled() {

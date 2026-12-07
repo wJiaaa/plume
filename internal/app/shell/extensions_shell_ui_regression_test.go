@@ -457,14 +457,24 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	turnhost.OnWorkspaceOrSessionChanged(&h.app.App, sid, cwd)
 	h.settle()
 
-	// 1. UI P1-3：切至扩展页，旧对话标题不显示，Esc 不得触发 stopCurrent。
+	// 1. UI P1-3：切至扩展页，顶栏与扩展主区不得残留旧对话标题（收起常驻侧栏后全画面彻底不见），Esc 不得触发 stopCurrent。
 	stopped := false
 	h.app.Views[sid].Cancel = func() { stopped = true }
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.settle()
-	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
-		t.Fatalf("扩展页顶栏不得残留旧对话标题，画面=%q", h.tester.Texts())
+	for _, info := range h.tester.AccessAll() {
+		if info.Name == "旧对话专属标题XYZ" && (info.Bounds.Y < kit.MainToolbarHeight || info.Bounds.X >= kit.SidebarDefaultWidth) {
+			t.Fatalf("扩展页顶栏或主区不得残留旧对话标题：info=%+v", info)
+		}
 	}
+	prevSidebarOpen := h.app.SidebarOpen
+	h.app.SidebarOpen = false
+	h.settle()
+	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
+		t.Fatalf("收起侧栏后扩展页不得残留旧对话标题，画面=%q", h.tester.Texts())
+	}
+	h.app.SidebarOpen = prevSidebarOpen
+	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if stopped {

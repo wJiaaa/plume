@@ -346,15 +346,6 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 				}
 			})
 		}
-		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done && (cp == nil || !cp.IsChild()) {
-			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
-				if sid != "" && a.host.ForkAtMessageFor != nil {
-					a.host.ForkAtMessageFor(sid, m)
-				} else if a.host.ForkAtMessage != nil {
-					a.host.ForkAtMessage(m)
-				}
-			})
-		}
 		if a.RT != nil && a.RT.Plugins != nil {
 			a.RT.Plugins.BuildReplyActions(c, p, sid)
 		}
