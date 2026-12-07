@@ -77,8 +77,8 @@ func SplitPaneToggle[V ui.BoolValue](p theme.Palette, key, label, tip string, op
 	}
 
 	toggle := ui.ButtonBase().Key(key).Style(attrs...).Label(label).Expanded(open)
-	theme.AttachTooltip(toggle, tip, theme.TooltipBottom)
-	toggle.OnHover(hovered.Set).OnPress(pressed.Set)
+	theme.AttachTooltipWithHover(toggle, tip, theme.TooltipBottom, hovered.Set)
+	toggle.OnPress(pressed.Set)
 
 	ui.Effect(func() {
 		_ = hovered.Get()

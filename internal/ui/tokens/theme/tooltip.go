@@ -34,10 +34,21 @@ var tooltipCardStyle = s.Of(
 
 // AttachTooltip 为锚点控件附加统一视觉样式与指定优先方向的 Tooltip，并同步写入无障碍描述。
 func AttachTooltip(anchor ui.Element, text string, placement TooltipPlacement) ui.Element {
+	return AttachTooltipWithHover(anchor, text, placement, nil)
+}
+
+// AttachTooltipWithHover 为锚点控件附加指定方向 Tooltip，并与调用方自有的 onHover 回调安全串联（避免覆写单槽 OnHover）。
+func AttachTooltipWithHover(anchor ui.Element, text string, placement TooltipPlacement, onHover func(bool)) ui.Element {
 	if text == "" {
+		if onHover != nil {
+			anchor.OnHover(onHover)
+		}
 		return anchor
 	}
 	if placement == TooltipTop {
+		if onHover != nil {
+			anchor.OnHover(onHover)
+		}
 		return anchor.Tooltip(text)
 	}
 	anchor.Description(text)
@@ -59,6 +70,9 @@ func AttachTooltip(anchor ui.Element, text string, placement TooltipPlacement) u
 	}
 	ui.OnCleanup(stopTimer)
 	anchor.OnHover(func(in bool) {
+		if onHover != nil {
+			onHover(in)
+		}
 		stopTimer()
 		if !in {
 			open.Set(false)
@@ -69,8 +83,8 @@ func AttachTooltip(anchor ui.Element, text string, placement TooltipPlacement) u
 			delay = 600 * time.Millisecond
 		}
 		cancel = c.After(delay, func() { open.Set(true) })
-	}).OnPress(func(down bool) {
-		if down {
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
 			stopTimer()
 			open.Set(false)
 		}
