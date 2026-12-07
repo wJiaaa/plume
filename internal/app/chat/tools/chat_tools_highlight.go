@@ -280,7 +280,7 @@ func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEnt
 	return "", ui.Transparent
 }
 
-func (a *view) buildTailLiveThought(c *ui.Context, cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, p theme.Palette, reduced bool) {
+func (a *view) buildTailLiveThought(c *ui.Context, cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, fadeBg ui.Color, p theme.Palette, reduced bool) {
 	var elapsed time.Duration
 	if !liveThink.ThinkingStartedAt.IsZero() {
 		elapsed = max(time.Duration(0), c.Now().Sub(liveThink.ThinkingStartedAt))
@@ -288,7 +288,7 @@ func (a *view) buildTailLiveThought(c *ui.Context, cp *state.ChatPane, groupKey 
 	}
 	word := kit.LiveThinkingWord(elapsed)
 	ui.Box(c).Size(2, 2).Radius(1).Background(p.InkFaint.Alpha(0.45)).Shrink(0)
-	anim.PlumeRollText(c, paneScopedKey(cp, "grp-think-"+groupKey), word, word, 12.5, p.InkFaint, p.Ink, true, reduced)
+	anim.PlumeRollText(c, paneScopedKey(cp, "grp-think-"+groupKey), word, word, 12.5, p.InkFaint, p.Ink, fadeBg, true, reduced)
 	if elapsed >= time.Second {
 		ui.Text(c, kit.FormatElapsed(elapsed)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 	}

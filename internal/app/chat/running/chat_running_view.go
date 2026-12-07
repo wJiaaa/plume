@@ -201,7 +201,7 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 		if shownPhrase != "" {
 			// 对齐 Arc AI Chat：运行/思考状态统一启用 1.8s 轻盈流光扫过。
 			ui.Box(c).Width(6).Shrink(0)
-			anim.PlumeSwapText(c, paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), phraseKey, shownPhrase, 13, p.InkFaint, p.Ink, true, reduced)
+			anim.PlumeSwapText(c, paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), phraseKey, shownPhrase, 13, p.InkFaint, p.Ink, p.Shell, true, reduced)
 		}
 		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-elapsed"), true, shownPhrase != "", sep, reduced, readoutText(kit.FormatElapsed(elapsed)))
 		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-tokens"), shownTokens > 0, true, sep, reduced, readoutText("↓ "+kit.FormatTokens(shownTokens)+" tokens"))
@@ -219,7 +219,7 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 				litCol = p.Warning.Mix(p.Ink, 0.45)
 			}
 			// 换了一种状态才滚；停住时秒数在走只缓宽度（对齐 RollWords rollKey）。
-			anim.PlumeRollText(c, paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)), shownStatus.key, shownStatus.text, 13, baseCol, litCol, true, reduced)
+			anim.PlumeRollText(c, paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)), shownStatus.key, shownStatus.text, 13, baseCol, litCol, p.Shell, true, reduced)
 		})
 	})
 }

@@ -135,8 +135,10 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 				Padding(0, 8, 0, 2).Radius(p.RPill).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Label(msgs.ChatThinkingLabel(summaryText)).Expanded(open)
 			hdrBg := ui.Transparent
+			fadeBg := p.Shell
 			if hdr.Hovered() {
 				hdrBg = p.CardHover
+				fadeBg = p.CardHover.Over(p.Shell)
 			}
 			fg := anim.ChevronHoverColor(p, hdr, "think-hdr-fg", hdr.Hovered(), p.InkMuted, p.Ink)
 			p.Hover(hdr.Background(hdrBg))
@@ -147,7 +149,7 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 					if live {
 						swapKey = "live:" + summaryText
 					}
-					anim.PlumeSwapText(c, paneScopedKey(cp, "think-word-"+stateKey), swapKey, summaryText, 13, fg, p.Ink, live, reduced)
+					anim.PlumeSwapText(c, paneScopedKey(cp, "think-word-"+stateKey), swapKey, summaryText, 13, fg, p.Ink, fadeBg, live, reduced)
 					if live && elapsedText != "" {
 						ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
 						ui.Text(c, elapsedText).FontSize(12.5).TextColor(fg).FontFeatures("tnum").SingleLine().Shrink(0)

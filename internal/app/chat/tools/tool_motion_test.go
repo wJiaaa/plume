@@ -322,7 +322,7 @@ func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
 	phrase := "短句"
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(420, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			anim.PlumeSwapText(c, "swap-demo", phrase, phrase, 13.5, baseCol, litCol, true, false)
+			anim.PlumeSwapText(c, "swap-demo", phrase, phrase, 13.5, baseCol, litCol, ui.Color{}, true, false)
 			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 420, 32)
@@ -374,7 +374,7 @@ func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
 	reducedPhrase := "短句"
 	ttRed := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(420, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			anim.PlumeSwapText(c, "swap-reduced", reducedPhrase, reducedPhrase, 13.5, baseCol, litCol, true, true)
+			anim.PlumeSwapText(c, "swap-reduced", reducedPhrase, reducedPhrase, 13.5, baseCol, litCol, ui.Color{}, true, true)
 			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 420, 32)
@@ -393,7 +393,7 @@ func TestToolMotionSwapAndRollTextCrossfadeAndWidth(t *testing.T) {
 	rollWord := "思考中"
 	ttRoll := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(360, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			anim.PlumeRollText(c, "roll-demo", rollWord, rollWord, 12.5, baseCol, litCol, true, false)
+			anim.PlumeRollText(c, "roll-demo", rollWord, rollWord, 12.5, baseCol, litCol, ui.Color{}, true, false)
 			ui.Text(c, "MARK").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 360, 32)

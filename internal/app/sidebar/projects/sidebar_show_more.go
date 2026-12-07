@@ -61,7 +61,7 @@ func (a *view) buildProjectShowMore(
 			ui.Box(c).Size(14, 14).Shrink(0).Center().Children(func() {
 				ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(fg)
 			})
-			anim.PlumeRollText(c, keyPrefix+"-more-roll", rollKey, moreText, 13, fg, fg, false, reduced)
+			anim.PlumeRollText(c, keyPrefix+"-more-roll", rollKey, moreText, 13, fg, fg, p.SidebarSurface, false, reduced)
 		})
 	}
 

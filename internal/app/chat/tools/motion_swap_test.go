@@ -41,7 +41,7 @@ func TestSwapSameKeyOnlyEasesWidth(t *testing.T) {
 	key, text := "call:now", "正在浏览 ./"
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Size(520, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			anim.PlumeSwapText(c, "same-key", key, text, 13.5, base, lit, false, false)
+			anim.PlumeSwapText(c, "same-key", key, text, 13.5, base, lit, ui.Color{}, false, false)
 			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
 		})
 	}, 520, 32)
@@ -170,5 +170,124 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	if !hasTextContaining(tt, "motion.go失败") {
 		t.Fatalf("「失败」应与标签连成一句（旧 LabelWords + Marks），画面上是 %q", tt.Texts())
+	}
+}
+
+// TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter 复现并防护流式写文件时胶囊末尾「行」字闪烁：
+// 1. 同位数行数变化（110 -> 111 -> ... -> 125）不得因比例数字宽度差异引起胶囊宽度抖动；
+// 2. 无论行号变化还是跨位增宽（99 -> 100），胶囊内部右缘渐隐都不得透出外层 Shell 黑块，且缩小态不画右缘遮罩。
+func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
+	makePartial := func(lines int) string {
+		return `{"content":"` + strings.Repeat(`a\n`, lines-1) + `a`
+	}
+	p := kit.PlumePalette(true, ui.Hex("#339cff"), 0)
+	p.Shell = ui.RGB(5, 5, 5)
+	pillBg := p.Ink.Alpha(0.06).Over(p.Shell)
+
+	a := &state.App{}
+	view := &state.SessionView{}
+	tc := &state.ToolCallEntry{
+		Id:           "w1",
+		Name:         "write",
+		Pending:      true,
+		PartialInput: makePartial(99),
+	}
+	members := []state.ToolGroupMember{{Call: tc}}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		anim.ApplyPlumeThemeContextWithFont(c, p, "")
+		ui.Column(c).Fill().Background(p.Shell).Padding(8).Children(func() {
+			chattools.BuildToolGroup(a, &chattools.Host{}, c, view, "write-stream", members, true, p)
+		})
+	}, 420, 60)
+	tt.SetScale(2)
+	tt.Advance(500 * time.Millisecond)
+
+	findPillBounds := func() ui.Rect {
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleButton && strings.HasPrefix(acc.Name, "正在新建文件") {
+				return acc.Bounds
+			}
+		}
+		t.Fatalf("未找到流式写文件胶囊按钮，实际文本=%q", tt.Texts())
+		return ui.Rect{}
+	}
+
+	assertNoShellDarkBoxInsidePill := func(stage string) {
+		b := findPillBounds()
+		img := tt.Image()
+		// 胶囊物理像素矩形（2x 缩放），避开左右圆角端帽与上下 3px 边缘，只检查文本行所在的中段内部区域。
+		x0 := int((b.X + 26) * 2)
+		x1 := int((b.X + b.W - 8) * 2)
+		y0 := int((b.Y + 4) * 2)
+		y1 := int((b.Y + b.H - 4) * 2)
+		minR := 255
+		minX, minY := -1, -1
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if r := int(img.Pix[img.PixOffset(x, y)]); r < minR {
+					minR, minX, minY = r, x, y
+				}
+			}
+		}
+		// 胶囊底色约 RGB(19,19,19)，外层 Shell 为 RGB(5,5,5)；任何比胶囊底色低超过 2 的像素都意味着错把 Shell 色画进了胶囊。
+		if minR < int(pillBg.R)-2 {
+			t.Fatalf("%s 胶囊内部出现低于胶囊底色的暗块：minR=%d at (%d,%d)，pillBg.R=%d shell.R=%d",
+				stage, minR, minX, minY, pillBg.R, p.Shell.R)
+		}
+	}
+
+	// 1. 跨位增宽（99 -> 100）：宽度合理增大，但过渡帧内胶囊里绝不能出现外层 Shell 暗块。
+	tc.PartialInput = makePartial(100)
+	tt.Frame()
+	for _, step := range []time.Duration{16 * time.Millisecond, 32 * time.Millisecond, 64 * time.Millisecond} {
+		assertNoShellDarkBoxInsidePill("99->100 增宽过渡")
+		tt.Advance(step)
+	}
+	tt.Advance(400 * time.Millisecond)
+
+	// 2. 同位数递增（100 -> 125，包含 109->110->111->112 与 116->117->118）：胶囊宽度保持稳定且全程无暗块。
+	baseW := findPillBounds().W
+	for lines := 101; lines <= 125; lines++ {
+		tc.PartialInput = makePartial(lines)
+		tt.Frame()
+		assertNoShellDarkBoxInsidePill("同位数递增首帧")
+		tt.Advance(16 * time.Millisecond)
+		assertNoShellDarkBoxInsidePill("同位数递增次帧")
+		tt.Advance(16 * time.Millisecond)
+		if gotW := findPillBounds().W; gotW < baseW-0.5 || gotW > baseW+0.5 {
+			t.Fatalf("已写 %d 行时胶囊宽度发生抖动：got=%.3f base=%.3f", lines, gotW, baseW)
+		}
+	}
+}
+
+// TestSwapShrinkDoesNotMaskVisibleTail 验证同一 swapKey 变窄（w > targetW）时不画右缘遮罩，
+// 防止原本完整可见的末尾字形被渐隐条误盖。
+func TestSwapShrinkDoesNotMaskVisibleTail(t *testing.T) {
+	shell := ui.RGB(10, 10, 10)
+	pillBg := ui.RGB(40, 40, 40)
+	text := "正在新建文件 非常长的临时路径名称.html"
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(pillBg).Padding(8).Children(func() {
+			// 刻意传入对比明显的 fadeBg=shell，若缩小态仍绘制右缘渐隐则会把 pillBg 拉暗到接近 10。
+			anim.PlumeSwapText(c, "shrink-no-fade", "same", text, 13, ui.Hex("#cccccc"), ui.Hex("#ffffff"), shell, false, false)
+		})
+	}, 360, 48)
+	tt.Advance(500 * time.Millisecond)
+
+	text = "正在新建文件"
+	tt.Frame()
+	tt.Advance(16 * time.Millisecond)
+	img := tt.Image()
+	minR := 255
+	for y := 10; y < 38; y++ {
+		for x := 8; x < 350; x++ {
+			if r := int(img.Pix[img.PixOffset(x, y)]); r < minR {
+				minR = r
+			}
+		}
+	}
+	if minR < int(pillBg.R)-2 {
+		t.Fatalf("变窄过渡期间不应画右缘遮罩：minR=%d，pillBg.R=%d fadeBg.R=%d", minR, pillBg.R, shell.R)
 	}
 }

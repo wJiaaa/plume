@@ -362,7 +362,7 @@ func buildCardCaption(c *ui.Context, pal theme.Palette, key, text string, reduce
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	anim.PlumeRollText(c, key, text, text, theme.FontControl, pal.InkMuted, pal.InkMuted, false, reduced)
+	anim.PlumeRollText(c, key, text, text, theme.FontControl, pal.InkMuted, pal.InkMuted, pal.Shell, false, reduced)
 }
 
 func (p *Plugin) checkCardFlash(now time.Time, callID string, recs []domain.Record) (flashing, needScroll bool) {

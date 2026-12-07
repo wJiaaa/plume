@@ -60,13 +60,13 @@ func toolMarkSpans(m locales.Messages, marks toolMarks, fontSize float32, p them
 func toolLabelSpans(lbl ToolCallLabel, verbCol, subjectCol, noteCol ui.Color, fontSize float32) []ui.Span {
 	spans := make([]ui.Span, 0, 3)
 	if lbl.Verb != "" {
-		spans = append(spans, ui.Span{Text: lbl.Verb, Size: fontSize, Color: verbCol})
+		spans = append(spans, ui.Span{Text: lbl.Verb, Size: fontSize, Color: verbCol, Features: "tnum"})
 	}
 	if lbl.Subject != "" {
-		spans = append(spans, ui.Span{Text: " " + lbl.Subject, Size: fontSize, Color: subjectCol})
+		spans = append(spans, ui.Span{Text: " " + lbl.Subject, Size: fontSize, Color: subjectCol, Features: "tnum"})
 	}
 	if lbl.Note != "" {
-		spans = append(spans, ui.Span{Text: " " + lbl.Note, Size: fontSize, Color: noteCol})
+		spans = append(spans, ui.Span{Text: " " + lbl.Note, Size: fontSize, Color: noteCol, Features: "tnum"})
 	}
 	return spans
 }
@@ -74,10 +74,10 @@ func toolLabelSpans(lbl ToolCallLabel, verbCol, subjectCol, noteCol ui.Color, fo
 // toolWordsSwap 画工具标题或工具行的那句话。swapKey 换了才交叉淡入淡出（跑着→跑完、说明晚到），
 // 同一 swapKey 里字变长（参数流进来、汇总的数在长）只缓宽度。glide 时整句扫光（点名的对象和附注跟着一起扫，
 // 对齐 .plume-glide .tool-label-subject 透明），句尾记号保持各自的颜色画在后面。
-func toolWordsSwap(c *ui.Context, key, swapKey, plain string, glide bool, words, marks []ui.Span, fontSize float32, p theme.Palette, reduced bool) {
+func toolWordsSwap(c *ui.Context, key, swapKey, plain string, glide bool, words, marks []ui.Span, fontSize float32, fadeBg ui.Color, p theme.Palette, reduced bool) {
 	var width, height float32
 	if glide {
-		width, height = c.MeasureText(0, ui.Span{Text: plain, Size: fontSize})
+		width, height = c.MeasureText(0, ui.Span{Text: plain, Size: fontSize, Features: "tnum"})
 		if len(marks) > 0 {
 			markW, _ := c.MeasureText(0, marks...)
 			width += markW
@@ -103,7 +103,7 @@ func toolWordsSwap(c *ui.Context, key, swapKey, plain string, glide bool, words,
 			text.SingleLine().Shrink(1).MinWidth(0)
 		}
 	}
-	anim.PlumeSwapContent(c, key, swapKey, width, max(height, fontSize*1.45), anim.SwapStyleSwap, reduced, draw)
+	anim.PlumeSwapContent(c, key, swapKey, width, max(height, fontSize*1.45), anim.SwapStyleSwap, fadeBg, reduced, draw)
 }
 
 // toolSwapKey 对齐旧 ToolGroup 的 swapKey：跑着还是跑完、有没有说明，三者之一变了才算换了一句。

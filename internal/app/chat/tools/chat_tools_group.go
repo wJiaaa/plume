@@ -181,11 +181,11 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 						if current != nil {
 							words = toolLabelSpans(currentLbl, baseFg, p.Ink, p.InkFaint, 12.5)
 						} else {
-							words = []ui.Span{{Text: shownHeadline, Size: 12.5, Color: baseFg}}
+							words = []ui.Span{{Text: shownHeadline, Size: 12.5, Color: baseFg, Features: "tnum"}}
 						}
 					}
 					toolWordsSwap(c, paneScopedKey(cp, "grp-swap-"+groupKey), swapKey, shownHeadline, headGlide, words,
-						toolMarkSpans(m, marks, 12.5, p), 12.5, p, reduced)
+						toolMarkSpans(m, marks, 12.5, p), 12.5, ringBg, p, reduced)
 					if !headGlide && len(badges) > 1 {
 						renderBrandBadgeCluster(c, badges, ringBg, p.DarkMix)
 					}
@@ -197,7 +197,7 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 						ui.Text(c, srcText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
 					if tailLiveThink != nil && runningCount == 0 {
-						a.buildTailLiveThought(c, cp, groupKey, tailLiveThink, p, reduced)
+						a.buildTailLiveThought(c, cp, groupKey, tailLiveThink, ringBg, p, reduced)
 					}
 					if expandable {
 						anim.ToolChevron(c, paneScopedKey(cp, "toolgrp-chev-"+groupKey), open, true, baseFg, reduced)
@@ -320,8 +320,10 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 			row.Cursor(ui.CursorPointer).Expanded(tc.Expanded)
 		}
 		hovered := expandable && row.Hovered()
+		rowBg := p.Shell
 		if hovered {
 			row.Background(p.CardHover)
+			rowBg = p.CardHover.Over(p.Shell)
 		}
 		verbCol, subjectCol := p.InkMuted, p.Ink
 		if running || tc.Expanded || hovered {
@@ -348,7 +350,7 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 					marks = toolMarkSpans(m, toolMarks{status: statusMark, added: tc.DiffAdded, removed: tc.DiffRemoved}, 13, p)
 				}
 				toolWordsSwap(c, itemKey+"-swap", toolSwapKey("row", live, lbl), lbl.plainText(), live,
-					toolLabelSpans(lbl, verbCol, subjectCol, p.InkFaint, 13), marks, 13, p, reduced)
+					toolLabelSpans(lbl, verbCol, subjectCol, p.InkFaint, 13), marks, 13, rowBg, p, reduced)
 				if live && a.hasPendingApprovalForCall(tc.Id) {
 					ui.Text(c, m.ApprovalWaitingTag()).FontSize(12).FontWeight(500).TextColor(p.Warning).SingleLine().Shrink(0)
 				}

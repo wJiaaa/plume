@@ -41,9 +41,9 @@ type swapState struct {
 
 // plumeSwapContent 画一格会换句的内容。swapKey 变了才算换了一句：旧句原地淡出、新句淡入（或落入）；
 // swapKey 不变而内容变宽变窄（参数流进来、句尾多了「失败」「+3 −1」）不淡，只把宽度从此刻画着的宽缓过去。
-// contentW 是内容的自然宽度，draw 画内容，moving 为真时宽度还在缓：这时只裁不打省略号、右沿 18px 渐隐，
-// 新句从左往右露出来；停下后才按框宽打省略号。
-func PlumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32, style swapStyle, reduced bool, draw func(moving bool)) {
+// contentW 是内容的自然宽度，fadeBg 为宿主背景色（零值回退画布底色），draw 画内容，moving 为真时宽度还在缓：
+// 这时只裁不打省略号，仅在向右溢出裁切时补右缘渐隐，停下后才按框宽打省略号。
+func PlumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32, style swapStyle, fadeBg ui.Color, reduced bool, draw func(moving bool)) {
 	targetW := float32(0)
 	if contentW > 0 {
 		targetW = contentW + 2
@@ -97,12 +97,17 @@ func PlumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32
 	}
 	wrap.Width(w)
 
-	// 宽度过渡期间右端 18px 柔化渐隐，用纯 GPU 叠加条替代 MaskLinearGradient，宽度稳定后自动撤掉。
+	// 宽度过渡期间：仅在容器窄于目标宽度（右侧确实被裁切）时以宿主底色补右缘柔化渐隐，
+	// 渐隐宽度随剩余溢出平滑收敛至 0，避免变窄或微幅跳动时盖住末尾字形。
 	moving := !reduced && math.Abs(float64(w-targetW)) > 0.5
-	if moving && w > 4 {
-		bg := plumeCurrentShellColor(c)
+	overflow := targetW - w
+	if !reduced && overflow > 0.5 && w > 4 {
+		bg := fadeBg
+		if bg.A == 0 {
+			bg = plumeCurrentShellColor(c)
+		}
 		wrap.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			fadeW := min(float32(18), r.W)
+			fadeW := min(float32(18), overflow, r.W)
 			if fadeW <= 0.5 || r.H <= 0 {
 				return
 			}
@@ -142,28 +147,28 @@ func plumeTextSwapLayer(c *ui.Context, text string, fontSize float32, baseCol, l
 		case glide:
 			PlumeGlideText(c, text, fontSize, baseCol, litCol, reduced)
 		case moving:
-			ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).NoWrap()
+			ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).FontFeatures("tnum").NoWrap()
 		default:
-			ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 		}
 	}
 }
 
 // plumeAnimatedText 是一句纯文字的换句：按 swapKey 换句，同一 swapKey 里字变了只缓宽度。
-func plumeAnimatedText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol ui.Color, glide bool, style swapStyle, reduced bool) {
-	textW, textH := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
-	PlumeSwapContent(c, key, swapKey, textW, max(textH, fontSize*1.45), style, reduced,
+func plumeAnimatedText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol, fadeBg ui.Color, glide bool, style swapStyle, reduced bool) {
+	textW, textH := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Features: "tnum"})
+	PlumeSwapContent(c, key, swapKey, textW, max(textH, fontSize*1.45), style, fadeBg, reduced,
 		plumeTextSwapLayer(c, text, fontSize, baseCol, litCol, glide, reduced))
 }
 
 // plumeRollText 对齐旧 Plume RollWords：rollKey 换了才滚（旧词 120ms 柔和淡出、新词从上方 5px 以 200ms 落入），
-// 同一 rollKey 里字变了（停住时秒数在走）只缓宽度；宽度推开后续内容，变宽期间右沿 18px 渐隐。
-func PlumeRollText(c *ui.Context, key, rollKey, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) {
-	plumeAnimatedText(c, key, rollKey, text, fontSize, baseCol, litCol, glide, swapStyleRoll, reduced)
+// 同一 rollKey 里字变了（停住时秒数在走）只缓宽度；宽度推开后续内容，变宽裁切期间右沿以 fadeBg 柔化渐隐。
+func PlumeRollText(c *ui.Context, key, rollKey, text string, fontSize float32, baseCol, litCol, fadeBg ui.Color, glide, reduced bool) {
+	plumeAnimatedText(c, key, rollKey, text, fontSize, baseCol, litCol, fadeBg, glide, swapStyleRoll, reduced)
 }
 
 // plumeSwapText 对齐旧 Plume SwapText：swapKey 换了才原地交叉淡入淡出（旧句 120ms 淡出、新句 200ms 淡入），
-// 同一 swapKey 里字变了（参数流进来、汇总的数在长）只缓宽度，附带右沿 18px 渐隐遮罩，防止推挤后续箭头与读数跳动。
-func PlumeSwapText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol ui.Color, glide, reduced bool) {
-	plumeAnimatedText(c, key, swapKey, text, fontSize, baseCol, litCol, glide, SwapStyleSwap, reduced)
+// 同一 swapKey 里字变了（参数流进来、汇总的数在长）只缓宽度，变宽裁切期间右沿以 fadeBg 柔化渐隐，防止推挤后续箭头与读数跳动。
+func PlumeSwapText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol, fadeBg ui.Color, glide, reduced bool) {
+	plumeAnimatedText(c, key, swapKey, text, fontSize, baseCol, litCol, fadeBg, glide, SwapStyleSwap, reduced)
 }

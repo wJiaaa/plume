@@ -148,13 +148,13 @@ func plumeGlideBandParams(spanW, h, phase float32) (tile, half, center float32, 
 // plumeGlideText 画扫光文字（每 1.3s 一道，见 plumeGlideShader），支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
 func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, reduced bool) {
 	if reduced {
-		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 		return
 	}
-	// 先按稳定占位建框并按 (text, fontSize) 缓存 MeasureText 结果，避免每帧重复测字。
+	// 先按稳定占位建框并按 (text, fontSize) 缓存 MeasureText 结果，启用 tnum 防止实时数字跳动触发宽度重排。
 	box := ui.Box(c).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text)
 	gc := ui.Local(box, "glide-measure", func() textGlyphRunCache { return textGlyphRunCache{} })
-	gc.ensure(c, text, fontSize, 0)
+	gc.ensure(c, text, fontSize, 0, "tnum")
 	textW, textH := gc.width, gc.height
 	h := max(textH, fontSize*1.45)
 	boxW := float32(0)
@@ -173,16 +173,17 @@ func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 		drawY := r.Y + (r.H-textH)/2
 		spanW := max(float32(1), min(r.W, textW))
 		tile, half, center, hits := plumeGlideBandParams(spanW, max(textH, 1), phase)
+		baseSpan := ui.Span{Text: text, Size: fontSize, Color: baseCol, Features: "tnum"}
 		if !hits {
-			// 周期中约 55% 时间光带完全位于字区之外，直接走原生单次 Text 零着色器开销且逐像素等价。
-			painter.Text(r.X, drawY, text, fontSize, baseCol)
+			// 周期中约 55% 时间光带完全位于字区之外，直接走单次绘制零着色器开销且逐像素等价。
+			painter.RichText(r.X, drawY, 0, baseSpan)
 			return
 		}
 		if painter.Accelerated() {
 			values.Color(plumeGlideBaseColor, baseCol).Color(plumeGlideLitColor, litCol).
 				Float(plumeGlidePhaseVar, phase).Float(plumeGlideSpanWidth, spanW)
 			PlumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{Values: values}, func() {
-				painter.Text(r.X, drawY, text, fontSize, baseCol)
+				painter.RichText(r.X, drawY, 0, baseSpan)
 			})
 			return
 		}
@@ -213,13 +214,13 @@ func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 				continue
 			}
 			if col != runCol {
-				spans = append(spans, ui.Span{Text: text[gc.byteOffs[runStart]:gc.byteOffs[i]], Size: fontSize, Color: runCol})
+				spans = append(spans, ui.Span{Text: text[gc.byteOffs[runStart]:gc.byteOffs[i]], Size: fontSize, Color: runCol, Features: "tnum"})
 				runStart = i
 				runCol = col
 			}
 		}
 		if n > 0 {
-			spans = append(spans, ui.Span{Text: text[gc.byteOffs[runStart]:], Size: fontSize, Color: runCol})
+			spans = append(spans, ui.Span{Text: text[gc.byteOffs[runStart]:], Size: fontSize, Color: runCol, Features: "tnum"})
 		}
 		gc.spans = spans
 		painter.RichText(r.X, drawY, 0, spans...)

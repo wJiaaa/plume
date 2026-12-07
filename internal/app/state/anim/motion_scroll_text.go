@@ -81,7 +81,7 @@ func plumeScrollTextCore(c *ui.Context, key, text string, fontSize float32, weig
 	bounds := wrap.Bounds()
 	boxW := bounds.W
 	mc := ui.Local(wrap, "plume-scroll-tw", func() scrollTextMeasureCache { return scrollTextMeasureCache{} })
-	mc.runs.ensure(c, text, fontSize, weight)
+	mc.runs.ensure(c, text, fontSize, weight, "")
 	textW := mc.runs.width
 	textH := mc.runs.height
 	clipped := boxW > 10 && textW > boxW+1
@@ -301,6 +301,7 @@ type textGlyphRunCache struct {
 	font     string
 	fontSize float32
 	weight   int
+	features string
 	width    float32
 	height   float32
 	valid    bool
@@ -310,16 +311,16 @@ type textGlyphRunCache struct {
 	spans    []ui.Span
 }
 
-func (gc *textGlyphRunCache) ensure(c *ui.Context, text string, fontSize float32, weight int) {
+func (gc *textGlyphRunCache) ensure(c *ui.Context, text string, fontSize float32, weight int, features string) {
 	font := ""
 	if th := c.Theme(); th != nil {
 		font = th.Font
 	}
-	if gc.valid && gc.text == text && gc.font == font && gc.fontSize == fontSize && gc.weight == weight {
+	if gc.valid && gc.text == text && gc.font == font && gc.fontSize == fontSize && gc.weight == weight && gc.features == features {
 		return
 	}
-	gc.width, gc.height = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight})
-	gc.text, gc.font, gc.fontSize, gc.weight, gc.valid = text, font, fontSize, weight, true
+	gc.width, gc.height = c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: weight, Features: features})
+	gc.text, gc.font, gc.fontSize, gc.weight, gc.features, gc.valid = text, font, fontSize, weight, features, true
 	gc.byteOffs = gc.byteOffs[:0]
 	gc.midX = gc.midX[:0]
 }
@@ -334,7 +335,7 @@ func (gc *textGlyphRunCache) ensureRuneMids(painter *ui.Painter) {
 	for i := 0; i < len(s); {
 		_, sz := utf8.DecodeRuneInString(s[i:])
 		next := i + sz
-		w, _ := painter.MeasureText(0, ui.Span{Text: s[:next], Size: gc.fontSize, Weight: gc.weight})
+		w, _ := painter.MeasureText(0, ui.Span{Text: s[:next], Size: gc.fontSize, Weight: gc.weight, Features: gc.features})
 		gc.byteOffs = append(gc.byteOffs, next)
 		gc.midX = append(gc.midX, (prevX+w)*0.5)
 		prevX = w
