@@ -200,7 +200,7 @@ func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
 
 // openAttachmentTargetFor 复刻 Electron attachmentActions.openOrPreview（待发附件委托给统一实现）。
 func (a *view) openAttachmentTargetFor(pc paneComposer, att state.PendingAttachment) {
-	a.openSentAttachmentTargetFor(pc.sid, pendingAsSentAttachment(att), func() {
+	a.openSentAttachmentTargetFor(pc.sid(), pendingAsSentAttachment(att), func() {
 		a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
 	})
 }

@@ -70,12 +70,12 @@ func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
 		added = append(added, att)
 	}
 	if len(added) > 0 {
-		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, added, "")
 		if cp != nil && !a.IsLegacyPrimaryPane(cp) {
 			cp.Composer.PendingFocus = true
 		} else {
 			a.Composer.PendingFocus = true
 		}
+		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, added, "")
 		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
 			deskwin.NotifyPopoutWindows(a)
 		}

@@ -18,6 +18,7 @@ type Host struct {
 	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error
 	SyncCurrentSessionPanelPersistence func()
 	ToggleSidebarClean                 func()
+	ToggleTerminalPanel                func()
 }
 
 func (h *Host) orEmpty() *Host {

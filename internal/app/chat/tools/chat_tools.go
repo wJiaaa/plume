@@ -17,15 +17,11 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-type ToolCallLabel struct {
-	Verb    string
-	Subject string
-	Note    string
-}
+type ToolCallLabel struct{ Verb, Subject, Note string }
 
 // CountStreamedContentLines 轻量统计流式 write 参数 `"content"` 字段已写出的换行数（对齐 streamedLines）。
 func CountStreamedContentLines(partial string) int {
-	needle := `"content"`
+	const needle = `"content"`
 	idx := strings.Index(partial, needle)
 	if idx < 0 {
 		return 0
@@ -285,6 +281,9 @@ func paneScopedKey(cp *state.ChatPane, name string) string {
 
 func paneSessionID(a *state.App, cp *state.ChatPane) string {
 	if cp != nil {
+		if a != nil && a.IsLegacyPrimaryPane(cp) {
+			a.EnsurePanes()
+		}
 		return cp.SessionID
 	}
 	if a != nil {
@@ -384,4 +383,15 @@ func buildAskReplyValues(ap *statewf.AskUserPayload, selected map[int]bool, cust
 		}
 	}
 	return statewf.AskUserReply{}, false
+}
+
+func collapseShrinkHeight(shown ui.Reader[float32], bodyEl ui.Element) float32 {
+	var h float32
+	if shown != nil {
+		h = ui.Untrack(shown.Get)
+	}
+	if bodyEl.Valid() {
+		h = max(h, bodyEl.Bounds().H)
+	}
+	return h
 }

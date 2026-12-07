@@ -26,10 +26,10 @@ func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
 }
 
 func (a *view) contextUsageForPane(pc paneComposer) (state.ContextUsageInfo, bool) {
-	if pc.sid == "" && !pc.isLegacy {
-		return state.ContextUsageInfo{}, false
+	if sid := pc.sid(); sid != "" || pc.isLegacy {
+		return a.contextUsageForSession(sid)
 	}
-	return a.contextUsageForSession(pc.sid)
+	return state.ContextUsageInfo{}, false
 }
 
 func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo, bool) {
@@ -283,7 +283,7 @@ func (a *view) activeCommandArgHintFor(m locales.Messages, pc paneComposer) (str
 	if invName == "" {
 		return "", "", false
 	}
-	wantKey := pc.cwd + "\x00" + a.DataDir
+	wantKey := pc.cwd() + "\x00" + a.DataDir
 	if invName != "clear" && invName != "commands" && invName != "compact" && invName != "plan" && (pc.ac.ExtCacheKey != wantKey || pc.ac.ExtCacheAt.IsZero()) {
 		a.ensureLocalExtensionsLoadedFor(pc)
 	}
@@ -371,13 +371,14 @@ func (a *view) buildExternalComposerItemsFor(p theme.Palette, pc paneComposer, o
 	}
 	row := ui.Row().Key(pc.scoped("composer-ext-items")).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(composerBarGap))
 	rendered := false
-	row.Children(func() { rendered = a.RT.Plugins.BuildComposerItems(p, pc.sid) })
+	row.Children(func() { rendered = a.RT.Plugins.BuildComposerItems(p, pc.sid()) })
 	if onWidth != nil {
 		if !rendered {
 			onWidth(0)
 			return
 		}
-		ui.Watch(func() float32 { return row.Size().Get().Width }, func(w, _ float32) { onWidth(w) })
+		rowSize := row.Size()
+		ui.Watch(func() float32 { return rowSize.Get().Width }, func(w, _ float32) { onWidth(w) })
 	}
 }
 
@@ -385,15 +386,14 @@ func (a *view) buildExternalComposerHintFor(p theme.Palette, pc paneComposer) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
-	showMemo := ui.NewMemo(func() bool {
+	ui.Show(ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
-		return a.RT.Plugins.HasComposerHint(pc.sid)
-	})
-	ui.Show(showMemo, func() {
+		return a.RT.Plugins.HasComposerHint(pc.sid())
+	}), func() {
 		ui.Column().Key(pc.scoped("composer-ext-hint")).Style(s.Width(s.Fill), s.Padding(0, 16, 6, 16)).Children(func() {
 			ui.Dynamic(func() {
 				a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
-				a.RT.Plugins.BuildComposerHint(p, pc.sid)
+				a.RT.Plugins.BuildComposerHint(p, pc.sid())
 			})
 		})
 	})

@@ -264,7 +264,7 @@ func buildTodoCardBody(a *state.App, h *Host, view *state.SessionView, sid strin
 
 	buildTodoCardHead(a, h, sid, view.Id, headline, countLabel, toggleLabelFn, openSig, hasAction, unfinished, act, st, reduced, p)
 
-	anim.PlumeCollapse("todo-body-"+sid, openSig, reduced, func() {
+	anim.PlumeCollapseDynamic("todo-body-"+sid, openSig, a.ReduceMotion, func() {
 		ui.Box().Style(s.Width(s.Fill)).Children(func() {
 			layout.NativeScroll(p, "todo-list-scroll-"+sid, scrollSt, layout.NativeScrollOptions{
 				MaxHeight:   listMaxH,

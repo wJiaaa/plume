@@ -106,7 +106,6 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 		return a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
 	}
 	paneW, paneH, dragOver := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, 0)), ui.NewSignal(cp.PaneRect.H), ui.NewSignal(false)
-
 	paneEl := ui.Column().Key(paneScopedKey(cp, "chat-pane")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.Shell))
 	cp.PaneHandle = paneEl
 	if isLegacy {
@@ -137,6 +136,9 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 
 	stageMemo := ui.NewMemo(func() chatPaneStageKey {
 		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		if a.IsLegacyPrimaryPane(cp) {
+			a.EnsurePanes()
+		}
 		sv, key := a.ViewForPane(cp), ""
 		if sv != nil {
 			key = sv.UiKey()
@@ -153,15 +155,18 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 
 	paneEl.Children(func() {
 		if !isChild && a.host.BuildBackdropLayer != nil {
-			ui.DynamicOn(func() string {
+			type backdropKey struct {
+				scope   string
+				p, s, t uint64
+			}
+			ui.DynamicOn(func() backdropKey {
+				sc := "new_chat"
 				if stageMemo.Get().mode == 2 {
-					return "in_chat"
+					sc = "in_chat"
 				}
-				return "new_chat"
-			}, func(scope string) {
-				ui.Box().Key(paneScopedKey(cp, "backdrop-host-"+scope)).Style(
-					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1),
-				).IgnoreInput(true).Children(func() { a.host.BuildBackdropLayer(p, scope) })
+				return backdropKey{sc, a.Signals.Watch(kit.DomainPlugins), a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainTheme)}
+			}, func(bk backdropKey) {
+				ui.Box().Key(paneScopedKey(cp, "backdrop-host-"+bk.scope)).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() { a.host.BuildBackdropLayer(p, bk.scope) })
 			})
 		}
 		if !isChild {
@@ -201,14 +206,9 @@ func (a *view) buildEmptyPanePlaceholder(cp *pane.ChatPane, isPopout bool, text 
 func (a *view) buildChatPaneBanners(cp *pane.ChatPane, m locales.Messages, p theme.Palette) {
 	errMemo := ui.NewMemo(func() string { a.watchDomains(kit.DomainChat, kit.DomainOverlays); return a.ErrorText })
 	ui.Show(func() bool { return errMemo.Get() != "" }, func() {
-		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(
-			s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center),
-			s.Background(p.Danger.Alpha(0.10)), theme.MotionAttr(motion.CollapseSpec()),
-		).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(p.Danger.Alpha(0.10)), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
 			ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(p.Danger), s.Grow(1), s.MinWidth(0)).Selectable()
-			ui.ButtonBase().Key(paneScopedKey(cp, "error-dismiss")).Style(
-				s.Width(22), s.Height(22), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			).Label(m.CommonDismissToast()).OnClick(func() { a.ErrorText = ""; a.Signals.Notify(kit.DomainChat, kit.DomainOverlays) }).
+			ui.ButtonBase().Key(paneScopedKey(cp, "error-dismiss")).Style(s.Width(22), s.Height(22), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(m.CommonDismissToast()).OnClick(func() { a.ErrorText = ""; a.Signals.Notify(kit.DomainChat, kit.DomainOverlays) }).
 				Children(func() { ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(p.Danger)) })
 		})
 	})
@@ -225,11 +225,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, m locales.Messages, p the
 	})
 	ui.Show(func() bool { return stewardMemo.Get() != "" }, func() {
 		stopHovered := ui.NewSignal(false)
-		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(
-			s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center),
-			s.Background(p.Accent.Alpha(0.11)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.Accent.Alpha(0.28)),
-			theme.MotionAttr(motion.CollapseSpec()),
-		).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(p.Accent.Alpha(0.11)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.Accent.Alpha(0.28)), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
 			ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.NoShrink(true))
 			ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
 			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(
@@ -338,8 +334,7 @@ func BuildFileDropOverlay(key string, p theme.Palette) {
 	).IgnoreInput(true).Children(func() {
 		ui.Box().Style(
 			s.Padding(7, 16), s.Radius(p.RBtn), s.Background(p.Accent.Mix(s.RGB(0, 0, 0), 0.28)),
-			s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.60)),
-			s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}),
+			s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.60)), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}),
 		).Children(func() {
 			ui.Text(m.ChatDropToAttach()).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
 		})

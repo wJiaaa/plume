@@ -8,6 +8,7 @@ import (
 
 	envview "plume/internal/app/state/environment"
 	envreg "plume/internal/app/state/environment/registry"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 )
 
@@ -239,18 +240,21 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	}
 	a.Overlays.ActivePluginRailPage = pageID
 	if pageID == "" {
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 		return
 	}
 	a.Settings.SettingsOpen = false
 	a.Overlays.CmdKOpen = false
 	a.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 }
 
 // LeavePluginRailPage 退出当前插件活动栏独立页并回到聊天视图。
 func (a *App) LeavePluginRailPage() {
 	if a != nil {
 		a.Overlays.ActivePluginRailPage = ""
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 	}
 }
 
@@ -351,8 +355,7 @@ func (a *App) closePopoutTransientPopovers() {
 			continue
 		}
 		if sw.Pane != nil {
-			sw.Pane.Composer.Ac.Open = false
-			sw.Pane.Composer.QuotePreviewID = ""
+			sw.Pane.Composer.Ac.Open, sw.Pane.Composer.QuotePreviewID = false, ""
 		}
 		sw.EnvCard.CloseTransient()
 		sw.EnvRuntime.CloseMenus()

@@ -43,6 +43,9 @@ type Host struct {
 	SyncSessionModelAndEffortOnSwitch func()
 	ToggleCmdK                        func()
 	ToggleOpenAtLogin                 func(enabled bool)
+
+	overlayTrack theme.DialogMotionTrack
+	prewarmDone  bool
 }
 
 func (h *Host) orEmpty() *Host {

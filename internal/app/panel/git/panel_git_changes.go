@@ -27,6 +27,13 @@ const (
 	gitTreeIndentStep float32 = 14
 )
 
+func (a *view) gitCanSplitWidth(measured float32) bool {
+	if measured <= 0 {
+		measured = a.Panels.PanelRect.W
+	}
+	return measured == 0 || measured >= gitSplitMinWidth
+}
+
 func (a *view) buildGitChangesView(tab *state.PanelTab, st *state.GitPanelState, staged, unstaged []gitutil.FileChange, plan GitSyncPlan, p theme.Palette) {
 	m := locales.In(ui.Current().Locale())
 	if len(staged) == 0 && len(unstaged) == 0 && !st.Loading {
@@ -74,8 +81,7 @@ func (a *view) buildGitChangesView(tab *state.PanelTab, st *state.GitPanelState,
 
 	host.Children(func() {
 		ui.DynamicOn(func() bool {
-			w := hostSize.Get().Width
-			return w == 0 || w >= gitSplitMinWidth
+			return a.gitCanSplitWidth(hostSize.Get().Width)
 		}, func(canSplit bool) {
 			a.buildGitDiffToolbar(tab.Id, totalFiles, totalAdded, totalRemoved, anyExpanded, canSplit, reduced, p, m, func() {
 				a.toggleAllGitChanges(st, staged, unstaged)

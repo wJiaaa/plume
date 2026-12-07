@@ -136,7 +136,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 
 	switch item.Kind {
 	case state.AcKindClear, state.AcKindManage, state.AcKindCommand:
-		entries := a.slashCommandEntriesFor(pc.sid, locales.In(i18n.Locale()), ac.Commands)
+		entries := a.slashCommandEntriesFor(pc.sid(), locales.In(i18n.Locale()), ac.Commands)
 		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok && strings.EqualFold(resolved.Name, itemCommandName(item)) {
 			ac.Dismissed = trig
 			pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
@@ -241,12 +241,10 @@ func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 	} else if a.Composer.ComposerHandle.Valid() {
 		anchorEl = a.Composer.ComposerHandle
 	}
-	handleEsc := pc.inputEl != nil && pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused)
-
 	kit.Popover(p, kit.PopoverSpec{
 		Key: pc.scoped("composer-autocomplete"), Anchor: anchorEl, Column: state.AnchorPaneHandle(a.App),
 		Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: popWidth, MaxHeight: maxH,
-		Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: handleEsc,
+		Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(),
 		OnClose: func() {
 			ac.Dismissed, ac.Open, ac.SlashWasActive = ac.Trigger, false, false
 			a.ClearAnchorPane()
@@ -355,8 +353,8 @@ func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 
 // composerSessionRole 判断当前输入框归属是否为子会话以及是否为侧边聊天，供补全触发器与候选项按角色过滤。
 func (a *view) composerSessionRole(pc paneComposer) (isSubsession, isSidechat bool) {
-	if pc.sid != "" {
-		if sum, ok := a.FindSession(pc.sid); ok {
+	if sid := pc.sid(); sid != "" {
+		if sum, ok := a.FindSession(sid); ok {
 			isSidechat = sum.Owner == "plume.side-chat" || strings.EqualFold(strings.TrimSpace(sum.Kind), "sidechat")
 			isSubsession = sum.IsSubsession() || (pc.cp != nil && pc.cp.IsChild())
 			return isSubsession, isSidechat

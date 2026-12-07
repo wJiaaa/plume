@@ -69,10 +69,16 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 	}
 
 	c, st := ui.Current(), &replyGrowth{seenLive: true}
-	var loop *ui.FrameLoop
-	runningLoop := false
+	var step func(time.Time) bool
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if step == nil {
+			return false
+		}
+		return step(f.Now)
+	})
+	loop.Stop()
 
-	step := func(now time.Time) bool {
+	step = func(now time.Time) bool {
 		live := readLive != nil && ui.Untrack(readLive)
 		if live {
 			st.seenLive, st.endedAt = true, time.Time{}
@@ -147,29 +153,24 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 		}
 		setIfChanged(pinnedHSig, nextPin)
 		setIfChanged(settledSig, settled)
-		needMore := !settled || (output && !st.measured)
-		if !needMore {
-			runningLoop = false
-		}
-		return needMore
+		return !settled || output
 	}
 
 	ensureLoop := func() {
-		if runningLoop || !host.Valid() {
+		if !host.Valid() || loop.Running() {
 			return
 		}
-		runningLoop = true
-		loop = ui.OnFrame(func(f ui.Frame) bool { return step(f.Now) })
+		loop.Start()
 	}
 	ensureLoop()
 
 	host.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		if st.seenLive && !runningLoop && r.H > 0 && math.Abs(float64(r.H)-st.natural) >= 0.5 {
+		if st.seenLive && !loop.Running() && r.H > 0 && math.Abs(float64(r.H)-st.natural) >= 0.5 {
 			c.Post(ensureLoop)
 		}
 	})
 	ui.Watch(readLive, func(_, _ bool) { ensureLoop() })
-	ui.OnCleanup(func() { loop.Stop(); runningLoop = false })
+	ui.OnCleanup(func() { loop.Stop() })
 	return settledSig
 }
 
@@ -251,11 +252,7 @@ func promoteRunningTailAboveRoundTools(items []state.TranscriptItem, lastTurn []
 	if firstTool < 0 {
 		return nil, false
 	}
-	tail := state.TranscriptItem{
-		Kind: state.ItemTail, Key: "transcript-tail", TopGap: items[firstTool].TopGap,
-		Turn: items[firstTool].Turn, RoundIdx: items[firstTool].RoundIdx,
-		TurnMessages: lastTurn, LastReplyMsg: lastReply, SessionActive: true,
-	}
+	tail := state.TranscriptItem{Kind: state.ItemTail, Key: "transcript-tail", TopGap: items[firstTool].TopGap, Turn: items[firstTool].Turn, RoundIdx: items[firstTool].RoundIdx, TurnMessages: lastTurn, LastReplyMsg: lastReply, SessionActive: true}
 	out := make([]state.TranscriptItem, 0, len(items)+1)
 	out = append(out, items[:firstTool]...)
 	out = append(out, tail)
@@ -367,8 +364,7 @@ func setIfChanged[T comparable](sig *ui.Signal[T], v T) {
 }
 
 func startIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func() bool, onTick func(time.Time)) {
-	var cancel func()
-	var arm func()
+	var cancel, arm func()
 	arm = func() {
 		cancel = c.After(interval, func() {
 			cancel = nil
@@ -384,4 +380,19 @@ func startIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func()
 			cancel()
 		}
 	})
+}
+
+type replyRowMeta struct {
+	showActions, isLastRound, running bool
+	userSeq                           int
+	stats                             *state.TurnFooterStats
+}
+
+func snapReplyMeta(sn transcriptSnap, msgID int) replyRowMeta {
+	for i := len(sn.items) - 1; i >= 0; i-- {
+		if it := sn.items[i]; it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == msgID {
+			return replyRowMeta{it.ShowActions, it.IsLastRound, sn.tail.running, it.UserSeq, it.TurnStats}
+		}
+	}
+	return replyRowMeta{running: sn.tail.running}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
@@ -57,11 +58,23 @@ func (m *scriptedModel) Stream(ctx context.Context, history []llm.Message, onTex
 type harness struct {
 	t       *testing.T
 	app     *app
+	ctx     *ui.Context
 	tester  *ui.Tester
 	store   *session.Store
 	model   *scriptedModel
 	usedIDs []string
 	updates chan func()
+}
+
+func (h *harness) now() time.Time {
+	if h.ctx != nil {
+		return h.ctx.Now()
+	}
+	return time.Unix(1_000_000, 0)
+}
+
+func (h *harness) notifyAll() {
+	h.app.Signals.Notify()
 }
 
 var testGateway = magpie.Gateway{
@@ -96,7 +109,10 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { panelframe.CloseAllTerminals(&h.app.App) })
 	t.Cleanup(h.app.close)
-	h.tester = ui.NewTester(h.app.view, 1240, 760)
+	h.tester = ui.NewTester(func() {
+		h.ctx = ui.Current()
+		h.app.view()
+	}, 1240, 760)
 	h.app.Host.ApplyThemeSource = func(source mygo.ThemeSource) {
 		switch source {
 		case mygo.ThemeLight:
@@ -112,15 +128,26 @@ func newHarness(t *testing.T) *harness {
 func (h *harness) applyUntil(what string, done func() bool) {
 	h.t.Helper()
 	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
 	for !done() {
 		select {
 		case fn := <-h.updates:
 			fn()
+		case <-tick.C:
 		case <-deadline:
 			h.t.Fatalf("等不到%s", what)
 		}
 	}
-	h.tester.Frame()
+	for {
+		select {
+		case fn := <-h.updates:
+			fn()
+		default:
+			h.tester.Frame()
+			return
+		}
+	}
 }
 
 // settle 让动效和渐显走完。
@@ -196,7 +223,7 @@ func TestSendFromWelcome(t *testing.T) {
 	sessionID := h.app.CurrentID
 	h.app.sessions.OpenSession("")
 	h.tester.Frame()
-	if !h.tester.HasText(chatrun.Greeting(h.tester.Now())) {
+	if !h.tester.HasText(chatrun.Greeting(h.now())) {
 		t.Errorf("新对话应是欢迎页，画面上是 %q", h.tester.Texts())
 	}
 	delete(h.app.Views, sessionID)
@@ -367,12 +394,12 @@ func TestSidebarResize(t *testing.T) {
 	}
 
 	// 悬停在分界处显示左右调宽光标，移开恢复默认。
-	h.tester.Move(kit.RailWidth+kit.SidebarDefaultWidth, 300)
-	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300})
+	if got := h.tester.Cursor(); got != s.CursorResizeColumn {
 		t.Fatalf("悬停侧栏边界应显示调宽光标，实际是 %v", got)
 	}
-	h.tester.Move(kit.RailWidth+kit.SidebarDefaultWidth+40, 100)
-	if got := h.tester.Cursor(); got != ui.CursorDefault {
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 40, Y: 100})
+	if got := h.tester.Cursor(); got != s.CursorDefault {
 		t.Fatalf("移开后应恢复默认光标，实际是 %v", got)
 	}
 
@@ -381,9 +408,9 @@ func TestSidebarResize(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到侧栏开关")
 	}
-	h.tester.Move(kit.RailWidth+kit.SidebarDefaultWidth, 300)
-	h.tester.Press(kit.RailWidth+kit.SidebarDefaultWidth, 300)
-	h.tester.Move(kit.RailWidth+kit.SidebarDefaultWidth+100, 300)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300})
+	h.tester.Press(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 100, Y: 300})
 	if h.app.Prefs.SidebarWidth != kit.SidebarDefaultWidth+100 {
 		t.Fatalf("拖宽后宽度应为 %v，实际 %v", kit.SidebarDefaultWidth+100, h.app.Prefs.SidebarWidth)
 	}
@@ -391,29 +418,29 @@ func TestSidebarResize(t *testing.T) {
 	if !ok || toggleAfter.X != toggleBefore.X {
 		t.Fatalf("侧栏开关应固定在顶行左端不随宽度移动：之前 %v，之后 %v", toggleBefore, toggleAfter)
 	}
-	h.tester.Release(kit.RailWidth+kit.SidebarDefaultWidth+100, 300)
+	h.tester.Release(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 100, Y: 300})
 	waitSavedWidth(kit.SidebarDefaultWidth + 100)
 
 	// 拖过上限后回拉：指针回到边界内之前保持上限，过线后重新跟手。
 	startX := kit.RailWidth + h.app.Prefs.SidebarWidth
-	h.tester.Press(startX, 300)
-	h.tester.Move(kit.RailWidth+kit.SidebarMaxWidth+40, 300)
+	h.tester.Press(ui.Point{X: startX, Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarMaxWidth + 40, Y: 300})
 	if h.app.Prefs.SidebarWidth != kit.SidebarMaxWidth {
 		t.Fatalf("拖过上限应夹在 %v，实际 %v", kit.SidebarMaxWidth, h.app.Prefs.SidebarWidth)
 	}
-	h.tester.Move(kit.RailWidth+kit.SidebarMaxWidth+20, 300)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarMaxWidth + 20, Y: 300})
 	if h.app.Prefs.SidebarWidth != kit.SidebarMaxWidth {
 		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.Prefs.SidebarWidth)
 	}
-	h.tester.Move(kit.RailWidth+400, 300)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 400, Y: 300})
 	if h.app.Prefs.SidebarWidth != 400 {
 		t.Fatalf("指针回到边界内后应跟到 400，实际 %v", h.app.Prefs.SidebarWidth)
 	}
-	h.tester.Release(kit.RailWidth+400, 300)
+	h.tester.Release(ui.Point{X: kit.RailWidth + 400, Y: 300})
 	waitSavedWidth(400)
 
 	// 窗口缩窄只临时收窄实际显示宽度，不改写偏好；窗口拉宽后恢复。
-	h.tester.SetSize(760, 760)
+	h.tester.Resize(760, 760)
 	h.tester.Frame()
 	if h.app.Prefs.SidebarWidth != 400 {
 		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.Prefs.SidebarWidth)
@@ -421,44 +448,43 @@ func TestSidebarResize(t *testing.T) {
 	if shown, _ := sidebarrail.SidebarWidthFor(&h.app.App, 760); shown != 336 {
 		t.Fatalf("760px 窗口下扣除内容最小宽与边距后侧栏显示宽度应夹到 336，实际 %v", shown)
 	}
-	h.tester.Move(336, 300)
-	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: 336, Y: 300})
+	if got := h.tester.Cursor(); got != s.CursorResizeColumn {
 		t.Fatalf("窄窗下侧栏分界应在 336，实际光标 %v", got)
 	}
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.Frame()
-	h.tester.Move(kit.RailWidth+400, 300)
-	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 400, Y: 300})
+	if got := h.tester.Cursor(); got != s.CursorResizeColumn {
 		t.Fatalf("窗口拉宽后侧栏分界应回到 %v，实际光标 %v", kit.RailWidth+400, got)
 	}
 
 	// 拖过下限夹在 sidebarMinWidth。
-	h.tester.Press(kit.RailWidth+400, 300)
-	h.tester.Move(kit.RailWidth+180, 300)
+	h.tester.Press(ui.Point{X: kit.RailWidth + 400, Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 180, Y: 300})
 	if h.app.Prefs.SidebarWidth != kit.SidebarMinWidth {
 		t.Fatalf("拖过下限应夹在 %v，实际 %v", kit.SidebarMinWidth, h.app.Prefs.SidebarWidth)
 	}
-	h.tester.Release(kit.RailWidth+180, 300)
+	h.tester.Release(ui.Point{X: kit.RailWidth + 180, Y: 300})
 	waitSavedWidth(kit.SidebarMinWidth)
 
 	// 双击边界恢复默认宽度。
-	h.tester.ClickAt(kit.RailWidth+kit.SidebarMinWidth, 300)
-	h.tester.ClickAt(kit.RailWidth+kit.SidebarMinWidth, 300)
+	h.tester.ClickCount(ui.Point{X: kit.RailWidth + kit.SidebarMinWidth, Y: 300}, 2)
 	if h.app.Prefs.SidebarWidth != kit.SidebarDefaultWidth {
 		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", kit.SidebarDefaultWidth, h.app.Prefs.SidebarWidth)
 	}
 	waitSavedWidth(kit.SidebarDefaultWidth)
 
 	// 先拖到 310，再收起侧栏：收起后边界不再响应，重新展开后保持 310。
-	h.tester.Press(kit.RailWidth+kit.SidebarDefaultWidth, 300)
-	h.tester.Move(kit.RailWidth+310, 300)
-	h.tester.Release(kit.RailWidth+310, 300)
+	h.tester.Press(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 310, Y: 300})
+	h.tester.Release(ui.Point{X: kit.RailWidth + 310, Y: 300})
 	waitSavedWidth(310)
 
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
-	h.tester.Move(kit.RailWidth+310, 300)
-	if got := h.tester.Cursor(); got == ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 310, Y: 300})
+	if got := h.tester.Cursor(); got == s.CursorResizeColumn {
 		t.Fatal("侧栏收起后不应再命中调宽热区")
 	}
 	h.tester.Key(ui.Cmd, ui.KeyB)
@@ -466,8 +492,8 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.Prefs.SidebarWidth != 310 {
 		t.Fatalf("重新展开后宽度应保持 310，实际 %v", h.app.Prefs.SidebarWidth)
 	}
-	h.tester.Move(kit.RailWidth+310, 300)
-	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 310, Y: 300})
+	if got := h.tester.Cursor(); got != s.CursorResizeColumn {
 		t.Fatalf("重新展开后侧栏分界应在 %v，实际光标 %v", kit.RailWidth+310, got)
 	}
 }
@@ -478,6 +504,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	h.app.Sessions = []session.Summary{{ID: "s1", Title: "外壳测试会话", UpdatedAt: time.Now().UnixMilli()}}
 	h.app.Views["s1"] = &state.SessionView{Id: "s1"}
 	h.app.CurrentID = "s1"
+	h.notifyAll()
 	h.settle()
 
 	// 无左侧 48px 活动栏：不再渲染旧活动栏「对话」按钮，设置入口固定置底在侧栏左下角。
@@ -557,6 +584,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
 	}
 	h.app.Settings.SettingsOpen = false
+	h.notifyAll()
 	h.settle()
 
 	// 收起侧栏：顶栏四个按钮位置全部不变，顶行标题左移并避开搜索按钮右侧 10px；左侧栏完全收起。
@@ -591,6 +619,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatal("点击顶栏搜索图标应打开命令面板")
 	}
 	h.app.Overlays.CmdKOpen = false
+	h.notifyAll()
 	h.settle()
 
 	// 重新展开侧栏，确认顶行保持无多余竖向分隔线的极简外观，右侧独立白卡左边框清晰可辨。
@@ -635,9 +664,10 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 	h.app.Views[view.Id] = view
 	h.app.CurrentID = view.Id
+	h.notifyAll()
 	h.settle()
 
-	if !view.ListState.AtEnd() {
+	if view.ListEl == nil || !view.ListEl.AtEnd() {
 		t.Fatal("初始应停在消息流底部")
 	}
 	if _, ok := h.tester.Find("回到底部"); ok {
@@ -648,10 +678,10 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	paneLeft := kit.RailWidth + kit.SidebarDefaultWidth
 	paneRight := float32(1240) - kit.CardInset - 1
 	paneCenterX := (paneLeft + paneRight) / 2
-	h.tester.Move(paneCenterX, 320)
-	h.tester.Scroll(paneCenterX, 320, 0, -80)
+	h.tester.MoveTo(ui.Point{X: paneCenterX, Y: 320})
+	h.tester.Scroll(ui.Point{X: paneCenterX, Y: 320}, 0, -80)
 	h.tester.Frame()
-	if view.ListState.AtEnd() {
+	if view.ListEl != nil && view.ListEl.AtEnd() {
 		t.Fatal("向上滚动 80px 后应离开底部")
 	}
 	if _, ok := h.tester.Find("回到底部"); ok {
@@ -659,7 +689,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 
 	// 再向上滚出一大截（远超 160px）：按钮出现，且水平居中在对话区底部（而非靠右）。
-	h.tester.Scroll(paneCenterX, 320, 0, -900)
+	h.tester.Scroll(ui.Point{X: paneCenterX, Y: 320}, 0, -900)
 	h.tester.Advance(300 * time.Millisecond)
 	back, ok := h.tester.Find("回到底部")
 	if !ok {
@@ -673,22 +703,22 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatalf("回到底部按钮应水平居中在对话区（期望中心 %.1f，实际 %.1f，rect=%v）", paneCenterX, btnCenterX, back)
 	}
 	// 居中容器设了 PassThrough，按钮左右空白处滚轮仍能正常滚到消息流。
-	beforePassY := view.ScrollState.Y
-	h.tester.Scroll(back.X-60, back.Y+back.H/2, 0, -40)
+	beforePassY := kit.ScrollY(view.ScrollState)
+	h.tester.Scroll(ui.Point{X: back.X - 60, Y: back.Y + back.H/2}, 0, -40)
 	h.tester.Frame()
-	if view.ScrollState.Y >= beforePassY {
-		t.Fatalf("按钮旁空白区域应穿透滚轮事件：before=%.1f after=%.1f", beforePassY, view.ScrollState.Y)
+	if kit.ScrollY(view.ScrollState) >= beforePassY {
+		t.Fatalf("按钮旁空白区域应穿透滚轮事件：before=%.1f after=%.1f", beforePassY, kit.ScrollY(view.ScrollState))
 	}
 
 	// 点击回到底部：按钮立即开始原地退场，列表在 420ms 内按三次缓出单调平滑滑行而不是单帧瞬跳。
 	btnSampleX, btnSampleY := int(back.X+back.W/2), int(back.Y)+2
 	beforeExitR := h.tester.Image().RGBAAt(btnSampleX, btnSampleY).R
-	startY := view.ScrollState.Y
-	targetY := view.ScrollState.MaxY
+	startY := kit.ScrollY(view.ScrollState)
+	targetY := kit.ScrollMaxY(view.ScrollState)
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
 	}
-	if view.ListState.AtEnd() {
+	if view.ListEl != nil && view.ListEl.AtEnd() {
 		t.Fatal("点击回到底部后应平滑滑行，不应在点击当帧瞬跳到底部")
 	}
 	if _, ok := h.tester.Find("回到底部"); ok {
@@ -699,22 +729,26 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	prevY := startY
 	var halfY float32
 	for step := 1; step <= 14; step++ {
-		h.tester.Advance(30 * time.Millisecond)
+		if step == 1 {
+			h.tester.Frame()
+		} else {
+			h.tester.Advance(14 * time.Millisecond)
+		}
 		if step == 1 {
 			midExitR := h.tester.Image().RGBAAt(btnSampleX, btnSampleY).R
 			if midExitR <= 26 || midExitR >= beforeExitR {
 				t.Fatalf("点击后 30ms 按钮应在原像素位置淡出（期望亮度介于底色 25 与原值 %d 之间，实际 %d）", beforeExitR, midExitR)
 			}
 		}
-		curY := view.ScrollState.Y
+		curY := kit.ScrollY(view.ScrollState)
 		if curY < prevY-0.5 {
 			t.Fatalf("第 %d 步（%dms）滑行出现回跳：prev=%.1f cur=%.1f", step, step*30, prevY, curY)
 		}
 		prevY = curY
 		if step == 7 { // 210ms = 420ms 一半
 			halfY = curY
-			if view.ListState.AtEnd() {
-				t.Fatalf("滑行到一半（210ms）不应已经落底：y=%.1f max=%.1f", curY, view.ScrollState.MaxY)
+			if view.ListEl != nil && view.ListEl.AtEnd() {
+				t.Fatalf("滑行到一半（210ms）不应已经落底：y=%.1f max=%.1f", curY, kit.ScrollMaxY(view.ScrollState))
 			}
 		}
 	}
@@ -724,13 +758,13 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		t.Fatalf("210ms 处应符合三次缓出节奏（约 0.875），实际进度 %.3f（start=%.1f half=%.1f target=%.1f）", progressAtHalf, startY, halfY, targetY)
 	}
 	h.tester.Advance(80 * time.Millisecond)
-	if !view.ListState.AtEnd() || view.Returning || view.ScrollState.Scrolling() {
+	if view.ListEl == nil || !view.ListEl.AtEnd() || view.Returning || view.ScrollState.Scrolling() {
 		t.Fatalf("滑行结束后应准确落底并恢复跟随：atEnd=%v returning=%v scrolling=%v y=%.1f max=%.1f",
-			view.ListState.AtEnd(), view.Returning, view.ScrollState.Scrolling(), view.ScrollState.Y, view.ScrollState.MaxY)
+			view.ListEl != nil && view.ListEl.AtEnd(), view.Returning, view.ScrollState.Scrolling(), kit.ScrollY(view.ScrollState), kit.ScrollMaxY(view.ScrollState))
 	}
 
 	// 滑行途中流式输出拉长最后一条回复，仍应平滑追到新的真实底部。
-	h.tester.Scroll(paneCenterX, 320, 0, -900)
+	h.tester.Scroll(ui.Point{X: paneCenterX, Y: 320}, 0, -900)
 	h.tester.Advance(300 * time.Millisecond)
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
@@ -741,41 +775,43 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	for range 12 {
 		lastMsg.Text += "\n流式新增的一行回复内容，用来在回底滑行途中撑高消息流底部。"
 	}
+	h.app.Signals.Notify(kit.DomainChat)
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
-	if !view.ListState.AtEnd() || view.Returning {
+	if view.ListEl == nil || !view.ListEl.AtEnd() || view.Returning {
 		t.Fatalf("滑行途中内容继续长高，结束后仍应落到新的真实底部：atEnd=%v returning=%v y=%.1f max=%.1f",
-			view.ListState.AtEnd(), view.Returning, view.ScrollState.Y, view.ScrollState.MaxY)
+			view.ListEl != nil && view.ListEl.AtEnd(), view.Returning, kit.ScrollY(view.ScrollState), kit.ScrollMaxY(view.ScrollState))
 	}
 	lastMsg.Done = true
+	h.app.Signals.Notify(kit.DomainChat)
 	h.tester.Frame()
 
 	// 窗口调宽重排（清除旧行高缓存）后再从高处点击回到底部，滑行途中测量变高行也不应卡在半路。
-	h.tester.Scroll(paneCenterX, 320, 0, -1400)
+	h.tester.Scroll(ui.Point{X: paneCenterX, Y: 320}, 0, -1400)
 	h.tester.Advance(300 * time.Millisecond)
-	h.tester.SetSize(1020, 760)
+	h.tester.Resize(1020, 760)
 	h.tester.Frame()
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Advance(500 * time.Millisecond)
-	if !view.ListState.AtEnd() || view.Returning {
+	if view.ListEl == nil || !view.ListEl.AtEnd() || view.Returning {
 		t.Fatalf("重排清缓存后点击回到底部仍应准确落底：atEnd=%v returning=%v y=%.1f max=%.1f",
-			view.ListState.AtEnd(), view.Returning, view.ScrollState.Y, view.ScrollState.MaxY)
+			view.ListEl != nil && view.ListEl.AtEnd(), view.Returning, kit.ScrollY(view.ScrollState), kit.ScrollMaxY(view.ScrollState))
 	}
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.Frame()
 
 	// 滑行途中用户向上滚动应立即打断，不再继续拉回底部。
-	h.tester.Scroll(paneCenterX, 320, 0, -900)
+	h.tester.Scroll(ui.Point{X: paneCenterX, Y: 320}, 0, -900)
 	h.tester.Advance(300 * time.Millisecond)
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Advance(120 * time.Millisecond)
-	h.tester.Scroll(paneCenterX, 320, 0, -60)
+	h.tester.Scroll(ui.Point{X: paneCenterX, Y: 320}, 0, -60)
 	h.tester.Advance(600 * time.Millisecond)
-	if view.ListState.AtEnd() {
+	if view.ListEl != nil && view.ListEl.AtEnd() {
 		t.Fatal("滑行途中用户向上滚动应打断回底，不应再被拉到底部")
 	}
 
@@ -785,16 +821,16 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	if err := h.tester.Click("回到底部"); err != nil {
 		t.Fatal(err)
 	}
-	if !view.ListState.AtEnd() {
+	if view.ListEl == nil || !view.ListEl.AtEnd() {
 		t.Fatal("减少动态效果下点击回到底部应一步到位")
 	}
 
 	// 退场过渡原地纯淡出（不往下掉），入场从下方 6px 上浮淡入。
 	tr := anim.BackToLatestTransition()
-	if tr.Enter == nil || tr.Enter.Y != 6 || tr.Enter.Opacity != 0 {
+	if !tr.HasEnter || s.Resolve(tr.Enter) != s.Resolve(s.Of(s.Y(6), s.Opacity(0))) {
 		t.Fatalf("入场过渡应从下方 6px 淡入，实际 %+v", tr.Enter)
 	}
-	if tr.Exit == nil || tr.Exit.Y != 0 || tr.Exit.Opacity != 0 {
+	if !tr.HasExit || s.Resolve(tr.Exit) != s.Resolve(s.Opacity(0)) {
 		t.Fatalf("退场过渡应原地纯淡出（Y=0），实际 %+v", tr.Exit)
 	}
 }
@@ -965,6 +1001,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h.app.CurrentID = "s-add-menu"
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-add-menu"
+	h.notifyAll()
 	h.settle()
 
 	// 打开面板进入开始页，点击 + 弹出菜单并校验锚点几何与二次点击关闭。
@@ -1124,7 +1161,7 @@ func TestSidePanelEscapeFocusIsolationAndExitRestart(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到终端退出提示行")
 	}
-	h.tester.ClickAt(1240-kit.CardInset-44, restartRect.Y+restartRect.H/2)
+	h.tester.ClickAt(ui.Point{X: 1240 - kit.CardInset - 44, Y: restartRect.Y + restartRect.H/2})
 	h.tester.Frame()
 	if tab.Exited || tab.Term == nil || tab.Term == oldTerm {
 		t.Fatalf("点重启后应启动新终端：exited=%v same=%v", tab.Exited, tab.Term == oldTerm)
@@ -1155,44 +1192,44 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	dividerX := func(panelW float32) float32 { return 1240 - kit.CardInset - panelW }
 
 	// 悬停分界线显示调宽光标，移开恢复默认。
-	h.tester.Move(dividerX(kit.PanelDefaultWidth), 300)
-	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: dividerX(kit.PanelDefaultWidth), Y: 300})
+	if got := h.tester.Cursor(); got != s.CursorResizeColumn {
 		t.Fatalf("悬停面板分界线应显示调宽光标，实际 %v", got)
 	}
-	h.tester.Move(600, 300)
-	if got := h.tester.Cursor(); got != ui.CursorDefault {
+	h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+	if got := h.tester.Cursor(); got != s.CursorDefault {
 		t.Fatalf("移开分界线后应恢复默认光标，实际 %v", got)
 	}
 
 	// 向左拖 80px 变宽到 500，松手落盘。
-	h.tester.Press(dividerX(kit.PanelDefaultWidth), 300)
-	h.tester.Move(dividerX(kit.PanelDefaultWidth+80), 300)
+	h.tester.Press(ui.Point{X: dividerX(kit.PanelDefaultWidth), Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: dividerX(kit.PanelDefaultWidth + 80), Y: 300})
 	if h.app.Prefs.PanelWidth != kit.PanelDefaultWidth+80 {
 		t.Fatalf("拖宽后偏好宽度应为 %v，实际 %v", kit.PanelDefaultWidth+80, h.app.Prefs.PanelWidth)
 	}
-	h.tester.Release(dividerX(kit.PanelDefaultWidth+80), 300)
+	h.tester.Release(ui.Point{X: dividerX(kit.PanelDefaultWidth + 80), Y: 300})
 	waitSavedPanelWidth(kit.PanelDefaultWidth + 80)
 
 	// 拖过上限（1240 - 48 - 4 - 248 - 420 = 520）后回拉具备越界滞回。
 	maxW := float32(1240 - kit.RailWidth - kit.CardInset - kit.SidebarDefaultWidth - kit.ContentMinWidth)
-	h.tester.Press(dividerX(500), 300)
-	h.tester.Move(dividerX(maxW+40), 300)
+	h.tester.Press(ui.Point{X: dividerX(500), Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: dividerX(maxW + 40), Y: 300})
 	if h.app.Prefs.PanelWidth != maxW {
 		t.Fatalf("拖过上限应夹在 %v，实际 %v", maxW, h.app.Prefs.PanelWidth)
 	}
-	h.tester.Move(dividerX(maxW+20), 300)
+	h.tester.MoveTo(ui.Point{X: dividerX(maxW + 20), Y: 300})
 	if h.app.Prefs.PanelWidth != maxW {
 		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.Prefs.PanelWidth)
 	}
-	h.tester.Move(dividerX(460), 300)
+	h.tester.MoveTo(ui.Point{X: dividerX(460), Y: 300})
 	if h.app.Prefs.PanelWidth != 460 {
 		t.Fatalf("指针回到边界内后应跟到 460，实际 %v", h.app.Prefs.PanelWidth)
 	}
-	h.tester.Release(dividerX(460), 300)
+	h.tester.Release(ui.Point{X: dividerX(460), Y: 300})
 	waitSavedPanelWidth(460)
 
 	// 窗口缩窄只临时收窄显示宽度，不改写偏好宽度；拉宽后恢复。
-	h.tester.SetSize(760, 760)
+	h.tester.Resize(760, 760)
 	h.tester.Frame()
 	if h.app.Prefs.PanelWidth != 460 {
 		t.Fatalf("窄窗不应改写面板偏好宽度，实际 %v", h.app.Prefs.PanelWidth)
@@ -1200,20 +1237,19 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	if shown, _, _ := panelframe.PanelWidthFor(&h.app.App, 760, kit.SidebarDefaultWidth); shown >= 300 {
 		t.Fatalf("760px 窄窗带侧栏时面板显示宽度应临时收窄，实际 %v", shown)
 	}
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.Frame()
 
 	// 拖过下限夹在 panelMinWidth，双击分界线回默认宽度。
-	h.tester.Press(dividerX(460), 300)
-	h.tester.Move(dividerX(200), 300)
+	h.tester.Press(ui.Point{X: dividerX(460), Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: dividerX(200), Y: 300})
 	if h.app.Prefs.PanelWidth != kit.PanelMinWidth {
 		t.Fatalf("拖过下限应夹在 %v，实际 %v", kit.PanelMinWidth, h.app.Prefs.PanelWidth)
 	}
-	h.tester.Release(dividerX(200), 300)
+	h.tester.Release(ui.Point{X: dividerX(200), Y: 300})
 	waitSavedPanelWidth(kit.PanelMinWidth)
 
-	h.tester.ClickAt(dividerX(kit.PanelMinWidth), 300)
-	h.tester.ClickAt(dividerX(kit.PanelMinWidth), 300)
+	h.tester.ClickCount(ui.Point{X: dividerX(kit.PanelMinWidth), Y: 300}, 2)
 	if h.app.Prefs.PanelWidth != kit.PanelDefaultWidth {
 		t.Fatalf("双击分界线应恢复默认宽度 %v，实际 %v", kit.PanelDefaultWidth, h.app.Prefs.PanelWidth)
 	}
@@ -1227,8 +1263,8 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	h.tester.Move(dividerX(kit.PanelDefaultWidth), 300)
-	if got := h.tester.Cursor(); got == ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: dividerX(kit.PanelDefaultWidth), Y: 300})
+	if got := h.tester.Cursor(); got == s.CursorResizeColumn {
 		t.Fatal("面板收起后不应再命中调宽热区")
 	}
 }
@@ -1299,15 +1335,15 @@ func TestTerminalResizeFrozenDuringDrag(t *testing.T) {
 	colsBefore, _ := tab.Term.Size()
 
 	// 拖拽右侧面板分界线（先缩窄再拉宽）：拖拽期间不触发终端列数变更，提示符不被清空。
-	h.tester.Press(dividerX(kit.PanelDefaultWidth), 300)
-	h.tester.Move(dividerX(340), 300)
+	h.tester.Press(ui.Point{X: dividerX(kit.PanelDefaultWidth), Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: dividerX(340), Y: 300})
 	if cols, _ := tab.Term.Size(); cols != colsBefore {
 		t.Fatalf("拖拽面板缩窄期间终端列数应保持 %d，实际变为 %d", colsBefore, cols)
 	}
 	if got := tab.Term.Text(); !strings.Contains(got, "plume$") {
 		t.Fatalf("拖拽面板缩窄期间提示符不应被清空闪烁，实际是 %q", got)
 	}
-	h.tester.Move(dividerX(500), 300)
+	h.tester.MoveTo(ui.Point{X: dividerX(500), Y: 300})
 	if cols, _ := tab.Term.Size(); cols != colsBefore {
 		t.Fatalf("拖拽面板拉宽期间终端列数应保持 %d，实际变为 %d", colsBefore, cols)
 	}
@@ -1316,7 +1352,7 @@ func TestTerminalResizeFrozenDuringDrag(t *testing.T) {
 	}
 
 	// 松手后一次性提交新宽度，终端列数增大。
-	h.tester.Release(dividerX(500), 300)
+	h.tester.Release(ui.Point{X: dividerX(500), Y: 300})
 	h.tester.Frame()
 	colsAfterPanelDrag, _ := tab.Term.Size()
 	if colsAfterPanelDrag <= colsBefore {
@@ -1325,15 +1361,15 @@ func TestTerminalResizeFrozenDuringDrag(t *testing.T) {
 
 	// 侧栏拖拽挤压右侧面板时同样在拖拽期间冻结终端宽度，松手后一次性提交。
 	feedPrompt()
-	h.tester.Press(kit.RailWidth+kit.SidebarDefaultWidth, 300)
-	h.tester.Move(kit.RailWidth+340, 300)
+	h.tester.Press(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 340, Y: 300})
 	if cols, _ := tab.Term.Size(); cols != colsAfterPanelDrag {
 		t.Fatalf("拖拽侧栏挤压面板期间终端列数应保持 %d，实际变为 %d", colsAfterPanelDrag, cols)
 	}
 	if got := tab.Term.Text(); !strings.Contains(got, "plume$") {
 		t.Fatalf("拖拽侧栏挤压面板期间提示符不应被清空闪烁，实际是 %q", got)
 	}
-	h.tester.Release(kit.RailWidth+340, 300)
+	h.tester.Release(ui.Point{X: kit.RailWidth + 340, Y: 300})
 	h.tester.Frame()
 	colsAfterSidebarDrag, _ := tab.Term.Size()
 	if colsAfterSidebarDrag >= colsAfterPanelDrag {

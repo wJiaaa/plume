@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -61,37 +63,46 @@ func (a *view) buildSessionRenameDialog(p theme.Palette) {
 						},
 						Gap: 6,
 					}, func() {
-						form.TextField(p, form.TextFieldSpec{
-							BoxKey:      "rename-input-box",
-							InputKey:    "rename-input",
-							Value:       draftSig,
-							Label:       m.SessionRenameFieldLabel(),
-							Placeholder: m.SessionRenamePlaceholder(),
-							Height:      theme.HeightLG,
-							FontSize:    theme.FontTitle,
-							PadX:        theme.Space12,
-							AutoFocus:   true,
-							Invalid:     st.ErrText != "",
-							Disabled:    st.Saving,
-							Ref:         &st.Input,
-							OnChange: func(v string) {
-								st.Draft = v
-								if st.ErrText != "" {
-									st.ErrText = ""
-									a.Signals.Notify(kit.DomainOverlays)
-								}
-							},
-							OnTextKey: func(k ui.TextKey) bool {
-								if k.Mods == 0 && k.Key == ui.KeyEnter {
-									a.submitSessionRename()
-									return true
-								}
-								if k.Mods == 0 && k.Key == ui.KeyEscape && !st.Saving {
-									closeDialog()
-									return true
-								}
-								return false
-							},
+						border := p.Line
+						if st.ErrText != "" {
+							border = p.Danger
+						}
+						boxAttrs := []s.Attr{
+							s.Width(s.Fill), s.Height(theme.HeightLG), s.Padding(0, theme.Space12), s.Gap(theme.Space6),
+							s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(border),
+							s.Align(s.Center), theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+						}
+						if st.Saving {
+							boxAttrs = append(boxAttrs, s.Opacity(0.50))
+						} else if st.ErrText == "" {
+							boxAttrs = append(boxAttrs, s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))), s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))))
+						}
+						ui.Row().Key("rename-input-box").Style(boxAttrs...).Children(func() {
+							ti := ui.TextInputBase(draftSig).Placeholder(m.SessionRenamePlaceholder()).
+								OnChange(func() {
+									st.Draft = draftSig.Peek()
+									if st.ErrText != "" {
+										st.ErrText = ""
+										a.Signals.Notify(kit.DomainOverlays)
+									}
+								}).
+								OnSubmit(func() { a.submitSessionRename() }).
+								OnTextKey(func(k ui.TextKey) bool {
+									if k.Mods == 0 && k.Key == ui.KeyEnter {
+										a.submitSessionRename()
+										return true
+									}
+									if k.Mods == 0 && k.Key == ui.KeyEscape && !st.Saving {
+										closeDialog()
+										return true
+									}
+									return false
+								})
+							ti.SetTextSelection(0, utf8.RuneCountInString(st.Draft))
+							ti.Key("rename-input").Label(m.SessionRenameFieldLabel()).
+								Style(s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontTitle), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+								Disabled(st.Saving).ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+								Ref(&st.Input).AutoFocus()
 						})
 					})
 				})

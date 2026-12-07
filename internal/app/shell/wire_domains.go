@@ -228,6 +228,7 @@ func (a *app) wirePanelHosts() {
 		OpenURL:                            a.openURL,
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 		ToggleSidebarClean:                 bind0(s, deskbridge.ToggleSidebarClean),
+		ToggleTerminalPanel:                func() { panelframe.TogglePanelKindShortcut(s, &a.panels.frame, state.PanelTerminal) },
 	}
 	a.panels.skinstudio = panelskinstudio.Host{
 		HasModalBackdropOpen: func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },

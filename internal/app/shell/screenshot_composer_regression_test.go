@@ -42,7 +42,8 @@ func TestScreenshotComposerButtonVisibilityClickAndNarrowFit(t *testing.T) {
 
 	// 1. 默认偏好关闭：不显示截图按钮。
 	h.app.Prefs.ScreenshotInComposer = state.BoolPtr(false)
-	h.tester.SetSize(1280, 760)
+	h.notifyAll()
+	h.tester.Resize(1280, 760)
 	h.settle()
 	if _, ok := h.tester.Find("截图"); ok {
 		t.Fatal("偏好关闭时输入框不应显示截图按钮")
@@ -50,6 +51,7 @@ func TestScreenshotComposerButtonVisibilityClickAndNarrowFit(t *testing.T) {
 
 	// 2. 打开偏好 + 插件启用：显示截图按钮且点击调用 Bus.OpenGlobalScreenshot。
 	h.app.Prefs.ScreenshotInComposer = state.BoolPtr(true)
+	h.notifyAll()
 	h.settle()
 	shotRect, ok := h.tester.Find("截图")
 	if !ok || shotRect.W <= 0 {
@@ -67,6 +69,7 @@ func TestScreenshotComposerButtonVisibilityClickAndNarrowFit(t *testing.T) {
 	if err := reg.SetEnabled("plume.screenshot", false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	h.notifyAll()
 	h.settle()
 	if _, ok := h.tester.Find("截图"); ok {
 		t.Fatal("停用 plume.screenshot 后输入框不应再显示截图按钮")
@@ -79,7 +82,8 @@ func TestScreenshotComposerButtonVisibilityClickAndNarrowFit(t *testing.T) {
 	h.app.SidebarOpen = true
 	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 340
-	h.tester.SetSize(960, 760)
+	h.notifyAll()
+	h.tester.Resize(960, 760)
 	h.settle()
 	inputRect, ok := h.tester.Find("消息")
 	if !ok {

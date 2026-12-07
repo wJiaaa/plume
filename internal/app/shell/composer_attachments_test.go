@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
@@ -18,7 +19,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func countNonBackgroundPixels(img *image.RGBA, rect ui.Rect, bg ui.Color) int {
+func countNonBackgroundPixels(img *image.RGBA, rect ui.Rect, bg s.Color) int {
 	if img == nil {
 		return 0
 	}
@@ -74,7 +75,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	h.applyUntil("加载工作区文件索引", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) > 0 })
 	h.settle()
 
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦主输入框失败：%v", err)
 	}
 	h.tester.Frame()
@@ -170,12 +171,13 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	if img1Rect.W <= 0 || img1Rect.H <= 0 {
 		t.Fatalf("图片 1 芯片未记录有效绘制矩形：%+v", img1Rect)
 	}
-	h.tester.ClickAt(img1Rect.X+img1Rect.W/2, img1Rect.Y+img1Rect.H/2)
+	h.tester.ClickAt(ui.Point{X: img1Rect.X + img1Rect.W/2, Y: img1Rect.Y + img1Rect.H/2})
 	h.settle()
 	if h.app.Overlays.Lightbox == nil {
 		t.Fatal("左键单击图片芯片应打开全屏看图器")
 	}
 	h.app.Overlays.Lightbox = nil
+	h.notifyAll()
 	h.settle()
 
 	fileID := h.app.Composer.Attachments[2].Id
@@ -183,17 +185,18 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	if fileRect.W <= 0 {
 		t.Fatalf("alpha.go 芯片未记录有效绘制矩形：%+v", fileRect)
 	}
-	h.tester.ClickAt(fileRect.X+fileRect.W/2, fileRect.Y+fileRect.H/2)
+	h.tester.ClickAt(ui.Point{X: fileRect.X + fileRect.W/2, Y: fileRect.Y + fileRect.H/2})
 	h.settle()
 	if !h.app.Panels.PanelOpen {
 		t.Fatal("左键单击工作区内文件芯片应打开右侧文件预览面板")
 	}
 	h.app.Panels.PanelOpen = false
+	h.notifyAll()
 	h.settle()
 
 	// 7. 右键点击图片 1 芯片弹出专属附件菜单，点击「移除」同步删除芯片并重编号；再按 Cmd+Z 撤回。
 	img1Rect = h.app.Composer.ComposerField.ChipRect(img1ID)
-	h.tester.RightClickAt(img1Rect.X+img1Rect.W/2, img1Rect.Y+img1Rect.H/2)
+	h.tester.RightClickAt(ui.Point{X: img1Rect.X + img1Rect.W/2, Y: img1Rect.Y + img1Rect.H/2})
 	h.tester.Frame()
 	menuItems := h.tester.Menu()
 	if !strings.Contains(strings.Join(menuItems, "|"), m.ChatAttachmentMenuPreview()) ||
@@ -207,7 +210,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	if len(h.app.Composer.Attachments) != 4 || strings.Contains(h.app.Composer.Input, "【图片 2】") || !strings.Contains(h.app.Composer.Input, "【图片 1】") {
 		t.Fatalf("右键移除后应同步删芯片并重编号：atts=%d input=%q", len(h.app.Composer.Attachments), h.app.Composer.Input)
 	}
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("重新聚焦输入框失败：%v", err)
 	}
 	h.tester.Frame()
@@ -248,6 +251,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 			h.app.Prefs.Theme = string(mygo.ThemeLight)
 		}
 		h.tester.SetDark(dark)
+		h.notifyAll()
 		h.settle()
 		inputRect, ok := h.tester.Find("消息")
 		if !ok {
@@ -286,8 +290,9 @@ func TestComposerAttachmentBatchLimitAndExternalDraftPreservesUnplaced(t *testin
 
 	// 外部直接覆盖 Input（不含占位符）后继续在输入框内打字，unplaced 附件不得被误删。
 	h.app.Composer.Input = "外部写入草稿"
+	h.notifyAll()
 	h.settle()
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦输入框失败：%v", err)
 	}
 	h.tester.Frame()

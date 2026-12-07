@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 )
@@ -181,7 +182,9 @@ func (h *HostContext) RequestRepaint() {
 	if h == nil || h.app == nil {
 		return
 	}
-	h.app.RT.Dispatch(func() {})
+	h.app.RT.Dispatch(func() {
+		h.app.Signals.Notify(kit.DomainPlugins)
+	})
 }
 
 // RegisterAgentTool 以当前插件命名空间向核心 Agent 注册表动态注册工具。

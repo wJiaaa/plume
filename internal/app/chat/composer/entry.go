@@ -29,13 +29,30 @@ func newView(a *state.App, h *Host) *view {
 
 // paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与元素引用视图。
 type paneComposer struct {
+	app                     *state.App
 	cp                      *pane.ChatPane
-	sid, cwd                string
 	isLegacy                bool
 	draft                   *pane.ComposerDraftState
 	ac                      *pane.ComposerAutocompleteState
 	histCursor              *int
 	paneEl, compEl, inputEl *ui.Element
+}
+
+func (pc paneComposer) sid() string {
+	if pc.cp != nil && pc.cp.SessionID != "" {
+		return pc.cp.SessionID
+	}
+	if pc.isLegacy && pc.app != nil {
+		return pc.app.CurrentID
+	}
+	return ""
+}
+
+func (pc paneComposer) cwd() string {
+	if pc.app == nil {
+		return ""
+	}
+	return pc.app.SessionCWD(pc.sid())
 }
 
 func (pc paneComposer) scoped(name string) string {
@@ -62,49 +79,30 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	if cp == nil {
 		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	}
-	sid := cp.SessionID
-	cwd := a.SessionCWD(sid)
 	if a.IsLegacyPrimaryPane(cp) {
-		return paneComposer{
-			cp:         cp,
-			sid:        sid,
-			cwd:        cwd,
-			isLegacy:   true,
-			draft:      &a.Composer.ComposerDraftState,
-			ac:         &a.Composer.Ac,
-			histCursor: &a.Composer.InputHistoryCursor,
-			paneEl:     &a.ChatPaneHandle,
-			compEl:     &a.Composer.ComposerHandle,
-			inputEl:    &a.Composer.InputHandle,
-		}
+		return paneComposer{app: a.App, cp: cp, isLegacy: true, draft: &a.Composer.ComposerDraftState, ac: &a.Composer.Ac, histCursor: &a.Composer.InputHistoryCursor, paneEl: &a.ChatPaneHandle, compEl: &a.Composer.ComposerHandle, inputEl: &a.Composer.InputHandle}
 	}
-	return paneComposer{
-		cp:         cp,
-		sid:        sid,
-		cwd:        cwd,
-		isLegacy:   false,
-		draft:      &cp.Composer.ComposerDraftState,
-		ac:         &cp.Composer.Ac,
-		histCursor: &cp.Composer.InputHistoryCursor,
-		paneEl:     &cp.PaneHandle,
-		compEl:     &cp.Composer.ComposerHandle,
-		inputEl:    &cp.Composer.InputHandle,
-	}
+	return paneComposer{app: a.App, cp: cp, draft: &cp.Composer.ComposerDraftState, ac: &cp.Composer.Ac, histCursor: &cp.Composer.InputHistoryCursor, paneEl: &cp.PaneHandle, compEl: &cp.Composer.ComposerHandle, inputEl: &cp.Composer.InputHandle}
 }
 
 // syncDraftCrossWindow 根据窗格归属执行主窗与独立会话窗的双向草稿同步。
 func (a *view) syncDraftCrossWindow(pc paneComposer) {
-	if pc.sid == "" {
+	sid := pc.sid()
+	if sid == "" {
 		return
 	}
 	if pc.cp.IsPopout() {
 		if a.host.SyncSessionWindowDraft != nil {
-			a.host.SyncSessionWindowDraft(pc.sid)
+			a.host.SyncSessionWindowDraft(sid)
+			a.Signals.Notify(kit.DomainComposer)
 		}
 		return
 	}
 	if a.host.PushDraftToSessionWindow != nil {
-		a.host.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+		a.host.PushDraftToSessionWindow(sid, pc.draft.Input)
+		if sw := a.Panels.SessionWindows[sid]; sw != nil && !sw.Closing {
+			a.Signals.Notify(kit.DomainComposer)
+		}
 	}
 }
 
@@ -136,9 +134,10 @@ func (a *view) hasModelForPane(pc paneComposer) bool {
 }
 
 func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionView, later bool) {
+	sid := pc.sid()
 	if pc.cp.IsPopout() {
 		if a.host.SubmitPopoutComposer != nil {
-			a.host.SubmitPopoutComposer(pc.sid, pc.draft.Input, later, func(s string) {
+			a.host.SubmitPopoutComposer(sid, pc.draft.Input, later, func(s string) {
 				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
 			})
 		}
@@ -177,8 +176,8 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	}
 	// 仅在命中并成功执行已注册插件斜杠或 $ 命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Plugins != nil {
-		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest)) ||
-			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, pc.sid, inv.Name, inv.Rest)) {
+		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(sid, inv.Name, inv.Rest)) ||
+			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, sid, inv.Name, inv.Rest)) {
 			clearDraft()
 			return
 		}
@@ -187,8 +186,8 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		return
 	}
 	hasModel := len(a.Models) > 0
-	if !hasModel && pc.sid != "" {
-		_, hasModel = modelmenu.ModelForSession(a.App, a.host.ModelMenu, pc.sid)
+	if !hasModel && sid != "" {
+		_, hasModel = modelmenu.ModelForSession(a.App, a.host.ModelMenu, sid)
 	}
 	if !hasModel || (pc.cp.Child.SteerMode && targetView.Cancel == nil) {
 		return

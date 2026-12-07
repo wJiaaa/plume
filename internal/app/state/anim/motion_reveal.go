@@ -93,6 +93,11 @@ func PlumeCollapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) 
 	return display.Collapse(key, open, reduced, fn)
 }
 
+// PlumeCollapseDynamic 透传 display.CollapseDynamic，支持热感知「减弱动态效果」切换。
+func PlumeCollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
+	return display.CollapseDynamic(key, open, reducedFn, fn)
+}
+
 // PlumeRevealRows 透传 display.RevealRows。
 func PlumeRevealRows[N display.IntValue](key string, rowCount N, live, reduced bool, fn func()) {
 	display.RevealRows(key, rowCount, live, reduced, fn)

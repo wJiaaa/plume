@@ -21,6 +21,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -53,10 +54,10 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 	}
 
 	v := h.app.CurrentView()
-	if v.ListState.FollowAnimation == nil {
-		t.Fatal("view.listState.FollowAnimation 不应为 nil")
+	fa := v.FollowFlow.Anim
+	if fa.Duration == 0 && fa.Spring == (ui.SpringOptions{}) {
+		t.Fatal("view.FollowFlow.Anim 不应为零值")
 	}
-	fa := *v.ListState.FollowAnimation
 	if fa.Duration != 0 {
 		t.Fatalf("FollowAnimation 应使用临界阻尼弹簧而非定长曲线：Duration=%v", fa.Duration)
 	}
@@ -137,7 +138,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 	defer deadline.Stop()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
-	for !strings.ContainsRune(findLink("源码文件").Name, '\uFFFC') {
+	for !h.tester.HasText("\uFFFC\u2060源码文件") {
 		select {
 		case <-tick.C:
 			h.tester.Frame()
@@ -150,10 +151,10 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 	extLink := findLink("官方文档")
 
 	// Markdown 文件链接应带内嵌文件芯片图标（\uFFFC），外链不应带文件芯片图标。
-	if !strings.ContainsRune(mdFileLink.Name, '\uFFFC') {
-		t.Fatalf("表格内工作区文件链接应渲染文件芯片图标（\\uFFFC），实际名称=%q", mdFileLink.Name)
+	if !h.tester.HasText("\uFFFC\u2060源码文件") {
+		t.Fatalf("表格内工作区文件链接应渲染文件芯片图标（\\uFFFC），实际文本=%q", h.tester.Texts())
 	}
-	if strings.ContainsRune(extLink.Name, '\uFFFC') {
+	if h.tester.HasText("\uFFFC\u2060官方文档") || strings.ContainsRune(extLink.Name, '\uFFFC') {
 		t.Fatalf("外部链接不应渲染工作区文件图标，实际名称=%q", extLink.Name)
 	}
 	if obj, ok := h.app.Composer.Md.LinkIcon(chatfilelink.EncodeFileLinkDest(goFile, 3), 14); !ok || obj.Width <= 0 || obj.Draw == nil {
@@ -161,7 +162,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 	}
 
 	clickRect := func(r ui.Rect) {
-		h.tester.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		h.tester.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		h.settle()
 	}
 
@@ -177,6 +178,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 
 	// 2. 关闭面板后点击 Markdown 文件链接 [源码文件](demo.go#L4)，应重新打开 demo.go 预览。
 	h.app.Panels.PanelOpen = false
+	h.notifyAll()
 	h.settle()
 	mdFileLink = findLink("源码文件")
 	clickRect(mdFileLink.Bounds)
@@ -235,11 +237,11 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		tblBefore := findTable()
 		wrapLeft := tblBefore.Bounds.X
 		bottomStripY := int(tblBefore.Bounds.Y + tblBefore.Bounds.H - 4)
-		h.tester.Move(8, 8)
+		h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 		h.tester.Advance(250 * time.Millisecond)
 		imgIdle := cloneRGBA(h.tester.Image())
 
-		h.tester.Move(wrapLeft+48, tblBefore.Bounds.Y+18)
+		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblBefore.Bounds.Y + 18})
 		h.tester.Advance(250 * time.Millisecond)
 		imgHovered := cloneRGBA(h.tester.Image())
 
@@ -258,26 +260,33 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			t.Fatalf("悬停横向溢出的表格后底边自绘横滚滑块未显露（y≈%d, x∈[%d,%d] 无像素变化）", bottomStripY, int(wrapLeft)+4, int(wrapLeft)+180)
 		}
 
-		// 直接拖拽底边横滚滑块向右移动，表格内容应向左滚动（RoleTable.Bounds.X 减小）。
+		// 直接拖拽底边横滚滑块向右移动，表格内容应向左滚动（首列表头未裁剪坐标 X 减小）。
+		firstColBefore, ok := h.tester.Find("维度")
+		if !ok {
+			t.Fatal("未找到表头首列「维度」")
+		}
 		dragY := tblBefore.Bounds.Y + tblBefore.Bounds.H - 4
 		dragStartX := wrapLeft + 24
-		h.tester.Move(dragStartX, dragY)
+		h.tester.MoveTo(ui.Point{X: dragStartX, Y: dragY})
 		h.tester.Frame()
-		h.tester.Press(dragStartX, dragY)
-		h.tester.Move(dragStartX+120, dragY)
-		h.tester.Move(dragStartX+180, dragY)
-		h.tester.Release(dragStartX+180, dragY)
+		h.tester.Press(ui.Point{X: dragStartX, Y: dragY}, 0)
+		h.tester.MoveTo(ui.Point{X: dragStartX + 120, Y: dragY})
+		h.tester.MoveTo(ui.Point{X: dragStartX + 180, Y: dragY})
+		h.tester.Release(ui.Point{X: dragStartX + 180, Y: dragY})
 		h.tester.Frame()
 
-		tblAfterDrag := findTable()
-		if tblAfterDrag.Bounds.X >= tblBefore.Bounds.X-10 {
-			t.Fatalf("拖拽底边自绘横滚滑块应水平滚动表格：beforeX=%.1f afterX=%.1f", tblBefore.Bounds.X, tblAfterDrag.Bounds.X)
+		firstColAfter, ok := h.tester.Find("维度")
+		if !ok {
+			t.Fatal("拖拽后未找到表头首列「维度」")
+		}
+		if firstColAfter.X >= firstColBefore.X-10 {
+			t.Fatalf("拖拽底边自绘横滚滑块应水平滚动表格：beforeX=%.1f afterX=%.1f", firstColBefore.X, firstColAfter.X)
 		}
 
 		// idle 时按钮仍在无障碍树中且可聚焦，但视觉上隐藏；键盘聚焦后应重新显现。
-		h.tester.Move(8, 8)
+		h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 		h.tester.Advance(250 * time.Millisecond)
-		idleWrap, ok := h.tester.Access("自动换行")
+		idleWrap, ok := h.tester.AccessNamed("自动换行")
 		if !ok || !idleWrap.Focusable || idleWrap.Disabled {
 			t.Fatalf("idle 表格的自动换行按钮应保持可达且可聚焦：ok=%v acc=%+v", ok, idleWrap)
 		}
@@ -286,7 +295,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		for range 40 {
 			h.tester.Key(0, ui.KeyTab)
 			h.tester.Frame()
-			if acc, found := h.tester.Access("自动换行"); found && acc.Focused {
+			if acc, found := h.tester.AccessNamed("自动换行"); found && acc.Focused {
 				focusedWrap = true
 				break
 			}
@@ -308,7 +317,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		}
 
 		// 悬停并切换自动换行 / 横向滚动应正常工作。
-		h.tester.Move(wrapLeft+48, tblBefore.Bounds.Y+18)
+		h.tester.MoveTo(ui.Point{X: wrapLeft + 48, Y: tblBefore.Bounds.Y + 18})
 		h.tester.Frame()
 		if err := h.tester.Click("自动换行"); err != nil {
 			t.Fatalf("点击自动换行按钮失败：%v", err)
@@ -322,9 +331,13 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			t.Fatalf("点击横向滚动切回失败：%v", err)
 		}
 		h.settle()
-		tblRestored := findTable()
-		if tblRestored.Bounds.W <= tblWrapped.Bounds.W+20 {
-			t.Fatalf("切回横向滚动后表格应恢复溢出宽度：wrappedW=%.1f restoredW=%.1f", tblWrapped.Bounds.W, tblRestored.Bounds.W)
+		firstRestored, ok1 := h.tester.Find("维度")
+		lastRestored, ok2 := h.tester.Find("补充说明")
+		if !ok1 || !ok2 {
+			t.Fatalf("切回横向滚动后未找到表头首末列：ok1=%v ok2=%v", ok1, ok2)
+		}
+		if restoredW := (lastRestored.X + lastRestored.W) - firstRestored.X; restoredW <= tblWrapped.Bounds.W+20 {
+			t.Fatalf("切回横向滚动后表格应恢复溢出宽度：wrappedW=%.1f restoredW=%.1f", tblWrapped.Bounds.W, restoredW)
 		}
 	})
 
@@ -343,13 +356,15 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		h.settle()
 
 		v := h.app.CurrentView()
-		reply := h.app.turns.NewMessage(false, "", h.tester.Now())
+		reply := h.app.turns.NewMessage(false, "", h.now())
 		reply.Done = false
-		reply.StartedAt = h.tester.Now()
-		reply.FirstWordAt = h.tester.Now()
+		reply.StartedAt = h.now()
+		reply.FirstWordAt = h.now()
 		reply.Text = "| 名称 | 数值 | 状态 |\n| --- | --- | --- |\n| A | 1 | ok |\n"
 		v.Messages = append(v.Messages, reply)
 		v.Cancel = func() {}
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+		h.notifyAll()
 		h.tester.Frame()
 		// 推进让初始短表完全通过 streamPace 放出来并提交首帧布局。
 		for range 20 {
@@ -370,7 +385,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		}
 
 		// 外栏 resize 直接落到新列宽，不能复用内容增长的 AnimateTo 中间帧。
-		h.tester.SetSize(760, 760)
+		h.tester.Resize(760, 760)
 		h.tester.Frame()
 		resizedW := firstColWidth()
 		if resizedW <= 0 || math.Abs(float64(resizedW-initialW)) < 1 {
@@ -383,6 +398,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 
 		// 追加极宽的新行触发溢出与首列宽度增长，推进穿过 streamPace 放出该行，观察首列宽度平滑递增。
 		reply.Text += "| 这是一段超过阅读栏一半宽度的非常长的第一列配置路径与流式表格列宽增长测试文案 | 这是一段非常长的第二列说明用来把整张表撑到超过阅读栏宽度 | 已完成并进入横滚态 |\n"
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
 		var samples []float32
 		for range 30 {
 			h.tester.Advance(16 * time.Millisecond)
@@ -392,8 +408,10 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		}
 
 		reply.Done = true
-		reply.FinishedAt = h.tester.Now()
+		reply.FinishedAt = h.now()
 		v.Cancel = nil
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+		h.notifyAll()
 		for range 30 {
 			h.tester.Advance(33 * time.Millisecond)
 		}
@@ -449,13 +467,15 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	h.settle()
 
 	v := h.app.CurrentView()
-	reply := h.app.turns.NewMessage(false, "", h.tester.Now())
+	reply := h.app.turns.NewMessage(false, "", h.now())
 	reply.Done = false
-	reply.StartedAt = h.tester.Now()
-	reply.FirstWordAt = h.tester.Now()
+	reply.StartedAt = h.now()
+	reply.FirstWordAt = h.now()
 	reply.Text = "```bash\necho hi  \n\n\n"
 	v.Messages = append(v.Messages, reply)
 	v.Cancel = func() {}
+	reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+	h.notifyAll()
 	for range 20 {
 		h.tester.Advance(33 * time.Millisecond)
 	}
@@ -464,7 +484,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	if !ok {
 		t.Fatalf("流式未闭合代码块应立即提供复制按钮，画面上是 %q", h.tester.Texts())
 	}
-	runAccOpen, ok := h.tester.Access("在终端运行")
+	runAccOpen, ok := h.tester.AccessNamed("在终端运行")
 	if !ok {
 		t.Fatalf("可执行的 shell 流式代码块应显示在终端运行按钮")
 	}
@@ -490,18 +510,23 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	if got := h.tester.Clipboard(); got != "echo hi  \n\n" {
 		t.Fatalf("流式未闭合阶段复制代码异常，实际 %q", got)
 	}
+	findCopyBtn := func() (ui.Rect, bool) {
+		acc, ok := h.tester.AccessByRole(ui.RoleButton, "复制代码")
+		return acc.Bounds, ok
+	}
 	// 点击「在终端运行」打开右侧终端面板后，记录当前面板布局下的代码块右缘基线。
-	copyRectAfterPanel, ok := h.tester.Find("复制代码")
+	copyRectAfterPanel, ok := findCopyBtn()
 	if !ok {
 		t.Fatal("打开终端面板后找不到复制代码按钮")
 	}
 
 	// 继续流式写入更长的一行，验证全宽代码块从流式阶段到围栏闭合全程保持稳定全宽，复制按钮右缘无横向跳动。
 	reply.Text += "echo 'streaming-code-block-width-growth-check-1234567890'"
+	reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
 	for range 12 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	copyRectLong, ok := h.tester.Find("复制代码")
+	copyRectLong, ok := findCopyBtn()
 	if !ok {
 		t.Fatal("流式追加长行后找不到复制代码按钮")
 	}
@@ -512,13 +537,15 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	// 收口围栏并结束流式，等待淡入落定。
 	reply.Text += "\n```\n"
 	reply.Done = true
-	reply.FinishedAt = h.tester.Now()
+	reply.FinishedAt = h.now()
 	v.Cancel = nil
+	reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+	h.notifyAll()
 	for range 35 {
 		h.tester.Advance(33 * time.Millisecond)
 	}
 
-	copyRectFinal, ok := h.tester.Find("复制代码")
+	copyRectFinal, ok := findCopyBtn()
 	if !ok {
 		t.Fatal("流式结束后找不到复制代码按钮")
 	}
@@ -527,7 +554,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	}
 
 	// 流式结束后「在终端运行」恢复可用，点击应打开终端面板并发送命令。
-	runAccDone, ok := h.tester.Access("在终端运行")
+	runAccDone, ok := h.tester.AccessNamed("在终端运行")
 	if !ok || runAccDone.Disabled {
 		t.Fatalf("围栏闭合后「在终端运行」按钮应启用：ok=%v acc=%+v", ok, runAccDone)
 	}
@@ -673,12 +700,14 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	h.settle()
 
 	v := h.app.CurrentView()
-	reply := h.app.turns.NewMessage(false, "", h.tester.Now())
+	reply := h.app.turns.NewMessage(false, "", h.now())
 	reply.Done = false
-	reply.StartedAt = h.tester.Now()
-	reply.FirstWordAt = h.tester.Now()
+	reply.StartedAt = h.now()
+	reply.FirstWordAt = h.now()
 	v.Messages = append(v.Messages, reply)
 	v.Cancel = func() {}
+	reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+	h.notifyAll()
 	h.tester.Frame()
 
 	chunks := []string{
@@ -703,10 +732,11 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	for frame := 0; frame < 180; frame++ {
 		if frame%9 == 0 && chunkIdx < len(chunks) {
 			reply.Text += chunks[chunkIdx]
+			reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
 			chunkIdx++
-			h.tester.Frame()
 		}
-		h.tester.Advance(17 * time.Millisecond)
+		// MyGo 1.0 的 Tester.Frame() 恰好推进一帧（16ms）；此前 Frame()+Advance(17ms) 会把 3 帧（49ms）合并计入单步跳变。
+		h.tester.Frame()
 
 		joined := strings.Join(h.tester.Texts(), " ")
 		if strings.Contains(joined, "**") {
@@ -715,7 +745,7 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 		if strings.Contains(joined, "| 列一") {
 			sawRawTableHeader++
 		}
-		if v.ScrollState.MaxY-v.ScrollState.Y > 0.5 {
+		if kit.ScrollMaxY(v.ScrollState)-kit.ScrollY(v.ScrollState) > 0.5 {
 			glidingFrames++
 		}
 

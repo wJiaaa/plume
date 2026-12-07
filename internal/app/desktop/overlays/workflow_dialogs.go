@@ -20,6 +20,27 @@ import (
 
 // buildRevertWithFilesDialog 渲染「撤回消息 / 编辑重发」时的文件变更预演与双按钮确认弹窗。
 func (a *view) buildRevertWithFilesDialog(p theme.Palette) {
+	type revertKey struct {
+		open, checking, submitting, isEdit, allSafe, unrecorded bool
+		files, warns                                            int
+	}
+	ui.DynamicOn(func() revertKey {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		st := a.AgentRuntime.Workflow.RevertModal
+		if st == nil {
+			return revertKey{}
+		}
+		allSafe := !st.Checking && len(st.Plan.Files) > 0 && st.Plan.AllSafe()
+		return revertKey{true, st.Checking, st.Submitting, st.IsEditResend, allSafe, st.Plan.Unrecorded, len(st.Plan.Files), len(st.Plan.Warnings)}
+	}, func(rk revertKey) {
+		if !rk.open || a.AgentRuntime.Workflow.RevertModal == nil {
+			return
+		}
+		a.renderRevertWithFilesDialog(p)
+	})
+}
+
+func (a *view) renderRevertWithFilesDialog(p theme.Palette) {
 	st := a.AgentRuntime.Workflow.RevertModal
 	if st == nil {
 		return

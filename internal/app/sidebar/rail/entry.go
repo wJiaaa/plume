@@ -37,11 +37,11 @@ func animateEditProgress(openFn func() bool, reduced bool) ui.Reader[float32] {
 	prog := ui.NewAnimated(initVal, shortcutEditCloseAnim)
 	ui.Watch(openFn, func(open, _ bool) {
 		if reduced {
+			v := float32(0)
 			if open {
-				prog.Jump(1)
-			} else {
-				prog.Jump(0)
+				v = 1
 			}
+			prog.Jump(v)
 			return
 		}
 		if open {
@@ -167,7 +167,14 @@ func (a *view) sidebarWidthFor(windowWidth float32) (width, maxWidth float32) {
 }
 
 func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
-	m := locales.In(ui.Current().Locale())
+	c := ui.Current()
+	m := locales.In(c.Locale())
+	liveWinW := func() float32 {
+		if w := c.Size().Get().Width; w > 0 {
+			return w
+		}
+		return winW
+	}
 	commit := func() {
 		a.SavePreferences()
 		a.Signals.Notify(kit.DomainLayout)
@@ -177,8 +184,13 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		Enabled: a.SidebarOpen && openProgress >= 0.99, TopInset: topInset,
 		CurWidth: sidebarW, MinWidth: kit.SidebarMinWidth, MaxWidth: maxSidebarW, DefaultWidth: kit.SidebarDefaultWidth,
 		Width: widthSig, PrefWidth: &a.Prefs.SidebarWidth, Active: activeSig,
+		DynamicBounds: func() (float32, float32, float32, float32) {
+			_ = a.Signals.Watch(kit.DomainLayout)
+			w, mw := a.sidebarWidthFor(liveWinW())
+			return w, kit.SidebarMinWidth, mw, kit.SidebarDefaultWidth
+		},
 		LeftX:     func(w float32) float32 { return w - 3 },
-		Recompute: func() float32 { w, _ := a.sidebarWidthFor(winW); return w },
+		Recompute: func() float32 { w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW)); return w },
 		OnChange:  func(float32) { a.Signals.Notify(kit.DomainLayout) },
 		OnReset:   commit, OnCommit: commit,
 	})
@@ -212,54 +224,59 @@ func (a *view) buildTopToolbarControls(p theme.Palette) {
 }
 
 func (a *view) buildTopToolbarControlsForPage(p theme.Palette, showSidebarToggle bool, pageToolbar func()) {
-	ui.Dynamic(func() {
+	m := locales.In(ui.Current().Locale())
+	stepNav := func(delta int) {
+		a.LeavePluginRailPage()
+		a.AgentRuntime.LeaveExtensions()
+		sidebarext.SyncRailNavState(&a.AgentRuntime.SidebarNav)
+		if a.host.StepHistory != nil {
+			a.host.StepHistory(delta)
+		}
+		a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
+	}
+	if showSidebarToggle {
+		a.buildSidebarToggleButton(p)
+	}
+	ui.DynamicOn(func() [2]bool {
 		_ = a.Signals.Watch(kit.DomainSidebar)
-		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainLayout)
-
-		m := locales.In(ui.Current().Locale())
-		canBack := sidebarsess.CanStepHistory(a.App, -1)
-		canForward := sidebarsess.CanStepHistory(a.App, 1)
-		stepNav := func(delta int) {
-			a.LeavePluginRailPage()
-			a.AgentRuntime.LeaveExtensions()
-			sidebarext.SyncRailNavState(&a.AgentRuntime.SidebarNav)
-			if a.host.StepHistory != nil {
-				a.host.StepHistory(delta)
-			}
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
-		}
-		if showSidebarToggle {
-			a.buildSidebarToggleButton(p)
-		}
-		a.toolbarIconButton("nav-back", m.ToolbarBack(), m.ToolbarBack(), icons.ArrowLeft, !canBack, false, p, func() { stepNav(-1) })
-		a.toolbarIconButton("nav-forward", m.ToolbarForward(), m.ToolbarForward(), icons.ArrowRight, !canForward, false, p, func() { stepNav(1) })
-		a.toolbarIconButton("top-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, false, a.Overlays.CmdKOpen, p, func() {
+		return [2]bool{sidebarsess.CanStepHistory(a.App, -1), sidebarsess.CanStepHistory(a.App, 1)}
+	}, func(can [2]bool) {
+		a.toolbarIconButton("nav-back", m.ToolbarBack(), m.ToolbarBack(), icons.ArrowLeft, !can[0], false, p, func() { stepNav(-1) })
+		a.toolbarIconButton("nav-forward", m.ToolbarForward(), m.ToolbarForward(), icons.ArrowRight, !can[1], false, p, func() { stepNav(1) })
+	})
+	ui.DynamicOn(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.CmdKOpen
+	}, func(open bool) {
+		a.toolbarIconButton("top-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, false, open, p, func() {
 			if a.host.ToggleCmdK != nil {
 				a.host.ToggleCmdK()
 			}
 		})
-		if pageToolbar != nil {
-			ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Padding(0, 0, 0, 4), s.Align(s.Center), s.Gap(4)).Children(pageToolbar)
-		}
 	})
+	if pageToolbar != nil {
+		ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Padding(0, 0, 0, 4), s.Align(s.Center), s.Gap(4)).Children(pageToolbar)
+	}
 }
 
 func (a *view) buildSidebarToggleButton(p theme.Palette) {
 	m := locales.In(ui.Current().Locale())
-	tip := m.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
-	if !a.SidebarOpen {
-		tip = m.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
+	openFn := func() bool {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainLayout)
+		return a.SidebarOpen
 	}
-	// 外层独立容器承接 Tooltip，避免 SplitPaneToggle 内部 OnHover 覆写 Tooltip 监听。
-	wrap := ui.Box().Key("sidebar-toggle-wrap").Style(s.Width(28), s.Height(28), s.NoShrink(true))
-	theme.AttachTooltip(wrap, tip, theme.TooltipBottom)
-	wrap.Children(func() {
-		kit.SplitPaneToggleButton("sidebar-toggle", tip, tip, a.SidebarOpen, false, a.ReduceMotion() || p.Reduced, p, func() {
-			if a.host.ToggleSidebarClean != nil {
-				a.host.ToggleSidebarClean()
-			}
-		})
+	labelFn := func() string {
+		if openFn() {
+			return m.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
+		}
+		return m.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
+	}
+	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, a.ReduceMotion() || p.Reduced, p, func() {
+		if a.host.ToggleSidebarClean != nil {
+			a.host.ToggleSidebarClean()
+		}
 	})
 }
 
@@ -369,9 +386,7 @@ func overflowHasActiveAndBadge(items []sidebarShortcutItem, isActive func(string
 		if isActive != nil && isActive(it.ID) && activeTitle == "" {
 			activeTitle = it.Title
 		}
-		if it.BadgeCount > 0 {
-			badgeSum += it.BadgeCount
-		}
+		badgeSum += max(0, it.BadgeCount)
 	}
 	return activeTitle, badgeSum
 }

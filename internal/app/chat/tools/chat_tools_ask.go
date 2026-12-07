@@ -19,12 +19,12 @@ import (
 )
 
 type askCardState struct {
-	selected    *ui.Signal[map[int]bool]
-	customOn    *ui.Signal[bool]
-	customText  *ui.Signal[string]
-	focusTarget *ui.Signal[string]
-	customInput ui.Element
-	scroll      *ui.ScrollState
+	selected                *ui.Signal[map[int]bool]
+	customOn                *ui.Signal[bool]
+	customText, focusTarget *ui.Signal[string]
+	customInput             ui.Element
+	scroll                  *ui.ScrollState
+	draft                   *askCardDraft
 }
 
 func (st *askCardState) toggleOption(idx int, isMulti bool) {
@@ -38,23 +38,28 @@ func (st *askCardState) toggleOption(idx int, isMulti bool) {
 			next[idx] = true
 		}
 		st.selected.Set(next)
+		st.draft.selected = next
 		return
 	}
 	next[idx] = true
 	st.selected.Set(next)
 	st.customOn.Set(false)
 	st.focusTarget.Set("")
+	st.draft.selected, st.draft.customOn = next, false
 }
 
 func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	if isMulti && toggleOffIfMulti && st.customOn.Peek() {
 		st.customOn.Set(false)
 		st.focusTarget.Set("")
+		st.draft.customOn = false
 		return
 	}
 	st.customOn.Set(true)
+	st.draft.customOn = true
 	if !isMulti {
 		st.selected.Set(map[int]bool{})
+		st.draft.selected = map[int]bool{}
 	}
 	st.focusTarget.Set("custom")
 }
@@ -64,25 +69,24 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	if ap == nil {
 		return
 	}
-	m, reqID := locales.In(ui.Current().Locale()), pa.Req.ID
+	c := ui.Current()
+	m, reqID := locales.In(c.Locale()), pa.Req.ID
 	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
 	collapsedSig := ui.NewSignal(*collapsedPtr == reqID)
 	reduced, expiryReader := a.ReduceMotion() || p.Reduced, approvalExpirySignal(m, pa.ExpiresAt)
-
-	initSel := map[int]bool{}
-	if ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
-		initSel[*ap.DefaultOptionIndex] = true
-	}
+	draft := a.host.askDraft(c, reqID, ap)
 	st := &askCardState{
-		selected: ui.NewSignalFunc(initSel, maps.Equal), customOn: ui.NewSignal(len(ap.Options) == 0 && ap.AllowCustomInput),
-		customText: ui.NewSignal(""), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(),
+		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
+		customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
 	}
+	ui.Watch(st.customText.Get, func(v, _ string) { draft.customText = v })
 	isMulti := ap.SelectionMode == "multi"
 	submitAnswer := func() {
 		if pa.Answering || a.host.ResolveAskUser == nil {
 			return
 		}
 		if reply, ok := buildAskReplyValues(ap, st.selected.Peek(), st.customOn.Peek(), st.customText.Peek(), isMulti); ok {
+			delete(a.host.askDrafts, reqID)
 			a.host.ResolveAskUser(reqID, reply)
 		}
 	}
@@ -94,7 +98,6 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	if headline == "" {
 		headline = m.AskUserCardTitle()
 	}
-
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
 	styleComposerFloatCard(card, p, m.AskUserCardTitle())
 	openReader := func() bool { return !collapsedSig.Get() }
@@ -194,11 +197,11 @@ func (a *view) buildAskHeader(cp *state.ChatPane, reqID, headline string, isMult
 			tBtn.Children(func() { anim.RotatingChevron(openReader, 13, p.InkFaint, 0, reduced).Style(s.TextColor(caretCol.Get)) })
 			tBtn.OnClick(toggleCollapse)
 			kit.IconButton(p, kit.IconButtonSpec{
-				Key: paneScopedKey(cp, "ask-decline-"+reqID), Icon: icons.Close,
-				Label: m.AskUserDismissButton(), Tooltip: m.AskUserDismissButton(),
+				Key: paneScopedKey(cp, "ask-decline-"+reqID), Icon: icons.Close, Label: m.AskUserDismissButton(), Tooltip: m.AskUserDismissButton(),
 				Size: 22, IconSize: 13, Radius: p.RSM, Disabled: disabled,
 				OnClick: func() {
 					if a.host.ResolveAskUser != nil {
+						delete(a.host.askDrafts, reqID)
 						a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
 					}
 				},
@@ -384,11 +387,7 @@ func (a *view) registerAskCardShortcuts(cp *state.ChatPane, reqID string, ap *st
 			return
 		}
 		if a.host.ResolveAskUser != nil {
-			if ap.AllowSkip {
-				a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
-			} else {
-				a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
-			}
+			a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: ap.AllowSkip, Declined: !ap.AllowSkip})
 		}
 	})
 	ui.Shortcut(0, ui.KeyEnter, func() {

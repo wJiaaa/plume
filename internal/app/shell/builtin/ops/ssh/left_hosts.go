@@ -66,12 +66,18 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 
 	// 2. 中部可滚动加密主机列表（复用主侧栏同款吸顶毛玻璃底板、可折叠分组与悬停操作浮现动效）。
 	scrollTopYSig := ui.NewSignal[float32](0)
-	applyStickyBg := func(el ui.Element) {
-		if !req.VibrantOuter {
-			el.Style(s.Background(req.StickyBg))
-			return
+	vibrancy := ui.Current().Vibrancy()
+	isVibrant := func() bool {
+		if kp != "" {
+			return req.VibrantOuter
 		}
+		return vibrancy.Get()
+	}
+	applyStickyBg := func(el ui.Element) {
 		alpha := anim.AnimateToOrJump(func() float32 {
+			if !isVibrant() {
+				return 0
+			}
 			if scroll != nil && scroll.Y() > 1 {
 				if r := el.Bounds(); r.H > 0 && r.Y <= scrollTopYSig.Get()+14 {
 					return 1
@@ -80,6 +86,9 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 			return 0
 		}, anim.HoverFadeAnimation(), func() bool { return reduced })
 		el.Style(s.Dynamic(func() s.Attr {
+			if !isVibrant() {
+				return s.Background(req.StickyBg)
+			}
 			av := alpha.Get()
 			if av <= 0.005 {
 				return s.Attr{}
@@ -103,6 +112,10 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 		ui.Column().Key(kp+"ssh-hosts-list").Style(s.Width(s.Fill), s.Padding(6, 10, 8, 10)).Children(func() {
 			ui.Dynamic(func() {
 				_ = p.watchHosts()
+				if p.app != nil {
+					_ = p.app.Signals.Watch(kit.DomainSidebar)
+					_ = p.app.Signals.Watch(kit.DomainPlugins)
+				}
 				query := p.ui.hostSearch.Get()
 				p.buildHostSections(pal, m, kp, query, applyStickyBg, reduced)
 			})

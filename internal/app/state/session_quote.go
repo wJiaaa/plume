@@ -249,24 +249,24 @@ func (m *ChatMessage) SettledReplyDocFor(src string) *markdown.PreparedDocument 
 // selectionQuoteSnapshot 用于在根观察器先收起、浮条自身观察器紧接着命中时同步恢复锚点，
 // 避免浮条首次渲染当帧 Bounds 尚未提交时被误判为点击外部。
 type SelectionQuoteSnapshot struct {
-	HasAnchor, Dismissed                      bool
-	AnchorLocalX, AnchorTopDocY, AnchorSpanH  float32
-	ReadyAt                                   time.Time
+	HasAnchor, Dismissed                     bool
+	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
+	ReadyAt                                  time.Time
 }
 
 // SelectionQuoteState 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐生命周期。
 type SelectionQuoteState struct {
-	ListRect                                  ui.Rect
-	CardWidth                                 float32
-	ClickingCard, Pressing, HasAnchor         bool
-	Dismissed, KeyboardPending                bool
-	PrevSnapshot                              SelectionQuoteSnapshot
-	Clicks                                    int
-	DownMods                                  ui.Modifiers
-	DownLocalX, DownDocY                      float32
-	AnchorLocalX, AnchorTopDocY, AnchorSpanH  float32
-	ReadyAt                                   time.Time
-	LastQuote                                 string
+	ListRect                                 ui.Rect
+	CardWidth                                float32
+	ClickingCard, Pressing, HasAnchor        bool
+	Dismissed, KeyboardPending               bool
+	PrevSnapshot                             SelectionQuoteSnapshot
+	Clicks                                   int
+	DownMods                                 ui.Modifiers
+	DownLocalX, DownDocY                     float32
+	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
+	ReadyAt                                  time.Time
+	LastQuote                                string
 }
 
 func (s *SelectionQuoteState) Dismiss() {

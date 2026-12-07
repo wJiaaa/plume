@@ -84,12 +84,13 @@ func skinStudioModalSize(winW, winH float32) (width, height float32) {
 func (a *view) buildSkinStudioOverlay(p theme.Palette) {
 	c := ui.Current()
 	winSize := c.Size()
-	reduced := a.ReduceMotion() || p.Reduced
+	reducedFn := a.ReduceMotion
 	openReader := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.DialogOpen
 	}
-	track, mounted, animating := kit.DialogOverlayMotion(openReader, reduced)
+	track := &a.host.dialogTrack
+	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
 	ui.Watch(openReader, func(open, _ bool) {
 		if open {
 			sz := winSize.Peek()
@@ -170,7 +171,7 @@ func (a *view) buildSkinStudioOverlay(p theme.Palette) {
 				IgnoreInput(leavingReader).AccessHidden(leavingReader)
 
 			ui.Effect(func() {
-				if animating.Get() {
+				if animating.Get() || !openReader() {
 					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
 				} else {
 					card.Effect(nil)

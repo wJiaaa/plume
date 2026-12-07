@@ -95,6 +95,14 @@ func CollapsibleBlock[V ui.BoolValue](key string, open V, reduced bool, body fun
 // 消除收起中段透明度提前清零导致的空白残影空洞，并在裁切底边叠加柔化渐隐防止文字横向硬腰斩；
 // 收起途中阻断内部输入（对齐 inert），返回响应式当前露出高度 Reader 供调用方补偿滚动锚点。
 func Collapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Reader[float32] {
+	return CollapseDynamic(key, open, func() bool { return reduced }, fn)
+}
+
+// CollapseDynamic 与 Collapse 行为一致，但通过 reducedFn 实时感知「减弱动态效果」热切换而不重建子树。
+func CollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
+	if reducedFn == nil {
+		reducedFn = func() bool { return false }
+	}
 	isOpen, staticOpen, isStatic := boolValueReader(open)
 	if isStatic {
 		if !staticOpen {
@@ -117,17 +125,17 @@ func Collapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Re
 		Duration:  collapseDuration,
 		Ease:      theme.EasePlumeOut,
 		NonMotion: true,
-	}, func() bool { return reduced })
+	}, reducedFn)
 
 	mounted := ui.NewMemo(func() bool {
 		return isOpen() || grow.Get() > 0
 	})
 
-	var clipEl ui.Element
+	var clipSize ui.Reader[ui.Size]
 	ui.Show(mounted, func() {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
-		clipEl = clip
-		ui.OnCleanup(func() { clipEl = ui.Element{} })
+		clipSize = clip.Size()
+		ui.OnCleanup(func() { clipSize = nil })
 
 		var bodySize ui.Reader[ui.Size]
 		clip.Children(func() {
@@ -178,10 +186,10 @@ func Collapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Re
 	})
 
 	return ui.NewMemo(func() float32 {
-		if !mounted.Get() || !clipEl.Valid() {
+		if !mounted.Get() || clipSize == nil {
 			return 0
 		}
-		return clipEl.Size().Get().Height
+		return clipSize.Get().Height
 	})
 }
 

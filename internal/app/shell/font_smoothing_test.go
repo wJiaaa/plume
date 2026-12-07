@@ -65,6 +65,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	}
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Signals.Notify()
 	h.settle()
 
 	findSwitch := func() ui.Rect {
@@ -97,11 +98,11 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 
 	swRect := findSwitch()
 	if swRect.Y > 620 {
-		h.app.Settings.SettingsScroll.Y = swRect.Y - 360
+		h.app.Settings.SettingsScroll.ScrollTo(0, swRect.Y-360)
 		h.settle()
 		swRect = findSwitch()
 	}
-	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
+	h.tester.ClickAt(ui.Point{X: swRect.X + swRect.W/2, Y: swRect.Y + swRect.H/2})
 	h.settle()
 	if h.app.Prefs.FontSmoothingEnabled() {
 		t.Fatal("点击开关后应关闭字体平滑")
@@ -115,7 +116,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	waitPref(false, false)
 
 	swRect = findSwitch()
-	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
+	h.tester.ClickAt(ui.Point{X: swRect.X + swRect.W/2, Y: swRect.Y + swRect.H/2})
 	h.settle()
 	if !h.app.Prefs.FontSmoothingEnabled() {
 		t.Fatal("再次点击开关后应重新开启字体平滑")
@@ -129,7 +130,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	h.app.setFontSmoothingPreference(true, "")
 	h.settle()
 	// 向下滚动外观设置页确保「恢复默认」按钮位于可视区域内。
-	h.tester.Scroll(700, 400, 0, 600)
+	h.tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 600)
 	h.settle()
 	if err := h.tester.Click("恢复默认"); err != nil {
 		t.Fatalf("点击恢复默认按钮失败：%v", err)

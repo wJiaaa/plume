@@ -146,14 +146,17 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 	st.SyncTextSelection(doc)
 
 	var canvas ui.Element
-	canvas = ui.Box().Key(key).Ref(&canvas).Style(
+	var canvasSize ui.Reader[ui.Size]
+	canvas = ui.Box().Key(key).Ref(&canvas)
+	canvasSize = canvas.Size()
+	canvas.Style(
 		s.Grow(1), s.MinWidth(0), s.MinHeight(0),
 		s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip),
 		s.Cursor(func() s.CursorShape {
 			_ = doc.Rev()
 			_ = st.rev()
 			_ = st.hoverRev.Get()
-			sz := canvas.Size().Get()
+			sz := canvasSize.Get()
 			m := resolveCanvasMapping(ui.Rect{W: sz.Width, H: sz.Height}, doc, opts)
 			return resolveCanvasCursor(doc, st, max(8.0, 9.0/max(0.1, m.Scale)))
 		}),
@@ -271,7 +274,7 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 		_ = doc.Rev()
 		_ = st.rev()
 		_ = st.textFocusSig.Get()
-		_ = canvas.Size().Get()
+		_ = canvasSize.Get()
 		if opts.ViewportFunc != nil {
 			_ = opts.ViewportFunc()
 		}
@@ -287,11 +290,11 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 		}
 	})
 
-	renderInlineTextEditor(canvas, key, doc, st, textPlaceholder, opts)
+	renderInlineTextEditor(canvas, canvasSize, key, doc, st, textPlaceholder, opts)
 	return canvas
 }
 
-func renderInlineTextEditor(canvas ui.Element, key string, doc *Document, st *CanvasState, placeholder string, opts CanvasOptions) {
+func renderInlineTextEditor(canvas ui.Element, canvasSize ui.Reader[ui.Size], key string, doc *Document, st *CanvasState, placeholder string, opts CanvasOptions) {
 	selTextID := ui.NewMemo(func() int {
 		_ = doc.Rev()
 		_ = st.rev()
@@ -324,7 +327,7 @@ func renderInlineTextEditor(canvas ui.Element, key string, doc *Document, st *Ca
 					s.Dynamic(func() s.Attr {
 						_ = doc.Rev()
 						draft := st.textDraftSig.Get()
-						_ = canvas.Size().Get()
+						_ = canvasSize.Get()
 						sel := doc.FindItem(id)
 						if sel == nil || sel.Kind != ToolText {
 							return s.Attr{}

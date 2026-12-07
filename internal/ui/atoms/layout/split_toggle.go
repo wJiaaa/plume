@@ -11,8 +11,8 @@ import (
 
 // SplitPaneToggle 绘制 28×28 分栏开关图标按钮：
 // rightSide=false 时填充左侧格（侧边栏），rightSide=true 时填充右侧格（右侧面板）。
-func SplitPaneToggle[V ui.BoolValue](p theme.Palette, key, label, tip string, open V, rightSide, reduced bool, onClick func()) ui.Element {
-	if tip == "" {
+func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](p theme.Palette, key string, label, tip L, open V, rightSide, reduced bool, onClick func()) ui.Element {
+	if sTip, ok := any(tip).(string); ok && sTip == "" {
 		tip = label
 	}
 	isOpen, staticOpen, isStatic := boolValueReader(open)

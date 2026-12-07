@@ -55,21 +55,26 @@ func (a *view) buildContextPopover(p theme.Palette) {
 	if !a.Overlays.ContextMenuOpen {
 		return
 	}
-	sid := state.AnchorSessionID(a.App)
-	var info state.ContextUsageInfo
-	var ok bool
-	if sid != "" && a.host.ContextUsageForSession != nil {
-		info, ok = a.host.ContextUsageForSession(sid)
-	} else if a.host.CurrentContextUsage != nil {
-		info, ok = a.host.CurrentContextUsage()
+	resolveUsage := func() (state.ContextUsageInfo, bool) {
+		sid := state.AnchorSessionID(a.App)
+		if sid != "" && a.host.ContextUsageForSession != nil {
+			return a.host.ContextUsageForSession(sid)
+		}
+		if a.host.CurrentContextUsage != nil {
+			return a.host.CurrentContextUsage()
+		}
+		return state.ContextUsageInfo{}, false
 	}
-	if !ok {
+	if _, ok := resolveUsage(); !ok {
 		a.Overlays.ContextMenuOpen = false
 		a.ClearAnchorPane()
 		return
 	}
 	m := locales.In(ui.Current().Locale())
 	reduced := a.ReduceMotion() || p.Reduced
+	activeMain := ui.NewSignal("")
+	activeCache := ui.NewSignal("")
+	memoryFilesOpen := ui.NewSignal(false)
 
 	kit.Popover(p, kit.PopoverSpec{
 		Key:       "context-popover",
@@ -88,22 +93,32 @@ func (a *view) buildContextPopover(p theme.Palette) {
 			a.Signals.Notify(kit.DomainOverlays)
 		},
 		Body: func(_ ui.Element) {
-			v := &ctxPopoverView{
-				p: p, m: m, info: info, reduced: reduced,
-				activeMain:      ui.NewSignal(""),
-				activeCache:     ui.NewSignal(""),
-				memoryFilesOpen: ui.NewSignal(false),
-				onOpenFile: func(path, title string) {
-					if a.host.OpenMemoryFilePreview != nil {
-						a.Overlays.ContextMenuOpen = false
-						a.ClearAnchorPane()
-						a.Signals.Notify(kit.DomainOverlays)
-						a.host.OpenMemoryFilePreview(path, title)
-					}
-				},
-			}
-			v.prepareSegments()
-			v.render()
+			ui.Dynamic(func() {
+				_ = a.Signals.Watch(kit.DomainChat)
+				_ = a.Signals.Watch(kit.DomainComposer)
+				_ = a.Signals.Watch(kit.DomainSettings)
+				_ = a.Signals.Watch(kit.DomainOverlays)
+				info, ok := resolveUsage()
+				if !ok {
+					return
+				}
+				v := &ctxPopoverView{
+					p: p, m: locales.In(ui.Current().Locale()), info: info, reduced: reduced,
+					activeMain:      activeMain,
+					activeCache:     activeCache,
+					memoryFilesOpen: memoryFilesOpen,
+					onOpenFile: func(path, title string) {
+						if a.host.OpenMemoryFilePreview != nil {
+							a.Overlays.ContextMenuOpen = false
+							a.ClearAnchorPane()
+							a.Signals.Notify(kit.DomainOverlays)
+							a.host.OpenMemoryFilePreview(path, title)
+						}
+					},
+				}
+				v.prepareSegments()
+				v.render()
+			})
 		},
 	})
 }

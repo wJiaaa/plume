@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
 	setproviders "plume/internal/app/settings/providers"
@@ -372,4 +373,27 @@ func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.P
 		}
 	}
 	return nil
+}
+func (b *externalCommandMentionBridge) executeExternalCommand(sessionID, fullName, args string) bool {
+	if fullName == "" || b.rt == nil || b.pluginRT == nil || b.pluginRT.CommandHub() == nil {
+		return false
+	}
+	sid, hub, rt := cmp.Or(strings.TrimSpace(sessionID), b.app.ActiveSessionID()), b.pluginRT.CommandHub(), b.rt
+	cwd := b.app.SessionCWD(sid)
+	rt.Spawn(func() {
+		cmdCtx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), 15*time.Second)
+		resp, _, err := hub.Execute(cmdCtx, fullName, args, sid, cwd)
+		cancel()
+		rt.Dispatch(func() {
+			if err != nil {
+				b.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s: %v", fullName, err), Type: "error"})
+			} else if p := strings.TrimSpace(resp.Prompt); p != "" {
+				b.app.applyComposerDraft(sid, p, false, nil)
+			}
+			if err == nil && strings.TrimSpace(resp.Output) != "" {
+				b.app.PushToast(ui.Toast{Title: strings.TrimSpace(resp.Output), Type: "info"})
+			}
+		})
+	})
+	return true
 }

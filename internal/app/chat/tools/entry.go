@@ -38,6 +38,8 @@ type Host struct {
 	ResolveAskUser          func(id string, reply statewf.AskUserReply)
 	ResolvePlanApproval     func(id string, reply statewf.PlanReply)
 	SessionTitleByID        func(id string) string
+
+	askDrafts map[string]*askCardDraft
 }
 
 func (h *Host) orEmpty() *Host {
@@ -336,39 +338,17 @@ func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCal
 	raw := tc.EffectiveInput()
 	switch tc.Name {
 	case "spawn_session":
-		verb := "Suggesting a chat"
-		if zh {
-			verb = "建议新会话"
-		}
-		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "建议新会话", "Suggesting a chat"), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
 	case "hand_off_to_session":
-		verb := "Handed off to a new chat"
-		if zh {
-			verb = "移交给新会话"
-		}
-		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "移交给新会话", "Handed off to a new chat"), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
 	case "dismiss_task":
-		verb := "Withdrew a suggestion"
-		if zh {
-			verb = "撤回建议"
-		}
-		return ToolCallLabel{Verb: verb}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "撤回建议", "Withdrew a suggestion")}, true
 	case "archive_session":
-		verb := "Archived the chat"
-		if zh {
-			verb = "归档会话"
-		}
-		return ToolCallLabel{Verb: verb}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "归档会话", "Archived the chat")}, true
 	case "stop_subagent":
-		verb := "Stopped a subtask"
+		verb := pickBiLabel(zh, "停止子任务", "Stopped a subtask")
 		if running {
-			verb = "Stopping a subtask"
-		}
-		if zh {
-			verb = "停止子任务"
-			if running {
-				verb = "正在停止子任务"
-			}
+			verb = pickBiLabel(zh, "正在停止子任务", "Stopping a subtask")
 		}
 		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "description"))
 		if subj == "" {
@@ -378,18 +358,41 @@ func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCal
 		}
 		return ToolCallLabel{Verb: verb, Subject: subj}, true
 	case "yield":
-		verb := "Submitted result"
+		verb := pickBiLabel(zh, "提交结果", "Submitted result")
 		if running {
-			verb = "Submitting result"
-		}
-		if zh {
-			verb = "提交结果"
-			if running {
-				verb = "正在提交结果"
-			}
+			verb = pickBiLabel(zh, "正在提交结果", "Submitting result")
 		}
 		return ToolCallLabel{Verb: verb}, true
 	default:
 		return ToolCallLabel{}, false
 	}
+}
+
+func pickBiLabel(zh bool, zhText, enText string) string {
+	if zh {
+		return zhText
+	}
+	return enText
+}
+
+type askCardDraft struct {
+	ownerCtx   *ui.Context
+	selected   map[int]bool
+	customOn   bool
+	customText string
+}
+
+func (h *Host) askDraft(c *ui.Context, reqID string, ap *statewf.AskUserPayload) *askCardDraft {
+	if h.askDrafts == nil {
+		h.askDrafts = map[string]*askCardDraft{}
+	}
+	if d, ok := h.askDrafts[reqID]; ok && d.ownerCtx == c {
+		return d
+	}
+	sel := map[int]bool{}
+	if ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
+		sel[*ap.DefaultOptionIndex] = true
+	}
+	h.askDrafts[reqID] = &askCardDraft{ownerCtx: c, selected: sel, customOn: len(ap.Options) == 0 && ap.AllowCustomInput}
+	return h.askDrafts[reqID]
 }

@@ -47,6 +47,14 @@ func (a *view) buildSkinStudioSaveDialog(p theme.Palette) {
 	c := ui.Current()
 	m := locales.In(c.Locale())
 	nameSig := ui.NewSignal(a.SkinStudio.SaveName)
+	ui.Watch(func() string {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.SkinStudio.SaveName
+	}, func(v, _ string) {
+		if nameSig.Peek() != v {
+			nameSig.Set(v)
+		}
+	})
 
 	isValid := func(raw string) bool {
 		trimmed := strings.TrimSpace(raw)
@@ -128,6 +136,14 @@ func (a *view) buildSkinStudioImportDialog(p theme.Palette) {
 	c := ui.Current()
 	m := locales.In(c.Locale())
 	srcSig := ui.NewSignal(a.SkinStudio.ImportSource)
+	ui.Watch(func() string {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.SkinStudio.ImportSource
+	}, func(v, _ string) {
+		if srcSig.Peek() != v {
+			srcSig.Set(v)
+		}
+	})
 
 	closeDialog := func() {
 		a.SkinStudio.ImportDialogOpen = false

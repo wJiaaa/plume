@@ -41,6 +41,7 @@ func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string],
 }
 
 func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts Options, fontSize, lineHeight float32) {
+	c := ui.Current()
 	hint := strings.TrimSpace(opts.GhostHint)
 	if hint == "" {
 		hint = "Tab"
@@ -50,19 +51,14 @@ func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts 
 		s.Position(s.Absolute),
 		s.Top(opts.PadTop), s.Left(opts.PadLeft), s.Right(opts.PadRight),
 		s.Align(s.Center), s.Gap(theme.Space8),
-	).PassThrough(true)
+	).IgnoreInput(true)
 	row.Children(func() {
-		ui.Text(func() string {
-			if sug := strings.TrimSpace(opts.ghostSuggestion()); sug != "" {
-				return sug
-			}
-			return opts.Placeholder
-		}).Style(
-			s.FontSize(fontSize), s.LineHeight(lineHeight),
-			s.TextColor(func() s.Color { return pal.Get().InkFaint }),
-			s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-		).Unselectable()
 		ui.Show(hasGhost, func() {
+			ui.Text(func() string { return strings.TrimSpace(opts.ghostSuggestion()) }).Style(
+				s.FontSize(fontSize), s.LineHeight(lineHeight),
+				s.TextColor(func() s.Color { return pal.Get().InkFaint }),
+				s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			).Unselectable()
 			ui.Box().Style(
 				s.Height(18), s.Padding(0, 5), s.BorderWidth(1),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
@@ -80,6 +76,22 @@ func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts 
 					s.TextColor(func() s.Color { return pal.Get().InkFaint }),
 					s.SingleLine(true),
 				).Unselectable()
+			})
+		}, func() {
+			if strings.TrimSpace(opts.Placeholder) == "" {
+				return
+			}
+			lineH := fontSize * lineHeight
+			attr := s.Of(s.FontSize(fontSize), s.LineHeight(lineHeight), s.SingleLine(true))
+			ph := ui.Box().Key(key+"-placeholder").Style(s.Grow(1), s.MinWidth(0), s.Height(lineH))
+			ui.Effect(func() {
+				_ = pal.Get().InkFaint
+				ph.Repaint()
+			})
+			ph.Draw(func(painter *ui.Painter, r ui.Rect) {
+				if r.W > 0 {
+					painter.Text(c.ShapeText(opts.Placeholder, attr, r.W), r.X, r.Y, pal.Peek().InkFaint)
+				}
 			})
 		})
 	})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -75,6 +76,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 
 	if !h.tester.HasText("停在 · 实现核心逻辑") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") {
@@ -87,6 +89,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 
 	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（随正文列宽拉宽、位于回复下方，不再浮于右上角 320px）。
 	h.app.Prefs.TodoPosition = "transcript"
+	h.app.Signals.Notify()
 	h.settle()
 	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "停在 · 实现核心逻辑 1/2")
 	if !ok {
@@ -96,6 +99,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 		t.Fatalf("会话末尾模式待办卡片应按正文列宽嵌于消息流下方，float=%+v embedded=%+v", floatHead.Bounds, embHead.Bounds)
 	}
 	h.app.Prefs.TodoPosition = ""
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") {
 		t.Fatalf("应渲染 ```choices 决策选择卡，画面=%q", h.tester.Texts())
@@ -108,6 +112,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	view.Messages = append(view.Messages, &state.ChatMessage{
 		Id: 3, Seq: 2, Mine: true, Text: "开始实现", Done: true,
 	})
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") || h.tester.HasText("先写单测") || h.tester.Click("关闭") == nil {
 		t.Fatalf("后续消息匹配 send 后选择卡应转为已选态（保留问题+答案、隐藏其余按钮与关闭），画面=%q", h.tester.Texts())
@@ -121,6 +126,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 		},
 	})
 	view.Messages[1].ToolCalls[0].Details = doneDet
+	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText("2/2") || h.tester.HasText("完成设计文档") {
 		t.Fatalf("全部待办完成后待办浮卡应自动隐藏，画面=%q", h.tester.Texts())
@@ -156,13 +162,14 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
 	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.Signals.Notify()
 
 	// 极简输入框底栏已移除「计划」按钮，通过 /plan 命令或 TogglePlanModeFor 切换计划模式依然生效。
 	h.settle()
 	if _, ok := h.tester.Find("计划"); ok {
 		t.Fatalf("极简输入框底栏不应再渲染「计划」模式芯片，画面=%q", h.tester.Texts())
 	}
-	turnhost.TogglePlanModeFor(&h.app.App, nil, h.app.CurrentID)
+	turnhost.TogglePlanModeFor(&h.app.App, h.app.CurrentID)
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] {
 		t.Fatalf("TogglePlanMode 应开启会话计划模式")
 	}
@@ -191,6 +198,7 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 
 	if !h.tester.HasText("Plume 提出了一个计划") || !h.tester.HasText("核心重构计划") || !h.tester.HasText("接受") || !h.tester.HasText("在新会话里执行") || !h.tester.HasText("修订") {
@@ -254,6 +262,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 宽屏（1200×800）：卡片位于消息流末尾、左对齐正文列、宽≤600、位于运行行与输入框上方，且卡内不画裸 Markdown 正文。
@@ -288,7 +297,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	if h.tester.HasText("## 目标") || h.tester.HasText("完成侧边栏会话列表完整梳理") {
 		t.Fatalf("宽窗口下计划审批卡内不应渲染计划正文框，画面=%q", h.tester.Texts())
 	}
-	if !h.tester.HasText("Esc") {
+	if !slices.Contains(h.tester.Texts(), "Esc") {
 		t.Fatalf("宽卡（>520px）应展示按钮键帽 Esc，画面=%q", h.tester.Texts())
 	}
 
@@ -338,6 +347,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	h.app.AgentRuntime.Workflow.PlanReviews[reqID].HandoffModel = "prov/long-model"
 	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 520
+	h.app.Signals.Notify()
 	h.settle()
 	h.settle()
 	cardNarrow, ok := h.tester.AccessByRole(ui.RoleDialog, "Plume 提出了一个计划")
@@ -347,15 +357,16 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	if cardNarrow.Bounds.W-28 > 520 {
 		t.Fatalf("测试夹具应把动作区宽度挤至 ≤520px 以验证键帽收起，actual=%.1f", cardNarrow.Bounds.W-28)
 	}
-	if h.tester.HasText("Esc") {
+	if slices.Contains(h.tester.Texts(), "Esc") {
 		t.Fatalf("动作区宽 ≤520px 时应自动收起键帽，width=%.1f texts=%q", cardNarrow.Bounds.W-28, h.tester.Texts())
 	}
-	mBtnAcc, ok := h.tester.Access("新会话用的模型")
+	mBtnAcc, ok := h.tester.AccessNamed("新会话用的模型")
 	if !ok || mBtnAcc.Bounds.X+mBtnAcc.Bounds.W > cardNarrow.Bounds.X+cardNarrow.Bounds.W+1 {
 		t.Fatalf("超长模型名下新会话模型下拉箭头必须保留在卡片边界内：btn=%+v card=%+v", mBtnAcc.Bounds, cardNarrow.Bounds)
 	}
 	h.app.AgentRuntime.Workflow.PlanReviews[reqID].HandoffModel = ""
 	h.app.Panels.PanelOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 4. 短窗口（760×500）含多条评论时，评论区滚动收敛，底部「修订」与「接受」按钮仍落在卡片内可点击。
@@ -368,13 +379,14 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 			Note:  "请补充更详细的边界条件与回滚校验说明",
 		})
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	h.settle()
 	shortCard, ok := h.tester.AccessByRole(ui.RoleDialog, "Plume 提出了一个计划")
 	if !ok {
 		t.Fatal("短窗口下应渲染计划审批卡")
 	}
-	shortRevBtn, ok := h.tester.Access("修订")
+	shortRevBtn, ok := h.tester.AccessNamed("修订")
 	if !ok {
 		t.Fatalf("短窗口多评论态应渲染「修订」按钮，画面=%q", h.tester.Texts())
 	}
@@ -424,8 +436,10 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	rev.Comments = []statewf.PlanComment{{ID: "only-c", Quote: "阶段一", Note: "确认接口"}}
 	rev.Feedback = "尚未决定提交的草稿想法"
 	rev.Revising = false
+	h.app.Signals.Notify()
 	h.settle()
 	rev.RemoveComment("only-c", 0)
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("修订") {
 		t.Fatalf("删掉最后一条评论但仍有未清空草稿时应保持修订输入框与「修订」按钮可见，画面=%q", h.tester.Texts())
@@ -457,6 +471,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		PlanPayload: &statewf.PlanPayload{Title: "立即回车校验", Plan: "## 目标\n测试帧间提交"},
 		ExpiresAt:   time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("修改…"); err != nil {
 		t.Fatalf("点击「修改…」失败: %v", err)
@@ -515,6 +530,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 紧凑顶栏直接呈现完整问题正文（不再堆叠独立「需要你的意见 / 这是业务提问…」说明行）、
@@ -543,7 +559,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 
 	// 2. 右上角关闭按钮「取消」位于卡片顶部，底栏「跳过此步」紧邻主按钮「确认选择」靠右排布，按钮高度紧凑对齐 28px 工具栏。
 	skipRect, okSkip := h.tester.Find("跳过此步")
-	cancelAcc, okCancel := h.tester.Access("取消")
+	cancelAcc, okCancel := h.tester.AccessNamed("取消")
 	submitRect, okSubmit := h.tester.Find("确认选择")
 	if !okSkip || !okCancel || !okSubmit {
 		t.Fatalf("未找到动作按钮：skip=%v cancel=%v submit=%v", okSkip, okCancel, okSubmit)
@@ -598,6 +614,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()

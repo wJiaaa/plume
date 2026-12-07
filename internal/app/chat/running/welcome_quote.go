@@ -84,7 +84,12 @@ func (a *view) buildWelcomeQuoteLine(p theme.Palette, cp *state.ChatPane, lineMe
 					s.FontSize(subSize), s.LineHeight(subLH), s.LetterSpacing(subTracking),
 					s.TextColor(p.InkMuted), s.TextAlign(s.Center),
 				)
-				if !reduced {
+				draft := &a.Composer.ComposerDraftState
+				if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+					draft = &cp.Composer.ComposerDraftState
+				}
+				if !reduced && !p.Animating && draft.WelcomeLineAnimatedKey != key {
+					draft.WelcomeLineAnimatedKey = key
 					anim.AnimateFrom(line, s.Transform{}, s.Transform{}, 0, 1, ui.Animation{
 						Duration: anim.PlumeDurationSlow,
 						Ease:     anim.EasePlumeOut,

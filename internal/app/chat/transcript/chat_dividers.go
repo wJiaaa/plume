@@ -31,31 +31,21 @@ func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionR
 
 func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string, p theme.Palette) {
 	m := locales.In(ui.Current().Locale())
-	display.DividerRow(p, display.DividerRowSpec{
-		Key:   paneScopedKey(cp, "msw-div-"+key),
-		Icon:  icons.RefreshCw,
-		Text:  m.ModelSwitchDivider(fromModel, toModel),
-		Color: p.InkFaint,
-	})
+	display.DividerRow(p, display.DividerRowSpec{Key: paneScopedKey(cp, "msw-div-"+key), Icon: icons.RefreshCw, Text: m.ModelSwitchDivider(fromModel, toModel), Color: p.InkFaint})
 }
 
 func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage, p theme.Palette) {
 	if msg == nil || msg.Peer == nil {
 		return
 	}
-	msgs := locales.In(ui.Current().Locale())
-	body := strings.TrimSpace(msg.SpokenText())
+	msgs, body := locales.In(ui.Current().Locale()), strings.TrimSpace(msg.SpokenText())
 	if body == "" {
 		body = strings.TrimSpace(msg.Text)
 	}
 	cards.BuildPeerLetterRow(p, msgs, cards.PeerLetterSpec{
-		Key:           paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)),
-		FromSessionID: msg.Peer.FromSessionID,
-		FromLabel:     msg.Peer.FromLabel,
-		Body:          body,
-		SentAt:        msg.CreatedAt,
-		Reduced:       a.ReduceMotion() || p.Reduced,
-		OnOpenSource:  a.host.OpenSession,
+		Key: paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)), FromSessionID: msg.Peer.FromSessionID,
+		FromLabel: msg.Peer.FromLabel, Body: body, SentAt: msg.CreatedAt,
+		Reduced: a.ReduceMotion() || p.Reduced, OnOpenSource: a.host.OpenSession,
 	})
 }
 
@@ -351,14 +341,11 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 		})
 	}
 }
-
 func (a *view) buildExternalTurnFooterFor(cp *pane.ChatPane, sid string, msgID int, p theme.Palette) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasTurnFooter(sid) {
 		return
 	}
-	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
-		a.RT.Plugins.BuildTurnFooter(p, sid)
-	})
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() { a.RT.Plugins.BuildTurnFooter(p, sid) })
 }
 
 func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
@@ -376,10 +363,31 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 		cardID = view.UiKey()
 	}
 	ui.Column().Key(paneScopedKey(cp, "plugin-conv-cards-"+cardID)).Style(s.Width(s.Fill), s.Padding(8, 0, 6, 0)).Children(func() {
-		a.RT.Plugins.BuildConversationCards(p, stateplugins.ConversationCardReq{
-			SessionID: sid, CardID: cardID, Width: width,
-			Popout: popout, WindowID: windowID, NewWebView: newWebView,
-			BuildFallback: func() {},
-		})
+		a.RT.Plugins.BuildConversationCards(p, stateplugins.ConversationCardReq{SessionID: sid, CardID: cardID, Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView, BuildFallback: func() {}})
 	})
+}
+
+func watchStreamBootstrap(a *view, sv *state.SessionView, bump func()) {
+	ui.Watch(func() [2]uint64 {
+		a.watchDomains(kit.DomainChat)
+		var h, n uint64
+		for _, msg := range sv.Messages {
+			if msg == nil || msg.Done {
+				continue
+			}
+			ss := msg.EnsureStream()
+			var bits uint64
+			if strings.TrimSpace(ss.Text.Get()) != "" {
+				bits |= 1
+			}
+			if ss.Thinking.Get() != "" {
+				bits |= 2
+			}
+			if ss.Done.Get() {
+				bits |= 4
+			}
+			h, n = kit.FnvMixUint64(h, uint64(msg.Id)<<4|bits), n+1
+		}
+		return [2]uint64{h, n}
+	}, func(_, _ [2]uint64) { bump() })
 }

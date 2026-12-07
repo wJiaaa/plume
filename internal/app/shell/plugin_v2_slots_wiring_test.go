@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -52,9 +53,9 @@ func (s *stubV2ShellSlots) MatchCodeBlock(req stateplugins.CodeBlockReq) bool {
 	return strings.EqualFold(req.Language, "mermaid")
 }
 
-func (s *stubV2ShellSlots) BuildCodeBlock(c *ui.Context, p theme.Palette, req stateplugins.CodeBlockReq) bool {
+func (s *stubV2ShellSlots) BuildCodeBlock(p theme.Palette, req stateplugins.CodeBlockReq) bool {
 	s.codeBlocks = append(s.codeBlocks, req)
-	ui.Text(c, "PLUGIN_CODE_BLOCK:"+req.Language).FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_CODE_BLOCK:"+req.Language).Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
@@ -62,9 +63,9 @@ func (s *stubV2ShellSlots) MatchDocumentViewer(req stateplugins.DocumentViewerRe
 	return strings.HasSuffix(strings.ToLower(req.FilePath), ".csv")
 }
 
-func (s *stubV2ShellSlots) BuildDocumentViewer(c *ui.Context, p theme.Palette, req stateplugins.DocumentViewerReq) bool {
+func (s *stubV2ShellSlots) BuildDocumentViewer(p theme.Palette, req stateplugins.DocumentViewerReq) bool {
 	s.docViewers = append(s.docViewers, req)
-	ui.Text(c, "PLUGIN_DOC_VIEWER:"+filepath.Base(req.FilePath)).FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_DOC_VIEWER:"+filepath.Base(req.FilePath)).Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
@@ -74,9 +75,9 @@ func (s *stubV2ShellSlots) CleanupDocumentViewer(viewerID string) {
 
 func (s *stubV2ShellSlots) MatchRequestCard(_ stateplugins.RequestCardReq) bool { return true }
 
-func (s *stubV2ShellSlots) BuildRequestCard(c *ui.Context, p theme.Palette, req stateplugins.RequestCardReq) bool {
+func (s *stubV2ShellSlots) BuildRequestCard(p theme.Palette, req stateplugins.RequestCardReq) bool {
 	s.requestCards = append(s.requestCards, req)
-	ui.Text(c, "PLUGIN_REQ_CARD:"+req.RequestID).FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_REQ_CARD:"+req.RequestID).Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
@@ -86,37 +87,37 @@ func (s *stubV2ShellSlots) CleanupRequestCard(requestID string) {
 
 func (s *stubV2ShellSlots) HasConversationCards(string) bool { return true }
 
-func (s *stubV2ShellSlots) BuildConversationCards(c *ui.Context, p theme.Palette, _ stateplugins.ConversationCardReq) bool {
+func (s *stubV2ShellSlots) BuildConversationCards(p theme.Palette, _ stateplugins.ConversationCardReq) bool {
 	s.convCards++
-	ui.Text(c, "PLUGIN_CONV_CARD").FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_CONV_CARD").Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
 func (s *stubV2ShellSlots) HasComposerHint(_ string) bool { return true }
 
-func (s *stubV2ShellSlots) BuildComposerItems(c *ui.Context, p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildComposerItems(p theme.Palette, _ string) bool {
 	s.composerItems++
-	ui.Text(c, "PLUGIN_COMP_ITEM").FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_COMP_ITEM").Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
-func (s *stubV2ShellSlots) BuildComposerHint(c *ui.Context, p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildComposerHint(p theme.Palette, _ string) bool {
 	s.composerHints++
-	ui.Text(c, "PLUGIN_COMP_HINT").FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_COMP_HINT").Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
 func (s *stubV2ShellSlots) HasTurnFooter(_ string) bool { return true }
 
-func (s *stubV2ShellSlots) BuildTurnFooter(c *ui.Context, p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildTurnFooter(p theme.Palette, _ string) bool {
 	s.turnFooters++
-	ui.Text(c, "PLUGIN_TURN_FOOTER").FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_TURN_FOOTER").Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
-func (s *stubV2ShellSlots) BuildReplyActions(c *ui.Context, p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildReplyActions(p theme.Palette, _ string) bool {
 	s.replyActions++
-	ui.Text(c, "PLUGIN_REPLY_ACTION").FontSize(12).TextColor(p.Ink)
+	ui.Text("PLUGIN_REPLY_ACTION").Style(style.FontSize(12), style.TextColor(p.Ink))
 	return true
 }
 
@@ -145,6 +146,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 		ID: "test.v2.all-slots", Contributor: stub,
 	})
 	defer unreg()
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	now := time.Now().UnixMilli()
@@ -168,7 +170,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	if err := os.WriteFile(csvFile, []byte("name,val\na,1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, csvFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, csvFile)
 	h.applyUntil("csv preview loaded", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode != state.PreviewLoading
@@ -184,6 +186,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	beforeSource := len(stub.docViewers)
 	beforeDocClean := len(stub.cleanedDocViewers)
 	tab.Preview.ShowSource = true
+	h.app.Signals.Notify()
 	h.settle()
 	if len(stub.docViewers) != beforeSource {
 		t.Fatal("document_viewer must fall back to native preview when ShowSource is true")
@@ -192,7 +195,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 		t.Fatal("expected CleanupDocumentViewer called when switching preview to ShowSource")
 	}
 	beforeCloseClean := len(stub.cleanedDocViewers)
-	panelframe.ClosePanelTab(&h.app.App, &h.app.panels.frame, nil, tab.Id)
+	panelframe.ClosePanelTab(&h.app.App, &h.app.panels.frame, tab.Id)
 	if len(stub.cleanedDocViewers) <= beforeCloseClean {
 		t.Fatal("expected CleanupDocumentViewer called when closing preview tab")
 	}
@@ -310,6 +313,7 @@ func TestPluginV2ReplyTransformDisplayOnlyAndOriginalPreserved(t *testing.T) {
 	h.app.PluginSurfaces.SetReplyTransformRules("vendor.mask", []uischema.ReplyTransformRule{
 		{ID: "mask-secret", Match: "SECRET_VAL", Replace: "MASKED_VAL", Scope: uischema.ReplyScopeProse},
 	})
+	h.app.Signals.Notify()
 	h.settle()
 
 	_ = chattranscript.SessionTranscriptItemsCachedForApp(&h.app.App, sv, false, false, false)
@@ -342,7 +346,7 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 	defer unreg()
 
 	// 1. terminal_opener 返回 handled=true 时接管，不打开内置终端标签。
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame, nil)
+	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
 	if len(stub.openTermReqs) != 1 {
 		t.Fatalf("expected terminal_opener called once, got %d", len(stub.openTermReqs))
 	}
@@ -352,13 +356,13 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 
 	// 2. terminal_opener 返回 handled=true + error 时弹 Toast 且仍不误开内置终端。
 	stub.openTermErr = errors.New("iterm bridge offline")
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame, nil)
+	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
 	if len(h.app.Panels.PanelTabs) != 0 {
 		t.Fatalf("expected no built-in terminal tab on handled error, got %d", len(h.app.Panels.PanelTabs))
 	}
 
 	// 3. terminal_runner 返回 handled=true 时清洗命令并路由给插件，不打开内置终端面板。
-	panelterminal.RunCommandInTerminal(&h.app.App, &h.app.panels.terminal, nil, "# comment\n$ go version\n")
+	panelterminal.RunCommandInTerminal(&h.app.App, &h.app.panels.terminal, "# comment\n$ go version\n")
 	if len(stub.runTermReqs) != 1 || stub.runTermReqs[0].Command != "go version" {
 		t.Fatalf("expected cleaned command routed to terminal_runner, got %+v", stub.runTermReqs)
 	}
@@ -368,7 +372,7 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 
 	// 4. terminal_opener 返回 handled=false 时自动回退打开内置终端标签。
 	stub.openTermHandled, stub.openTermErr = false, nil
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame, nil)
+	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
 	if len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0].Kind != state.PanelTerminal {
 		t.Fatalf("expected fallback to built-in terminal tab when opener returns handled=false, got %+v", h.app.Panels.PanelTabs)
 	}

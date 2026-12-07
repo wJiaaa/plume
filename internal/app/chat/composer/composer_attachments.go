@@ -296,39 +296,19 @@ func findAttachmentByID(atts []state.PendingAttachment, id string) (state.Pendin
 	}
 	return state.PendingAttachment{}, false
 }
-
-func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAttachment, att state.PendingAttachment) {
-	var lbImages []state.LightboxImage
-	targetIdx := -1
-	for _, item := range atts {
-		if !item.IsImage {
-			continue
-		}
-		if item.Id == att.Id {
-			targetIdx = len(lbImages)
-		}
-		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
-	}
-	if targetIdx >= 0 && len(lbImages) > 0 {
-		a.OpenImageLightboxFor(paneID, lbImages, targetIdx)
-	}
-}
-
 func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath string) bool {
 	if strings.TrimSpace(srcPath) == "" {
 		return false
 	}
 	if _, err := os.Stat(srcPath); err != nil {
-		display := label
-		if display == "" {
-			display = name
+		if label == "" {
+			label = name
 		}
-		a.PushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(display), Type: "warning"})
+		a.PushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(label), Type: "warning"})
 		return false
 	}
 	return true
 }
-
 func (a *view) checkAttachmentPathExists(m locales.Messages, att state.PendingAttachment) bool {
 	return a.checkSentPathExists(m, att.Label, att.Name, att.SourcePath)
 }
@@ -382,11 +362,39 @@ func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane)
 	return m.ChatComposerPlaceholder()
 }
 
+func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAttachment, att state.PendingAttachment) {
+	var lb []state.LightboxImage
+	idx := -1
+	for _, item := range atts {
+		if !item.IsImage {
+			continue
+		}
+		if item.Id == att.Id {
+			idx = len(lb)
+		}
+		lb = append(lb, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
+	}
+	if idx >= 0 {
+		a.OpenImageLightboxFor(paneID, lb, idx)
+	}
+}
 func (a *view) buildDisabledComposerInput(p theme.Palette, pc paneComposer, placeholder string, fontSize, lineH float32) {
-	minH := max(float32(56), lineH*2+24)
-	ui.Box().Key(pc.scoped("composer-input-disabled")).Style(
-		s.Width(s.Fill), s.MinHeight(minH), s.Padding(12, 16), s.Opacity(0.55),
-	).Children(func() {
+	ui.Box().Key(pc.scoped("composer-input-disabled")).Style(s.Width(s.Fill), s.MinHeight(max(float32(56), lineH*2+24)), s.Padding(12, 16), s.Opacity(0.55)).Children(func() {
 		ui.Text(placeholder).Style(s.FontSize(fontSize), s.LineHeight(lineH/max(1, fontSize)), s.TextColor(p.InkFaint))
 	})
+}
+func fallbackComposerCardW(outerW, maxW float32, centered, narrowPad bool, compEl *ui.Element) float32 {
+	switch {
+	case narrowPad:
+		return min(maxW, max(float32(0), outerW-32))
+	case centered && outerW > 0:
+		return min(maxW, max(float32(0), outerW-48))
+	case centered && compEl != nil && compEl.Valid():
+		return compEl.Bounds().W
+	case outerW > 0:
+		pl, pr := kit.ChatColumnInsets(outerW, maxW)
+		return min(maxW, max(float32(0), outerW-pl-pr))
+	default:
+		return 0
+	}
 }

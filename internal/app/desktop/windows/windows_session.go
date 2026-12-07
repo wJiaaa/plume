@@ -76,10 +76,10 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 // windowPaletteReader 为独立弹出窗口构造响应式主题读取器，自动同步原生 ui.Theme 与 UI 字体栈。
 func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
 	if a.host.ResolvedDarkTarget == nil && a.host.ResolvedThemePalette != nil {
-		memo := ui.NewMemoFunc(func() theme.Palette {
+		memo := ui.NewMemo(func() theme.Palette {
 			a.Signals.Watch(kit.DomainTheme)
 			return a.host.ResolvedThemePalette()
-		}, nil)
+		})
 		ui.Effect(func() {
 			p := memo.Get()
 			anim.ApplyPlumeThemeContextWithFont(p, a.Prefs.UiFontStackFor(p.DarkMix >= 0.5))
@@ -227,9 +227,17 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	}
 
 	pinnedSig := ui.NewSignal(sw.AlwaysOnTop)
-	ui.Dynamic(func() {
-		p := palReader.Get()
-		m := locales.In(c.Locale())
+	type winPalKey struct {
+		pal theme.Palette
+		loc string
+	}
+	ui.DynamicOn(func() winPalKey {
+		pal := palReader.Get()
+		pal.Reduced = false
+		return winPalKey{pal: pal, loc: c.Locale()}
+	}, func(k winPalKey) {
+		p := k.pal
+		m := locales.In(k.loc)
 		ui.Column().Key("sw-root-"+sw.SessionID).Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell),
 		).Children(func() {

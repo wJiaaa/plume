@@ -14,6 +14,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 )
@@ -187,6 +188,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	}
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.notifyAll()
 	h.settle()
 
 	findBtn := func(label string) ui.Rect {
@@ -195,7 +197,8 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 			t.Fatalf("设置通用页找不到按钮 %q，texts=%q", label, h.tester.Texts())
 		}
 		if r.Y > 620 {
-			h.app.Settings.SettingsScroll.Y += r.Y - 360
+			st := kit.EnsureScroll(&h.app.Settings.SettingsScroll)
+			st.ScrollTo(0, st.Y()+r.Y-360)
 			h.settle()
 			r, _ = h.tester.Find(label)
 		}
@@ -204,7 +207,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 
 	nextPick = h.app.DataDir
 	btn := findBtn("更改目录")
-	h.tester.ClickAt(btn.X+btn.W/2, btn.Y+btn.H/2)
+	h.tester.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
 	h.applyUntil("选择 DataDir 应展示内联错误提示", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText("该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）")
@@ -216,13 +219,13 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	customRoot := filepath.Join(t.TempDir(), "custom-chat-ws")
 	nextPick = customRoot
 	btn = findBtn("更改目录")
-	h.tester.ClickAt(btn.X+btn.W/2, btn.Y+btn.H/2)
+	h.tester.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
 	h.applyUntil("合法目录应保存为自定义聊天工作区根目录", func() bool {
 		return workspace.SameFilePath(h.app.Prefs.ChatWorkspaceRoot, workspace.Canonical(customRoot))
 	})
 
 	resetBtn := findBtn("恢复默认")
-	h.tester.ClickAt(resetBtn.X+resetBtn.W/2, resetBtn.Y+resetBtn.H/2)
+	h.tester.ClickAt(ui.Point{X: resetBtn.X + resetBtn.W/2, Y: resetBtn.Y + resetBtn.H/2})
 	h.settle()
 	if h.app.Prefs.ChatWorkspaceRoot != "" {
 		t.Fatalf("点击恢复默认后应清空自定义根目录，got=%q", h.app.Prefs.ChatWorkspaceRoot)

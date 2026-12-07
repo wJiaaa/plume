@@ -35,30 +35,30 @@ type Host struct {
 	Tools     *chattools.Host
 	Cards     *cards.Host
 
-	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar func(p theme.Palette)
-	EffectivePermissionLabelFor                                             func(m locales.Messages, cwd string) string
-	AddAttachmentsFromDialogFor                                             func(cp *pane.ChatPane)
-	AddAttachmentsFromDialog, OpenGlobalScreenshot, OpenCommandsSettings    func()
-	NotifyPopoutWindows, StopCurrent                                        func()
-	TryPasteClipboardImageFor                                               func(cp *pane.ChatPane) bool
-	TryPasteClipboardImage                                                  func() bool
-	RemoveQuote, SelectSettingsProvider, ShowSession, OpenSession           func(id string)
-	SyncSessionWindowDraft, StopSession                                     func(sessionID string)
-	MediaThumbBitmapState                                                   func(path string, maxSide int) (*ui.Bitmap, bool)
-	OpenFilePreview                                                         func(path string)
-	CopyImageToClipboard                                                    func(path string) error
-	CurrentScopeRoots                                                       func() []string
-	DisposeSessionView                                                      func(v *state.SessionView)
-	PushDraftToSessionWindow                                                func(sessionID, text string)
-	SubmitComposer                                                          func(raw string, later bool, setText func(string))
-	SubmitPopoutComposer                                                    func(sessionID, raw string, later bool, setText func(string))
-	SendMessageToViewWithDelivery                                           func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
-	TogglePlanModeFor                                                       func(sessionID string)
-	TogglePlanMode                                                          func()
-	MoveQueueItem                                                           func(v *state.SessionView, itemID string, delta int)
-	PromoteQueueItemToSteer, SendQueueItemNow, RemoveQueueItem              func(v *state.SessionView, itemID string)
-	EditQueueItem                                                           func(v *state.SessionView, itemID string)
-	EngineSlashCommands                                                     func(providerID, managedBy string) []commands.Entry
+	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar   func(p theme.Palette)
+	EffectivePermissionLabelFor                                               func(m locales.Messages, cwd string) string
+	AddAttachmentsFromDialogFor                                               func(cp *pane.ChatPane)
+	AddAttachmentsFromDialog, OpenGlobalScreenshot, OpenCommandsSettings      func()
+	NotifyPopoutWindows, StopCurrent                                          func()
+	TryPasteClipboardImageFor                                                 func(cp *pane.ChatPane) bool
+	TryPasteClipboardImage                                                    func() bool
+	RemoveQuote, SelectSettingsProvider, ShowSession, OpenSession             func(id string)
+	SyncSessionWindowDraft, StopSession                                       func(sessionID string)
+	MediaThumbBitmapState                                                     func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenFilePreview                                                           func(path string)
+	CopyImageToClipboard                                                      func(path string) error
+	CurrentScopeRoots                                                         func() []string
+	DisposeSessionView                                                        func(v *state.SessionView)
+	PushDraftToSessionWindow                                                  func(sessionID, text string)
+	SubmitComposer                                                            func(raw string, later bool, setText func(string))
+	SubmitPopoutComposer                                                      func(sessionID, raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery                                             func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	TogglePlanModeFor                                                         func(sessionID string)
+	TogglePlanMode                                                            func()
+	MoveQueueItem                                                             func(v *state.SessionView, itemID string, delta int)
+	PromoteQueueItemToSteer, SendQueueItemNow, RemoveQueueItem, EditQueueItem func(v *state.SessionView, itemID string)
+	EngineSlashCommands                                                       func(providerID, managedBy string) []commands.Entry
+	HandleGlobalKey                                                           func(mods ui.Modifiers, key ui.Key) bool
 }
 
 func (h *Host) orEmpty() *Host {
@@ -325,7 +325,7 @@ func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, idx int,
 func (a *view) buildQueueRowActions(view *state.SessionView, pc paneComposer, q session.QueueItem, running bool, nowTip string, m locales.Messages, p theme.Palette) {
 	var pluginActs []stateplugins.QueueActionItem
 	if a.RT != nil && a.RT.Plugins != nil {
-		pluginActs = a.RT.Plugins.QueueActions(stateplugins.QueueActionReq{PaneID: pc.cp.ID, SessionID: pc.sid, ItemID: q.ID, ItemText: q.Text, IsChild: pc.cp.IsChild()}, m)
+		pluginActs = a.RT.Plugins.QueueActions(stateplugins.QueueActionReq{PaneID: pc.cp.ID, SessionID: pc.sid(), ItemID: q.ID, ItemText: q.Text, IsChild: pc.cp.IsChild()}, m)
 	}
 	runItem := func(fn func(*state.SessionView, string)) func() {
 		return func() {

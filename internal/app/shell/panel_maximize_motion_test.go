@@ -24,7 +24,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
 		h.app.Prefs.ReduceMotion = reduceMotion
-		h.tester.SetSize(1240, 760)
+		h.tester.Resize(1240, 760)
 		now := time.Now().UnixMilli()
 		s := seedTestSession(t, h, "面板展开动画验证", []llm.Message{
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查展开动画"}}, Timestamp: now - 2000},
@@ -60,9 +60,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		expandWidths := make([]float32, 0, 26)
 		for step := 0; step < 26; step++ {
 			if step > 0 {
-				h.tester.Advance(16 * time.Millisecond)
+				h.tester.Frame()
 			}
-			h.tester.Frame()
 			expandWidths = append(expandWidths, h.app.Panels.PanelRect.W)
 			if btn, ok := h.tester.Find("退出全屏"); ok {
 				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 1.5 {
@@ -87,7 +86,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if h.tester.HasText("检查展开动画") {
 			t.Fatal("全屏落位后应卸载主聊天正文")
 		}
-		if h.tester.FramePending() {
+		if h.tester.FrameRequested() {
 			t.Fatal("全屏落位后不应残留 FramePending")
 		}
 		midExpand := map[int]bool{}
@@ -108,9 +107,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		restoreWidths := make([]float32, 0, 26)
 		for step := 0; step < 26; step++ {
 			if step > 0 {
-				h.tester.Advance(16 * time.Millisecond)
+				h.tester.Frame()
 			}
-			h.tester.Frame()
 			restoreWidths = append(restoreWidths, h.app.Panels.PanelRect.W)
 			if btn, ok := h.tester.Find("全屏"); ok {
 				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 1.5 {
@@ -130,7 +128,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if !h.tester.HasText("检查展开动画") {
 			t.Fatal("退出全屏落位后应恢复主聊天正文")
 		}
-		if h.tester.FramePending() {
+		if h.tester.FrameRequested() {
 			t.Fatal("退出全屏落位后不应残留 FramePending")
 		}
 		midRestore := map[int]bool{}
@@ -151,6 +149,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		}
 		h, _, _, _ := newWideHarness(t, "off")
 		h.app.SidebarOpen = false
+		h.notifyAll()
 		h.settle()
 
 		toggleRect, ok := h.tester.Find("展开侧边栏 (⌘B)")
@@ -162,9 +161,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		}
 		for step := 0; step < 26; step++ {
 			if step > 0 {
-				h.tester.Advance(16 * time.Millisecond)
+				h.tester.Frame()
 			}
-			h.tester.Frame()
 			tabRect, ok := h.tester.Find("motion.go")
 			if !ok {
 				t.Fatalf("展开动画第 %d 帧找不到面板标签", step)
@@ -181,7 +179,6 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			t.Fatalf("点击全屏失败：%v", err)
 		}
 		for range 5 {
-			h.tester.Advance(16 * time.Millisecond)
 			h.tester.Frame()
 		}
 		midW := h.app.Panels.PanelRect.W
@@ -198,7 +195,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - normalPanelW)); diff > 1.5 {
 			t.Fatalf("中途反向落位后应回到原宽度：got=%.1f want=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
 		}
-		if h.tester.FramePending() {
+		if h.tester.FrameRequested() {
 			t.Fatal("中途反向落位后不应残留 FramePending")
 		}
 	})
@@ -213,14 +210,12 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if err := h.tester.Click("收起面板"); err != nil {
 			t.Fatalf("全屏态点击收起面板失败：%v", err)
 		}
-		h.tester.Frame()
 		// 首帧应从全屏宽平滑起步，不直接瞬缩回常规分栏宽。
 		if firstW := h.app.Panels.PanelRect.W; firstW < fullW-40 {
 			t.Fatalf("全屏态收起面板首帧不应瞬缩回常规宽：first=%.1f full=%.1f normal=%.1f", firstW, fullW, normalPanelW)
 		}
 		sawMid := false
 		for range 24 {
-			h.tester.Advance(16 * time.Millisecond)
 			h.tester.Frame()
 			if w := h.app.Panels.PanelRect.W; w > 20 && w < fullW-20 {
 				sawMid = true
@@ -237,24 +232,24 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 
 	t.Run("ReduceMotionJumpsInstantly", func(t *testing.T) {
 		h, normalPanelW, _, _ := newWideHarness(t, "on")
-		panelframe.SetPanelMaximized(&h.app.App, nil, true)
+		panelframe.SetPanelMaximized(&h.app.App, true)
 		h.tester.Frame()
 		h.tester.Frame()
 		h.tester.Frame()
 		if h.app.Panels.PanelRect.W < normalPanelW+300 {
 			t.Fatalf("开启减少动态效果时全屏应 0ms 立即到位：got=%.1f normal=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
 		}
-		if h.tester.FramePending() {
+		if h.tester.FrameRequested() {
 			t.Fatal("开启减少动态效果全屏到位后不应残留动画帧")
 		}
-		panelframe.SetPanelMaximized(&h.app.App, nil, false)
+		panelframe.SetPanelMaximized(&h.app.App, false)
 		h.tester.Frame()
 		h.tester.Frame()
 		h.tester.Frame()
 		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - normalPanelW)); diff > 1.5 {
 			t.Fatalf("开启减少动态效果时退出全屏应 0ms 立即恢复原宽：got=%.1f want=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
 		}
-		if h.tester.FramePending() {
+		if h.tester.FrameRequested() {
 			t.Fatal("开启减少动态效果退出全屏后不应残留动画帧")
 		}
 	})
@@ -266,7 +261,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		// 无左侧 48px 活动栏时，760px（>= CompactWindowWidth 保留全屏按钮）展开侧栏后主卡片可用宽 504px (< 720px)，触发单屏上下堆叠。
 		h.app.SidebarOpen = true
 		h.app.Panels.PanelOpen = false
-		h.tester.SetSize(760, 660)
+		h.notifyAll()
+		h.tester.Resize(760, 660)
 		h.settle()
 		chatBefore := h.app.ActivePane().PaneRect
 
@@ -348,7 +344,8 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	h.tester.SetLocale("zh-Hans")
 	h.app.Prefs.ReduceMotion = "off"
 	h.app.Prefs.WideChat = false
-	h.tester.SetSize(1440, 760)
+	h.notifyAll()
+	h.tester.Resize(1440, 760)
 
 	now := time.Now().UnixMilli()
 	mainSess := seedTestSession(t, h, "主对话", []llm.Message{
@@ -496,7 +493,8 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Prefs.ReduceMotion = "on"
-	h.tester.SetSize(1440, 760)
+	h.notifyAll()
+	h.tester.Resize(1440, 760)
 	h.settle()
 
 	mdPath := filepath.Join(t.TempDir(), "guide.md")
@@ -504,14 +502,14 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 	if err := os.WriteFile(mdPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, mdPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, mdPath)
 	h.applyUntil("Markdown 预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
 	})
 	h.settle()
 
-	panelframe.SetPanelMaximized(&h.app.App, nil, true)
+	panelframe.SetPanelMaximized(&h.app.App, true)
 	h.settle()
 	fullPR := h.app.Panels.PanelRect
 	if fullPR.W < 1050 {
@@ -534,7 +532,8 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "off"
 	h.app.Prefs.SidebarWidth = 297
 	h.app.SidebarOpen = true
-	h.tester.SetSize(1508, 946)
+	h.notifyAll()
+	h.tester.Resize(1508, 946)
 
 	now := time.Now().UnixMilli()
 	s := seedTestSession(t, h, "侧栏收起稳定性验证", []llm.Message{
@@ -572,6 +571,7 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 
 	// 收起侧栏：动画全程及落位后右侧面板宽度不变，释放的宽度全部分配给中间对话区。
 	h.app.SidebarOpen = false
+	h.notifyAll()
 	assertPanelStable("收起侧栏", 24)
 	if gotChatW := h.app.ActivePane().PaneRect.W; gotChatW < openChatW+250 {
 		t.Fatalf("收起侧栏后释放空间应给对话区：before=%.1f after=%.1f", openChatW, gotChatW)
@@ -579,5 +579,6 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 
 	// 再次展开侧栏：动画全程及落位后右侧面板宽度仍不变。
 	h.app.SidebarOpen = true
+	h.notifyAll()
 	assertPanelStable("展开侧栏", 24)
 }

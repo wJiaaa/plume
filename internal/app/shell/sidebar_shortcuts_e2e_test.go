@@ -38,7 +38,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = true
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.SetLocale("zh-Hans")
 
 	now := time.Now().UnixMilli()
@@ -63,7 +63,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	if !ok {
 		t.Fatal("默认侧栏应展示「画廊」")
 	}
-	h.tester.Move(galRect.X+30, galRect.Y+galRect.H/2)
+	h.tester.MoveTo(ui.Point{X: galRect.X + 30, Y: galRect.Y + galRect.H/2})
 	h.tester.Advance(300 * time.Millisecond)
 	h.settle()
 	if _, ok := h.tester.Find("自定义侧栏功能"); ok {
@@ -91,7 +91,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	// 态 2：长按「画廊」蓄力中（约 280ms），展示底部柔和强调色蓄力进度细线。
 	galRect, _ = h.tester.Find("画廊")
 	gx, gy := galRect.X+30, galRect.Y+galRect.H/2
-	h.tester.Press(gx, gy)
+	h.tester.Press(ui.Point{X: gx, Y: gy}, 0)
 	h.tester.Advance(280 * time.Millisecond)
 	h.tester.Frame()
 	dumpShortcutShot(t, h, "02_light_longpress_charge")
@@ -99,7 +99,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	// 继续按满 420ms 触发入口二独立编辑态与稳锚浮层，并松手；同时确认绝不牵动顶部导航编辑态。
 	h.tester.Advance(180 * time.Millisecond)
 	h.tester.Frame()
-	h.tester.Release(gx, gy)
+	h.tester.Release(ui.Point{X: gx, Y: gy})
 	h.settle()
 	if !h.app.SessionList.Shortcuts.EditMode || !h.app.SessionList.Shortcuts.PickerOpen || h.app.SessionList.Shortcuts.TopNavEditMode {
 		t.Fatalf("长按快捷列表仅应进入入口二独立编辑态与浮层：listEdit=%v listPicker=%v topEdit=%v",
@@ -127,7 +127,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	dumpShortcutShot(t, h, "05_light_edit_picker_5of5_stable")
 
 	// 态 6：按 Esc 关闭浮层后留在左侧编辑态（5 项临时全部可见便于排序），再按 Esc 退出编辑态自动折叠第 5 项进「更多快捷功能」！
-	h.tester.Move(600, 420)
+	h.tester.MoveTo(ui.Point{X: 600, Y: 420})
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if h.app.SessionList.Shortcuts.PickerOpen || !h.app.SessionList.Shortcuts.EditMode {
@@ -154,6 +154,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
 	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", "scheduled", "gallery", "pull-requests", "ssh"})
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {
 		t.Fatalf("点击入口一「更多顶部导航」失败: %v", err)
@@ -165,6 +166,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	dumpShortcutShot(t, h, "06c_light_topnav_overflow_more")
 	h.tester.Key(0, ui.KeyEscape)
 	h.app.Prefs.ResetAllSidebarNav()
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 态 3：右键顶部导航「定时任务」弹出精致上下文菜单（含自定义与跨入口迁移）。
@@ -207,6 +209,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.app.CloseTransientPopovers()
 	h.app.Host.Upd.Status = state.UpdateReady
 	h.app.Host.Upd.Version = "1.9.0"
+	h.app.Signals.Notify()
 	h.tester.SetDark(true)
 	h.settle()
 	dumpShortcutShot(t, h, "08a_dark_topnav_idle")

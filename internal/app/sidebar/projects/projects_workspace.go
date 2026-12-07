@@ -191,7 +191,7 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 	if a.CurrentID == sessionID {
 		a.onWorkspaceChanged()
 	}
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
 	if a.RT == nil || a.RT.Store == nil {
 		return
 	}
@@ -207,6 +207,7 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 				return
 			}
 			sessions.ReplaceSessionSummary(a.App, updated)
+			a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 		})
 	}()
 }

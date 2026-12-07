@@ -66,6 +66,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	// 2. 打开「设置 › 插件」，确认全部 7 个内置插件均渲染呈现且无崩溃。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.Signals.Notify()
 	h.settle()
 	for _, id := range wantPlugins {
 		name := catByID[id]
@@ -76,6 +77,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 
 	// 2b. 切到「设置 › 智能体」独立页，确认对齐 Electron 的子智能体工具栏、内置分组与 640px 编辑器弹窗正常工作且按 Esc 不误关设置弹窗。
 	h.app.Settings.SettingsSection = state.SecAgents
+	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"智能体", "已安装", "内置智能体", "general", "plan-review", "新建"} {
 		if !h.tester.HasText(want) {
@@ -98,6 +100,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		t.Fatal("按 Escape 关闭子智能体编辑器时绝不能误关外层设置弹窗")
 	}
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 3. 校验全部 15 个协作工具均注册至 a.RT.Agent.Registry()，且会话级过滤器严格区分顶层与子会话资格。
@@ -344,6 +347,7 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	h.app.Panels.PanelTabs = []*state.PanelTab{{Id: 1, Kind: state.PanelStart}}
 	h.app.Panels.ActivePanelTabID = 1
 	h.app.Panels.NextPanelTabID = 1
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText(specTitles["subagents"]) || !h.tester.HasText(specTitles["side-chat"]) {
 		t.Fatalf("右侧面板开始页应呈现子 Agent 与侧边聊天入口，画面=%q", h.tester.Texts())
@@ -370,11 +374,13 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 
 	// 切换暗色主题渲染数帧，验证明暗双主题与分屏+协作面板同屏无崩溃。
 	h.app.Prefs.Theme = "dark"
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.Composer.Panes.IsSplit() || !h.app.Panels.PanelOpen {
 		t.Fatal("暗色主题切换后双分屏与右侧协作面板应持续保持稳定")
 	}
 	h.app.Prefs.Theme = "light"
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 4. 分屏与右侧面板同开时热停用 subagents 与 side-chat，优雅退场不崩溃且分屏保持完好。

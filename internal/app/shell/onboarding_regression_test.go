@@ -53,7 +53,7 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	}
 
 	// 经滑块触发全屏液态玻璃波面转场回到主工作台
-	h.app.onboarding.Slide.TriggerAutoSlide(h.tester.Now())
+	h.app.onboarding.Slide.TriggerAutoSlide(h.now())
 	for range 260 {
 		h.tester.Advance(25 * time.Millisecond)
 		h.tester.Frame()
@@ -91,7 +91,7 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 		h.app.setGateway(testGateway)
 		h.tester.SetLocale("zh-Hans")
 		h.tester.Frame()
-		deskonboarding.Open(&h.app.App, &h.app.onboarding, h.tester.Now())
+		deskonboarding.Open(&h.app.App, &h.app.onboarding, h.now())
 		setup(h)
 		for range frames {
 			h.tester.Advance(45 * time.Millisecond)
@@ -120,7 +120,7 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 			h.app.Prefs.Theme = string(mygo.ThemeDark)
 			h.tester.SetDark(true)
 			h.app.onboarding.Slide.Phase = liquidglass.SlideSuccess
-			h.app.onboarding.Slide.PhaseStart = h.tester.Now()
+			h.app.onboarding.Slide.PhaseStart = h.now()
 			h.app.onboarding.Slide.Pos.X = 288
 			h.app.onboarding.Slide.Press.X = 1
 			h.app.onboarding.Slide.Collapse.X = 1
@@ -131,7 +131,7 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 			// 4. 全屏液态玻璃波面横扫中
 			h.tester.Frame()
 			h.app.onboarding.Phase = deskonboarding.PhaseWave
-			h.app.onboarding.Wave.Start(ui.Point{X: 600, Y: 440}, h.tester.Now(), nil)
+			h.app.onboarding.Wave.Start(ui.Point{X: 600, Y: 440}, h.now(), nil)
 			h.tester.Advance(420 * time.Millisecond)
 		}),
 	}

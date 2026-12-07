@@ -45,23 +45,23 @@ type App struct {
 	ModelIdx                                                             int
 
 	// 会话列表、视图缓存与导航历史
-	Sessions               []session.Summary
-	Projects               []project.Project
-	Views                  map[string]*SessionView
-	Draft                  *SessionView
-	Drafts                 map[string]SessionDraft
-	CurrentID              string
-	History                []string
-	HistoryIdx, NextMsgID  int
+	Sessions              []session.Summary
+	Projects              []project.Project
+	Views                 map[string]*SessionView
+	Draft                 *SessionView
+	Drafts                map[string]SessionDraft
+	CurrentID             string
+	History               []string
+	HistoryIdx, NextMsgID int
 
 	// 侧栏与主内容列宽布局
-	SidebarOpen                                           bool
-	SidebarResizer                                        kit.EdgeResizerState
-	SidebarScroll, SidebarDrawerScroll                    *ui.ScrollState
-	SessionList                                           SessionListState
-	SessionMenuAnchorHandle, ChatTitleMenuHandle          ui.Element
-	ChatPaneHandle                                        ui.Element
-	ChatSplit                                             ChatSplitState
+	SidebarOpen                                  bool
+	SidebarResizer                               kit.EdgeResizerState
+	SidebarScroll, SidebarDrawerScroll           *ui.ScrollState
+	SessionList                                  SessionListState
+	SessionMenuAnchorHandle, ChatTitleMenuHandle ui.Element
+	ChatPaneHandle                               ui.Element
+	ChatSplit                                    ChatSplitState
 
 	// 命名子域状态（显式命名字段，取消匿名嵌入）
 	Host      HostBridgeState
@@ -84,69 +84,69 @@ type SessionUIEntry struct {
 
 // WorkspaceCacheEntry 缓存单个工作目录的 Git 状态与项目级安全配置快照，避免分屏不同项目时互相覆盖。
 type WorkspaceCacheEntry struct {
-	GitStatus                         gitutil.Status
-	HasGit, GitStatusLoading          bool
-	ProjectCfg                        project.ProjectConfig
-	HasCfg, CfgLoading                bool
-	CfgSnapSig                        uint64
-	Branches                          gitutil.BranchList
-	HasBranch, BranchLoading          bool
-	GitFiles                          []string
-	GitFilesLoaded, GitFilesLoading   bool
+	GitStatus                       gitutil.Status
+	HasGit, GitStatusLoading        bool
+	ProjectCfg                      project.ProjectConfig
+	HasCfg, CfgLoading              bool
+	CfgSnapSig                      uint64
+	Branches                        gitutil.BranchList
+	HasBranch, BranchLoading        bool
+	GitFiles                        []string
+	GitFilesLoaded, GitFilesLoading bool
 }
 
 // HostBridgeState 封装主线程调用的宿主原生桌面回调（零并发原语）。
 type HostBridgeState struct {
-	SetVibrancy, SetFontSmoothing                      func(bool)
-	ApplyThemeSource                                   func(mygo.ThemeSource)
-	NotifyDesktop                                      func(sessionID, title, body string)
-	SetKeepAwake                                       func(active bool)
-	MainWindowBounds                                   func() mygo.Rectangle
-	IsWindowFocused                                    func() bool
-	FocusMainWindow, MinimizeMainWindow                func()
-	ToggleMaximizeMainWindow, CloseMainWindow          func()
-	RefreshTray                                        func()
-	OpenAtLogin                                        func() bool
-	SetOpenAtLogin                                     func(bool) error
-	ChosenLocale                                       func() string
-	SetLocale                                          func(string)
-	Updater                                            AppUpdater
-	Upd                                                UpdateState
-	NewPopoutWindow                                    PopoutWindowFactory
-	NewWebView                                         func(opts mygo.WebViewOptions) (*mygo.WebView, error)
-	OpenFileDialog, OpenDirDialog                      func(opts mygo.OpenDialogOptions) ([]string, error)
-	SaveFileDialog                                     func(opts mygo.SaveDialogOptions) (string, error)
-	ReadClipboardImage                                 func() []byte
-	ReadClipboardFiles                                 func() ([]string, error)
-	WriteClipboardText                                 func(string)
-	WriteClipboardImage                                func([]byte) error
-	OpenPathFn, OpenCommandFileFn, TrashPathFn         func(path string) error
-	KeepAwakeActive                                    bool
+	SetVibrancy, SetFontSmoothing              func(bool)
+	ApplyThemeSource                           func(mygo.ThemeSource)
+	NotifyDesktop                              func(sessionID, title, body string)
+	SetKeepAwake                               func(active bool)
+	MainWindowBounds                           func() mygo.Rectangle
+	IsWindowFocused                            func() bool
+	FocusMainWindow, MinimizeMainWindow        func()
+	ToggleMaximizeMainWindow, CloseMainWindow  func()
+	RefreshTray                                func()
+	OpenAtLogin                                func() bool
+	SetOpenAtLogin                             func(bool) error
+	ChosenLocale                               func() string
+	SetLocale                                  func(string)
+	Updater                                    AppUpdater
+	Upd                                        UpdateState
+	NewPopoutWindow                            PopoutWindowFactory
+	NewWebView                                 func(opts mygo.WebViewOptions) (*mygo.WebView, error)
+	OpenFileDialog, OpenDirDialog              func(opts mygo.OpenDialogOptions) ([]string, error)
+	SaveFileDialog                             func(opts mygo.SaveDialogOptions) (string, error)
+	ReadClipboardImage                         func() []byte
+	ReadClipboardFiles                         func() ([]string, error)
+	WriteClipboardText                         func(string)
+	WriteClipboardImage                        func([]byte) error
+	OpenPathFn, OpenCommandFileFn, TrashPathFn func(path string) error
+	KeepAwakeActive                            bool
 }
 
 // WorkspaceUIState 封装项目菜单、多源目录、Git 分支状态、项目配置与按目录索引的 WorkspaceCache。
 type WorkspaceUIState struct {
-	ProjectMenu                                        *ProjectMenuState
-	ProjectMenuAnchorHandle, ProjectPickerHandle       ui.Element
-	ProjectPickerOpen                                  bool
-	ProjectPickerQuery, ProjectFoldersModal            string
-	ProjectSearchHandle, ProjectEditInput              ui.Element
-	ProjectPickerScroll, BranchMenuScroll              *ui.ScrollState
-	ProjectEditName                                    string
-	ProjectRemoveConfirm                               *ProjectRemoveState
-	ProjectCreate                                      *ProjectCreateState
-	BranchMenuOpen, BranchSwitching                    bool
-	BranchChipHandle, BranchSearchHandle               ui.Element
-	BranchMenuQuery, BranchLoadingCWD                  string
-	BranchCache                                        map[string]gitutil.BranchList
-	BranchLoadGen, GitStatusGen, ProjectCfgGen         int
-	GitStatusPath, ProjectCfgCWD                       string
-	GitStatus                                          *gitutil.Status
-	GitStatusCache                                     map[string]gitutil.Status
-	GitStatusBusy, ProjectCfgLoaded                    bool
-	EnvCommitState                                     *GitPanelState
-	ProjectCfg                                         project.ProjectConfig
-	WorkspaceCache                                     map[string]*WorkspaceCacheEntry
+	ProjectMenu                                  *ProjectMenuState
+	ProjectMenuAnchorHandle, ProjectPickerHandle ui.Element
+	ProjectPickerOpen                            bool
+	ProjectPickerQuery, ProjectFoldersModal      string
+	ProjectSearchHandle, ProjectEditInput        ui.Element
+	ProjectPickerScroll, BranchMenuScroll        *ui.ScrollState
+	ProjectEditName                              string
+	ProjectRemoveConfirm                         *ProjectRemoveState
+	ProjectCreate                                *ProjectCreateState
+	BranchMenuOpen, BranchSwitching              bool
+	BranchChipHandle, BranchSearchHandle         ui.Element
+	BranchMenuQuery, BranchLoadingCWD            string
+	BranchCache                                  map[string]gitutil.BranchList
+	BranchLoadGen, GitStatusGen, ProjectCfgGen   int
+	GitStatusPath, ProjectCfgCWD                 string
+	GitStatus                                    *gitutil.Status
+	GitStatusCache                               map[string]gitutil.Status
+	GitStatusBusy, ProjectCfgLoaded              bool
+	EnvCommitState                               *GitPanelState
+	ProjectCfg                                   project.ProjectConfig
+	WorkspaceCache                               map[string]*WorkspaceCacheEntry
 }
 
 func (a *App) WorkspaceCacheEntryFor(cwd string) *WorkspaceCacheEntry {

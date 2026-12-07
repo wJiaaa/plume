@@ -94,15 +94,18 @@ func (c *Controller) BuildChatTitleControlForPane(p theme.Palette, sessionID str
 			btnKey = "chat-title-menu-" + cp.ID
 		}
 	}
-	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
-		(!isPopout || a.Overlays.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.AnchorPaneID))
+	isMenuOpen := func() bool {
+		return a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
+			(!isPopout || a.Overlays.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.AnchorPaneID))
+	}
+	menuOpen := isMenuOpen()
 	kit.IconButton(p, kit.IconButtonSpec{
 		Key: btnKey, Icon: icons.MoreHorizontal,
 		Label: m.SidebarSessionActions(), Tooltip: m.SidebarSessionActions(), NoTooltip: menuOpen,
 		Size: 28, IconSize: 15, Radius: p.RBtn,
 		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Ref: handle,
 		OnClick: func() {
-			if menuOpen {
+			if isMenuOpen() {
 				a.CloseSessionMenu()
 				a.ClearAnchorPane()
 				a.Signals.Notify(kit.DomainOverlays)

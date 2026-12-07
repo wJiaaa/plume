@@ -25,8 +25,7 @@ func sessionDropLine(key string, accent s.Color) {
 
 // buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
 func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {
-	canDrag := draggable && projectID != "" && len(nodes) > 1
-	reduced := a.ReduceMotion() || p.Reduced
+	canDrag, reduced := draggable && projectID != "" && len(nodes) > 1, a.ReduceMotion() || p.Reduced
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		for idx, node := range nodes {
 			n, i := node, idx
@@ -37,7 +36,6 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 					return d.Started && d.ProjectID == projectID && d.To == i && d.From > i
 				}, func() { sessionDropLine(keyPrefix+"drop-before-"+n.Summary.ID, p.Accent) })
 			}
-
 			nodeWrap := ui.Column().Key(keyPrefix + "node-" + n.Summary.ID).Style(s.Width(s.Fill))
 			if canDrag {
 				nodeWrap.Draw(func(_ *ui.Painter, r ui.Rect) {
@@ -50,9 +48,7 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 				})
 			}
 			nodeWrap.Children(func() {
-				a.sessionRow(keyPrefix, n.Summary, now, p, sessionRowOpts{
-					children: n.Children, projectID: projectID, dragIndex: i, canDrag: canDrag, rootIDs: rootIDs,
-				})
+				a.sessionRow(keyPrefix, n.Summary, now, p, sessionRowOpts{children: n.Children, projectID: projectID, dragIndex: i, canDrag: canDrag, rootIDs: rootIDs})
 				if len(n.Children) > 0 {
 					anim.PlumeCollapse(keyPrefix+"children-"+n.Summary.ID, func() bool {
 						_ = a.Signals.Watch(kit.DomainSidebar)
@@ -188,6 +184,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 			pressedSig.Set(down)
 			if down {
 				kbModeSig.Set(false)
+				a.Overlays.ComposerFocusedLast = false
 				a.DismissSidebarHoverCard()
 			}
 		})
@@ -321,30 +318,34 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 					a.SessionMenuAnchorHandle = moreBtn
 					sidebarsess.OpenSessionMenuAtAnchor(a.App, sessionID, rowKey)
 				}, openContextMenuFromEl)
-				for _, b := range []ui.Element{pinBtn, archiveBtn, moreBtn} {
-					bindSessionRowKbFocus(b, kbModeSig)
-				}
-				if menuOpenRaw() && !a.SessionList.Menu.FromPoint {
-					a.SessionMenuAnchorHandle = moreBtn
-				}
+				bindSessionRowKbFocus(pinBtn, kbModeSig)
+				bindSessionRowKbFocus(archiveBtn, kbModeSig)
+				bindSessionRowKbFocus(moreBtn, kbModeSig)
+				ui.Effect(func() {
+					if menuOpen() && a.SessionList.Menu != nil && !a.SessionList.Menu.FromPoint && a.SessionMenuAnchorHandle != moreBtn {
+						a.SessionMenuAnchorHandle = moreBtn
+						ui.Current().Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+					}
+				})
+				ui.OnCleanup(func() {
+					if a.SessionMenuAnchorHandle == moreBtn {
+						a.SessionMenuAnchorHandle = ui.Element{}
+					}
+				})
 			})
 		})
 	})
 }
 
-// sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态：
-// 优先级 waiting(待批准) > running(在跑/后台任务) > failed(未看) > done(未看) > 手动未读 > 空闲空心圈。
+// sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态。
 func (a *view) sessionStatusMark(summary session.Summary, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
-	rollup := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID)
-	visible := a.isSessionHighlighted(summary.ID)
+	m, rollup, visible := locales.In(ui.Current().Locale()), sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID), a.isSessionHighlighted(summary.ID)
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
 	switch {
 	case rollup.WaitingCount > 0:
 		slot.Tooltip(m.SidebarStatusApproval()).Children(func() { kit.StatusDot(7, p.Warning, false) })
 	case rollup.RunningCount > 0:
-		reduced := a.ReduceMotion() || p.Reduced
-		tip := m.SidebarStatusRunning()
+		reduced, tip := a.ReduceMotion() || p.Reduced, m.SidebarStatusRunning()
 		if rollup.ActiveRunCount == 0 && rollup.BackgroundCount > 0 {
 			tip = "等待后台任务"
 		}
@@ -388,10 +389,11 @@ func (a *view) isSessionHighlighted(sid string) bool {
 	if sid == "" {
 		return false
 	}
-	if a.host.IsSessionHighlightedInSidebar != nil && a.host.IsSessionHighlightedInSidebar(sid) {
-		return true
-	}
-	if a.host.IsSessionHighlightedInSidebar == nil && a.CurrentID == sid {
+	if a.host.IsSessionHighlightedInSidebar != nil {
+		if a.host.IsSessionHighlightedInSidebar(sid) {
+			return true
+		}
+	} else if a.CurrentID == sid {
 		return true
 	}
 	return a.RT != nil && a.RT.Plugins != nil && slices.Contains(a.RT.Plugins.VisibleStageSessionIDs(), sid)

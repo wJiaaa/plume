@@ -65,6 +65,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	}
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.Signals.Notify()
 	h.settle()
 	for _, item := range cat {
 		if !reg.IsEnabled(item.ID) {
@@ -80,6 +81,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 		}
 	}
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 打开一条主聊天会话作为对照基准。
@@ -197,7 +199,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	// 移开指针避免按钮 Tooltip 接管下一次 Esc。
-	h.tester.Move(8, 8)
+	h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || plg.HasRailPageOverlay() {
 		t.Fatalf("确认框打开期间按 Esc 应仅关闭确认框并留在定时任务页：page=%q overlay=%v", h.app.Overlays.ActivePluginRailPage, plg.HasRailPageOverlay())
@@ -210,6 +212,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	}
 
 	h.app.OpenPluginRailPage(scheduleddomain.RailPageID)
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID {
 		t.Fatalf("OpenPluginRailPage 应重新打开定时任务页，got=%q", h.app.Overlays.ActivePluginRailPage)
@@ -244,11 +247,13 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 		t.Fatalf("UnreadNotificationCount 应计入定时任务未看失败，实际=%d", unread)
 	}
 	h.app.Overlays.NotifyMenuOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("定时任务失败") || !h.tester.HasText("构建健康巡检") {
 		t.Fatalf("通知菜单应聚合定时任务失败条目，texts=%q", h.tester.Texts())
 	}
 	h.app.Overlays.NotifyMenuOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 }
 
@@ -265,12 +270,14 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 
 	// 打开定时任务独立页并验证亮暗双主题渲染零 panic。
 	h.app.OpenPluginRailPage(scheduleddomain.RailPageID)
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("定时自动发起新会话执行提示词。") {
 		t.Fatalf("前置应打开定时任务独立页：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	h.app.Prefs.Theme = "dark"
+	h.app.Signals.Notify()
 	h.tester.SetDark(true)
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("定时自动发起新会话执行提示词。") {
@@ -305,6 +312,7 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 		t.Fatalf("重新热启用 %s 失败: %v", scheduleddomain.PluginID, err)
 	}
 	h.app.Prefs.Theme = "light"
+	h.app.Signals.Notify()
 	h.tester.SetDark(false)
 	h.settle()
 	if plg.Scheduler() == nil || !plg.Scheduler().IsRunning() {

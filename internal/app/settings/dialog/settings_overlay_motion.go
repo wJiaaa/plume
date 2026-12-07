@@ -56,11 +56,19 @@ func settingsDialogBounds(winW, winH float32) (w, h float32) {
 }
 
 // useSettingsPrewarm 在关闭态延迟触发一次不可见的单帧预挂载，提前热身文本排版与字形缓存；
-// 用户提前打开设置或作用域清理时立即取消定时器。
-func useSettingsPrewarm(openReader func() bool) ui.Reader[bool] {
+// 用户提前打开设置或作用域清理时立即取消定时器；若外部静默改写了 SettingsOpen 却未发信号，触发 onLateOpen 补齐同步。
+func useSettingsPrewarm(openReader func() bool, doneFlag *bool, onLateOpen func()) ui.Reader[bool] {
 	c := ui.Current()
 	prewarmSig := ui.NewSignal(false)
-	done := ui.Untrack(openReader)
+	isDone := func() bool { return doneFlag != nil && *doneFlag }
+	markDone := func() {
+		if doneFlag != nil {
+			*doneFlag = true
+		}
+	}
+	if ui.Untrack(openReader) {
+		markDone()
+	}
 	var cancel func()
 	stop := func() {
 		if cancel != nil {
@@ -69,20 +77,26 @@ func useSettingsPrewarm(openReader func() bool) ui.Reader[bool] {
 		}
 	}
 	ui.OnCleanup(stop)
-	if !done {
+	if !isDone() {
 		cancel = c.After(settingsPrewarmDelay, func() {
 			cancel = nil
-			if done {
+			if isDone() {
 				return
 			}
-			done = true
+			markDone()
+			if ui.Untrack(openReader) {
+				if onLateOpen != nil {
+					onLateOpen()
+				}
+				return
+			}
 			prewarmSig.Set(true)
 			c.Post(func() { prewarmSig.Set(false) })
 		})
 	}
 	ui.Watch(openReader, func(nextOpen, _ bool) {
 		if nextOpen {
-			done = true
+			markDone()
 			stop()
 			if prewarmSig.Peek() {
 				prewarmSig.Set(false)

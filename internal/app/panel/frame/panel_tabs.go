@@ -115,7 +115,7 @@ func (a *view) openPanel() {
 	a.syncPanelPersistence()
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	if tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
-		focusElementDeferred(&tab.Handle)
+		a.focusTerminalTab(tab)
 	}
 }
 
@@ -138,6 +138,7 @@ func (a *view) closePanel() {
 		return
 	}
 	wasFocused := a.panelFocusWithin()
+	a.host.pendingTermFocusID = 0
 	a.Panels.PanelOpen = false
 	a.Panels.PanelHeader.Maximized = false
 	a.syncPanelPersistence()
@@ -155,7 +156,24 @@ func (a *view) togglePanel() {
 	a.openPanel()
 }
 
+func (a *view) focusTerminalTab(tab *state.PanelTab) {
+	if tab == nil || tab.Term == nil {
+		return
+	}
+	a.host.pendingTermFocusID = tab.Id
+	focusElementDeferred(&tab.Handle)
+}
+
+func (a *view) ensureTerminalToggleWiring() {
+	if a.host.Terminal != nil && a.host.Terminal.ToggleTerminalPanel == nil {
+		a.host.Terminal.ToggleTerminalPanel = func() {
+			a.togglePanelKindShortcut(state.PanelTerminal)
+		}
+	}
+}
+
 func (a *view) newTerminalTab() *state.PanelTab {
+	a.ensureTerminalToggleWiring()
 	a.Panels.NextPanelTabID++
 	a.Panels.NextTerminalNum++
 	tab := &state.PanelTab{
@@ -184,7 +202,7 @@ func (a *view) addTerminalTab() {
 	a.syncPanelPersistence()
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
 	if tab.Term != nil {
-		focusElementDeferred(&tab.Handle)
+		a.focusTerminalTab(tab)
 	}
 }
 
@@ -251,7 +269,7 @@ func (a *view) togglePanelKindShortcut(kind state.PanelTabKind) {
 				a.Panels.ActivePanelTabID = existing.Id
 				a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 				if existing.Term != nil {
-					focusElementDeferred(&existing.Handle)
+					a.focusTerminalTab(existing)
 				}
 				return
 			}
@@ -271,7 +289,7 @@ func (a *view) selectPanelTab(id int) {
 		a.Panels.PanelHeader.RevealActiveTab = true
 		a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 		if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
-			focusElementDeferred(&tab.Handle)
+			a.focusTerminalTab(tab)
 		}
 		return
 	}
@@ -281,7 +299,9 @@ func (a *view) selectPanelTab(id int) {
 			a.syncPanelPersistence()
 			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
 			if tab.Kind == state.PanelTerminal && tab.Term != nil {
-				focusElementDeferred(&tab.Handle)
+				a.focusTerminalTab(tab)
+			} else {
+				a.host.pendingTermFocusID = 0
 			}
 			return
 		}

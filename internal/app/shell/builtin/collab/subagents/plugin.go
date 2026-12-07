@@ -87,6 +87,7 @@ func New(a *state.App, h *Host) *Plugin {
 		manualClosed: map[string]bool{}, settings: newSettingsUIState(),
 	}
 	p.reg = p.newRegistry(st)
+	st.SetOnChange(func() { p.requestRepaint() })
 	return p
 }
 
@@ -148,6 +149,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		}
 	}
 	reg := p.newRegistry(st)
+	st.SetOnChange(func() { p.requestRepaint() })
 	reg.SetOnChange(func() { p.requestRepaint() })
 	if liveIDs := p.collectLiveSessionIDs(); liveIDs != nil {
 		_, _ = st.Reconcile(liveIDs)

@@ -71,15 +71,25 @@ func TestMarkdownImageFailureKeepsAccessibleFallback(t *testing.T) {
 }
 
 func TestMarkdownImageInsideLinkKeepsLinkAction(t *testing.T) {
+	done := make(chan struct{})
 	var linked string
 	opts := &Options{
-		LoadImage: func(string) (ui.ImageSource, error) { return ui.ParseSVG([]byte(tinySVG)) },
-		OnLink:    func(url string) { linked = url },
+		LoadImage: func(string) (ui.ImageSource, error) {
+			defer close(done)
+			return ui.ParseSVG([]byte(tinySVG))
+		},
+		OnLink: func(url string) { linked = url },
 	}
 	tt := ui.NewTester(func() { View("[![linked](hero.svg)](https://example.com)", opts) }, 500, 160)
 	tt.Frame()
-	if err := tt.Click("linked"); err != nil {
-		t.Fatalf("链接中的图片应可点击：%v", err)
+	<-done
+	var clickErr error
+	for attempt := 0; attempt < 100 && linked == ""; attempt++ {
+		tt.Frame()
+		clickErr = tt.Click("linked")
+	}
+	if clickErr != nil {
+		t.Fatalf("链接中的图片应可点击：%v", clickErr)
 	}
 	if linked != "https://example.com" {
 		t.Fatalf("链接中的图片不应打开灯箱，应触发外层链接：%q", linked)

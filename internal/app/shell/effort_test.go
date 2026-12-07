@@ -62,7 +62,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		t.Helper()
 		x := sliderRect.X + 8 + ratio*(sliderRect.W-16)
 		y := sliderRect.Y + sliderRect.H/2
-		h.tester.ClickAt(x, y)
+		h.tester.ClickAt(ui.Point{X: x, Y: y})
 		h.settle()
 	}
 
@@ -125,6 +125,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	// 清除空白页临时档位后修改全局偏好，滑杆状态应同步对齐。
 	h.app.Composer.DraftThinkingEffort = ""
 	h.app.Prefs.ThinkingEffort = string(llm.ThinkingLow)
+	h.notifyAll()
 	h.tester.Frame()
 	h.settle()
 	if err := h.tester.Click("推理强度：低"); err != nil {

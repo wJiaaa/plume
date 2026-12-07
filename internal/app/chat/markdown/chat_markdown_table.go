@@ -67,7 +67,11 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 
 	wrapSize := wrapBox.Size()
 	availWMemo := ui.NewMemo(func() float32 {
-		return max(float32(0), wrapSize.Get().Width-2)
+		if w := wrapSize.Get().Width - 2; w > 0 {
+			rt.grow.lastAvailable = w
+			return w
+		}
+		return rt.grow.lastAvailable
 	})
 
 	// 同步计算流式目标列宽，并为发生增长的列构造 200ms easePlumeOut 动画数值。
@@ -165,7 +169,13 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 			grid := ui.Column().Key("mdtbl-grid-"+tableKey).Role(ui.RoleTable).Style(
 				s.Dynamic(func() s.Attr {
 					if wrappedSig.Get() || !overflowMemo.Get() {
+						if aw := availWMemo.Get(); aw > 0 {
+							return s.Of(s.Width(s.Px(aw)), s.NoShrink(true))
+						}
 						return s.Width(s.Fill)
+					}
+					if nw := naturalWMemo.Get(); nw > 0 {
+						return s.Of(s.Width(s.Px(nw)), s.NoShrink(true))
 					}
 					return s.NoShrink(true)
 				}),

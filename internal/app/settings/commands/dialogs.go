@@ -25,17 +25,16 @@ func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
 		return
 	}
 	st.ensureSignals()
-	choices := DeduplicateProjects(host.Projects)
 
 	ui.Show(st.scopeMenuSig, func() {
-		buildScopePopover(p, m, st, choices, host)
+		buildScopePopover(p, m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.creatingSig, func() {
-		buildCreateDialog(p, m, st, choices, host)
+		buildCreateDialog(p, m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.deleteOpenSig, func() {
 		ui.DynamicOn(st.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(p, m, st, choices, host)
+			buildDeleteConfirmDialog(p, m, st, DeduplicateProjects(host.currentProjects()), host)
 		})
 	})
 }

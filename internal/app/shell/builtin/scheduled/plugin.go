@@ -286,6 +286,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	switch ev.Kind {
 	case stateplugins.EventTurnStarted:
 		p.setSessionTrackedRunning(sid, true)
+		p.notifyUI()
 	case stateplugins.EventTurnFinished:
 		p.setSessionTrackedRunning(sid, false)
 		sched := p.Scheduler()
@@ -299,10 +300,12 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 			errMsg = p.extractTurnError(ev)
 		}
 		_, _, _ = sched.OnTurnFinished(sid, failed, errMsg)
+		p.notifyAllUI()
 	case stateplugins.EventSessionDeleted:
 		p.setSessionTrackedRunning(sid, false)
 		if sched := p.Scheduler(); sched != nil {
 			_, _ = sched.OnSessionDeleted(sid)
+			p.notifyAllUI()
 		}
 	}
 }

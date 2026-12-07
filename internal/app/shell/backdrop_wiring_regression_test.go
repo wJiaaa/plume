@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -18,7 +19,7 @@ type stubSplitStageForBackdrop struct {
 	rightSID string
 }
 
-func (s *stubSplitStageForBackdrop) Manifest() stateplugins.BuiltinManifest {
+func (st *stubSplitStageForBackdrop) Manifest() stateplugins.BuiltinManifest {
 	return stateplugins.BuiltinManifest{
 		ID:             "plume.test-backdrop-split",
 		Version:        "1.0.0",
@@ -26,20 +27,20 @@ func (s *stubSplitStageForBackdrop) Manifest() stateplugins.BuiltinManifest {
 		CanDisable:     true,
 	}
 }
-func (s *stubSplitStageForBackdrop) Activate(stateplugins.HostContext) error { return nil }
-func (s *stubSplitStageForBackdrop) Deactivate(context.Context) error        { return nil }
-func (s *stubSplitStageForBackdrop) IsStageActive() bool                     { return true }
-func (s *stubSplitStageForBackdrop) ActiveSessionID() string                 { return s.leftSID }
-func (s *stubSplitStageForBackdrop) VisibleSessionIDs() []string {
-	return []string{s.leftSID, s.rightSID}
+func (st *stubSplitStageForBackdrop) Activate(stateplugins.HostContext) error { return nil }
+func (st *stubSplitStageForBackdrop) Deactivate(context.Context) error        { return nil }
+func (st *stubSplitStageForBackdrop) IsStageActive() bool                     { return true }
+func (st *stubSplitStageForBackdrop) ActiveSessionID() string                 { return st.leftSID }
+func (st *stubSplitStageForBackdrop) VisibleSessionIDs() []string {
+	return []string{st.leftSID, st.rightSID}
 }
-func (s *stubSplitStageForBackdrop) BuildStageBody(c *ui.Context, _ theme.Palette, width, height float32, renderPane func(stateplugins.PaneRenderReq)) bool {
-	ui.Row(c.Key("test-split-row")).Fill().Children(func() {
-		ui.Box(c.Key("test-split-left")).Width(width / 2).FillHeight().Children(func() {
-			renderPane(stateplugins.PaneRenderReq{PaneID: "left", SessionID: s.leftSID, Split: true, Width: width / 2, Height: height, Focused: true})
+func (st *stubSplitStageForBackdrop) BuildStageBody(_ theme.Palette, width, height float32, renderPane func(stateplugins.PaneRenderReq)) bool {
+	ui.Row().Key("test-split-row").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Box().Key("test-split-left").Style(s.Width(width/2), s.Height(s.Fill)).Children(func() {
+			renderPane(stateplugins.PaneRenderReq{PaneID: "left", SessionID: st.leftSID, Split: true, Width: width / 2, Height: height, Focused: true})
 		})
-		ui.Box(c.Key("test-split-right")).Grow(1).FillHeight().Children(func() {
-			renderPane(stateplugins.PaneRenderReq{PaneID: "right", SessionID: s.rightSID, Split: true, Width: width / 2, Height: height})
+		ui.Box().Key("test-split-right").Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+			renderPane(stateplugins.PaneRenderReq{PaneID: "right", SessionID: st.rightSID, Split: true, Width: width / 2, Height: height})
 		})
 	})
 	return true
@@ -53,13 +54,14 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	// 1. 像素级真渲染验证：将 new_chat 背景层涂成纯红，若背景层错挂在前景之后会盖住欢迎页深色/白色控件；
 	// 正确前置到底层后，输入框卡片（白色/卡片底色）中心像素保持卡片色而非被纯红盖掉。
 	var scopes []string
-	h.app.buildBackdropLayer = func(c *ui.Context, _ theme.Palette, scope string) {
+	h.app.buildBackdropLayer = func(_ theme.Palette, scope string) {
 		scopes = append(scopes, scope)
 		if scope == "new_chat" {
-			ui.Box(c.Key("spy-backdrop-" + scope)).Absolute().Fill().Background(ui.RGB(230, 30, 30)).IgnoreInput(true)
+			ui.Box().Key("spy-backdrop-"+scope).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(s.RGB(230, 30, 30))).IgnoreInput(true)
 		}
 	}
-	h.tester.SetSize(1200, 760)
+	h.notifyAll()
+	h.tester.Resize(1200, 760)
 	h.settle()
 
 	if len(scopes) < 2 || scopes[0] != "outer" || scopes[1] != "new_chat" {
@@ -93,9 +95,10 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	}
 
 	scopes = nil
-	h.app.buildBackdropLayer = func(_ *ui.Context, _ theme.Palette, scope string) {
+	h.app.buildBackdropLayer = func(_ theme.Palette, scope string) {
 		scopes = append(scopes, scope)
 	}
+	h.notifyAll()
 	h.settle()
 
 	foundNew, foundIn := false, false

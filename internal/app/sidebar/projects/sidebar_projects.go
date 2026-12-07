@@ -122,7 +122,10 @@ func (a *view) buildSidebarProjectGroup(
 ) {
 	m := locales.In(ui.Current().Locale())
 	secKey := state.ProjectKeyPrefix + proj.ID
-	open := !sidebarsess.IsSectionCollapsed(a.App, secKey)
+	open := func() bool {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		return !sidebarsess.IsSectionCollapsed(a.App, secKey)
+	}
 	rowKey := keyPrefix + "proj-" + proj.ID
 	canDragProj := len(a.Projects) > 1
 	reduced := a.ReduceMotion() || p.Reduced
@@ -232,17 +235,19 @@ func (a *view) buildSidebarProjectGroup(
 
 				btn.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-						folderIcon := icons.Folder
-						if open {
-							folderIcon = icons.FolderOpen
-						}
-						ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
+						ui.Dynamic(func() {
+							folderIcon := icons.Folder
+							if open() {
+								folderIcon = icons.FolderOpen
+							}
+							ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
+						})
 						anim.PlumeScrollTextWithClear(
 							rowKey+"-name", proj.Name, 14, theme.WeightRegular, p.InkMuted,
 							func() bool { return hoveredSig.Get() && !menuOpen() },
 							revealMemo, controlsReserve-8, reduced,
 						)
-						ui.Show(func() bool { return !open && !revealMemo.Get() }, func() {
+						ui.Show(func() bool { return !open() && !revealMemo.Get() }, func() {
 							sidebarsess.BuildGroupActivity(a.App, a.host.Sessions, sessions, len(sessions), p.InkFaint, p)
 						})
 					})

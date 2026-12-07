@@ -57,30 +57,33 @@ func (a *view) buildPanelWindowExtras(pw *state.PanelPopoutWindow, p theme.Palet
 	}
 }
 
-// watchPopoutPendingToasts 在独立弹出窗的帧回调与浮层信号变化时将待展示 Toast 排空到当前窗口上下文。
+// watchPopoutPendingToasts 在独立弹出窗的下一帧统一将待展示 Toast 排空到当前窗口上下文（保护同帧 ID 去重与关闭迁移）。
 func (a *view) watchPopoutPendingToasts(c *ui.Context, pending *[]ui.Toast) {
 	if c == nil || pending == nil {
 		return
 	}
-	flush := func() {
-		if len(*pending) == 0 {
+	scheduled, disposed := false, false
+	ui.OnCleanup(func() { disposed = true })
+	schedule := func() {
+		if disposed || scheduled || len(*pending) == 0 {
 			return
 		}
-		items := append([]ui.Toast(nil), (*pending)...)
-		*pending = (*pending)[:0]
-		for _, t := range items {
-			c.AddToast(t)
-		}
-	}
-	if len(*pending) > 0 {
-		loop := ui.OnFrame(func(ui.Frame) bool {
-			flush()
-			return false
+		scheduled = true
+		c.Post(func() {
+			scheduled = false
+			if disposed || len(*pending) == 0 {
+				return
+			}
+			items := append([]ui.Toast(nil), (*pending)...)
+			*pending = (*pending)[:0]
+			for _, t := range items {
+				c.AddToast(t)
+			}
 		})
-		ui.OnCleanup(loop.Stop)
 	}
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-		flush()
+	ui.Effect(func() {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		schedule()
 	})
 }
 

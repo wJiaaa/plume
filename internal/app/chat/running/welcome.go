@@ -169,12 +169,12 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 		return welcomeLayout{70, 16, 8, cg, 24 * fs, 1.3, -0.35 * fs, 14 * fs, 1.45, -0.05 * fs}
 	})
 
-	welcomeShown := a.Composer.WelcomeShown
-	welcomeScroll := a.Composer.EnsureWelcomeScroll()
+	draft := &a.Composer.ComposerDraftState
 	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		welcomeShown = cp.Composer.WelcomeShown
-		welcomeScroll = cp.Composer.EnsureWelcomeScroll()
+		draft = &cp.Composer.ComposerDraftState
 	}
+	welcomeShown := draft.WelcomeShown
+	welcomeScroll := draft.EnsureWelcomeScroll()
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
 	anim.NativeScroll(p, paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
@@ -186,10 +186,29 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.MinHeight(func() s.Length {
-				if scSize == nil {
-					return s.Px(0)
+				if scSize != nil {
+					if h := scSize.Get().Height; h > 0 {
+						draft.WelcomeLastH = h
+						return s.Px(h)
+					}
 				}
-				return s.Px(scSize.Get().Height)
+				if cp != nil && cp.PaneRect.H > 0 {
+					draft.WelcomeLastH = cp.PaneRect.H
+					return s.Px(cp.PaneRect.H)
+				}
+				if a.ChatPaneHandle.Valid() {
+					if h := a.ChatPaneHandle.Bounds().H; h > 0 {
+						draft.WelcomeLastH = h
+						return s.Px(h)
+					}
+				}
+				if draft.WelcomeLastH > 0 {
+					return s.Px(draft.WelcomeLastH)
+				}
+				if wh := winSize.Get().Height - kit.MainToolbarHeight - kit.CardInset - 2; wh > 0 {
+					return s.Px(wh)
+				}
+				return s.Px(0)
 			}),
 			s.Align(s.Center),
 			s.Padding(0, 24, 24, 24),
@@ -201,7 +220,8 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 				s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
 				s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
 			)
-			if !reduced {
+			if !reduced && !p.Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
+				draft.WelcomeAnimatedShown = welcomeShown + 1
 				anim.AnimateFrom(hero, s.Transform{Y: 10, Scale: 0.96}, s.Transform{}, 0, 1, ui.Animation{
 					Duration: anim.PlumeDurationReveal,
 					Ease:     anim.EasePlumeOut,

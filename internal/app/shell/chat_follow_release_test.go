@@ -8,6 +8,7 @@ import (
 	"time"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -27,8 +28,9 @@ func streamFollowMetrics(t *testing.T, h *harness, chunk func(i int) string, gap
 	h.tester.Frame()
 	h.sendByEnter("写长一点")
 	h.applyUntil("会话建好", func() bool { return h.app.CurrentID != "" })
-	// 精确对齐 headless 60Hz 帧周期（16.666666ms 向上取整 1ns），避免 17ms 步长每 50 帧多跑一帧造成假尖峰。
-	const tick = 16666667 * time.Nanosecond
+	// MyGo 1.0 中 Tester.Frame() 恰好推进一帧（16ms），Advance(17ms) 会跑 2 帧（33ms）；
+	// 为精准逐帧采样 60Hz 屏幕位移，此处每步恰好调用 1 次 Frame()（16ms），并在喂入新段时只排干 updates 队列不多推帧。
+	const tick = 16 * time.Millisecond
 	var speeds []float64
 	elapsed, next := time.Duration(0), time.Duration(0)
 	last, lastRef := 0.0, ""
@@ -37,27 +39,39 @@ func streamFollowMetrics(t *testing.T, h *harness, chunk func(i int) string, gap
 			part := chunk(sent)
 			want := h.app.CurrentView().Messages[1].Text + part
 			h.model.next <- part
-			h.applyUntil("收到正文增量", func() bool { return h.app.CurrentView().Messages[1].Text == want })
+			deadline := time.After(5 * time.Second)
+			for h.app.CurrentView().Messages[1].Text != want {
+				select {
+				case fn := <-h.updates:
+					fn()
+				case <-deadline:
+					t.Fatalf("等不到收到正文增量")
+				}
+			}
 			next += gapAt(sent)
 			sent++
 		}
-		h.tester.Advance(tick)
+		h.tester.Frame()
 		elapsed += tick
-		if h.app.CurrentView().ScrollState.MaxY < 1 {
+		if kit.ScrollMaxY(h.app.CurrentView().ScrollState) < 1 {
 			continue
 		}
-		// 跟住同一段字直到它滚出视口，再换最靠下的一段：参照一直在换的话，能比较的相邻帧太少。
+		// 跟住同一段字直到它接近顶边再换最靠下的一段；用 Find 读取未裁剪真实 Y，避免 MyGo 1.0 AccessInfo.Bounds 在顶边裁剪区卡在 clip.Y。
 		ref, refY := "", math.Inf(-1)
 		for _, acc := range h.tester.AccessAll() {
-			if lastRef != "" && strings.HasPrefix(acc.Name, lastRef+"段") && acc.Bounds.Y > 40 {
-				ref, refY = lastRef, float64(acc.Bounds.Y)
-				break
+			if lastRef != "" && strings.HasPrefix(acc.Name, lastRef+"段") && acc.Bounds.Y > 60 {
+				if r, ok := h.tester.Find(acc.Name); ok && r.Y > 60 {
+					ref, refY = lastRef, float64(r.Y)
+					break
+				}
 			}
 		}
 		if ref == "" {
 			for _, acc := range h.tester.AccessAll() {
-				if at := strings.Index(acc.Name, "段"); strings.HasPrefix(acc.Name, "第") && at > 0 && acc.Bounds.Y < 520 && float64(acc.Bounds.Y) > refY {
-					ref, refY = acc.Name[:at], float64(acc.Bounds.Y)
+				if at := strings.Index(acc.Name, "段"); strings.HasPrefix(acc.Name, "第") && at > 0 && acc.Bounds.Y < 520 {
+					if r, ok := h.tester.Find(acc.Name); ok && r.Y > 60 && r.Y < 520 && float64(r.Y) > refY {
+						ref, refY = acc.Name[:at], float64(r.Y)
+					}
 				}
 			}
 		}
@@ -234,7 +248,7 @@ func TestFollowReleasePinsHeightOnNewLineArrival(t *testing.T) {
 	h.tester.Frame()
 
 	view := h.app.CurrentView()
-	startMaxY := view.ScrollState.MaxY
+	startMaxY := kit.ScrollMaxY(view.ScrollState)
 	if startMaxY < 20 {
 		t.Fatalf("初始正文未撑满视口：MaxY=%.1f", startMaxY)
 	}
@@ -259,7 +273,7 @@ func TestFollowReleasePinsHeightOnNewLineArrival(t *testing.T) {
 	maxDrop := float32(0)
 	maxBounceDown := float32(0)
 	recordFrame := func() {
-		cur := view.ScrollState.MaxY
+		cur := kit.ScrollMaxY(view.ScrollState)
 		if d := cur - prevMaxY; d > maxStep {
 			maxStep = d
 		}
@@ -305,14 +319,14 @@ func TestFollowReleasePinsHeightOnNewLineArrival(t *testing.T) {
 
 	// 仍在 live 且已追平、没有新字淡入时将窗口缩窄到触发正文折行，
 	// 不手动触发 Frame、也不等运行行定时器：100ms 内就应靠 DrawOver 的高度变化通知开始重测并最终追平。
-	settledMaxY := view.ScrollState.MaxY
-	h.tester.SetSize(420, 760)
+	settledMaxY := kit.ScrollMaxY(view.ScrollState)
+	h.tester.Resize(420, 760)
 	h.tester.Advance(100 * time.Millisecond)
-	if mid := view.ScrollState.MaxY; mid <= settledMaxY+10 {
+	if mid := kit.ScrollMaxY(view.ScrollState); mid <= settledMaxY+10 {
 		t.Errorf("锁定高度期间窗口变窄应在 100ms 内自动开始追赶（不依赖运行行定时器）：原 MaxY=%.1f，100ms 后 MaxY=%.1f", settledMaxY, mid)
 	}
 	h.tester.Advance(1500 * time.Millisecond)
-	narrowMaxY := view.ScrollState.MaxY
+	narrowMaxY := kit.ScrollMaxY(view.ScrollState)
 	if narrowMaxY <= settledMaxY+60 {
 		t.Errorf("锁定高度期间窗口变窄应自动测到折行增高并追平：原 MaxY=%.1f，缩窄后 MaxY=%.1f", settledMaxY, narrowMaxY)
 	}
@@ -321,11 +335,11 @@ func TestFollowReleasePinsHeightOnNewLineArrival(t *testing.T) {
 	close(h.model.next)
 	h.applyUntil("回复答完", func() bool { return h.app.CurrentView().Cancel == nil })
 	h.settle()
-	h.tester.SetSize(272, 760)
-	immediateMaxY := view.ScrollState.MaxY
+	h.tester.Resize(272, 760)
+	immediateMaxY := kit.ScrollMaxY(view.ScrollState)
 	h.tester.Advance(600 * time.Millisecond)
 	h.tester.Frame()
-	afterMaxY := view.ScrollState.MaxY
+	afterMaxY := kit.ScrollMaxY(view.ScrollState)
 	if afterMaxY <= narrowMaxY+40 {
 		t.Fatalf("再次缩窄窗口应继续折行增高：前 %.1f，后 %.1f", narrowMaxY, afterMaxY)
 	}
@@ -441,10 +455,10 @@ func TestFollowReleaseCatchesUpBurstAndFinishQuickly(t *testing.T) {
 		t.Fatal("等待 streamPace 放完代码块超时")
 	}
 	h.tester.Advance(450 * time.Millisecond)
-	at450 := view.ScrollState.MaxY
+	at450 := kit.ScrollMaxY(view.ScrollState)
 	h.tester.Advance(2 * time.Second)
 	h.tester.Frame()
-	finalMaxY := view.ScrollState.MaxY
+	finalMaxY := kit.ScrollMaxY(view.ScrollState)
 	remaining := finalMaxY - at450
 	t.Logf("慢速后突发代码块并停笔：文字放完 450ms 时 MaxY=%.1f，最终 MaxY=%.1f，剩余 %.1fpx", at450, finalMaxY, remaining)
 	if remaining > 2.0 {

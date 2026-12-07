@@ -89,9 +89,10 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 				AllowAlways: true,
 			},
 			RespCh:    apprCh,
-			ExpiresAt: h.tester.Now().Add(4*time.Minute + 57*time.Second),
+			ExpiresAt: h.now().Add(4*time.Minute + 57*time.Second),
 		},
 	}
+	h.app.Signals.Notify()
 	h.settle()
 
 	cardAcc, ok := h.tester.AccessByRole(ui.RoleDialog, "操作审批：允许运行命令？")
@@ -108,7 +109,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	if cardAcc.Bounds.H > 190 {
 		t.Fatalf("紧凑无分隔线授权弹窗高度应显著收敛（≤190px），实际 H=%.1f", cardAcc.Bounds.H)
 	}
-	composerRect := h.app.Composer.ComposerHandle.Bounds(nil)
+	composerRect := h.app.Composer.ComposerHandle.Bounds()
 	_ = composerRect
 	if sendBtn, ok := h.tester.AccessByRole(ui.RoleButton, "停止"); ok {
 		// 授权弹窗底部到输入框顶部应贴合为 ~8px 呼吸间距。
@@ -117,7 +118,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 		}
 	}
 	// 悬停主按钮再拍摄浅色与深色画面。
-	h.tester.Move(allowBtn.Bounds.X+allowBtn.Bounds.W/2, allowBtn.Bounds.Y+allowBtn.Bounds.H/2)
+	h.tester.MoveTo(ui.Point{X: allowBtn.Bounds.X + allowBtn.Bounds.W/2, Y: allowBtn.Bounds.Y + allowBtn.Bounds.H/2})
 	h.settle()
 	capture("01_light_approval")
 
@@ -186,7 +187,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 					{Label: "恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"},
 				},
 			},
-			ExpiresAt: h.tester.Now().Add(29*time.Minute + 58*time.Second),
+			ExpiresAt: h.now().Add(29*time.Minute + 58*time.Second),
 		},
 		{
 			Kind: statewf.RequestKindQuestion,
@@ -197,6 +198,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			},
 		},
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("1/2") {
 		t.Fatalf("有排队问题时右上角应展示 1/2 分页计数，texts=%q", h.tester.Texts())
@@ -262,9 +264,10 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 					{Label: "计划与补充信息卡", Description: "统一圆角、描边与按钮体量"},
 				},
 			},
-			ExpiresAt: h.tester.Now().Add(29*time.Minute + 45*time.Second),
+			ExpiresAt: h.now().Add(29*time.Minute + 45*time.Second),
 		},
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("多选") {
 		t.Fatalf("多选模式顶栏应显示「多选」徽标，texts=%q", h.tester.Texts())
@@ -280,6 +283,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 
 	// 窄窗（680×720，侧栏抽屉收起态）核验：所有按钮均落在卡片边界内无裁切。
 	h.app.SidebarOpen = false
+	h.app.Signals.Notify()
 	h.tester = ui.NewTester(h.app.view, 680, 720)
 	h.settle()
 	if err := h.tester.Click("授权审批浮卡"); err != nil {
@@ -337,6 +341,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			},
 		},
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("取消"); err != nil {
 		t.Fatalf("点击右上角取消关闭按钮失败：%v", err)

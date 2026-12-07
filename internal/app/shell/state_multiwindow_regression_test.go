@@ -133,6 +133,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecModels
 	setproviders.SelectSettingsProvider(&h.app.App, "p1")
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 先单步追加合法后缀（验证不丢最后一个字符、立即落盘），再输入非法字符不把校验错写进顶部 saveError。
@@ -140,7 +141,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到 Base URL 输入框，当前节点：%v", h.tester.AccessAll())
 	}
-	h.tester.ClickAt(urlNode.Bounds.X+urlNode.Bounds.W-8, urlNode.Bounds.Y+urlNode.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: urlNode.Bounds.X + urlNode.Bounds.W - 8, Y: urlNode.Bounds.Y + urlNode.Bounds.H/2})
 	h.tester.Frame()
 	h.tester.Type("/next")
 	h.tester.Frame()
@@ -148,6 +149,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 		t.Fatalf("合法 Base URL 编辑必须完整落盘不丢最后一个字符：got=%q", h.app.Providers[0].BaseURL)
 	}
 	h.app.Settings.SettingsModels.DraftBaseURL = "http://"
+	h.app.Signals.Notify()
 	h.tester.Frame()
 	h.tester.Type("bad host")
 	h.tester.Frame()
@@ -160,7 +162,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到 API Key 输入框，当前节点：%v", h.tester.AccessAll())
 	}
-	h.tester.ClickAt(keyNode.Bounds.X+12, keyNode.Bounds.Y+keyNode.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: keyNode.Bounds.X + 12, Y: keyNode.Bounds.Y + keyNode.Bounds.H/2})
 	h.tester.Frame()
 	h.tester.Type("sk-secret-temp")
 	h.tester.Frame()
@@ -199,9 +201,9 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 	h.app.Views[s1.ID].Loading = true
 	swDraft := &sw.EnsurePane().Composer
 	swDraft.Input = "加载中输入的文字"
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.Frame()
-	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
+	if err := swTester.Focus(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v，画面上是 %q", err, swTester.Texts())
 	}
 	swTester.Frame()
@@ -250,6 +252,7 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	s1 := seedTestSession(t, h, "旧会话", nil)
 	h.app.sessions.OpenSession(s1.ID)
 	h.app.Settings.SettingsOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 无子模态时按 Cmd+K 应关设置页并开命令面板。
@@ -262,6 +265,7 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	// 重新打开设置页且无子模态时按 Cmd+N 应关设置页并开新对话。
 	h.app.Overlays.CmdKOpen = false
 	h.app.Settings.SettingsOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.tester.Frame()
@@ -273,6 +277,7 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsModels.ExportConfirm = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()

@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	chatfilelink "plume/internal/app/chat/filelink"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -41,13 +39,13 @@ func TestWorkspaceIndexFindsDuplicateBasenames(t *testing.T) {
 		}
 	}
 	var index chatfilelink.WorkspaceIndexStore
-	matches, ready := index.Locate(root, "result.md", ui.Services{})
+	matches, ready := index.Locate(root, "result.md", nil)
 	if ready || matches != nil {
 		t.Fatal("首轮查询应等待后台索引")
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		matches, ready = index.Locate(root, "result.md", ui.Services{})
+		matches, ready = index.Locate(root, "result.md", nil)
 		if ready {
 			break
 		}
@@ -89,7 +87,7 @@ func TestResolveAbsoluteFileURLReusesWorkspaceIndex(t *testing.T) {
 		chatfilelink.MarkdownWorkspaceIndexes.Mu.Unlock()
 	}()
 
-	ref := chatfilelink.ResolveWorkspaceFileRef(&state.App{}, root, encodeTestFileLinkDest(path, 3), ui.Services{})
+	ref := chatfilelink.ResolveWorkspaceFileRef(&state.App{}, root, encodeTestFileLinkDest(path, 3), nil)
 	if !ref.Ok || ref.AbsPath != path || ref.RelPath != "demo.go" || ref.Line != 3 {
 		t.Fatalf("绝对 file URL 未复用工作区索引：%+v", ref)
 	}
@@ -117,10 +115,10 @@ func TestWorkspaceIndexReusesAbsoluteRootAlias(t *testing.T) {
 	index := chatfilelink.WorkspaceIndexStore{Roots: map[string]*chatfilelink.WorkspaceIndexEntry{
 		filepath.Clean(root): {Snapshot: snapshot, At: time.Now()},
 	}}
-	matches, _, ready := index.LocateWritten(root, filepath.Join(aliasRoot, "demo.go"), ui.Services{})
+	matches, _, ready := index.LocateWritten(root, filepath.Join(aliasRoot, "demo.go"), nil)
 	deadline := time.Now().Add(time.Second)
 	for !ready && time.Now().Before(deadline) {
-		matches, _, ready = index.LocateWritten(root, filepath.Join(aliasRoot, "demo.go"), ui.Services{})
+		matches, _, ready = index.LocateWritten(root, filepath.Join(aliasRoot, "demo.go"), nil)
 	}
 	if !ready || len(matches) != 1 || matches[0].RelPath != "demo.go" {
 		t.Fatalf("绝对工作区别名未复用索引：ready=%v matches=%v", ready, matches)
@@ -245,7 +243,7 @@ func TestWorkspaceFallbackScanConcurrencyIsBounded(t *testing.T) {
 func TestWorkspaceIndexRejectsUnsafeQueries(t *testing.T) {
 	var index chatfilelink.WorkspaceIndexStore
 	for _, query := range []string{"../secret", "a/../secret", "*.go", `\\server\share\a.go`} {
-		matches, ready := index.Locate(t.TempDir(), query, ui.Services{})
+		matches, ready := index.Locate(t.TempDir(), query, nil)
 		if !ready || matches != nil {
 			t.Fatalf("查询 %q 应被拒绝：matches=%v ready=%v", query, matches, ready)
 		}

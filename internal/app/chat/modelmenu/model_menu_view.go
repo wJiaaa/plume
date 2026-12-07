@@ -75,6 +75,20 @@ func (a *view) buildModelMenuOpen(p theme.Palette) {
 	activeSig := ui.NewSignal(a.Overlays.ModelMenuActive)
 	keyedSig := ui.NewSignal(a.Overlays.ModelMenuKeyed)
 	collapseRev := ui.NewSignal(0)
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
+		if querySig.Peek() != a.Overlays.ModelMenuQuery {
+			querySig.Set(a.Overlays.ModelMenuQuery)
+		}
+		if pickSig.Peek() != a.Overlays.ModelMenuPick {
+			pickSig.Set(a.Overlays.ModelMenuPick)
+		}
+		if activeSig.Peek() != a.Overlays.ModelMenuActive {
+			activeSig.Set(a.Overlays.ModelMenuActive)
+		}
+		if keyedSig.Peek() != a.Overlays.ModelMenuKeyed {
+			keyedSig.Set(a.Overlays.ModelMenuKeyed)
+		}
+	})
 
 	type scopeBundle struct {
 		scope   modelMenuScope

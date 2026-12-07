@@ -121,36 +121,52 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal bool, p th
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
 	if reveal {
-		if c := currentUIContext(); c != nil {
-			c.Post(func() {
-				if chip.Valid() {
-					chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
-				}
-			})
-		}
-	}
-	chip.OnPointer(func(ev ui.PointerEvent) {
-		switch ev.Kind {
-		case ui.PointerPress:
-			if ev.Button == 2 {
-				a.Panels.PanelHeader.MiddleDownTabID = tabID
-			}
-		case ui.PointerCancel:
-			if a.Panels.PanelHeader.MiddleDownTabID == tabID {
-				a.Panels.PanelHeader.MiddleDownTabID = 0
-			}
-		case ui.PointerRelease:
-			if ev.Button != 2 {
+		c := currentUIContext()
+		chipSize := chip.Size()
+		didReveal := false
+		ui.Effect(func() {
+			if didReveal || chipSize.Get().Width <= 0 {
 				return
 			}
-			matched := a.Panels.PanelHeader.MiddleDownTabID == tabID
-			a.Panels.PanelHeader.MiddleDownTabID = 0
-			r := chip.Bounds()
-			if matched && r.W > 0 && r.H > 0 && ev.X >= 0 && ev.Y >= 0 && ev.X <= r.W && ev.Y <= r.H {
-				a.closePanelTab(tabID)
+			didReveal = true
+			if c != nil {
+				c.Post(func() {
+					if chip.Valid() {
+						chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
+					}
+				})
+			} else if chip.Valid() {
+				chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			}
-		}
-	})
+		})
+	}
+	attachMiddleClose := func(el ui.Element) {
+		el.OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 2 {
+					a.Panels.PanelHeader.MiddleDownTabID = tabID
+				}
+			case ui.PointerCancel:
+				if a.Panels.PanelHeader.MiddleDownTabID == tabID {
+					a.Panels.PanelHeader.MiddleDownTabID = 0
+				}
+			case ui.PointerRelease:
+				if ev.Button != 2 {
+					return
+				}
+				matched := a.Panels.PanelHeader.MiddleDownTabID == tabID
+				a.Panels.PanelHeader.MiddleDownTabID = 0
+				r := chip.Bounds()
+				if matched && r.W > 0 && r.H > 0 &&
+					ev.Window.X >= r.X && ev.Window.Y >= r.Y &&
+					ev.Window.X <= r.X+r.W && ev.Window.Y <= r.Y+r.H {
+					a.closePanelTab(tabID)
+				}
+			}
+		})
+	}
+	attachMiddleClose(chip)
 
 	chip.Children(func() {
 		sel := ui.ButtonBase().Key(fmt.Sprintf("panel-tab-sel-%d", tabID)).
@@ -169,6 +185,7 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal bool, p th
 			})
 		})
 		sel.OnClick(func() { a.selectPanelTab(tabID) })
+		attachMiddleClose(sel)
 		if tab.Kind == state.PanelTerminal {
 			termTab := tab
 			sel.ContextMenu(func(menu *ui.Menu) {
@@ -206,5 +223,6 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal bool, p th
 			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, fg, closeHoverSig, reduced)
 		})
 		closeBtn.OnClick(func() { a.closePanelTab(tabID) })
+		attachMiddleClose(closeBtn)
 	})
 }

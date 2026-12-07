@@ -282,7 +282,7 @@ func mergeEnvironmentSections(base, extra []envview.SectionSnapshot) []envview.S
 }
 
 func (a *view) buildEnvironmentToggle(p theme.Palette) {
-	a.buildEnvironmentToggleFor(p, a.CurrentID, "", true)
+	a.buildEnvironmentToggleWithState(p, a.CurrentID, "", true, &a.Overlays.EnvCard, &a.AgentRuntime.EnvRuntime)
 }
 
 func (a *view) buildEnvironmentToggleFor(p theme.Palette, sessionID, keyPrefix string, focused bool) {
@@ -290,10 +290,9 @@ func (a *view) buildEnvironmentToggleFor(p theme.Palette, sessionID, keyPrefix s
 }
 
 func (a *view) buildEnvironmentToggleForPane(p theme.Palette, cp *state.ChatPane) {
-	if cp == nil || cp.SessionID == "" {
-		return
+	if cp != nil && cp.SessionID != "" {
+		a.buildEnvironmentToggleWithState(p, cp.SessionID, cp.ID+"-", true, a.EnvCardStateFor(cp), a.EnvRuntimeStateFor(cp))
 	}
-	a.buildEnvironmentToggleWithState(p, cp.SessionID, cp.ID+"-", true, a.EnvCardStateFor(cp), a.EnvRuntimeStateFor(cp))
 }
 
 func (a *view) buildEnvironmentToggleWithState(p theme.Palette, sessionID, keyPrefix string, focused bool, envState *envview.State, envRt *envreg.RuntimeState) {
@@ -322,50 +321,48 @@ func (a *view) buildEnvironmentToggleWithState(p theme.Palette, sessionID, keyPr
 	ordered := reg.Providers()
 	snaps := make([]envview.SectionSnapshot, 0, len(ordered)+len(extra))
 	for _, prov := range ordered {
-		snaps = append(snaps, envview.SectionSnapshot{
-			ID:        prov.ID(),
-			Place:     prov.Place(),
-			Order:     prov.Order(),
-			Label:     prov.Title(ctx),
-			Attention: strings.TrimSpace(prov.Attention(ctx)),
-		})
+		snaps = append(snaps, envview.SectionSnapshot{ID: prov.ID(), Place: prov.Place(), Order: prov.Order(), Label: prov.Title(ctx), Attention: strings.TrimSpace(prov.Attention(ctx))})
 	}
-	snaps = mergeEnvironmentSections(snaps, extra)
-	envview.BuildToggleScoped(p, m, envState, host, snaps, keyPrefix, focused)
+	envview.BuildToggleScoped(p, m, envState, host, mergeEnvironmentSections(snaps, extra), keyPrefix, focused)
 }
 
 func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32, p theme.Palette) {
+	renderPane := a.Overlays.RenderPane
 	sid := a.CurrentID
-	if a.Overlays.RenderPane != nil && a.Overlays.RenderPane.SessionID != "" {
-		sid = a.Overlays.RenderPane.SessionID
+	if renderPane != nil && renderPane.SessionID != "" {
+		sid = renderPane.SessionID
 	} else if sv != nil && sv.Id != "" {
 		sid = sv.Id
 	}
 	if sid == "" || sv == nil {
 		return
 	}
-	envState := a.EnvCardStateFor(a.Overlays.RenderPane)
-	envRt := a.EnvRuntimeStateFor(a.Overlays.RenderPane)
+	c := ui.Current()
+	envState := a.EnvCardStateFor(renderPane)
+	envRt := a.EnvRuntimeStateFor(renderPane)
+	dockSlot, hasPaneHost := envState.DockedActive, renderPane != nil
 	envState.SyncStageWidth(width)
-	prefs := a.Prefs.EnvironmentCardPrefs()
-	mode := envview.ResolveCardMode(envState.LastStageWidth)
-	if !envState.DockedActive && !envState.IsEffectiveOpen(mode, prefs) {
-		progress, moving, _ := envState.Motion.Sample(ui.Current().Now())
-		if !moving && progress <= 0.001 {
-			envState.ResetForSession(sid, a.SessionCWD(sid))
-			envState.LastCardHeight = 0
-			envState.OverlayVisible = false
-			envRt.CloseMenus()
+
+	ui.DynamicOn(func() uint64 {
+		return a.watchEnvCardSig(c, sid, sv, envState, envRt, dockSlot, hasPaneHost)
+	}, func(sig uint64) {
+		if sig == 0 {
+			if !dockSlot && !envState.DockedActive {
+				envState.ResetForSession(sid, a.SessionCWD(sid))
+				envState.LastCardHeight = 0
+				envState.OverlayVisible = false
+				envRt.CloseMenus()
+			}
 			return
 		}
-	}
-	m := locales.In(ui.Current().Locale())
-	host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
-	host.Mode = mode
-	ctx := a.environmentProviderCtx(m, host, envState, envRt, true)
-	reg := a.ensureEnvRegistry()
-	sections := mergeEnvironmentSections(reg.BuildSections(p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
-	envview.BuildCard(p, m, envState, host, width, sections)
+		m := locales.In(ui.Current().Locale())
+		host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
+		host.Mode = envview.ResolveCardMode(envState.LastStageWidth)
+		ctx := a.environmentProviderCtx(m, host, envState, envRt, true)
+		reg := a.ensureEnvRegistry()
+		sections := mergeEnvironmentSections(reg.BuildSections(p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+		envview.BuildCard(p, m, envState, host, width, sections)
+	})
 }
 
 func (a *view) buildEnvironmentOverlays(p theme.Palette) {

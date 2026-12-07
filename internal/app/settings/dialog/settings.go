@@ -48,9 +48,12 @@ func (a *view) buildSettingsOverlay(p theme.Palette) {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Settings.SettingsOpen
 	}
-	reduced := ui.Untrack(func() bool { return a.ReduceMotion() || p.Reduced })
-	track, mounted, animating := kit.DialogOverlayMotion(openReader, reduced)
-	prewarm := useSettingsPrewarm(openReader)
+	reducedFn := a.ReduceMotion
+	track := &a.host.overlayTrack
+	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
+	prewarm := useSettingsPrewarm(openReader, &a.host.prewarmDone, func() {
+		a.Signals.Notify(kit.DomainSettings)
+	})
 	winSize := ui.Current().Size()
 
 	ui.Watch(openReader, func(nextOpen, prevOpen bool) {
@@ -68,8 +71,13 @@ func (a *view) buildSettingsOverlay(p theme.Palette) {
 	})
 
 	// 保持主设置浮层直接位于外层最浅 depth，确保与同帧触发的子弹窗（经 Memo 派发）相比永远先 pushLayer 垫底。
-	ui.Show(func() bool { return openReader() || mounted.Get() || prewarm.Get() }, func() {
-		a.buildSettingsOverlayBody(p, track, openReader, animating, reduced)
+	// 空闲预热帧与真实打开态分离挂载，避免预热期触发 Modal 截断底层 Hover/无障碍树或漏挂透明离屏效果导致闪屏。
+	realMounted := func() bool { return openReader() || mounted.Get() }
+	ui.Show(realMounted, func() {
+		a.buildSettingsOverlayBody(p, track, openReader, animating, reducedFn(), false)
+	})
+	ui.Show(func() bool { return !realMounted() && prewarm.Get() }, func() {
+		a.buildSettingsOverlayBody(p, track, openReader, animating, reducedFn(), true)
 	})
 }
 
@@ -79,6 +87,7 @@ func (a *view) buildSettingsOverlayBody(
 	openReader func() bool,
 	animating ui.Reader[bool],
 	reduced bool,
+	prewarmOnly bool,
 ) {
 	c := ui.Current()
 	winSize := c.Size()
@@ -166,52 +175,57 @@ func (a *view) buildSettingsOverlayBody(
 				s.Radius(p.RDialog), s.Background(p.Shell),
 				s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
 				theme.DialogShadowAttr(p.DarkMix),
-			).Modal().Role(ui.RoleDialog).Label(func() string {
+			).Role(ui.RoleDialog).Label(func() string {
 				return locales.In(c.Locale()).SettingsTitle()
 			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			if !prewarmOnly {
+				card.Modal()
+			}
 
 			ui.Effect(func() {
-				if animating.Get() {
+				if prewarmOnly || animating.Get() || !openReader() {
 					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
 				} else {
 					card.Effect(nil)
 				}
 			})
 
-			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
-					return
-				}
-				closeSettings()
-			})
-			card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
-				if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
-					return
-				}
-				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
-					return
-				}
-				a.Settings.SettingsOpen = false
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-				if a.host.ToggleCmdK != nil {
-					a.host.ToggleCmdK()
-				}
-			})
-			card.OverlayShortcut(ui.Cmd, ui.KeyN, func() {
-				if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
-					return
-				}
-				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
-					return
-				}
-				a.Settings.SettingsOpen = false
-				a.Overlays.CmdKOpen = false
-				a.CloseTransientPopovers()
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-				if a.host.OpenSession != nil {
-					a.host.OpenSession("")
-				}
-			})
+			if !prewarmOnly {
+				card.OverlayShortcut(0, ui.KeyEscape, func() {
+					if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
+						return
+					}
+					closeSettings()
+				})
+				card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
+					if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
+						return
+					}
+					if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
+						return
+					}
+					a.Settings.SettingsOpen = false
+					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					if a.host.ToggleCmdK != nil {
+						a.host.ToggleCmdK()
+					}
+				})
+				card.OverlayShortcut(ui.Cmd, ui.KeyN, func() {
+					if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
+						return
+					}
+					if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
+						return
+					}
+					a.Settings.SettingsOpen = false
+					a.Overlays.CmdKOpen = false
+					a.CloseTransientPopovers()
+					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					if a.host.OpenSession != nil {
+						a.host.OpenSession("")
+					}
+				})
+			}
 
 			card.Children(func() {
 				a.buildSettingsNav(p, winSize, reduced)

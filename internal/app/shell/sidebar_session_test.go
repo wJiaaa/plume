@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setdialog "plume/internal/app/settings/dialog"
@@ -44,6 +45,7 @@ func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Mess
 		t.Fatal(err)
 	}
 	h.app.Sessions = list
+	h.app.Signals.Notify()
 	h.tester.Frame()
 	for _, item := range list {
 		if item.ID == s.ID {
@@ -101,7 +103,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 	if !ok || recentHead.H != 28 {
 		t.Fatalf("聊天分区标题高应为 28px，实际 %v (ok=%v)", recentHead, ok)
 	}
-	h.tester.Move(recentHead.X+20, recentHead.Y+recentHead.H/2)
+	h.tester.MoveTo(ui.Point{X: recentHead.X + 20, Y: recentHead.Y + recentHead.H/2})
 	h.settle()
 	addBtn, ok := h.tester.Find("新建聊天")
 	if !ok || addBtn.W != 22 || addBtn.H != 22 {
@@ -118,7 +120,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 	if err := h.tester.Click("聊天"); err != nil {
 		t.Fatal(err)
 	}
-	h.tester.Move(600, 300) // 移开指针以便看到折叠条数而非悬停按钮
+	h.tester.MoveTo(ui.Point{X: 600, Y: 300}) // 移开指针以便看到折叠条数而非悬停按钮
 	h.settle()
 	if h.tester.HasText("第一条会话") || !h.tester.HasText("2") {
 		t.Fatalf("折叠后应隐藏会话并显示条数 2，画面上是 %q", h.tester.Texts())
@@ -148,7 +150,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到第一条会话")
 	}
-	h.tester.Move(rowRect.X+20, rowRect.Y+rowRect.H/2)
+	h.tester.MoveTo(ui.Point{X: rowRect.X + 20, Y: rowRect.Y + rowRect.H/2})
 	h.tester.Frame()
 	pinBtn, ok := h.tester.Find("置顶会话「第一条会话」")
 	if !ok || pinBtn.W != 22 || pinBtn.H != 22 {
@@ -197,7 +199,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 
 	// 右键行打开 190px 会话菜单，复制会话 ID。
 	rowRect := findSidebarSessionRow(t, h, "原标题")
-	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 	menuRect, ok := h.tester.Find("会话选项")
 	if !ok || menuRect.W != sidebarsess.SessionMenuWidth {
@@ -214,7 +216,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	}
 
 	// 标记为未读 -> 切去 s2 -> 再切回 s1 自动清除未读。
-	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 	if err := h.tester.Click("标记为未读"); err != nil {
 		t.Fatal(err)
@@ -236,7 +238,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 
 	// 通过「⋯」打开菜单 -> 重命名对话框 -> 回车提交。
 	rowRect = findSidebarSessionRow(t, h, "原标题")
-	h.tester.Move(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.MoveTo(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.tester.Frame()
 	if err := h.tester.Click("「原标题」的会话操作"); err != nil {
 		t.Fatal(err)
@@ -263,7 +265,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 
 	// 归档当前正打开的 s1 -> 自动离开切回新对话，侧栏移出；到设置 › 已归档的聊天取消归档恢复。
 	renamedRect := findSidebarSessionRow(t, h, "已改名会话")
-	h.tester.Move(renamedRect.X+24, renamedRect.Y+renamedRect.H/2)
+	h.tester.MoveTo(ui.Point{X: renamedRect.X + 24, Y: renamedRect.Y + renamedRect.H/2})
 	h.tester.Frame()
 	if err := h.tester.Click("归档会话「已改名会话」"); err != nil {
 		t.Fatal(err)
@@ -285,7 +287,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	}
 	h.settle()
 	if navRect, ok := h.tester.Find("常规"); ok {
-		h.tester.Scroll(navRect.X+navRect.W/2, navRect.Y+navRect.H/2, 0, 240)
+		h.tester.Scroll(ui.Point{X: navRect.X + navRect.W/2, Y: navRect.Y + navRect.H/2}, 0, 480)
 		h.settle()
 	}
 	if err := h.tester.Click("已归档的聊天"); err != nil {
@@ -322,7 +324,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 	renamedRect = findSidebarSessionRow(t, h, "已改名会话")
-	h.tester.RightClickAt(renamedRect.X+24, renamedRect.Y+renamedRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: renamedRect.X + 24, Y: renamedRect.Y + renamedRect.H/2})
 	h.settle()
 	if err := h.tester.Click("删除"); err != nil {
 		t.Fatal(err)
@@ -343,7 +345,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 		t.Fatal("点取消不应删除会话")
 	}
 
-	h.tester.RightClickAt(renamedRect.X+24, renamedRect.Y+renamedRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: renamedRect.X + 24, Y: renamedRect.Y + renamedRect.H/2})
 	h.settle()
 	if err := h.tester.Click("删除"); err != nil {
 		t.Fatal(err)
@@ -487,7 +489,7 @@ func TestSidebarRelativeTimeAndNoHoverCard(t *testing.T) {
 	h.settle()
 
 	rowRect := findSidebarSessionRow(t, h, "用于验证悬停详情卡的会话")
-	h.tester.Move(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.MoveTo(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.tester.Advance(500 * time.Millisecond)
 	h.tester.Frame()
 	h.applyUntil("悬停 420ms 后加载会话统计", func() bool {
@@ -502,23 +504,23 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 	cases := []struct {
 		name        string
 		dark        bool
-		wantWindow  ui.Color
-		wantSidebar ui.Color
-		wantSurface ui.Color
+		wantWindow  s.Color
+		wantSidebar s.Color
+		wantSurface s.Color
 	}{
 		{
 			name:        "light",
 			dark:        false,
-			wantWindow:  ui.RGB(247, 247, 248),
-			wantSidebar: ui.RGB(250, 250, 250),
-			wantSurface: ui.RGB(253, 253, 253),
+			wantWindow:  s.RGB(247, 247, 248),
+			wantSidebar: s.RGB(250, 250, 250),
+			wantSurface: s.RGB(253, 253, 253),
 		},
 		{
 			name:        "dark",
 			dark:        true,
-			wantWindow:  ui.RGB(20, 20, 20),
-			wantSidebar: ui.RGB(35, 35, 35),
-			wantSurface: ui.RGB(29, 29, 29),
+			wantWindow:  s.RGB(20, 20, 20),
+			wantSidebar: s.RGB(35, 35, 35),
+			wantSurface: s.RGB(29, 29, 29),
 		},
 	}
 
@@ -543,7 +545,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 			gotTopOuter := img.RGBAAt(12, 20)
 			gotSidebar := img.RGBAAt(40, 300)
 			gotChat := img.RGBAAt(int(kit.SidebarDefaultWidth)+40, 300)
-			match := func(gotR, gotG, gotB uint8, want ui.Color) bool {
+			match := func(gotR, gotG, gotB uint8, want s.Color) bool {
 				return gotR == want.R && gotG == want.G && gotB == want.B
 			}
 			if !match(gotTopOuter.R, gotTopOuter.G, gotTopOuter.B, tc.wantWindow) {
@@ -570,7 +572,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		}
 		return b-a <= 2
 	}
-	premul := func(c ui.Color) (r, g, b, a uint8) {
+	premul := func(c s.Color) (r, g, b, a uint8) {
 		a = c.A
 		r = uint8((uint16(c.R)*uint16(a) + 127) / 255)
 		g = uint8((uint16(c.G)*uint16(a) + 127) / 255)
@@ -646,6 +648,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	h.tester.SetVibrancy(true)
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Signals.Notify()
 	h.settle()
 
 	findVibrancySwitch := func() ui.Rect {
@@ -660,11 +663,11 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 
 	swRect := findVibrancySwitch()
 	if swRect.Y > 620 {
-		h.app.Settings.SettingsScroll.Y = swRect.Y - 360
+		h.app.Settings.SettingsScroll.ScrollTo(0, swRect.Y-360)
 		h.settle()
 		swRect = findVibrancySwitch()
 	}
-	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
+	h.tester.ClickAt(ui.Point{X: swRect.X + swRect.W/2, Y: swRect.Y + swRect.H/2})
 	h.settle()
 	if h.app.Prefs.VibrancyEnabled() {
 		t.Fatal("点击开关后应关闭窗口毛玻璃")
@@ -688,7 +691,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	waitPref(false)
 
 	swRect = findVibrancySwitch()
-	h.tester.ClickAt(swRect.X+swRect.W/2, swRect.Y+swRect.H/2)
+	h.tester.ClickAt(ui.Point{X: swRect.X + swRect.W/2, Y: swRect.Y + swRect.H/2})
 	h.settle()
 	if !h.app.Prefs.VibrancyEnabled() {
 		t.Fatal("再次点击开关后应重新启用窗口毛玻璃")
@@ -743,6 +746,7 @@ func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Sessions = list
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("项目内首条会话") {
 		t.Fatalf("项目新增会话后应在侧栏显示，画面上是 %q", h.tester.Texts())

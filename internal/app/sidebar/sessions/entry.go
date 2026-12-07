@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -212,6 +213,40 @@ func ShouldShowSessionInSidebar(a *state.App, h *Host, sum session.Summary) bool
 
 func SidebarGroups(a *state.App, h *Host) *state.SidebarGroupsCache {
 	return (&view{App: a, host: h.orEmpty()}).sidebarGroups()
+}
+
+// SidebarTreeStructuralSig 对实际进入侧栏展示的分组树计算结构签名（不混入 CurrentID 或运行态），
+// 避免点击切换会话或任务启停时销毁重建整棵侧栏树导致按钮失焦或布局跳变。
+func SidebarTreeStructuralSig(a *state.App, groups *state.SidebarGroupsCache, tick uint64) uint64 {
+	h := kit.FnvMixUint64(14695981039346656037, tick)
+	mixNodes := func(nodes []state.SessionTreeNode) {
+		h = kit.FnvMixUint64(h, uint64(len(nodes)))
+		for _, n := range nodes {
+			h = kit.FnvMixString(h, n.Summary.ID)
+			h = kit.FnvMixString(h, n.Summary.Title)
+			h = kit.FnvMixString(h, n.Summary.ProjectID)
+			h = kit.FnvMixBool(h, n.Summary.Pinned)
+			h = kit.FnvMixUint64(h, uint64(n.Summary.UpdatedAt))
+			h = kit.FnvMixUint64(h, uint64(len(n.Children)))
+			for _, ch := range n.Children {
+				h = kit.FnvMixString(h, ch.ID)
+				h = kit.FnvMixString(h, ch.Title)
+				h = kit.FnvMixUint64(h, uint64(ch.UpdatedAt))
+			}
+		}
+	}
+	mixNodes(groups.PinnedTree)
+	h = kit.FnvMixUint64(h, uint64(len(a.Projects)))
+	for _, proj := range a.Projects {
+		h = kit.FnvMixString(h, proj.ID)
+		h = kit.FnvMixString(h, proj.Name)
+		if a.SessionList.ShownByProject != nil {
+			h = kit.FnvMixUint64(h, uint64(a.SessionList.ShownByProject[proj.ID]))
+		}
+		mixNodes(groups.ProjectTrees[proj.ID])
+	}
+	mixNodes(groups.LooseTree)
+	return h
 }
 
 func ToggleParentSessionCollapsed(a *state.App, parentID string) {

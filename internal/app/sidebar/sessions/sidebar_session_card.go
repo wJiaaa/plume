@@ -179,11 +179,25 @@ func (a *view) buildSidebarHoverCard(p theme.Palette, topInset float32) {
 		if hc.ShownKind == state.HoverCardNone || hc.ShownID == "" {
 			return
 		}
+		// 卡片展示期间每帧检测窗口失焦或阻断浮层，关闭后随子树卸载自动停止（静止态零开销）。
+		guardLoop := ui.OnFrame(func(_ ui.Frame) bool {
+			if a.SessionList.HoverCard.ShownKind == state.HoverCardNone {
+				return false
+			}
+			if a.hasHoverCardBlocker() || (a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused()) {
+				a.DismissSidebarHoverCard()
+				a.Signals.Notify(kit.DomainOverlays)
+				return false
+			}
+			return true
+		})
+		ui.OnCleanup(guardLoop.Stop)
 		reduced := a.ReduceMotion() || p.Reduced
 		switch hc.ShownKind {
 		case state.HoverCardSession:
 			summary, ok := a.FindSession(hc.ShownID)
-			if !ok {
+			if !ok || summary.Archived {
+				a.DismissSidebarHoverCard()
 				return
 			}
 			a.buildSessionHoverCard(summary, hc.ShownRect, hc.Leaving, reduced, topInset, p)

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
@@ -98,6 +99,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	}
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
+	h.app.Signals.Notify()
 	return sess.ID, view, absPath, 0
 }
 
@@ -149,7 +151,7 @@ func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 	if h.app.AgentRuntime.Workflow.UndoConfirm == nil {
 		t.Fatalf("应弹出交付卡撤销确认框")
 	}
-	turnhost.ExecuteDeliveryUndo(&h.app.App, &h.app.turnHost, nil)
+	turnhost.ExecuteDeliveryUndo(&h.app.App, &h.app.turnHost)
 	h.applyUntil("交付卡单文件撤销完成", func() bool {
 		got, err := os.ReadFile(absPath)
 		return err == nil && string(got) == "mode = 'dev'\n"
@@ -188,6 +190,7 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 		},
 	}
 	h.app.CurrentID = sess.ID
+	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("等待异步交付摘要收敛", func() bool {
 		if h.app.AgentRuntime.Workflow.Delivery == nil {
@@ -274,6 +277,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 		},
 	}
 	h.app.CurrentID = sess.ID
+	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("等待 4 文件交付卡异步摘要加载", func() bool {
 		if h.app.AgentRuntime.Workflow.Delivery == nil {
@@ -319,7 +323,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	if err := h.tester.Click(m.DeliveryShowMoreFiles(1)); err != nil {
 		t.Fatalf("点击展开其余文件失败：%v", err)
 	}
-	h.tester.Move(2, 2)
+	h.tester.MoveTo(ui.Point{X: 2, Y: 2})
 	h.settle()
 	if !h.tester.HasText("icons.go") {
 		t.Fatalf("展开后应露出第 4 个文件 icons.go，画面=%q", h.tester.Texts())
@@ -327,6 +331,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	saveTopbarCropPNG(t, outDir, "02_light_expanded", h.tester.Image())
 
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Signals.Notify()
 	h.tester.SetDark(true)
 	h.settle()
 	saveTopbarCropPNG(t, outDir, "03_dark_expanded", h.tester.Image())
@@ -336,6 +341,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 		t.Fatalf("external edit: %v", err)
 	}
 	h.app.AgentRuntime.Workflow.Delivery.Bump()
+	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("等待外部修改后刷新 CanUndo=false", func() bool {
 		for _, e := range h.app.AgentRuntime.Workflow.Delivery.Entries {
@@ -370,7 +376,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		if err := os.WriteFile(absPath, []byte("package main\n// edited externally\n"), 0o644); err != nil {
 			t.Fatalf("external edit: %v", err)
 		}
-		turnhost.RequestRevertWithFiles(&h.app.App, nil, view.Messages[0], true, nil)
+		turnhost.RequestRevertWithFiles(&h.app.App, view.Messages[0], true, nil)
 		h.applyUntil("外部修改预演完成", func() bool {
 			return h.app.AgentRuntime.Workflow.RevertModal != nil && !h.app.AgentRuntime.Workflow.RevertModal.Checking
 		})
@@ -378,7 +384,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		if st == nil || st.Plan.AllSafe() {
 			t.Fatalf("外部修改后预演不应判定为 AllSafe，实际=%+v", st)
 		}
-		turnhost.ExecuteRevertWithFiles(&h.app.App, &h.app.turnHost, nil, true, nil)
+		turnhost.ExecuteRevertWithFiles(&h.app.App, &h.app.turnHost, true, nil)
 		h.applyUntil("拒绝连文件撤回回写完成", func() bool {
 			return !view.Truncating && h.app.AgentRuntime.Workflow.RevertModal != nil && !h.app.AgentRuntime.Workflow.RevertModal.Submitting
 		})
@@ -396,7 +402,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		cwd := t.TempDir()
 
 		sid, view, absPath, userSeq := seedSessionWithFileChange(t, h, cwd, "main.go", "package main\n// v1\n", "package main\n// v2\n")
-		turnhost.RequestRevertWithFiles(&h.app.App, nil, view.Messages[0], true, nil)
+		turnhost.RequestRevertWithFiles(&h.app.App, view.Messages[0], true, nil)
 		h.applyUntil("全安全预演完成", func() bool {
 			return h.app.AgentRuntime.Workflow.RevertModal != nil && !h.app.AgentRuntime.Workflow.RevertModal.Checking
 		})
@@ -409,7 +415,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 			t.Fatalf("双按钮确认框应同时渲染「连文件一起撤回」与「仅撤回消息」，当前画面=%q", h.tester.Texts())
 		}
 
-		turnhost.ExecuteRevertWithFiles(&h.app.App, &h.app.turnHost, nil, true, nil)
+		turnhost.ExecuteRevertWithFiles(&h.app.App, &h.app.turnHost, true, nil)
 		h.applyUntil("连文件撤回执行完成", func() bool {
 			return h.app.AgentRuntime.Workflow.RevertModal == nil && len(view.Messages) == 0
 		})

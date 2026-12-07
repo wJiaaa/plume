@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -124,6 +125,7 @@ func attachStateSync(a *state.App, reg *stateplugins.Registry, persistReady *ato
 		if a.RT != nil && a.RT.Agent != nil && a.RT.Agent.Registry() != nil {
 			a.RT.Agent.Registry().SetPluginEnabled(pluginID, enabled)
 		}
+		a.Signals.Notify(kit.DomainPlugins)
 		if persistReady == nil || !persistReady.Load() {
 			return
 		}

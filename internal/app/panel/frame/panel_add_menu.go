@@ -2,6 +2,7 @@
 package frame
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -122,29 +123,33 @@ func (a *view) buildPanelAddMenuPopover(p theme.Palette) {
 			}
 		},
 		Body: func(_ ui.Element) {
-			ui.Dynamic(func() {
-				activeIdx := idxSig.Get()
-				for i, item := range entries {
-					entry := item
-					idx := i
-					isEnabled := enabled[i]
-					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-						Key:          "panel-add-item-" + string(entry.kind),
-						Icon:         entry.icon,
-						Title:        entry.title,
-						Tooltip:      entry.description,
-						Active:       activeIdx == idx,
-						Disabled:     !isEnabled,
-						TrailingText: entry.shortcutHint,
-						OnHover: func() {
-							if isEnabled {
-								setIdx(idx)
-							}
-						},
-						OnClick: func() { a.launchPanelKind(entry.kind) },
-					})
+			for i, item := range entries {
+				entry := item
+				idx := i
+				isEnabled := enabled[i]
+				el := kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+					Key:          "panel-add-item-" + string(entry.kind),
+					Icon:         entry.icon,
+					Title:        entry.title,
+					Tooltip:      entry.description,
+					Disabled:     !isEnabled,
+					TrailingText: entry.shortcutHint,
+					OnHover: func() {
+						if isEnabled {
+							setIdx(idx)
+						}
+					},
+					OnClick: func() { a.launchPanelKind(entry.kind) },
+				})
+				if isEnabled {
+					el.Style(s.Dynamic(func() s.Attr {
+						if idxSig.Get() == idx {
+							return s.Background(p.CardHover)
+						}
+						return s.Attr{}
+					}))
 				}
-			})
+			}
 		},
 	})
 }

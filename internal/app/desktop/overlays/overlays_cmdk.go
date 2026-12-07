@@ -13,14 +13,15 @@ import (
 )
 
 func (a *view) buildCmdKOverlay(p theme.Palette) {
-	reduced := a.ReduceMotion() || p.Reduced
+	reducedFn := a.ReduceMotion
 	openReader := func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.CmdKOpen
 	}
-	track, mounted, animating := kit.DialogOverlayMotion(openReader, reduced)
+	track := &a.host.cmdKTrack
+	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
 	ui.Show(mounted.Get, func() {
-		a.buildCmdKOverlayBody(p, track, openReader, animating, reduced)
+		a.buildCmdKOverlayBody(p, track, openReader, animating, reducedFn())
 	})
 }
 
@@ -128,7 +129,7 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 				IgnoreInput(leavingReader).AccessHidden(leavingReader)
 
 			ui.Effect(func() {
-				if animating.Get() {
+				if animating.Get() || !openReader() {
 					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
 				} else {
 					card.Effect(nil)

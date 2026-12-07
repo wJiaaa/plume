@@ -244,6 +244,7 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW f
 	}
 	m := locales.In(ui.Current().Locale())
 	panelRev := a.Signals.Signal(kit.DomainPanel)
+	layoutRev := a.Signals.Signal(kit.DomainLayout)
 	a.syncTerminalAppearance(tab, p)
 
 	modeKey := func() termPaneMode {
@@ -288,15 +289,23 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW f
 			ui.Row().Key(fmt.Sprintf("panel-term-clip-%d", tab.Id)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 			).Children(func() {
-				termAttrs := []s.Attr{s.Height(s.Fill)}
-				if frozenW > 0 {
-					termAttrs = append(termAttrs, s.Width(frozenW), s.NoShrink(true))
-				} else {
-					termAttrs = append(termAttrs, s.Grow(1), s.MinWidth(0))
-				}
 				terminal.View(tab.Term).
 					Key(fmt.Sprintf("panel-term-%d-%d", tab.Id, tab.Gen)).
-					Style(termAttrs...).
+					Style(
+						s.Height(s.Fill),
+						s.Dynamic(func() s.Attr {
+							_ = layoutRev.Get()
+							_ = panelRev.Get()
+							w := frozenW
+							if w <= 0 && (a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging) {
+								w = a.Panels.PanelLastBodyW
+							}
+							if w > 0 {
+								return s.Of(s.Width(w), s.NoShrink(true))
+							}
+							return s.Of(s.Grow(1), s.MinWidth(0))
+						}),
+					).
 					Ref(&tab.Handle)
 			})
 

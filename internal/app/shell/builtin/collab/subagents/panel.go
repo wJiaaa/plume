@@ -52,10 +52,8 @@ func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
 	if p.childPane != nil {
 		p.childPane.Release(panelPaneID(tabID))
 	}
-	if p.app != nil {
-		if sid := p.app.ActiveSessionID(); sid != "" {
-			p.manualClosed[sid] = true
-		}
+	if p.app != nil && p.app.ActiveSessionID() != "" {
+		p.manualClosed[p.app.ActiveSessionID()] = true
 	}
 }
 
@@ -71,7 +69,13 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 	ui.Column().Key(fmt.Sprintf("subagents-panel-%d-%s", req.TabID, req.SessionID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip),
 	).Children(func() {
-		ui.DynamicOn(revSig.Get, func(uint64) {
+		ui.DynamicOn(func() [3]uint64 {
+			var pRev, plRev uint64
+			if p.app != nil {
+				pRev, plRev = p.app.Signals.Watch(kit.DomainPanel), p.app.Signals.Watch(kit.DomainPlugins)
+			}
+			return [3]uint64{revSig.Get(), pRev, plRev}
+		}, func([3]uint64) {
 			if !p.enabled.Load() {
 				return
 			}

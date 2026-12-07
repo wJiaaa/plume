@@ -93,6 +93,7 @@ func (a *view) commandsSettingsHost(m locales.Messages) commandsview.Host {
 	}
 	return commandsview.Host{
 		Projects:       a.commandsSettingsProjects(),
+		ProjectsFn:     a.commandsSettingsProjects,
 		Builtins:       builtins,
 		DataDir:        a.DataDir,
 		Reduced:        a.ReduceMotion(),

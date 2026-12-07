@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	builtinssh "plume/internal/app/shell/builtin/ops/ssh"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -38,7 +40,8 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = true
 	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", "ssh"})
-	h.tester.SetSize(1280, 760)
+	h.app.Signals.Notify()
+	h.tester.Resize(1280, 760)
 	h.tester.SetLocale("zh-Hans")
 
 	now := time.Now().UnixMilli()
@@ -103,6 +106,7 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 			t.Fatalf("写入测试主机 %s 失败: %v", in.Name, err)
 		}
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{m.SidebarSectionPinned(), "prod-gateway-01", "生产集群", "prod-api-01", "预发环境", "未分组", "sandbox-lab"} {
 		if !h.tester.HasText(want) {
@@ -116,7 +120,7 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 	if !okRow {
 		t.Fatal("未找到 prod-api-01 主机行")
 	}
-	h.tester.Move(rowRect.X+40, rowRect.Y+rowRect.H/2)
+	h.tester.MoveTo(ui.Point{X: rowRect.X + 40, Y: rowRect.Y + rowRect.H/2})
 	h.tester.Advance(240 * time.Millisecond)
 	h.settle()
 	if _, okEdit := h.tester.Find(m.SshHostEditTitle()); !okEdit {
@@ -154,10 +158,12 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 
 	// 5. 深色主题真实渲染核验。
 	h.app.Prefs.Theme = "dark"
+	h.app.Signals.Notify()
 	h.tester.Advance(600 * time.Millisecond)
 	h.settle()
 	dumpSSHSidebarShot(t, h, "04_ssh_dark_hosts")
 	h.app.Prefs.Theme = "light"
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 6. 点击顶部「主页」胶囊返回对话，完整恢复默认会话侧栏。

@@ -34,7 +34,7 @@ func TestNativeUIBusSaveSerialAndSendRejectToast(t *testing.T) {
 
 	h.app.Views[sum.ID] = &state.SessionView{Id: sum.ID, Loading: true}
 	h.app.PendingToasts = nil
-	if ok := h.app.chat.markdown.SendNativeUIMessage(nil, sum.ID, "seq:2:idx:0", "提交", "提交"); ok {
+	if ok := h.app.chat.markdown.SendNativeUIMessage(sum.ID, "seq:2:idx:0", "提交", "提交"); ok {
 		t.Fatal("加载中发送原生界面消息应返回 false")
 	}
 	if len(h.app.PendingToasts) == 0 {

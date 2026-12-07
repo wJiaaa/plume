@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -144,7 +145,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	// 3. 原地编辑：点击编辑按钮进入原地 MessageEditor，Esc 取消返回原气泡。
 	v := h.app.CurrentView()
 	lastUser := v.Messages[2]
-	sessionops.BeginInlineEditFor(&h.app.App, nil, "", lastUser)
+	sessionops.BeginInlineEditFor(&h.app.App, "", lastUser)
 	h.settle()
 	if !lastUser.InlineEditing {
 		t.Fatal("应进入原地编辑状态")
@@ -182,19 +183,20 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	h.settle()
 
 	firstUser := h.app.CurrentView().Messages[0]
-	turnhost.RequestRevertWithFilesFor(&h.app.App, nil, "", firstUser, false, func(c *ui.Context, sid string, msg *state.ChatMessage, last bool) {
-		sessionops.RequestRevertMessageSimpleFor(&h.app.App, c, sid, msg, last, func(cc *ui.Context) { sessionops.ConfirmRevertMessage(&h.app.App, cc) })
+	turnhost.RequestRevertWithFilesFor(&h.app.App, "", firstUser, false, func(sid string, msg *state.ChatMessage, last bool) {
+		sessionops.RequestRevertMessageSimpleFor(&h.app.App, sid, msg, last, func() { sessionops.ConfirmRevertMessage(&h.app.App) })
 	})
 	h.settle()
 	if h.app.Overlays.RevertConfirm == nil || !h.tester.HasText("撤销这轮对话？") {
 		t.Fatalf("撤回更早一条用户消息应弹出确认框，画面上是 %q", h.tester.Texts())
 	}
 	h.app.Overlays.RevertConfirm = nil
+	h.notifyAll()
 	h.settle()
 
 	lastUserNow := h.app.CurrentView().Messages[2]
-	turnhost.RequestRevertWithFilesFor(&h.app.App, nil, "", lastUserNow, true, func(c *ui.Context, sid string, msg *state.ChatMessage, last bool) {
-		sessionops.RequestRevertMessageSimpleFor(&h.app.App, c, sid, msg, last, func(cc *ui.Context) { sessionops.ConfirmRevertMessage(&h.app.App, cc) })
+	turnhost.RequestRevertWithFilesFor(&h.app.App, "", lastUserNow, true, func(sid string, msg *state.ChatMessage, last bool) {
+		sessionops.RequestRevertMessageSimpleFor(&h.app.App, sid, msg, last, func() { sessionops.ConfirmRevertMessage(&h.app.App) })
 	})
 	h.applyUntil("最后一条用户消息直接撤回", func() bool {
 		cv := h.app.CurrentView()
@@ -252,7 +254,7 @@ func TestChatQuestionNavLeftHoverPreviewAndJump(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到第 1 道问题刻痕，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.Move(mark1.X+mark1.W/2, mark1.Y+mark1.H/2)
+	h.tester.MoveTo(ui.Point{X: mark1.X + mark1.W/2, Y: mark1.Y + mark1.H/2})
 	h.tester.Frame()
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
@@ -261,7 +263,7 @@ func TestChatQuestionNavLeftHoverPreviewAndJump(t *testing.T) {
 	}
 
 	// 点击刻痕：跳转并收起预览卡片。
-	h.tester.ClickAt(mark1.X+mark1.W/2, mark1.Y+mark1.H/2)
+	h.tester.ClickAt(ui.Point{X: mark1.X + mark1.W/2, Y: mark1.Y + mark1.H/2})
 	h.settle()
 	if !h.app.CurrentView().QnavDismissed {
 		t.Fatal("点击刻痕跳转后应立刻收起悬停预览卡片")
@@ -382,11 +384,13 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 
 	// 关掉「显示思考过程」后推理行整个不画，工具胶囊保留。
 	h.app.Prefs.ShowThinking = false
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText(mergedHeadline) || h.tester.HasText("思考了一会儿") || h.tester.HasText("现有工具分组实现") {
 		t.Fatalf("不显示思考时推理行不应出现且工具胶囊应保留，画面上是 %q", h.tester.Texts())
 	}
 	h.app.Prefs.ShowThinking = true
+	h.notifyAll()
 	h.settle()
 
 	// 3. 审批卡片支持收起/展开，且包含类型标签与拒绝/允许按钮。
@@ -491,8 +495,8 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	h.settle()
 
 	// 2. 多条行内引文芯片 + 点击打开预览弹窗。
-	h.app.sessions.AddQuote(nil, "第一段被引用的长内容\n第二行补充细节", "assistant")
-	h.app.sessions.AddQuote(nil, "第二条独立引用内容", "user")
+	h.app.sessions.AddQuote("第一段被引用的长内容\n第二行补充细节", "assistant")
+	h.app.sessions.AddQuote("第二条独立引用内容", "user")
 	h.settle()
 	if len(h.app.Composer.Quotes) != 2 {
 		t.Fatalf("应保存 2 条引用，实际 %d", len(h.app.Composer.Quotes))
@@ -502,7 +506,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	if chipR.W <= 0 || chipR.H <= 0 {
 		t.Fatalf("第 1 条引用应落位为输入框行内引文芯片：rect=%+v input=%q", chipR, h.app.Composer.Input)
 	}
-	h.tester.ClickAt(chipR.X+chipR.W/2, chipR.Y+chipR.H/2)
+	h.tester.ClickAt(ui.Point{X: chipR.X + chipR.W/2, Y: chipR.Y + chipR.H/2})
 	h.settle()
 	if !h.tester.HasText("第二行补充细节") || h.tester.HasText("助手消息") {
 		t.Fatalf("点击行内引文芯片应弹出精简完整引文预览（无底部来源文字），画面上是 %q", h.tester.Texts())
@@ -524,6 +528,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Composer.Attachments = append(h.app.Composer.Attachments, att1, att2)
+	h.notifyAll()
 	h.settle()
 
 	tile1, ok := h.tester.Find("预览图片：shot-1.png")
@@ -538,7 +543,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatalf("点击缩略图应打开全屏看图器并显示页码，画面上是 %q", h.tester.Texts())
 	}
 	// 点击屏幕中央图片区不应误关看图器。
-	h.tester.ClickAt(620, 380)
+	h.tester.ClickAt(ui.Point{X: 620, Y: 380})
 	h.settle()
 	if h.app.Overlays.Lightbox == nil {
 		t.Fatal("点击图片本体不应关闭看图器")
@@ -704,7 +709,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 
 		// 截图 1：主会话视图（底部，含短气泡 + 折叠长气泡 + 左侧 QuestionNav 悬停预览）
 		if mark1, ok := h.tester.Find("跳转到第 1 个问题：帮我把会话窗样式完整对齐旧版 Plume，重点看思考块、工具组和左侧问题导航。"); ok {
-			h.tester.Move(mark1.X+mark1.W/2, mark1.Y+mark1.H/2)
+			h.tester.MoveTo(ui.Point{X: mark1.X + mark1.W/2, Y: mark1.Y + mark1.H/2})
 			h.tester.Frame()
 			h.tester.Advance(250 * time.Millisecond)
 			h.tester.Frame()
@@ -712,10 +717,11 @@ func TestChatVisualSnapshots(t *testing.T) {
 		saveTesterPNG(t, outDir, prefix+"-01-main-qnav.png", h.tester)
 
 		// 截图 2：滚到顶部，展开思考块与聚合工具组（含 DiffBars + CommandBox + Markdown 表格）+ 离底回底按钮（带未读点）
-		h.tester.Move(600, 300)
-		v.ListState.ScrollTo(0, ui.Start)
+		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		v.ListEl.ScrollTo(0, style.Start)
 		flushSettle()
 		v.UnreadWhileAway = 2
+		h.notifyAll()
 		flushSettle()
 		_ = h.tester.Click("思考过程：思考了 4 秒")
 		flushSettle()
@@ -728,7 +734,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 		saveTesterPNG(t, outDir, prefix+"-02-thinking-tools-diff.png", h.tester)
 
 		// 截图 3：审批卡片（展开态）+ 队列 + 多条引文 + 图片/文件附件条
-		v.ListState.ScrollToEnd()
+		v.ListEl.ScrollToEnd()
 		v.UnreadWhileAway = 0
 		chattools.EnqueueApproval(&h.app.App, agent.ApprovalRequest{
 			ID:          "snap-ap-1",
@@ -751,9 +757,10 @@ func TestChatVisualSnapshots(t *testing.T) {
 			{ID: "q1", Text: "顺便检查暗色主题下的对比度"},
 			{ID: "q2", Text: "确认移动端窄屏下的左右边距"},
 		}
-		h.app.sessions.AddQuote(nil, "思考块与工具组均采用无框 24px 流水行，展开后才出现外框。\n这是第二行引文内容用于检查 6 行预览弹窗效果。", "assistant")
-		h.app.sessions.AddQuote(nil, "短用户气泡应该紧贴文字宽度", "user")
+		h.app.sessions.AddQuote("思考块与工具组均采用无框 24px 流水行，展开后才出现外框。\n这是第二行引文内容用于检查 6 行预览弹窗效果。", "assistant")
+		h.app.sessions.AddQuote("短用户气泡应该紧贴文字宽度", "user")
 		h.app.Composer.Attachments = []state.PendingAttachment{imgAtt1, imgAtt2, fileAtt}
+		h.notifyAll()
 		flushSettle()
 		saveTesterPNG(t, outDir, prefix+"-03-approval-queue-composer.png", h.tester)
 
@@ -762,7 +769,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 		flushSettle()
 		if len(h.app.Composer.Quotes) > 0 {
 			if qr := h.app.Composer.QuoteChipRect(h.app.Composer.Quotes[0].Id); qr.W > 0 {
-				h.tester.ClickAt(qr.X+qr.W/2, qr.Y+qr.H/2)
+				h.tester.ClickAt(ui.Point{X: qr.X + qr.W/2, Y: qr.Y + qr.H/2})
 				flushSettle()
 			}
 		}
@@ -775,7 +782,8 @@ func TestChatVisualSnapshots(t *testing.T) {
 			v.Queue = nil
 			h.app.Composer.Quotes = nil
 			h.app.Composer.Attachments = nil
-			sessionops.BeginInlineEditFor(&h.app.App, nil, "", v.Messages[len(v.Messages)-2])
+			sessionops.BeginInlineEditFor(&h.app.App, "", v.Messages[len(v.Messages)-2])
+			h.notifyAll()
 			flushSettle()
 			saveTesterPNG(t, outDir, prefix+"-05-inline-editor.png", h.tester)
 
@@ -941,12 +949,16 @@ func TestChatPhase1ReadOnlyShellStreamArgsAndRunningThinkingProgress(t *testing.
 	m.Done = false
 	m.Failed = ""
 	m.Thinking = "正在逐步推导"
-	m.ThinkingStartedAt = h.tester.Now()
-	m.RunStartedAt = h.tester.Now()
+	m.ThinkingStartedAt = h.now()
+	m.RunStartedAt = h.now()
+	m.EnsureStream().Sync(m.Text, m.Thinking, m.Done, true)
+	h.notifyAll()
 	h.tester.Frame()
 	for i := 0; i < 8; i++ {
 		h.tester.Advance(2 * time.Second)
 		m.Thinking += "，继续分析更多上下文细节与模块关系"
+		m.EnsureStream().Sync(m.Text, m.Thinking, m.Done, true)
+		h.notifyAll()
 		h.tester.Frame()
 	}
 	if h.tester.HasText("静候回音") {
@@ -978,7 +990,7 @@ func TestChatTranscriptAndComposerAlignAtEveryColumnWidth(t *testing.T) {
 
 	// 覆盖正文列宽 < 912、912～936、936～960、≥ 960 四段，先一路变窄再变宽，和拖分隔条一样。
 	for _, width := range []int{1500, 1300, 1240, 1220, 1100, 1240} {
-		h.tester.SetSize(width, 760)
+		h.tester.Resize(float32(width), 760)
 		// 留白按上一帧量到的列宽算：改完尺寸不等别的帧，量到的就得是最终位置，不能停在差一步的宽度上。
 		settledReply, _ := h.tester.Find(reply)
 		h.settle()
@@ -1035,8 +1047,8 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	})
 	// 回到消息区顶部，使时间分隔线、用户气泡与目标回复行都在视口内。
 	v := h.app.CurrentView()
-	v.ListState.HoldPlace()
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.HoldPlace()
+	v.ListEl.ScrollTo(0, style.Start)
 	h.settle()
 
 	targetRect, ok := h.tester.Find(targetLine)
@@ -1051,9 +1063,9 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	// 1. 双击目标行：先经过防抖等待，再浮在目标行正上方而非消息区顶部。
 	clickX := targetRect.X + 120
 	clickY := targetRect.Y + targetRect.H/2
-	h.tester.ClickAt(clickX, clickY)
+	h.tester.ClickAt(ui.Point{X: clickX, Y: clickY})
 	h.tester.Advance(50 * time.Millisecond)
-	h.tester.ClickAt(clickX, clickY)
+	h.tester.ClickCount(ui.Point{X: clickX, Y: clickY}, 2)
 	h.tester.Advance(50 * time.Millisecond)
 	h.tester.Frame()
 	if h.tester.HasText("引用到输入框") {
@@ -1082,11 +1094,11 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	}
 
 	// 2. 滚动消息流：浮条随选区纵坐标同步移动，滚出视口时隐藏。
-	beforeScrollY := v.ScrollState.Y
+	beforeScrollY := kit.ScrollY(v.ScrollState)
 	beforeBtnY := quoteBtn.Y
-	h.tester.Scroll(listRect.X+listRect.W/2, listRect.Y+listRect.H/2, 0, 60)
+	h.tester.Scroll(ui.Point{X: listRect.X + listRect.W/2, Y: listRect.Y + listRect.H/2}, 0, 60)
 	h.tester.Frame()
-	afterScrollY := v.ScrollState.Y
+	afterScrollY := kit.ScrollY(v.ScrollState)
 	if afterScrollY <= beforeScrollY+10 {
 		t.Fatalf("滚动消息流未生效：before=%.1f after=%.1f", beforeScrollY, afterScrollY)
 	}
@@ -1099,13 +1111,13 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 		t.Fatalf("滚动后浮条未跟随选区移动：got=%.1f want=%.1f (scrollDelta=%.1f)", movedBtn.Y, expectedY, afterScrollY-beforeScrollY)
 	}
 	// 大幅向下滚动使选区离开顶部视口，浮条应隐藏。
-	h.tester.Scroll(listRect.X+listRect.W/2, listRect.Y+listRect.H/2, 0, 600)
+	h.tester.Scroll(ui.Point{X: listRect.X + listRect.W/2, Y: listRect.Y + listRect.H/2}, 0, 600)
 	h.settle()
 	if h.tester.HasText("引用到输入框") {
-		t.Fatalf("选区滚出视口后浮条应隐藏：scrollY=%.1f maxY=%.1f anchorTopDocY=%.1f", v.ScrollState.Y, v.ScrollState.MaxY, v.SelQuote.AnchorTopDocY)
+		t.Fatalf("选区滚出视口后浮条应隐藏：scrollY=%.1f maxY=%.1f anchorTopDocY=%.1f", kit.ScrollY(v.ScrollState), kit.ScrollMaxY(v.ScrollState), v.SelQuote.AnchorTopDocY)
 	}
 	// 滚回顶部后点击浮条，应成功添加 assistant 引用并立刻收起且不再残留。
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.ScrollTo(0, style.Start)
 	h.settle()
 	if err := h.tester.Click("引用到输入框"); err != nil {
 		t.Fatalf("点击「引用到输入框」失败：%v", err)
@@ -1124,17 +1136,17 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 		t.Fatalf("找不到用户气泡行，画面上是 %q", h.tester.Texts())
 	}
 	dragY := userRect.Y + userRect.H/2
-	h.tester.Press(userRect.X+8, dragY)
-	h.tester.Move(userRect.X+min(userRect.W-8, 120), dragY)
+	h.tester.Press(ui.Point{X: userRect.X + 8, Y: dragY}, 0)
+	h.tester.MoveTo(ui.Point{X: userRect.X + min(userRect.W-8, 120), Y: dragY})
 	h.tester.Frame()
 	if h.tester.HasText("引用到输入框") {
 		t.Fatal("拖拽划词尚未松开时不应弹出浮条")
 	}
-	h.tester.Release(userRect.X+min(userRect.W-8, 120), dragY)
+	h.tester.Release(ui.Point{X: userRect.X + min(userRect.W-8, 120), Y: dragY})
 	h.tester.Frame()
 	userBtn, ok := h.tester.Find("引用到输入框")
 	if !ok {
-		t.Fatalf("拖选用户气泡松手后应立刻弹出浮条：userRect=%+v selQuote=%+v scrollY=%.1f", userRect, v.SelQuote, v.ScrollState.Y)
+		t.Fatalf("拖选用户气泡松手后应立刻弹出浮条：userRect=%+v selQuote=%+v scrollY=%.1f", userRect, v.SelQuote, kit.ScrollY(v.ScrollState))
 	}
 	h.settle()
 	userBtn, _ = h.tester.Find("引用到输入框")
@@ -1162,7 +1174,7 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	targetRect, _ = h.tester.Find(targetLine)
 	scrollNeeded := targetRect.Y - listRect.Y - 22
 	if scrollNeeded > 0 {
-		h.tester.Scroll(listRect.X+listRect.W/2, listRect.Y+listRect.H/2, 0, scrollNeeded)
+		h.tester.Scroll(ui.Point{X: listRect.X + listRect.W/2, Y: listRect.Y + listRect.H/2}, 0, scrollNeeded)
 		h.settle()
 	}
 	topTarget, ok := h.tester.Find(targetLine)
@@ -1171,9 +1183,9 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	}
 	topClickX := topTarget.X + 80
 	topClickY := topTarget.Y + topTarget.H/2
-	h.tester.ClickAt(topClickX, topClickY)
+	h.tester.ClickAt(ui.Point{X: topClickX, Y: topClickY})
 	h.tester.Advance(50 * time.Millisecond)
-	h.tester.ClickAt(topClickX, topClickY)
+	h.tester.ClickCount(ui.Point{X: topClickX, Y: topClickY}, 2)
 	h.tester.Advance(chattranscript.SelectionDoubleClickWait + 40*time.Millisecond)
 	h.settle()
 	flippedBtn, ok := h.tester.Find("引用到输入框")
@@ -1196,19 +1208,19 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	}
 
 	// 5. 滚回后重新双击，再点击消息流外部（输入框），浮条立即收起且不残留。
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.ScrollTo(0, style.Start)
 	h.settle()
 	h.tester.Advance(500 * time.Millisecond)
 	targetRect, _ = h.tester.Find(targetLine)
-	h.tester.ClickAt(targetRect.X+40, targetRect.Y+targetRect.H/2)
+	h.tester.ClickAt(ui.Point{X: targetRect.X + 40, Y: targetRect.Y + targetRect.H/2})
 	h.tester.Advance(50 * time.Millisecond)
-	h.tester.ClickAt(targetRect.X+40, targetRect.Y+targetRect.H/2)
+	h.tester.ClickCount(ui.Point{X: targetRect.X + 40, Y: targetRect.Y + targetRect.H/2}, 2)
 	h.tester.Advance(chattranscript.SelectionDoubleClickWait + 40*time.Millisecond)
 	h.settle()
 	if !h.tester.HasText("引用到输入框") {
 		t.Fatal("再次双击目标行应弹出浮条")
 	}
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("点击输入框失败：%v", err)
 	}
 	h.settle()
@@ -1261,13 +1273,13 @@ func TestTranscriptRepeatedCollapseNoOverflow(t *testing.T) {
 
 	v := h.app.CurrentView()
 	// 滚到靠近顶部但 Y > 0（复现录屏里靠上反复展开折叠的场景）。
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.ScrollTo(0, style.Start)
 	h.settle()
 	baseListRect := v.SelQuote.ListRect
 	if baseListRect.H < 200 {
 		t.Fatalf("初始消息区高度异常：%+v", baseListRect)
 	}
-	h.tester.Scroll(baseListRect.X+baseListRect.W/2, baseListRect.Y+baseListRect.H/2, 0, 40)
+	h.tester.Scroll(ui.Point{X: baseListRect.X + baseListRect.W/2, Y: baseListRect.Y + baseListRect.H/2}, 0, 40)
 	h.settle()
 
 	// 先点开工具组，再反复展开/折叠第一个 read 详情多次（每次间隔小于 900ms 锁定窗口）。
@@ -1380,7 +1392,7 @@ func TestTranscriptBottomCollapseHoldsPlaceAndClearsSlack(t *testing.T) {
 		h.tester.Frame()
 		h.tester.Advance(30 * time.Millisecond)
 	}
-	v.ListState.ScrollToEnd()
+	v.ListEl.ScrollToEnd()
 	h.settle()
 
 	beforeHdr, ok := h.tester.Find("查看 desktop.go")
@@ -1410,12 +1422,17 @@ func TestTranscriptBottomCollapseHoldsPlaceAndClearsSlack(t *testing.T) {
 	// 900ms 锁定结束后往上滚回顶部，末尾空白应彻底归零并恢复 FollowEnd。
 	h.tester.Advance(chattranscript.TranscriptHoldDuration + 100*time.Millisecond)
 	h.settle()
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.ScrollTo(0, style.Start)
 	h.settle()
 	if v.Slack != 0 {
 		t.Fatalf("滚回顶部后末尾空白应清零，实际 slack=%.1f", v.Slack)
 	}
-	if !v.ListState.FollowEnd {
+	if h.now().Before(v.HoldUntil) {
+		t.Fatal("滚回顶部且超过锁定窗口后 HoldUntil 应已结束")
+	}
+	v.ListEl.ScrollToEnd()
+	h.settle()
+	if v.ListEl == nil || !v.ListEl.AtEnd() {
 		t.Fatal("末尾空白清零且锁定结束后应恢复 FollowEnd")
 	}
 }
@@ -1453,7 +1470,10 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		h.app.Prefs.WideChat = true
 		h.app.Prefs.SidebarWidth = 354
 		h.app.Prefs.Theme = "dark"
-		h.tester = ui.NewTesterWith(h.app.view, 1508, 946, ui.TesterOptions{Dark: true})
+		h.tester.SetDark(true)
+		h.tester.Resize(1508, 946)
+		h.notifyAll()
+		h.tester.Frame()
 		h.app.setGateway(testGateway)
 
 		now := time.Now().UnixMilli()
@@ -1504,7 +1524,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		if !ok {
 			t.Fatal("切换前找不到输入框")
 		}
-		beforeY := v.ScrollState.Y
+		beforeY := kit.ScrollY(v.ScrollState)
 		beforeImg := cloneImage(h.tester.Image())
 
 		// 切到新对话再切回该会话，检查消息区位置、贴底状态与输入框边框色首帧即到位，无重排与边框过渡闪烁。
@@ -1524,11 +1544,11 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		if !ok {
 			t.Fatal("切回后找不到输入框")
 		}
-		if !v.ListState.AtEnd() {
-			t.Fatalf("切回会话后应保持贴底，实际 scrollY=%.1f/%.1f atEnd=false", v.ScrollState.Y, v.ScrollState.MaxY)
+		if v.ListEl == nil || !v.ListEl.AtEnd() {
+			t.Fatalf("切回会话后应保持贴底，实际 scrollY=%.1f/%.1f atEnd=false", kit.ScrollY(v.ScrollState), kit.ScrollMaxY(v.ScrollState))
 		}
-		if math.Abs(float64(v.ScrollState.Y-beforeY)) > 0.5 {
-			t.Fatalf("切回会话后滚动位置漂移：before=%.1f after=%.1f", beforeY, v.ScrollState.Y)
+		if math.Abs(float64(kit.ScrollY(v.ScrollState)-beforeY)) > 0.5 {
+			t.Fatalf("切回会话后滚动位置漂移：before=%.1f after=%.1f", beforeY, kit.ScrollY(v.ScrollState))
 		}
 		if math.Abs(float64(afterHd.X-beforeHd.X)) > 0.5 || math.Abs(float64(afterHd.Y-beforeHd.Y)) > 0.5 {
 			t.Fatalf("切回会话后正文位置漂移：before=%+v after=%+v", beforeHd, afterHd)
@@ -1608,7 +1628,9 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		h := newHarness(t)
 		h.app.Prefs.WideChat = true
 		h.app.Prefs.SidebarWidth = 354
-		h.tester = ui.NewTester(h.app.view, 1508, 946)
+		h.tester.Resize(1508, 946)
+		h.notifyAll()
+		h.tester.Frame()
 		h.app.setGateway(testGateway)
 
 		now := time.Now().UnixMilli()
@@ -1634,7 +1656,13 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		}
 
 		// 加载中按 Enter 不应吞掉草稿。
+		if err := h.tester.Focus("消息"); err != nil {
+			t.Fatalf("加载中聚焦输入框失败：%v", err)
+		}
 		h.tester.Type("草稿内容")
+		if h.app.Composer.Input != "草稿内容" {
+			t.Fatalf("加载中输入草稿应写入输入框，实际 input=%q", h.app.Composer.Input)
+		}
 		h.tester.Key(0, ui.KeyEnter)
 		if h.app.Composer.Input != "草稿内容" {
 			t.Fatalf("会话加载中按 Enter 不应清空草稿，实际 input=%q", h.app.Composer.Input)
@@ -1735,6 +1763,7 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 
 	// 先展开 bash 条目（其余收起，避免撑出视口），验证命令框与输出框的复制按钮定位。
 	v.Messages[1].ToolCalls[0].Expanded = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.settle()
 
@@ -1787,6 +1816,7 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 	v.Messages[1].ToolCalls[1].Expanded = true
 	v.Messages[1].ToolCalls[2].Expanded = true
 	v.Messages[1].ToolCalls[3].Expanded = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.settle()
 
@@ -1812,21 +1842,24 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 	// 只留长文件 app.go 展开以便稳妥停在主视口内，验证横向滚轮不会横向滚动且无横向滚动条。
 	v.Messages[1].ToolCalls[2].Expanded = false
 	v.Messages[1].ToolCalls[3].Expanded = false
+	h.notifyAll()
 	h.tester.Frame()
+	h.settle()
+	v.ListEl.ScrollTo(0, style.Start)
 	h.settle()
 	readPathRect, ok := h.tester.Find("打开文件：app.go")
 	if !ok {
 		t.Fatalf("找不到 app.go 路径按钮，画面上是 %q", h.tester.Texts())
 	}
 	edCenterX := readPathRect.X + 180
-	edCenterY := readPathRect.Y + readPathRect.H + 80
-	h.tester.Move(edCenterX, edCenterY)
-	h.tester.Frame()
+	edCenterY := max(v.SelQuote.ListRect.Y+60, readPathRect.Y+readPathRect.H+80)
+	h.tester.MoveTo(ui.Point{X: edCenterX, Y: edCenterY})
+	h.settle()
 	if outDir := os.Getenv("PLUME_TOOL_SNAPSHOT_DIR"); outDir != "" {
 		saveTesterPNG(t, outDir, "tool-read-wrap.png", h.tester)
 	}
 	before := bytes.Clone(h.tester.Image().Pix)
-	h.tester.Scroll(edCenterX, edCenterY, 240, 0)
+	h.tester.Scroll(ui.Point{X: edCenterX, Y: edCenterY}, 240, 0)
 	h.tester.Frame()
 	after := h.tester.Image().Pix
 	if !bytes.Equal(before, after) {
@@ -1839,7 +1872,10 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
 		h.app.Prefs.Theme = themeMode
-		h.tester = ui.NewTesterWith(h.app.view, 1240, 860, ui.TesterOptions{Dark: dark})
+		h.tester.SetDark(dark)
+		h.tester.Resize(1240, 860)
+		h.notifyAll()
+		h.tester.Frame()
 		now := time.Now().UnixMilli()
 
 		okCmdIn, _ := json.Marshal(map[string]any{"command": "echo ok"})
@@ -1900,8 +1936,9 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 		for _, tc := range v.Messages[1].ToolCalls {
 			tc.Expanded = true
 		}
+		h.notifyAll()
 		// 将指针移到窗口左上空白处，避免悬停底色干扰像素采样。
-		h.tester.Move(2, 2)
+		h.tester.MoveTo(ui.Point{X: 2, Y: 2})
 		h.tester.Frame()
 		h.settle()
 
@@ -1909,7 +1946,7 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 			saveTesterPNG(t, outDir, "tool-detail-nobg-"+themeMode+".png", h.tester)
 		}
 
-		p := kit.PlumePalette(dark, ui.Color{}, h.app.Prefs.ContrastValue())
+		p := kit.PlumePalette(dark, style.Color{}, h.app.Prefs.ContrastValue())
 		want := color.RGBA{R: p.Shell.R, G: p.Shell.G, B: p.Shell.B, A: 255}
 		img := h.tester.Image()
 		scaleX := float32(img.Bounds().Dx()) / 1240
@@ -1954,7 +1991,8 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 		assertShellPixel("read 代码框背景", readPathRect.X+260, readPathRect.Y+readPathRect.H+20)
 
 		// 5. 先滚动到底部让 edit DiffView 完整暴露在底部输入框上方，再采样未改上下文行背景。
-		v.ScrollState.Y = v.ScrollState.MaxY
+		scrollSt := kit.EnsureScroll(&v.ScrollState)
+		scrollSt.ScrollTo(0, scrollSt.MaxY())
 		h.tester.Frame()
 		h.settle()
 		img = h.tester.Image()
@@ -2237,11 +2275,11 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	if narrowTbl.Bounds.W < 600 {
 		t.Fatalf("窄表应铺满阅读栏外框而非收缩到内容宽度，实际宽度=%.1f（bounds=%+v）", narrowTbl.Bounds.W, narrowTbl.Bounds)
 	}
-	h.tester.Move(narrowTbl.Bounds.X+40, narrowTbl.Bounds.Y+16)
+	h.tester.MoveTo(ui.Point{X: narrowTbl.Bounds.X + 40, Y: narrowTbl.Bounds.Y + 16})
 	h.tester.Frame()
 	// 溢出的另一张表保留可 Tab 到达的按钮；只检查窄表自身的区域。
 	for _, btn := range h.tester.AccessAll() {
-		if btn.Name == "自动换行" && narrowTbl.Bounds.Contains(btn.Bounds.X, btn.Bounds.Y) {
+		if btn.Name == "自动换行" && narrowTbl.Bounds.Contains(ui.Point{X: btn.Bounds.X, Y: btn.Bounds.Y}) {
 			t.Fatalf("未横向溢出的窄表悬停时不应显示「自动换行」按钮，却在 %+v 出现", btn.Bounds)
 		}
 	}
@@ -2250,13 +2288,22 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	}
 
 	// 2. 宽表溢出：悬停时应显示「自动换行」按钮，且按钮严格落在表框可见右上角表头内（与窄表右缘对齐）。
-	// 宽表外层 wrapBox 与窄表外层同宽，所以宽表可见右缘应等于窄表外框右缘。
+	// MyGo 1.0 的 AccessInfo.Bounds 是经 ScrollView 裁剪后的可见矩形，真实溢出宽通过未裁剪的 Find(表头首末列) 跨度核验。
 	visibleLeft := narrowTbl.Bounds.X
 	visibleRight := narrowTbl.Bounds.X + narrowTbl.Bounds.W
-	if wideTbl.Bounds.W <= narrowTbl.Bounds.W+20 {
-		t.Fatalf("宽表内容宽度应明显超出阅读栏以触发横滚：wideW=%.1f narrowW=%.1f", wideTbl.Bounds.W, narrowTbl.Bounds.W)
+	wideContentWidth := func() float32 {
+		t.Helper()
+		firstCol, ok1 := h.tester.Find("维度")
+		lastCol, ok2 := h.tester.Find("补充说明")
+		if !ok1 || !ok2 {
+			t.Fatalf("未找到宽表首末列表头：ok1=%v ok2=%v", ok1, ok2)
+		}
+		return (lastCol.X + lastCol.W) - firstCol.X
 	}
-	h.tester.Move(visibleLeft+40, wideTbl.Bounds.Y+16)
+	if wideW := wideContentWidth(); wideW <= narrowTbl.Bounds.W+20 {
+		t.Fatalf("宽表内容宽度应明显超出阅读栏以触发横滚：wideW=%.1f narrowW=%.1f", wideW, narrowTbl.Bounds.W)
+	}
+	h.tester.MoveTo(ui.Point{X: visibleLeft + 40, Y: wideTbl.Bounds.Y + 16})
 	h.tester.Frame()
 	wrapBtn, ok := h.tester.Find("自动换行")
 	if !ok {
@@ -2293,12 +2340,12 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	if wideWrapped.Bounds.H <= wideUnwrappedH+10 {
 		t.Fatalf("宽表切换自动换行后高度应增加：before=%.1f after=%.1f", wideUnwrappedH, wideWrapped.Bounds.H)
 	}
-	unWrapBtn, ok := h.tester.Find("横向滚动")
+	unWrapBtn, ok := h.tester.AccessByRole(ui.RoleButton, "横向滚动")
 	if !ok {
 		t.Fatalf("换行态下应常驻「横向滚动」切换按钮，画面上是 %q", h.tester.Texts())
 	}
-	if unWrapBtn.X+unWrapBtn.W > wideWrapped.Bounds.X+wideWrapped.Bounds.W+0.5 || unWrapBtn.X < wideWrapped.Bounds.X {
-		t.Fatalf("换行态「横向滚动」按钮越出表框：btn=%+v table=%+v", unWrapBtn, wideWrapped.Bounds)
+	if unWrapBtn.Bounds.X+unWrapBtn.Bounds.W > wideWrapped.Bounds.X+wideWrapped.Bounds.W+0.5 || unWrapBtn.Bounds.X < wideWrapped.Bounds.X {
+		t.Fatalf("换行态「横向滚动」按钮越出表框：btn=%+v table=%+v", unWrapBtn.Bounds, wideWrapped.Bounds)
 	}
 
 	// 核验换行态下宽表表头 4 列与首行正文 4 列左右边界严格对齐。
@@ -2327,14 +2374,14 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 		saveTesterPNG(t, outDir, "md-table-wide-wrapped.png", h.tester)
 	}
 
-	// 4. 切回横向滚动后高度恢复。
+	// 4. 切回横向滚动后高度与溢出宽度恢复。
 	if err := h.tester.Click("横向滚动"); err != nil {
 		t.Fatalf("点击「横向滚动」切回失败：%v", err)
 	}
 	h.settle()
 	tables = findTables()
-	if len(tables) != 2 || tables[1].Bounds.W <= narrowTbl.Bounds.W+20 {
-		t.Fatalf("切回横向滚动后宽表应恢复溢出宽度：tables=%+v", tables)
+	if len(tables) != 2 || wideContentWidth() <= narrowTbl.Bounds.W+20 {
+		t.Fatalf("切回横向滚动后宽表应恢复溢出宽度：wideW=%.1f narrowW=%.1f tables=%+v", wideContentWidth(), narrowTbl.Bounds.W, tables)
 	}
 }
 
@@ -2393,7 +2440,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 	t.Run("narrow_initial_medium_table", func(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
-		h.tester.SetSize(840, 760)
+		h.tester.Resize(840, 760)
 		h.tester.Frame()
 		now := time.Now().UnixMilli()
 		s := seedTestSession(t, h, "窄窗中宽表格", []llm.Message{
@@ -2409,7 +2456,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 
 		paraRect := assertTextWithinColumn(t, h, tailPara)
 		tbl := findTable(t, h)
-		h.tester.Move(tbl.Bounds.X+40, tbl.Bounds.Y+16)
+		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
 		h.tester.Frame()
 		wrapBtn, ok := h.tester.Find("自动换行")
 		if !ok {
@@ -2439,12 +2486,12 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		})
 		h.settle()
 
-		h.tester.SetSize(840, 760)
+		h.tester.Resize(840, 760)
 		h.settle()
 
 		paraRect := assertTextWithinColumn(t, h, tailPara)
 		tbl := findTable(t, h)
-		h.tester.Move(tbl.Bounds.X+40, tbl.Bounds.Y+16)
+		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
 		h.tester.Frame()
 		wrapBtn, ok := h.tester.Find("自动换行")
 		if !ok {
@@ -2459,7 +2506,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 	t.Run("narrow_long_unbreakable_token", func(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
-		h.tester.SetSize(840, 760)
+		h.tester.Resize(840, 760)
 		h.tester.Frame()
 		now := time.Now().UnixMilli()
 		longTokenMD := "超长标识符：`super_long_unbreakable_identifier_without_any_slash_or_space_1234567890_abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ`\n\n" + tailPara
@@ -2482,7 +2529,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
 		h.app.Prefs.WideChat = true
-		h.tester.SetSize(1450, 760)
+		h.tester.Resize(1450, 760)
 		h.tester.Frame()
 		now := time.Now().UnixMilli()
 		wideBetweenMD := strings.Join([]string{
@@ -2502,13 +2549,19 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		h.settle()
 
 		h.app.Prefs.WideChat = false
+		h.notifyAll()
 		h.settle()
 
 		tbl := findTable(t, h)
-		if tbl.Bounds.W <= kit.ContentMaxWidth {
-			t.Fatalf("关闭宽屏后介于 864~1120 的表格应切入横向滚动保留自然宽，实际 W=%.1f", tbl.Bounds.W)
+		firstCol, ok1 := h.tester.Find("列一")
+		lastCol, ok2 := h.tester.Find("列四")
+		if !ok1 || !ok2 {
+			t.Fatalf("未找到表格首末列表头：ok1=%v ok2=%v", ok1, ok2)
 		}
-		h.tester.Move(tbl.Bounds.X+40, tbl.Bounds.Y+16)
+		if contentW := (lastCol.X + lastCol.W) - firstCol.X; contentW <= kit.ContentMaxWidth {
+			t.Fatalf("关闭宽屏后介于 864~1120 的表格应切入横向滚动保留自然宽，实际 contentW=%.1f (visibleW=%.1f)", contentW, tbl.Bounds.W)
+		}
+		h.tester.MoveTo(ui.Point{X: tbl.Bounds.X + 40, Y: tbl.Bounds.Y + 16})
 		h.tester.Frame()
 		if _, ok := h.tester.Find("自动换行"); !ok {
 			t.Fatalf("关闭宽屏后溢出的表格悬停时应弹出「自动换行」按钮，tbl=%+v", tbl.Bounds)
@@ -2518,91 +2571,92 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 
 func TestNestedScrollLockStateMachine(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	ev := func(ms int, dy float32, precise, momentum bool) ui.InputEvent {
-		return ui.InputEvent{
-			Kind:     ui.InputScroll,
+	at := func(ms int) time.Time {
+		return t0.Add(time.Duration(ms) * time.Millisecond)
+	}
+	ev := func(dy float32, precise, momentum bool) ui.ScrollEvent {
+		return ui.ScrollEvent{
 			DY:       dy,
 			Precise:  precise,
 			Momentum: momentum,
-			Time:     t0.Add(time.Duration(ms) * time.Millisecond),
 		}
 	}
 
 	// 1. 触控板一路滑到底：同波余量和惯性尾巴都拦截；惯性之后重新落指（Momentum=false）立即放行外层。
 	var lock kit.NestedScrollLock
-	if lock.HandleScroll(ev(0, 60, true, false), 150, 200) {
+	if lock.HandleScroll(ev(60, true, false), at(0), 150, 200) {
 		t.Fatal("内层尚未到底时不应拦截")
 	}
-	if !lock.HandleScroll(ev(16, 40, true, false), 200, 200) {
+	if !lock.HandleScroll(ev(40, true, false), at(16), 200, 200) {
 		t.Fatal("同一波主动滑到底后的紧邻帧应锁在内层")
 	}
-	if !lock.HandleScroll(ev(32, 25, true, true), 200, 200) {
+	if !lock.HandleScroll(ev(25, true, true), at(32), 200, 200) {
 		t.Fatal("滑到底后的惯性尾巴应锁在内层")
 	}
-	if !lock.HandleScroll(ev(48, 12, true, true), 200, 200) {
+	if !lock.HandleScroll(ev(12, true, true), at(48), 200, 200) {
 		t.Fatal("后续惯性帧仍应锁在内层")
 	}
-	if lock.HandleScroll(ev(64, 30, true, false), 200, 200) {
+	if lock.HandleScroll(ev(30, true, false), at(64), 200, 200) {
 		t.Fatal("惯性阶段后再次主动滑动（Momentum=false）应立即放行给外层")
 	}
 
 	// 2. 无惯性慢慢推到底：停顿满阈值后再次主动滚才放行外层。
 	lock = kit.NestedScrollLock{}
-	if lock.HandleScroll(ev(0, 50, true, false), 160, 200) {
+	if lock.HandleScroll(ev(50, true, false), at(0), 160, 200) {
 		t.Fatal("内层还能滚时应放行给内层")
 	}
-	if !lock.HandleScroll(ev(20, 20, true, false), 200, 200) {
+	if !lock.HandleScroll(ev(20, true, false), at(20), 200, 200) {
 		t.Fatal("刚推到底的连续帧应锁在内层")
 	}
-	if !lock.HandleScroll(ev(100, 20, true, false), 200, 200) {
+	if !lock.HandleScroll(ev(20, true, false), at(100), 200, 200) {
 		t.Fatal("未达到停顿阈值时仍应锁在内层")
 	}
-	if lock.HandleScroll(ev(350, 20, true, false), 200, 200) {
+	if lock.HandleScroll(ev(20, true, false), at(350), 200, 200) {
 		t.Fatal("停顿超过阈值后再次主动滚应放行给外层")
 	}
 
 	// 3. 原本已在底/顶（未锁）直接主动滚或外层惯性路过：不拦截、不卡第一下。
 	lock = kit.NestedScrollLock{}
-	if lock.HandleScroll(ev(0, 40, true, false), 200, 200) {
+	if lock.HandleScroll(ev(40, true, false), at(0), 200, 200) {
 		t.Fatal("原本已在底部时首次主动向下滚应直接放行外层")
 	}
-	if lock.HandleScroll(ev(16, 40, true, true), 200, 200) {
+	if lock.HandleScroll(ev(40, true, true), at(16), 200, 200) {
 		t.Fatal("外层惯性路过本来就在底部的内层框时不应突然截断")
 	}
-	if lock.HandleScroll(ev(32, -40, true, false), 0, 200) {
+	if lock.HandleScroll(ev(-40, true, false), at(32), 0, 200) {
 		t.Fatal("原本已在顶部时首次主动向上滚应直接放行外层")
 	}
 
 	// 4. 撞底后立刻反方向往上滚：放行给内层并切换锁方向。
 	lock = kit.NestedScrollLock{}
-	_ = lock.HandleScroll(ev(0, 60, true, false), 160, 200)
-	if !lock.HandleScroll(ev(16, 20, true, false), 200, 200) {
+	_ = lock.HandleScroll(ev(60, true, false), at(0), 160, 200)
+	if !lock.HandleScroll(ev(20, true, false), at(16), 200, 200) {
 		t.Fatal("撞底同波向下帧应被拦截")
 	}
-	if lock.HandleScroll(ev(32, -30, true, false), 200, 200) {
+	if lock.HandleScroll(ev(-30, true, false), at(32), 200, 200) {
 		t.Fatal("反方向向上滚应立即放行给内层")
 	}
 
 	// 5. 鼠标滚轮平滑 glide 期间（150ms 内）连滚撞底：第二格提前识别已到底并拦截，停顿后放行。
 	lock = kit.NestedScrollLock{}
-	if lock.HandleScroll(ev(0, 40, false, false), 180, 200) {
+	if lock.HandleScroll(ev(40, false, false), at(0), 180, 200) {
 		t.Fatal("第一格滚轮把内层送向底部时应放行")
 	}
-	if !lock.HandleScroll(ev(40, 40, false, false), 192, 200) {
+	if !lock.HandleScroll(ev(40, false, false), at(40), 192, 200) {
 		t.Fatal("第一格 glide 尚未播完但目标已到底时，紧跟的第二格不应提前穿透外层")
 	}
-	if lock.HandleScroll(ev(300, 40, false, false), 200, 200) {
+	if lock.HandleScroll(ev(40, false, false), at(300), 200, 200) {
 		t.Fatal("滚轮停顿超过阈值后再次滚动应放行外层")
 	}
 
 	// 6. 无竖向滚动条或 Shift 横向滚轮：始终不拦截。
 	lock = kit.NestedScrollLock{}
-	if lock.HandleScroll(ev(0, 40, true, false), 0, 0) {
+	if lock.HandleScroll(ev(40, true, false), at(0), 0, 0) {
 		t.Fatal("无竖向滚动空间时不应拦截")
 	}
-	shiftEv := ev(0, 40, false, false)
+	shiftEv := ev(40, false, false)
 	shiftEv.Mods = ui.Shift
-	if lock.HandleScroll(shiftEv, 200, 200) {
+	if lock.HandleScroll(shiftEv, at(0), 200, 200) {
 		t.Fatal("Shift 横向滚轮不应纳入竖向边界锁")
 	}
 
@@ -2610,19 +2664,19 @@ func TestNestedScrollLockStateMachine(t *testing.T) {
 	lock = kit.NestedScrollLock{}
 	lock.ObservePosition(t0, 0)
 	lock.ObservePosition(t0.Add(16*time.Millisecond), 180)
-	if !lock.HandleBubbledScroll(ev(32, 30, true, false), 200) {
+	if !lock.HandleBubbledScroll(ev(30, true, false), at(32), 200) {
 		t.Fatal("editor 刚滚到底的紧邻冒泡帧应被拦截")
 	}
-	if !lock.HandleBubbledScroll(ev(48, 20, true, true), 200) {
+	if !lock.HandleBubbledScroll(ev(20, true, true), at(48), 200) {
 		t.Fatal("editor 撞底后的惯性冒泡帧应被拦截")
 	}
-	if lock.HandleBubbledScroll(ev(64, 30, true, false), 200) {
+	if lock.HandleBubbledScroll(ev(30, true, false), at(64), 200) {
 		t.Fatal("editor 惯性后再次主动滚应放行给外层")
 	}
 }
 
 func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
-	p := kit.PlumePalette(false, ui.Color{}, 0.5)
+	p := kit.PlumePalette(false, style.Color{}, 0.5)
 	var outLines []string
 	for i := 1; i <= 40; i++ {
 		outLines = append(outLines, fmt.Sprintf("nested-scroll-output-line-%02d: verifying boundary lock", i))
@@ -2642,49 +2696,51 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 		NoActiveLine:    true,
 		NoScrollPastEnd: true,
 		FitContent:      false,
-		Font:            ui.Font{Family: "monospace", Size: 12},
+		Font:            editor.Font{Family: "monospace", Size: 12},
 		LineHeight:      1.5,
 	}
 
-	var outerScroll ui.ScrollState
-	var innerScroll ui.ScrollState
-	showEditor := false
+	outerScroll := ui.NewScrollState()
+	innerScroll := ui.NewScrollState()
+	showEditor := ui.NewSignal(false)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Scroll(c.Key("outer-scroll")).Fill().TrackScroll(&outerScroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(20).Gap(12).Children(func() {
+	tester := ui.NewTester(func() {
+		ui.ScrollView().Key("outer-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).TrackScroll(outerScroll).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(20), style.Gap(12)).Children(func() {
 				for i := 0; i < 6; i++ {
-					ui.Text(c, "外层上方占位段落，用于提供充足的上下滚动空间。").FontSize(14).LineHeight(1.6)
+					ui.Text("外层上方占位段落，用于提供充足的上下滚动空间。").Style(style.FontSize(14), style.LineHeight(1.6))
 				}
-				if !showEditor {
-					anim.NativeScroll(c, p, "inner-nested-scroll", &innerScroll, anim.NativeScrollOptions{
-						MaxHeight:   200,
-						GuardNested: true,
-						Reduced:     true,
-						TopInset:    2,
-						BottomInset: 2,
-					}, func() {
-						ui.Box(c).FillWidth().Padding(6).Children(func() {
-							ui.Text(c, longOut).Font("monospace").FontSize(12).LineHeight(1.5)
+				ui.Dynamic(func() {
+					if !showEditor.Get() {
+						anim.NativeScroll(p, "inner-nested-scroll", innerScroll, anim.NativeScrollOptions{
+							MaxHeight:   200,
+							GuardNested: true,
+							Reduced:     true,
+							TopInset:    2,
+							BottomInset: 2,
+						}, func() {
+							ui.Box().Style(style.Width(style.Fill), style.Padding(6)).Children(func() {
+								ui.Text(longOut).Style(style.Font("monospace"), style.FontSize(12), style.LineHeight(1.5))
+							})
 						})
-					})
-				} else {
-					box := ui.Box(c.Key("inner-ed-box")).FillWidth().Height(200).Clip()
-					kit.GuardNestedEditorScroll(c, box, edState.ScrollY)
-					box.Children(func() {
-						editor.View(c.Key("inner-ed"), edState).Fill()
-					})
-				}
+					} else {
+						box := ui.Box().Key("inner-ed-box").Style(style.Width(style.Fill), style.Height(200), style.Overflow(style.Clip))
+						kit.GuardNestedEditorScroll(box, edState.ScrollY)
+						box.Children(func() {
+							editor.View(edState).Style(style.Width(style.Fill), style.Height(style.Fill))
+						})
+					}
+				})
 				for i := 0; i < 24; i++ {
-					ui.Text(c, "外层下方占位段落，用于确保外层列表有充足的向下滚动余量。").FontSize(14).LineHeight(1.6)
+					ui.Text("外层下方占位段落，用于确保外层列表有充足的向下滚动余量。").Style(style.FontSize(14), style.LineHeight(1.6))
 				}
 			})
 		})
 	}, 760, 640)
 	tester.Frame()
 
-	if outerScroll.MaxY < 200 {
-		t.Fatalf("外层滚动余量不足：maxY=%.1f", outerScroll.MaxY)
+	if outerScroll.MaxY() < 200 {
+		t.Fatalf("外层滚动余量不足：maxY=%.1f", outerScroll.MaxY())
 	}
 
 	// 1. 内层 anim.NativeScroll（GuardNested: true）：同一波连续 Scroll 滑到底并继续推，外层不能跟着滚。
@@ -2693,73 +2749,73 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 		t.Fatalf("找不到内层滚动文本区域，画面上是 %q", tester.Texts())
 	}
 	sx, sy := outRect.X+80, outRect.Y+60
-	outerBefore := outerScroll.Y
+	outerBefore := outerScroll.Y()
 	for range 20 {
-		tester.Scroll(sx, sy, 0, 120)
+		tester.Scroll(ui.Point{X: sx, Y: sy}, 0, 120)
 		tester.Advance(16 * time.Millisecond)
 	}
-	if innerScroll.Y <= 100 {
-		t.Fatalf("内层应先滚动到底部，实际 innerScroll.Y=%.1f", innerScroll.Y)
+	if innerScroll.Y() <= 100 {
+		t.Fatalf("内层应先滚动到底部，实际 innerScroll.Y=%.1f", innerScroll.Y())
 	}
-	if math.Abs(float64(outerScroll.Y-outerBefore)) > 0.5 {
-		t.Fatalf("内层同波连续滚到底时不应穿透滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
+	if math.Abs(float64(outerScroll.Y()-outerBefore)) > 0.5 {
+		t.Fatalf("内层同波连续滚到底时不应穿透滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
 
 	// 停顿后再次主动往下滚：此时外层应正常向下滚动。
 	tester.Advance(300 * time.Millisecond)
-	tester.Scroll(sx, sy, 0, 120)
+	tester.Scroll(ui.Point{X: sx, Y: sy}, 0, 120)
 	tester.Frame()
-	if outerScroll.Y <= outerBefore+20 {
-		t.Fatalf("停顿后再次主动滚应开始滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
+	if outerScroll.Y() <= outerBefore+20 {
+		t.Fatalf("停顿后再次主动滚应开始滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
 
 	// 2. 鼠标滚轮（Wheel，带 glide）：复位后再连滚到底同样不得穿透外层，停顿后再次滚轮才滚外层。
 	tester.Advance(300 * time.Millisecond)
-	outerScroll.Y = 0
-	innerScroll.Y = 0
+	outerScroll.ScrollTo(0, 0)
+	innerScroll.ScrollTo(0, 0)
 	tester.Frame()
 	outRect, ok = tester.Find(longOut)
 	if !ok {
 		t.Fatalf("复位后找不到内层滚动区域")
 	}
 	sx, sy = outRect.X+80, outRect.Y+60
-	outerBefore = outerScroll.Y
+	outerBefore = outerScroll.Y()
 	for range 12 {
-		tester.Wheel(sx, sy, 0, 120)
+		tester.Wheel(ui.Point{X: sx, Y: sy}, 0, 120, false, 0)
 		tester.Advance(30 * time.Millisecond)
 	}
 	tester.Advance(250 * time.Millisecond)
-	if math.Abs(float64(outerScroll.Y-outerBefore)) > 0.5 {
-		t.Fatalf("鼠标滚轮连滚到底（含 glide）不应提前穿透外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
+	if math.Abs(float64(outerScroll.Y()-outerBefore)) > 0.5 {
+		t.Fatalf("鼠标滚轮连滚到底（含 glide）不应提前穿透外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
-	tester.Wheel(sx, sy, 0, 120)
+	tester.Wheel(ui.Point{X: sx, Y: sy}, 0, 120, false, 0)
 	tester.Advance(250 * time.Millisecond)
-	if outerScroll.Y <= outerBefore+20 {
-		t.Fatalf("鼠标滚轮停顿后再次滚动应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
+	if outerScroll.Y() <= outerBefore+20 {
+		t.Fatalf("鼠标滚轮停顿后再次滚动应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
 
 	// 3. GuardNestedEditorScroll（editor.View）：同波连续滚到底不穿透外层，停顿后再次主动滚才滚外层。
 	tester.Advance(300 * time.Millisecond)
-	outerScroll.Y = 0
-	showEditor = true
+	outerScroll.ScrollTo(0, 0)
+	showEditor.Set(true)
 	tester.Frame()
 	rx, ry := float32(200), float32(260)
-	outerBefore = outerScroll.Y
+	outerBefore = outerScroll.Y()
 	for range 20 {
-		tester.Scroll(rx, ry, 0, 120)
+		tester.Scroll(ui.Point{X: rx, Y: ry}, 0, 120)
 		tester.Advance(16 * time.Millisecond)
 	}
 	if got := edState.ScrollY(); got <= 100 {
 		t.Fatalf("editor.View 内层应先滚到底部，实际 ScrollY=%.1f", got)
 	}
-	if math.Abs(float64(outerScroll.Y-outerBefore)) > 0.5 {
-		t.Fatalf("editor.View 同波连续滚到底时不应穿透外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
+	if math.Abs(float64(outerScroll.Y()-outerBefore)) > 0.5 {
+		t.Fatalf("editor.View 同波连续滚到底时不应穿透外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
 	tester.Advance(300 * time.Millisecond)
-	tester.Scroll(rx, ry, 0, 120)
+	tester.Scroll(ui.Point{X: rx, Y: ry}, 0, 120)
 	tester.Frame()
-	if outerScroll.Y <= outerBefore+20 {
-		t.Fatalf("editor.View 停顿后再次主动滚应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
+	if outerScroll.Y() <= outerBefore+20 {
+		t.Fatalf("editor.View 停顿后再次主动滚应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
 }
 
@@ -2784,12 +2840,15 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 			return v != nil && !v.Loading && len(v.Messages) == len(msgs)
 		})
 		v := h.app.CurrentView()
-		h.tester = ui.NewTesterWith(h.app.view, 1000, 560, ui.TesterOptions{Dark: true})
-		v.ListState.ScrollToEnd()
+		h.tester = ui.NewTesterWith(func() {
+			h.ctx = ui.Current()
+			h.app.view()
+		}, 1000, 560, ui.TesterOptions{Dark: true})
+		v.ListEl.ScrollToEnd()
 		h.settle()
 		h.tester.Advance(500 * time.Millisecond)
 
-		now := h.tester.Now()
+		now := h.now()
 		userMsg := h.app.turns.NewMessage(true, "收到", now)
 		userMsg.Done = true
 		reply := h.app.turns.NewMessage(false, "", now)
@@ -2797,7 +2856,10 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 		reply.StartedAt = now
 		v.Messages = append(v.Messages, userMsg, reply)
 		v.Cancel = func() {}
-		v.ListState.ScrollToEnd()
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+		h.notifyAll()
+		h.tester.Frame()
+		v.ListEl.ScrollToEnd()
 		h.tester.Frame()
 		h.tester.Advance(500 * time.Millisecond)
 		return h, v, userMsg, reply
@@ -2806,8 +2868,9 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 	// 1. 短回复：首包到达后立即结束，淡入收尾切换为真实操作栏时不得再把对话往上顶 30dp。
 	t.Run("short_reply_no_jump_when_revealed", func(t *testing.T) {
 		h, v, _, reply := seedOverflowSession("短回复不顶跳")
-		reply.FirstWordAt = h.tester.Now()
+		reply.FirstWordAt = h.now()
 		reply.Text = "好的！有需要随时说。"
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
 		h.tester.Frame()
 		h.tester.Advance(16 * time.Millisecond)
 
@@ -2815,6 +2878,8 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 		reply.FinishedAt = reply.StartedAt.Add(2600 * time.Millisecond)
 		reply.OutputTokens = 10
 		v.Cancel = nil
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+		h.notifyAll()
 		h.tester.Frame()
 
 		// 淡入期间页脚先占槽、不提前构建操作栏按钮；记录稳定后的用户气泡基准位置。
@@ -2851,8 +2916,9 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 	// 2. 流式长回复：结束交接帧（itemTail 30dp → actions-slot 30dp）与淡入完成帧（actions-slot → actions）均不得上下跳动。
 	t.Run("streaming_reply_zero_delta_handoff", func(t *testing.T) {
 		h, v, _, reply := seedOverflowSession("流式长回复无缝交接")
-		reply.FirstWordAt = h.tester.Now()
+		reply.FirstWordAt = h.now()
 		reply.Text = "这是一段用于验证运行行与页脚零高度差交接的流式回复。"
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
 		for range 12 {
 			h.tester.Advance(33 * time.Millisecond)
 		}
@@ -2865,11 +2931,14 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 
 		// 再追加最后几个字并立刻结束，确保结束时仍处于淡入期（revealed=false）。
 		reply.Text += "收尾。"
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
 		h.tester.Frame()
 		reply.Done = true
 		reply.FinishedAt = reply.StartedAt.Add(2600 * time.Millisecond)
 		reply.OutputTokens = 40
 		v.Cancel = nil
+		reply.EnsureStream().Sync(reply.Text, reply.Thinking, reply.Done, true)
+		h.notifyAll()
 		h.tester.Frame()
 
 		sawActions := false
@@ -2938,6 +3007,9 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		h.tester.Advance(17 * time.Millisecond)
 		h.tester.Frame()
 
+		if err := h.tester.Focus("消息"); err != nil {
+			t.Fatalf("聚焦输入框失败：%v", err)
+		}
 		h.sendByEnter("ok，我知道了")
 		r0, ok := h.tester.Find("ok，我知道了")
 		if !ok {
@@ -3057,6 +3129,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		h.app.Composer.Attachments = []state.PendingAttachment{
 			{Id: "att-unhover", Name: "unhover.png", IsImage: true, MediaType: "image/png"},
 		}
+		h.notifyAll()
 		h.tester.Advance(17 * time.Millisecond)
 		h.tester.Frame()
 
@@ -3065,7 +3138,10 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			t.Fatalf("找不到顶部图片附件缩略图，画面上是 %q", h.tester.Texts())
 		}
 		// 让指针停在顶部图片附件缩略图上，发送时附件条清空会触发 unhoverGone 同帧 Pass 2。
-		h.tester.Move(attRect.X+attRect.W/2, attRect.Y+attRect.H/2)
+		if err := h.tester.Focus("消息"); err != nil {
+			t.Fatalf("聚焦输入框失败：%v", err)
+		}
+		h.tester.MoveTo(ui.Point{X: attRect.X + attRect.W/2, Y: attRect.Y + attRect.H/2})
 		h.tester.Frame()
 
 		h.sendByEnter("带着图片发一句")
@@ -3103,6 +3179,9 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			h.tester.Advance(17 * time.Millisecond)
 			h.tester.Frame()
 
+			if err := h.tester.Focus("消息"); err != nil {
+				t.Fatalf("聚焦输入框失败：%v", err)
+			}
 			h.sendByEnter("检验减少动效行为")
 			r0, ok := h.tester.Find("检验减少动效行为")
 			if !ok {
@@ -3141,7 +3220,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		// 模拟刚在主窗口发完 100ms 后打开独立窗口：独立窗口首帧不应对已有消息重播。
 		h.app.Views[s.ID].Messages[0].SentAt = time.Now()
 		sw := &state.SessionPopoutWindow{SessionID: s.ID}
-		pop := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+		pop := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 
 		old0, ok := pop.Find("历史问题")
 		if !ok {

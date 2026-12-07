@@ -36,24 +36,25 @@ func (st *EdgeResizerState) Finish(onCommit func()) {
 
 // EdgeResizerSpec 描述分栏拖拽热区的位置、边界、响应式宽度信号与持久化回调。
 type EdgeResizerSpec struct {
-	Key          string
-	Label        string
-	Enabled      bool
-	TopInset     float32
-	BottomInset  float32
-	CurWidth     float32
-	MinWidth     float32
-	MaxWidth     float32
-	DefaultWidth float32
-	Width        *ui.Signal[float32] // 可选响应式宽度信号（与 PrefWidth 二选一或同时提供）
-	PrefWidth    *float32            // 可选宽度指针，拖拽或双击复位时同步写入
-	Active       *ui.Signal[bool]    // 可选活跃信号（悬停或拖拽中为 true）
-	InvertDelta  bool                // 右侧面板向左拖（dx < 0）变宽时设为 true
-	LeftX        func(width float32) float32
-	Recompute    func() float32
-	OnChange     func(width float32)
-	OnReset      func()
-	OnCommit     func()
+	Key           string
+	Label         string
+	Enabled       bool
+	TopInset      float32
+	BottomInset   float32
+	CurWidth      float32
+	MinWidth      float32
+	MaxWidth      float32
+	DefaultWidth  float32
+	Width         *ui.Signal[float32]                     // 可选响应式宽度信号（与 PrefWidth 二选一或同时提供）
+	PrefWidth     *float32                                // 可选宽度指针，拖拽或双击复位时同步写入
+	Active        *ui.Signal[bool]                        // 可选活跃信号（悬停或拖拽中为 true）
+	InvertDelta   bool                                    // 右侧面板向左拖（dx < 0）变宽时设为 true
+	DynamicBounds func() (curW, minW, maxW, defW float32) // 可选响应式边界解析，避免父级在拖拽/缩放期间重建热区
+	LeftX         func(width float32) float32
+	Recompute     func() float32
+	OnChange      func(width float32)
+	OnReset       func()
+	OnCommit      func()
 }
 
 // EdgeResizer 渲染可悬停变光标、拖动调宽与双击复位的分栏拖拽热区。
@@ -67,7 +68,14 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 		bottomInset = theme.CardInset
 	}
 
-	initW := spec.CurWidth
+	resolveBounds := func() [4]float32 {
+		if spec.DynamicBounds != nil {
+			a, b, c, d := spec.DynamicBounds()
+			return [4]float32{a, b, c, d}
+		}
+		return [4]float32{spec.CurWidth, spec.MinWidth, spec.MaxWidth, spec.DefaultWidth}
+	}
+	initW := ui.Untrack(resolveBounds)[0]
 	if initW <= 0 && spec.Width != nil {
 		initW = spec.Width.Peek()
 	}
@@ -106,9 +114,20 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 		s.ZIndex(25),
 		s.Cursor(s.CursorResizeColumn),
 	}
+	currentW := func() float32 {
+		curW := resolveBounds()[0]
+		sigW := widthSig.Get()
+		if st.Dragging && sigW > 0 {
+			return sigW
+		}
+		if curW > 0 {
+			return curW
+		}
+		return sigW
+	}
 	if spec.LeftX != nil {
 		attrs = append(attrs, s.Left(func() s.Length {
-			return s.Px(spec.LeftX(widthSig.Get()))
+			return s.Offset(spec.LeftX(currentW()))
 		}))
 	}
 
@@ -124,20 +143,25 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 			if ev.Button != 0 {
 				return
 			}
+			b := ui.Untrack(resolveBounds)
+			curW, defW := b[0], b[3]
 			if ev.Clicks == 2 {
 				st.Reset()
-				cur := widthSig.Peek()
+				cur := curW
+				if cur <= 0 {
+					cur = widthSig.Peek()
+				}
 				if spec.PrefWidth != nil {
 					cur = *spec.PrefWidth
 				}
-				if cur != spec.DefaultWidth {
+				if cur != defW {
 					if spec.PrefWidth != nil {
-						*spec.PrefWidth = spec.DefaultWidth
+						*spec.PrefWidth = defW
 					}
 					if spec.OnReset != nil {
 						spec.OnReset()
 					}
-					applyWidth(spec.DefaultWidth)
+					applyWidth(defW)
 				} else if spec.Recompute != nil {
 					widthSig.Set(spec.Recompute())
 				}
@@ -148,18 +172,23 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 			st.Dirty = false
 			st.Overshoot = 0
 			dragStartWinX = ev.Window.X
-			dragStartWidth = widthSig.Peek()
+			dragStartWidth = curW
+			if dragStartWidth <= 0 {
+				dragStartWidth = widthSig.Peek()
+			}
 			updateActive()
 		case ui.PointerMove:
 			if !st.Dragging {
 				return
 			}
+			b := ui.Untrack(resolveBounds)
+			minW, maxW := b[1], b[2]
 			delta := ev.Window.X - dragStartWinX
 			if spec.InvertDelta {
 				delta = -delta
 			}
 			want := dragStartWidth + delta
-			clamped := min(max(want, spec.MinWidth), spec.MaxWidth)
+			clamped := min(max(want, minW), maxW)
 			st.Overshoot = want - clamped
 			prev := widthSig.Peek()
 			if spec.PrefWidth != nil {

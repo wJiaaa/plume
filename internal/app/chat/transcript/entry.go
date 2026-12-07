@@ -391,3 +391,10 @@ func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *
 		}
 	}
 }
+
+func boolFloat(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
+}

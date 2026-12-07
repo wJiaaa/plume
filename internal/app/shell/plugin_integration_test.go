@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -93,6 +94,7 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	}
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAbout
+	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"原生 AI 工作台 · MyGo", "版本与更新"} {
 		if !h.tester.HasText(want) {
@@ -110,6 +112,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	h.app.stopStewardFn = func() {
 		stopped = true
 		h.app.AgentRuntime.Steward = state.StewardBannerState{}
+		h.app.Signals.Notify()
 	}
 	h.app.AgentRuntime.Steward = state.StewardBannerState{
 		Active:      true,
@@ -128,6 +131,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			Subject:     "bash:echo",
 		},
 	}}
+	h.app.Signals.Notify()
 	h.settle()
 
 	if !h.tester.HasText("Steward Probe") || !h.tester.HasText("停止代管") {
@@ -200,8 +204,8 @@ type shellStubPlugin struct {
 func (p *shellStubPlugin) Manifest() stateplugins.BuiltinManifest  { return p.manifest }
 func (p *shellStubPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (p *shellStubPlugin) Deactivate(context.Context) error        { return nil }
-func (p *shellStubPlugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, _ locales.Messages) {
-	ui.Text(c.Key("shell-stub-plugin-cfg"), "壳层插件专属配置内容").FontSize(theme.FontCaption).TextColor(pal.Ink)
+func (p *shellStubPlugin) BuildSettingsBody(pal theme.Palette, _ locales.Messages) {
+	ui.Text("壳层插件专属配置内容").Key("shell-stub-plugin-cfg").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
 }
 func (p *shellStubPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	p.mu.Lock()
@@ -229,6 +233,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	// 1. 打开设置并切到「插件」页，验证导航项、内置插件与展开设置面板、热切换开关。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.Signals.Notify()
 	h.settle()
 	m := locales.In("zh-Hans")
 	for _, want := range []string{m.SettingsNavPlugins(), "壳层演示插件", m.SettingsPluginsSectionBuiltin(), m.SettingsPluginsSectionExternal(), m.SettingsPluginsEmptyExternal()} {
@@ -258,6 +263,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatal("重新启用插件后应恢复启用态")
 	}
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 2. 验证主壳会话打开/关闭/归档事件通过 a.RT.Plugins 广播到订阅者。
@@ -395,6 +401,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	// 1. 仅打开设置弹窗时，设置页内部 SlotSettings 不应被遮挡，主窗后台 SlotPanel 必须被遮挡。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("仅打开设置弹窗时 SlotSettings 不应被自身遮挡")
@@ -405,6 +412,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 
 	// 2. 设置弹窗之上再弹出二级确认框时，SlotSettings 与 SlotPanel 均须立即遮挡防穿透。
 	h.app.Overlays.FullAccessConfirm = true
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("设置页之上弹出确认框时 SlotSettings 必须立即被遮挡")
@@ -416,6 +424,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	// 3. 全部关闭后恢复不遮挡。
 	h.app.Overlays.FullAccessConfirm = false
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {
 		t.Fatal("关闭全部弹窗后 SlotSettings 与 SlotPanel 均应恢复可见")
@@ -563,7 +572,7 @@ func TestExternalUIAdapterStaticSlotRoutesToSlotInvokeRPC(t *testing.T) {
 	if len(actions) != 1 {
 		t.Fatalf("期望 1 条外部选区动作，got=%d", len(actions))
 	}
-	actions[0].OnClick(nil)
+	actions[0].OnClick()
 
 	select {
 	case got := <-facade.rpcCh:

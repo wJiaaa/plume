@@ -317,12 +317,22 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 			host.GitDefaultBranch = st.Branch
 		}
 	}
-	if list, ok := a.Workspace.BranchCache[cwd]; ok {
-		cp := list
-		host.GitBranches = &cp
-	} else if e := a.Workspace.WorkspaceCache[cwd]; e != nil && e.HasBranch {
-		cp := e.Branches
-		host.GitBranches = &cp
+	readBranches := func() *gitutil.BranchList {
+		if list, ok := a.Workspace.BranchCache[cwd]; ok {
+			cp := list
+			return &cp
+		}
+		if e := a.Workspace.WorkspaceCache[cwd]; e != nil && e.HasBranch {
+			cp := e.Branches
+			return &cp
+		}
+		return nil
+	}
+	host.GitBranches = readBranches()
+	host.GitBranchesFunc = func() *gitutil.BranchList {
+		_ = a.Signals.Watch(kit.DomainComposer)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return readBranches()
 	}
 	host.OnRefreshGit = func(dir string) {
 		if a.Workspace.GitStatusBusy && a.Workspace.GitStatusPath == dir {

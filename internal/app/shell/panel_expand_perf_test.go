@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	chatfilelink "plume/internal/app/chat/filelink"
 	chattranscript "plume/internal/app/chat/transcript"
 	panelpreview "plume/internal/app/panel/preview"
@@ -131,7 +129,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 				t.Fatalf("展开前列表宽度应为正值，实际 %v", closedListW)
 			}
 
-			panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, tmpFile)
+			panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, tmpFile)
 			var total, maxD time.Duration
 			over16, over33 := 0, 0
 			midDistinct := map[int]bool{}
@@ -173,6 +171,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 
 			// 收起后应完整回到原宽度。
 			h.app.Panels.PanelOpen = false
+			h.notifyAll()
 			h.settle()
 			if diff := math.Abs(float64(view.SelQuote.ListRect.W - closedListW)); diff > 0.5 {
 				t.Fatalf("面板关闭落位后应恢复原宽列：got=%.2f want=%.2f", view.SelQuote.ListRect.W, closedListW)
@@ -208,7 +207,7 @@ func TestSplitSlideAvoidsFullPaneOpacityOffscreenLayers(t *testing.T) {
 	if err := os.WriteFile(tmpFile, []byte("package main\nvar x = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, tmpFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, tmpFile)
 	h.tester.Frame()
 	h.tester.Advance(120 * time.Millisecond)
 	h.tester.Frame()
@@ -237,7 +236,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		ref = chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", ui.Services{})
+		ref = chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", h.ctx)
 		if ref.Ok {
 			break
 		}
@@ -254,7 +253,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 		t.Fatal("解析就绪后应写入 fileRefCache")
 	}
 	// 同版本二次查询应直接命中快表返回相同结果。
-	ref2 := chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", ui.Services{})
+	ref2 := chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", h.ctx)
 	if !ref2.Ok || ref2.AbsPath != filePath || ref2.Line != 3 {
 		t.Fatalf("快表命中结果异常：%+v", ref2)
 	}
@@ -338,7 +337,7 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	}
 
 	// 滚到顶部：第 1 节可见，第 10 节卸载。
-	view.ScrollState.ScrollTo(0, 0, ui.Animation{})
+	kit.EnsureScroll(&view.ScrollState).ScrollTo(0, 0)
 	h.settle()
 	if !h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
 		t.Fatalf("滚到顶部后应可见第 1 节标题")
@@ -392,8 +391,8 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	if doc := liveMsg.SettledReplyDoc(); doc == nil || doc.ChunkCount() < 5 {
 		t.Fatalf("流式完成后应自动升格为多分块，实际 doc=%v", doc)
 	}
-	if !liveView.ListState.AtEnd() {
-		t.Fatalf("升格为分块后列表应保持贴底（Y=%.1f MaxY=%.1f）", liveView.ScrollState.Y, liveView.ScrollState.MaxY)
+	if liveView.ListEl == nil || !liveView.ListEl.AtEnd() {
+		t.Fatalf("升格为分块后列表应保持贴底（Y=%.1f MaxY=%.1f）", kit.ScrollY(liveView.ScrollState), kit.ScrollMaxY(liveView.ScrollState))
 	}
 	if !h.tester.HasText("第 8 节：模块 8 职责边界与调用链") {
 		t.Fatalf("升格后底部第 8 节应可见")

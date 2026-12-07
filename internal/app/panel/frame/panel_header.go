@@ -17,18 +17,19 @@ import (
 func (a *view) buildPanelToggle(p theme.Palette, top, right float32) {
 	m := locales.In(currentLocale())
 	reduced := p.Reduced || a.ReduceMotion()
-	ui.DynamicOn(func() bool {
+	openFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		return a.Panels.PanelOpen
-	}, func(open bool) {
-		label := m.PanelToggleOpen()
-		if open {
-			label = m.PanelToggleClose()
+	}
+	labelFn := func() string {
+		if openFn() {
+			return m.PanelToggleClose()
 		}
-		kit.SplitPaneToggleButton("panel-toggle", label, label, open, true, reduced, p, func() {
-			a.togglePanel()
-		}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
-	})
+		return m.PanelToggleOpen()
+	}
+	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, reduced, p, func() {
+		a.togglePanel()
+	}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
 }
 
 // buildPanelTopRow 画 macOS 顶行里右侧面板上方的那一段：
@@ -81,7 +82,7 @@ func (a *view) buildPanelTopRow(p theme.Palette, panelW, panelProgress, maxProgr
 			painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, dividerColor, 0)
 		})
 	}
-	maxMoving := maxProgress > 0
+	animating := panelProgress < 1 || maxProgress > 0
 	topRow.Children(func() {
 		inner := ui.Row().Key("panel-top-inner").Style(
 			s.Width(1+fullInnerW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
@@ -95,7 +96,7 @@ func (a *view) buildPanelTopRow(p theme.Palette, panelW, panelProgress, maxProgr
 			})
 		}
 		inner.Children(func() {
-			a.buildPanelHeaderControls(p, compact, fadeBg, maxMoving)
+			a.buildPanelHeaderControls(p, compact, fadeBg, animating)
 		})
 	})
 }
@@ -234,33 +235,40 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.
 	})
 }
 
-func (a *view) syncPanelHeaderRevealState(m locales.Messages, maxMoving bool) (activeID int, needReveal bool) {
+func (a *view) syncPanelHeaderRevealState(m locales.Messages, animating bool) (activeID int, needReveal bool) {
 	active := a.ActivePanelTab()
 	activeLabel := ""
 	if active != nil {
 		activeID = active.Id
 		activeLabel = a.panelTabLabelFor(active, m)
 	}
-	needReveal = a.Panels.PanelHeader.RevealActiveTab ||
+	changed := a.Panels.PanelHeader.RevealActiveTab ||
 		activeID != a.Panels.PanelHeader.LastActiveTabID ||
 		len(a.Panels.PanelTabs) != a.Panels.PanelHeader.LastTabCount ||
 		activeLabel != a.Panels.PanelHeader.LastActiveLabel ||
 		(a.Panels.PanelOpen && !a.Panels.PanelHeader.LastPanelOpen) ||
 		a.Panels.PanelHeader.Maximized != a.Panels.PanelHeader.LastMaximized ||
-		(a.Panels.PanelHeader.LastMaxMoving && !maxMoving)
+		(a.Panels.PanelHeader.LastMaxMoving && !animating)
 	if a.Panels.PanelOpen {
+		if animating {
+			if changed {
+				a.Panels.PanelHeader.RevealActiveTab = true
+			}
+			a.Panels.PanelHeader.LastMaxMoving = true
+			return activeID, false
+		}
 		a.Panels.PanelHeader.RevealActiveTab = false
 		a.Panels.PanelHeader.LastActiveTabID = activeID
 		a.Panels.PanelHeader.LastTabCount = len(a.Panels.PanelTabs)
 		a.Panels.PanelHeader.LastActiveLabel = activeLabel
 		a.Panels.PanelHeader.LastPanelOpen = true
 		a.Panels.PanelHeader.LastMaximized = a.Panels.PanelHeader.Maximized
-		a.Panels.PanelHeader.LastMaxMoving = maxMoving
-	} else {
-		a.Panels.PanelHeader.LastPanelOpen = false
 		a.Panels.PanelHeader.LastMaxMoving = false
+		return activeID, changed
 	}
-	return activeID, needReveal
+	a.Panels.PanelHeader.LastPanelOpen = false
+	a.Panels.PanelHeader.LastMaxMoving = false
+	return activeID, false
 }
 
 // panelTopActionButton 绘制面板顶栏右端 20×20（xs）辅助图标按钮，对齐 Electron IconButton size="xs"。

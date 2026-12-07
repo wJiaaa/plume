@@ -104,6 +104,7 @@ func TestPhase1ReviewStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecArchived
 	h.app.Overlays.ArchivedBatchDeleteIDs = []string{s1.ID, s2.ID}
+	h.app.Signals.Notify()
 	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("已归档批量删除确认弹窗应计入 hasModalBackdropOpen")
 	}
@@ -176,17 +177,17 @@ func TestPhase1ReviewFileTreeSecurityAndFocusFollow(t *testing.T) {
 
 	// 2. 重命名不允许 "." 或 ".."。
 	st := &state.FilesPanelState{RootPath: root, RenamingPath: f1, RenameDraft: ".."}
-	panelfiles.CommitFilesRename(&h.app.App, &h.app.panels.files, nil, st)
+	panelfiles.CommitFilesRename(&h.app.App, &h.app.panels.files, st)
 	if _, err := os.Stat(f1); err != nil {
 		t.Fatalf("非法重命名 '..' 不应移动原文件：%v", err)
 	}
 
 	// 3. 文件树导航设置 pendingFocusPath，且预览标签在删除前关闭（不占句柄）。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, f1)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, f1)
 	if len(h.app.Panels.PanelTabs) == 0 {
 		t.Fatal("应已打开预览标签")
 	}
-	panelfiles.ClosePreviewTabsUnder(&h.app.App, &h.app.panels.files, nil, []string{f1})
+	panelfiles.ClosePreviewTabsUnder(&h.app.App, &h.app.panels.files, []string{f1})
 	if len(h.app.Panels.PanelTabs) != 0 {
 		t.Fatalf("closePreviewTabsUnder 应先关闭受影响的预览标签，剩余=%d", len(h.app.Panels.PanelTabs))
 	}
@@ -223,7 +224,7 @@ func TestPhase1ReviewTerminalLinksProcessNameAndRename(t *testing.T) {
 	}
 
 	// 3. 终端自定义重命名弹窗与提交生效。
-	panelterminal.OpenTerminalRenameDialog(&h.app.App, &h.app.panels.terminal, nil, tab)
+	panelterminal.OpenTerminalRenameDialog(&h.app.App, &h.app.panels.terminal, tab)
 	if h.app.Overlays.TerminalRename == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("打开终端重命名弹窗后应置位 terminalRename 并触发模态拦截")
 	}
@@ -276,6 +277,7 @@ func TestPhase1ReviewToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	// 3. 项目编辑名允许清空不回弹。
 	h.app.Workspace.ProjectFoldersModal = proj.ID
 	h.app.Workspace.ProjectEditName = ""
+	h.app.Signals.Notify()
 	h.tester.Frame()
 	if h.app.Workspace.ProjectEditName != "" {
 		t.Fatalf("清空项目编辑名输入框后不应在渲染期强制回填旧名，got=%q", h.app.Workspace.ProjectEditName)

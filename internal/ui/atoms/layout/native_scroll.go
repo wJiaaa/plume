@@ -27,15 +27,16 @@ type NativeScrollOptions struct {
 	GuardNested   bool // 内嵌防穿透锁：不回弹、自身可滚时认领不让外层抢跑、单次滑到底不穿透外层
 
 	// 独立 Overlay 滚动条样式与内缩。
-	HideScrollbar  bool    // 隐藏独立 Overlay 滚动条
-	AlwaysShowBar  bool    // 常驻显示滚动条（如长日志）
-	ShowBarOnHover bool    // 悬停滚动容器任意区域时以柔和透明度浮现滚动条，提高可滚动可发现性
-	TopInset       float32 // 滚动条顶部内缩
-	BottomInset    float32 // 滚动条底部内缩
-	RightInset     float32 // 滚动条右侧内缩
-	Reduced        bool    // 减弱动态效果（自动关闭一切弹性与平滑过渡）
-	EdgeFadeColor  s.Color // 非透明时按实际滚动位置在上下边界绘制纯 GPU 渐隐虚化遮罩
-	EdgeFadeHeight float32 // 上下渐隐遮罩高度（<=0 时默认 26）
+	HideScrollbar  bool        // 隐藏独立 Overlay 滚动条
+	AlwaysShowBar  bool        // 常驻显示滚动条（如长日志）
+	ShowBarOnHover bool        // 悬停滚动容器任意区域时以柔和透明度浮现滚动条，提高可滚动可发现性
+	TopInset       float32     // 滚动条顶部内缩
+	BottomInset    float32     // 滚动条底部内缩
+	RightInset     float32     // 滚动条右侧内缩
+	Reduced        bool        // 减弱动态效果（自动关闭一切弹性与平滑过渡）
+	ReducedFn      func() bool // 可选实时减弱动态效果读取器（热切换偏好不重建视图树时即时生效）
+	EdgeFadeColor  s.Color     // 非透明时按实际滚动位置在上下边界绘制纯 GPU 渐隐虚化遮罩
+	EdgeFadeHeight float32     // 上下渐隐遮罩高度（<=0 时默认 26）
 
 	// OnScrollElement 可选回调，允许调用方在内部 ui.ScrollView 上附加自定义样式或读取几何。
 	OnScrollElement func(sc ui.Element)
@@ -43,6 +44,8 @@ type NativeScrollOptions struct {
 	OnScrollEvent func(ev ui.ScrollEvent)
 	// OnOverflow 可选只读回调，在竖向溢出状态（st.MaxY() > 1）变化时通知调用方。
 	OnOverflow func(overflow bool)
+	// listWheelGlide 仅供 AttachNativeListPhysics 内部启用虚拟列表外接鼠标滚轮 150ms 平滑滑行。
+	listWheelGlide bool
 }
 
 // ProtectInnerScroll 为嵌在 NativeScroll 或虚拟列表内的原生可滚控件（如 ui.TextAreaBase）保留兼容入口。
@@ -63,6 +66,7 @@ func attachVerticalScrollChrome(
 	}
 
 	drv := mountScrollPhysics(key, scrollEl, st, false, reduced)
+	drv.reducedFn = opts.ReducedFn
 	hostHoveredSig := ui.NewSignal(false)
 	edgeHotSig := ui.NewSignal(false)
 	targetSize := scrollEl.Size()
@@ -107,9 +111,17 @@ func attachVerticalScrollChrome(
 		if opts.OnScrollEvent != nil {
 			opts.OnScrollEvent(ev)
 		}
+		curOpts := effOpts
+		curOpts.Reduced = drv.isReduced()
+		if curOpts.listWheelGlide && !curOpts.Reduced && !curOpts.DisableWheel && !curOpts.GuardNested &&
+			!ev.Precise && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
+			if drv.handleListWheel(drv.c.Now(), ev, claim) {
+				return true
+			}
+		}
 		_, viewH := viewDims()
 		now := drv.c.Now()
-		took := drv.ph.handleScroll(now, ev, drv.axis, viewH, effOpts, claim)
+		took := drv.ph.handleScroll(now, ev, drv.axis, viewH, curOpts, claim)
 		if took {
 			drv.afterScroll(now)
 		}
@@ -238,6 +250,7 @@ func AttachNativeListPhysics(
 	if st == nil {
 		return ui.NewSignal(float32(0))
 	}
+	opts.listWheelGlide = true
 	drv, _, _ := attachVerticalScrollChrome(p, key, wrap, listEl, st, opts)
 	listEl.Style(ui.LivePose(func() s.Transform {
 		oy := drv.overSig.Get()

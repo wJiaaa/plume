@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -71,7 +72,7 @@ func (m *captureReplyModel) promptsCopy() []string {
 	return out
 }
 
-func countAccentTintedPixels(img *image.RGBA, rect ui.Rect, accent, bg ui.Color) int {
+func countAccentTintedPixels(img *image.RGBA, rect ui.Rect, accent, bg s.Color) int {
 	if img == nil {
 		return 0
 	}
@@ -112,7 +113,7 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("点击主输入框失败：%v", err)
 	}
 	h.tester.Frame()
@@ -241,7 +242,7 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 	h.applyUntil("工作区文件扫描完成", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) > 0 })
 	h.settle()
 
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦输入框失败：%v", err)
 	}
 	h.tester.Frame()
@@ -268,6 +269,7 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 
 	typeComposerRunes(h.tester, "```go")
@@ -339,7 +341,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 	}
 
 	// 2. 命令与代码标识符原样输入零反斜杠转义。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦输入框失败：%v", err)
 	}
 	h.tester.Frame()
@@ -362,6 +364,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 
 		h.app.Composer.PendingDraft = "plain text sample"
 		h.app.Composer.PendingDraftSet = true
+		h.notifyAll()
 		h.settle()
 		inputRect, ok := h.tester.Find("消息")
 		if !ok {
@@ -372,6 +375,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 
 		h.app.Composer.PendingDraft = "/review @alpha.go https://example.com"
 		h.app.Composer.PendingDraftSet = true
+		h.notifyAll()
 		h.settle()
 		tokenAccent := countAccentTintedPixels(h.tester.Image(), inputRect, pal.Accent, pal.Float)
 		if tokenAccent <= plainAccent+20 {
@@ -403,7 +407,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载 s1", func() bool { return h.app.Views[s1.ID] != nil && !h.app.Views[s1.ID].Loading })
 	h.settle()
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
@@ -441,6 +445,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 
 	h.tester.Key(0, ui.KeyUp)
@@ -463,10 +468,10 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	if sw == nil {
 		t.Fatal("应已创建 s1 独立会话窗")
 	}
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.Frame()
 
-	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
+	if err := swTester.Focus(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v", err)
 	}
 	swTester.Frame()
@@ -493,6 +498,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	// 主窗修改草稿 -> 同步到独立窗 -> 独立窗按 Enter 发送。
 	h.app.Composer.PendingDraft = "# 主窗更新"
 	h.app.Composer.PendingDraftSet = true
+	h.notifyAll()
 	h.tester.Frame()
 	swTester.Frame()
 	if swDraft.Input != "# 主窗更新" {
@@ -545,7 +551,7 @@ func TestComposerLongInputDoesNotOverflowCardBorder(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载会话", func() bool { return h.app.Views[s1.ID] != nil && !h.app.Views[s1.ID].Loading })
 	h.settle()
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦输入框失败：%v", err)
 	}
 	h.tester.Frame()

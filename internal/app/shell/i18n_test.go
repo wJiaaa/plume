@@ -131,6 +131,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 默认中文渲染，并显示语言母语选项。
@@ -156,6 +157,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 
 	// 切到外观页确认所有静态切片重构项也实时为英文。
 	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
 		if !h.tester.HasText(want) {
@@ -165,6 +167,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 
 	// 切回常规页点击 System，回到默认中文。
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("System"); err != nil {
 		t.Fatal(err)
@@ -209,6 +212,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 
 	// 2. 新对话无项目时 Cmd+K 仅列可用面板（终端），不列项目文件/Git；打开项目会话后展示完整英文面板项与分组。
 	h.app.Overlays.CmdKOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"Actions", "Open terminal", "Add project…"} {
 		if !h.tester.HasText(want) {
@@ -227,9 +231,11 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.app.CurrentID = "s-en"
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-en"
+	h.app.Signals.Notify()
 	h.settle()
 
 	h.app.Overlays.CmdKOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"Actions", "Open project files", "Open Git panel", "Add project…"} {
 		if !h.tester.HasText(want) {
@@ -237,14 +243,15 @@ func TestMainUIEnglishRender(t *testing.T) {
 		}
 	}
 	h.app.Overlays.CmdKOpen = false
+	h.app.Signals.Notify()
 
 	// 3. 右侧面板（项目文件 / Git）在项目会话下应渲染英文界面与非仓库提示。
-	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, nil, state.PanelFiles)
+	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, state.PanelFiles)
 	h.settle()
 	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != state.PanelFiles {
 		t.Fatalf("项目会话应可打开项目文件面板，实际=%+v", cur)
 	}
-	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, nil, state.PanelGit)
+	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, state.PanelGit)
 	h.applyUntil("wait git panel non-repo status", func() bool {
 		cur := h.app.ActivePanelTab()
 		return cur != nil && cur.Kind == state.PanelGit && cur.Git != nil && !cur.Git.Loading

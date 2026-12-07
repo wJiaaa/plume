@@ -86,7 +86,7 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	// 1. 元素级拖拽文件到侧边聊天区：落入 sidePane，主聊天零污染，焦点落在侧边聊天输入框。
 	dropX := sidePane.PaneRect.X + sidePane.PaneRect.W/2
 	dropY := sidePane.PaneRect.Y + sidePane.PaneRect.H/2
-	if !h.tester.DropFiles(dropX, dropY, codePath) {
+	if !h.tester.DropFiles(ui.Point{X: dropX, Y: dropY}, codePath) {
 		t.Fatalf("拖拽文件到侧边聊天 (%.1f, %.1f) 应被子窗格消费", dropX, dropY)
 	}
 	h.settle()
@@ -138,7 +138,7 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	if !ok {
 		t.Fatalf("未在侧边聊天区域 %+v 内找到附件按钮 %q", sidePane.PaneRect, m.AppAttachDialogTitle())
 	}
-	h.tester.ClickAt(attRect.X+attRect.W/2, attRect.Y+attRect.H/2)
+	h.tester.ClickAt(ui.Point{X: attRect.X + attRect.W/2, Y: attRect.Y + attRect.H/2})
 	h.applyUntil("侧边聊天文件对话框回调落位", func() bool {
 		return len(sidePane.Composer.Attachments) == 4
 	})
@@ -245,7 +245,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	// 1. 拖拽文件到活跃子智能体：落入 saPane，主聊天零污染。
 	dropX := saPane.PaneRect.X + saPane.PaneRect.W/2
 	dropY := saPane.PaneRect.Y + saPane.PaneRect.H/2
-	if !h.tester.DropFiles(dropX, dropY, specPath) {
+	if !h.tester.DropFiles(ui.Point{X: dropX, Y: dropY}, specPath) {
 		t.Fatalf("拖拽文件到活跃子智能体 (%.1f, %.1f) 应被消费", dropX, dropY)
 	}
 	h.settle()
@@ -291,7 +291,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		pickCalls++
 		return []string{specPath}, nil
 	}
-	h.tester.ClickAt(attInfo.Bounds.X+attInfo.Bounds.W/2, attInfo.Bounds.Y+attInfo.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: attInfo.Bounds.X + attInfo.Bounds.W/2, Y: attInfo.Bounds.Y + attInfo.Bounds.H/2})
 	h.settle()
 	if pickCalls != 0 {
 		t.Fatalf("点击完成态禁用附件按钮不应打开选文件弹窗，pickCalls=%d", pickCalls)

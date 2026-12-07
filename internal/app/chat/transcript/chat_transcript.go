@@ -34,12 +34,10 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 	}
 	c, msgs := ui.Current(), locales.In(ui.Current().Locale())
 	isLegacy, isChild := a.IsLegacyPrimaryPane(cp), cp.Mode == pane.ModeChild
-	sid, cwd, maxW, sessionKey := paneSessionID(cp, view), a.paneCWD(cp, view), a.ChatMaxWidth(), view.UiKey()
-
-	// 严格使用目标窗格独占的 Markdown 选项指针，绝不值拷贝、绝不污染全局 a.Composer.Md。
+	sid, cwd, sessionKey := paneSessionID(cp, view), a.paneCWD(cp, view), view.UiKey()
+	maxWMemo := ui.NewMemo(func() float32 { a.watchDomains(kit.DomainSettings, kit.DomainLayout); return a.ChatMaxWidth() })
 	mdOpts := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, 0, chatmd.KindReply)
-	reduced := a.ReduceMotion() || p.Reduced
-	revealFade := anim.PaceFade
+	reduced, revealFade := a.ReduceMotion() || p.Reduced, anim.PaceFade
 	if reduced {
 		revealFade = -1
 	}
@@ -64,16 +62,15 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 		}
 	}
 	ui.OnCleanup(stopHoldTimer)
-
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
 		a.watchDomains(kit.DomainChat, kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 		_ = vpTick.Get()
 		return a.computeTranscriptSnap(view, cp, vp, scrollSt, sid, sessionKey, isChild, c.Now(), slackMeasured)
 	}, nil)
-
+	watchStreamBootstrap(a, view, bumpWindow)
 	listW := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, c.Size().Peek().Width))
 	colMetrics := ui.NewMemo(func() transcriptColMetrics {
-		w := listW.Get()
+		w, maxW := listW.Get(), maxWMemo.Get()
 		pl, pr := kit.ChatColumnInsets(w, maxW)
 		minColW := float32(240)
 		if isChild {
@@ -81,71 +78,102 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 		}
 		return transcriptColMetrics{pl, pr, max(minColW, min(maxW, max(minColW, w-pl-pr)))}
 	})
-
 	wrap := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-	freshTracker, arriveTracker := anim.NewFreshMountTracker(), anim.NewUserBubbleArriveTracker()
-	chipCopyMap := map[ui.Element]map[int]string{}
+	initialMsgIDs := make(map[int]bool, len(view.Messages))
+	for _, msg := range view.Messages {
+		if msg != nil {
+			initialMsgIDs[msg.Id] = true
+		}
+	}
+	arriveTracker, chipCopyMap := anim.NewUserBubbleArriveTracker(), map[ui.Element]map[int]string{}
 
 	wrap.Children(func() {
 		sessionHost := ui.Box().Key(paneScopedKey(cp, "transcript-session-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
 		sessionHost.Children(func() {
-			listEl := ui.List(
-				func() []state.TranscriptItem { return snapMemo.Get().listItems },
-				func(it state.TranscriptItem) string { return it.Key },
-				func(it state.TranscriptItem, _ ui.ListRow) {
-					if it.Kind == state.ItemSlack {
-						slackMeasured = vp.Slack
-						ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
-						return
-					}
-					topGap := it.TopGap
-					if it.Kind == state.ItemReply && it.ReplyDoc != nil && it.ReplyChunkIdx > 0 {
-						topGap = it.ReplyDoc.ChunkTopGap(it.ReplyChunkIdx, mdOpts.Theme)
-					}
-					rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges {
-						cm := colMetrics.Get()
-						return s.Pad(topGap, cm.padRight, 0, cm.padLeft)
-					}))
-					if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
-						turn := it.Turn
-						rowEl.OnHover(func(in bool) {
-							if in {
-								hoveredTurn.Set(turn)
-							} else if hoveredTurn.Peek() == turn {
-								hoveredTurn.Set(-1)
-							}
-						})
-					}
-					ui.Watch(rowEl.FocusWithin, func(in, _ bool) {
-						if in {
-							if it.Kind == state.ItemUser {
-								focusedFrom.Set("user")
-							} else {
-								focusedFrom.Set("assistant")
-							}
-							focusedRowRect.Set(rowEl.Bounds())
+			var listEl *ui.ListElement[state.TranscriptItem, string]
+			selectHost := ui.Box().Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
+			selectHost.Children(func() {
+				listEl = ui.List(
+					func() []state.TranscriptItem { return snapMemo.Get().listItems },
+					func(it state.TranscriptItem) string { return it.Key },
+					func(it state.TranscriptItem, _ ui.ListRow) {
+						if it.Kind == state.ItemSlack {
+							slackMeasured = vp.Slack
+							ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
+							return
 						}
-					})
-					rowEl.Children(func() {
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).Children(func() {
-							a.renderTranscriptRow(view, cp, vp, mdOpts, it, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, lastReplyRevealed, freshTracker.IsFresh(), arriveTracker, chipCopyMap, bumpWindow, p)
+						topGap := it.TopGap
+						if it.Kind == state.ItemReply && it.ReplyDoc != nil && it.ReplyChunkIdx > 0 {
+							topGap = it.ReplyDoc.ChunkTopGap(it.ReplyChunkIdx, mdOpts.Theme)
+						}
+						rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges {
+							cm := colMetrics.Get()
+							return s.Pad(topGap, cm.padRight, 0, cm.padLeft)
+						}))
+						if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
+							turn := it.Turn
+							rowEl.OnHover(func(in bool) {
+								if in {
+									hoveredTurn.Set(turn)
+								} else if hoveredTurn.Peek() == turn {
+									hoveredTurn.Set(-1)
+								}
+							})
+						}
+						ui.Watch(rowEl.FocusWithin, func(in, _ bool) {
+							if in {
+								from := "assistant"
+								if it.Kind == state.ItemUser {
+									from = "user"
+								}
+								focusedFrom.Set(from)
+								focusedRowRect.Set(rowEl.Bounds())
+							}
 						})
-					})
-				},
-			).RowStyle(s.Of(s.Radius(0), s.Padding(0))).FollowEnd().OnWidth(func(w float32) {
-				if w > 0 {
-					setIfChanged(listW, w)
-				}
-			}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 0, transcriptBottomInset, 0))
+						rowEl.Children(func() {
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
+								fresh := it.Msg != nil && initialMsgIDs[it.Msg.Id]
+								a.renderTranscriptRow(view, cp, vp, mdOpts, it, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, lastReplyRevealed, fresh, arriveTracker, chipCopyMap, bumpWindow, p)
+							})
+						})
+					},
+				).RowStyle(s.Of(s.Radius(0), s.Padding(0))).FollowEnd().OnWidth(func(w float32) {
+					if w > 0 {
+						setIfChanged(listW, w)
+					}
+				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 0, transcriptBottomInset, 0))
+			})
 
-			listEl.TrackScroll(scrollSt).Selectable().Scrollbars(false)
+			prevY, prevMaxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
+			listEl.TrackScroll(scrollSt).Scrollbars(false)
+			if prevMaxY > 1 && prevMaxY-prevY > 8 && !vp.Returning {
+				listEl.HoldPlace()
+				if prevY > 0 {
+					listEl.Element.ScrollTo(0, prevY)
+				}
+			}
+			type followKey struct {
+				sp  ui.SpringOptions
+				dur time.Duration
+				set bool
+			}
+			var lastFollow followKey
+			setFollowAnim := func(anim ui.Animation) {
+				next := followKey{anim.Spring, anim.Duration, true}
+				if lastFollow != next {
+					listEl.FollowAnimation(anim)
+					lastFollow = next
+				}
+			}
+			if !reduced {
+				setFollowAnim(ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond}})
+			}
 			vp.ListEl = listEl
 			ui.OnCleanup(func() {
 				if vp.ListEl == listEl {
 					vp.ListEl = nil
 				}
 			})
-
 			ui.WatchFunc(snapMemo.Get, func(sn, _ transcriptSnap) {
 				if sn.holding {
 					stopHoldTimer()
@@ -169,16 +197,15 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
 				}
 			}, nil)
-
 			listEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { vp.SelQuote.ListRect = r })
 			listEl.ObserveInput(func(ev ui.InputEvent) {
 				vp.SelQuote.ObserveListInput(ev, scrollSt.Y())
 				quoteTick.Set(quoteTick.Peek() + 1)
 			})
-			anim.AttachNativeListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, anim.NativeScrollOptions{Reduced: reduced, TopInset: 6, BottomInset: 6})
-			listEl.CopyData(func(parts []ui.SelectedText) transfer.Data { return display.CopyDataForSelection(parts, chipCopyMap) })
-			listEl.ContextMenu(func(menu *ui.Menu) {
-				if selQuote := display.FormatSelectedTexts(listEl.SelectedTexts(), chipCopyMap); selQuote != "" {
+			anim.AttachNativeListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, anim.NativeScrollOptions{Reduced: reduced, ReducedFn: a.ReduceMotion, TopInset: 6, BottomInset: 6})
+			selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data { return display.CopyDataForSelection(parts, chipCopyMap) })
+			selectHost.ContextMenu(func(menu *ui.Menu) {
+				if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap); selQuote != "" {
 					menu.Item(msgs.ChatQuoteToComposer()).OnClick(func() {
 						a.addQuoteForPane(cp, selQuote, focusedFrom.Peek())
 						vp.SelQuote.Dismiss()
@@ -188,16 +215,21 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 				}
 				menu.EditItems()
 			})
-
 			ui.Watch(func() [3]float32 { return [3]float32{scrollSt.Y(), scrollSt.MaxY(), boolFloat(scrollSt.Scrolling())} }, func(_, _ [3]float32) {
-				now, sn := c.Now(), ui.Untrack(snapMemo.Get)
+				now, sn, wasRet := c.Now(), ui.Untrack(snapMemo.Get), vp.Returning
 				a.syncReturnToBottom(vp, now)
-				if !reduced && !sn.holding && sn.slack == 0 && !sn.hasLater {
-					if animPtr := updateSessionFollowAnimation(vp, now); animPtr != nil {
-						listEl.FollowAnimation(*animPtr)
-					}
+				if wasRet && !vp.Returning {
+					c.Post(bumpWindow)
+				}
+				if now.Before(vp.HoldUntil) || vp.Slack > 0 || sn.hasLater {
+					listEl.HoldPlace()
 				}
 				dist := scrollSt.MaxY() - scrollSt.Y()
+				if !reduced && !sn.holding && sn.slack == 0 && !sn.hasLater && dist <= 0.5 {
+					if animPtr := updateSessionFollowAnimation(vp, now); animPtr != nil {
+						setFollowAnim(*animPtr)
+					}
+				}
 				if !sn.hasLater && (listEl.AtEnd() || dist <= 8) {
 					vp.UnreadWhileAway = 0
 				}
@@ -205,47 +237,53 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					c.Post(bumpWindow)
 				}
 			})
-
-			buildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-top"), true, func() bool { return scrollSt.Y() > 0.5 }, func() float32 { return min(float32(32), scrollSt.Y()) }, 180, p)
-			buildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-bottom"), false, func() bool { return scrollSt.MaxY()-scrollSt.Y() > 1 && !listEl.AtEnd() }, func() float32 { return min(float32(48), max(float32(0), scrollSt.MaxY()-scrollSt.Y())) }, 0, p)
-
+			cards.BuildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-top"), true, func() bool { return scrollSt.Y() > 0.5 }, func() float32 { return min(float32(32), scrollSt.Y()) }, 180, p)
+			cards.BuildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-bottom"), false, func() bool { return scrollSt.MaxY()-scrollSt.Y() > 1 && !listEl.AtEnd() }, func() float32 { return min(float32(48), max(float32(0), scrollSt.MaxY()-scrollSt.Y())) }, 0, p)
 			ui.Dynamic(func() {
 				_ = quoteTick.Get()
 				a.watchDomains(kit.DomainOverlays)
 				_ = scrollSt.Y()
-				if listEl.Selecting() {
+				if selectHost.Selecting() {
 					return
 				}
-				selQuote := display.FormatSelectedTexts(listEl.SelectedTexts(), chipCopyMap)
+				selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap)
 				if selQuote == "" {
 					if !vp.SelQuote.Pressing {
 						vp.SelQuote.Reset()
 					}
 					return
 				}
-				a.buildSelectionQuotePopoverFor(view, cp, listEl.Element, listEl.Bounds(), focusedRowRect.Get(), selQuote, focusedFrom.Get(), c.Now(), p)
+				a.buildSelectionQuotePopoverFor(view, cp, selectHost, listEl.Bounds(), focusedRowRect.Get(), selQuote, focusedFrom.Get(), c.Now(), p)
 			})
-
 			a.buildQuestionNavFor(view, cp, snapMemo.Get, listW.Get, scrollSt, bumpWindow, p)
 			a.buildBackToLatestButton(cp, vp, listEl, scrollSt, snapMemo.Get, bumpWindow, reduced, msgs, p)
-
-			ap := a.ActivePane()
-			ownsEnvCard := !isChild && envState != nil && (cp.IsPopout() || !a.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
-			if !isChild && !(ownsEnvCard && envState.DockedActive) {
-				prev := a.Overlays.RenderPane
-				a.Overlays.RenderPane = cp
-				if ownsEnvCard && a.host.BuildEnvironmentCard != nil {
-					a.host.BuildEnvironmentCard(view, listW.Peek(), p)
-				}
-				stageH := wrap.Bounds().H
-				if stageH <= 0 && cp.PaneHandle.Valid() {
-					stageH = cp.PaneHandle.Bounds().H
-				}
-				if stageH <= 0 && isLegacy && a.ChatPaneHandle.Valid() {
-					stageH = a.ChatPaneHandle.Bounds().H
-				}
-				cards.BuildFloatingTodoCard(a.App, a.host.Cards, view, listW.Peek(), stageH, p)
-				a.Overlays.RenderPane = prev
+			if !isChild {
+				ui.DynamicOn(func() [3]bool {
+					a.watchDomains(kit.DomainLayout, kit.DomainOverlays)
+					if envState != nil {
+						_ = envState.Version()
+					}
+					ap := a.ActivePane()
+					owns := envState != nil && (cp.IsPopout() || !a.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
+					return [3]bool{owns, owns && envState.DockedActive, owns && envState.OverlayOpen}
+				}, func(st [3]bool) {
+					if st[1] {
+						return
+					}
+					prev := a.Overlays.RenderPane
+					a.Overlays.RenderPane = cp
+					if st[0] && a.host.BuildEnvironmentCard != nil {
+						a.host.BuildEnvironmentCard(view, listW.Peek(), p)
+					}
+					stageH := wrap.Bounds().H
+					if stageH <= 0 && cp.PaneHandle.Valid() {
+						stageH = cp.PaneHandle.Bounds().H
+					} else if stageH <= 0 && isLegacy && a.ChatPaneHandle.Valid() {
+						stageH = a.ChatPaneHandle.Bounds().H
+					}
+					cards.BuildFloatingTodoCard(a.App, a.host.Cards, view, listW.Peek(), stageH, p)
+					a.Overlays.RenderPane = prev
+				})
 			}
 		})
 	})
@@ -292,10 +330,10 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 			a.buildReplyChunkSegmentFor(view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, it.UserSeq, it.IsLastRound, it.ShowActions, func() bool { return readHoveredTurn() == turn }, it.TurnStats, running, p)
 		} else {
 			var onRev func(bool)
-			if it.IsTurnTail {
+			if it.IsTurnTail || !it.Msg.Done {
 				onRev = func(rev bool) { setIfChanged(lastReplyRevealed, rev) }
 			}
-			a.buildReplySegmentFor(view, cp, mdOpts, it.Msg, it.UserSeq, it.IsLastRound, it.ShowActions, it.TurnStats, running, onRev, p)
+			a.buildReplySegmentFor(view, cp, mdOpts, it.Msg, it.UserSeq, it.IsLastRound, it.ShowActions, it.TurnStats, running, readSnap, onRev, p)
 		}
 	case state.ItemFooter:
 		if !isChildSuppressedReply(view, cp, it.Msg) {
@@ -320,43 +358,33 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 	case state.ItemTail:
 		buildTail()
 	}
-	if it.HasTail {
+	rowKey := it.Key
+	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
 		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)
-	}
+	})
 }
 
 func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptViewport, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, readSnap func() transcriptSnap, bumpWindow func(), reduced bool, msgs locales.Messages, p theme.Palette) {
-	awayMemo := ui.NewMemo(func() bool {
-		if readSnap().hasLater {
-			return true
-		}
-		return !listEl.AtEnd() && !vp.Returning && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold
-	})
+	away := func() bool {
+		return readSnap().hasLater || (!listEl.AtEnd() && !vp.Returning && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold)
+	}
 	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(12), s.Height(32), s.Justify(s.Center), s.ZIndex(20)).PassThrough(true).Children(func() {
-		ui.Show(awayMemo.Get, func() {
+		ui.Show(away, func() {
 			hovered := ui.NewSignal(false)
 			tip := func() string {
-				a.watchDomains(kit.DomainChat)
-				if vp.UnreadWhileAway > 0 {
+				if a.watchDomains(kit.DomainChat); vp.UnreadWhileAway > 0 {
 					return msgs.ChatScrollNewContent()
 				}
 				return msgs.ChatScrollLatest()
 			}
-			back := ui.ButtonBase().Key(paneScopedKey(cp, "scroll-bottom")).Style(
-				s.Width(32), s.Height(32), s.Radius(16), s.Background(p.Float),
-				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
-				s.BorderColor(hoverColor(hovered, p.LineSoft, p.Ink.Alpha(0.15))),
-				s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}),
-				theme.MotionAttr(anim.BackToLatestTransition()),
-			).Label(msgs.ChatScrollBottomLabel()).Tooltip(tip).OnHover(hovered.Set).OnClick(func() {
+			back := ui.ButtonBase().Key(paneScopedKey(cp, "scroll-bottom")).Style(s.Width(32), s.Height(32), s.Radius(16), s.Background(p.Float), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(hoverColor(hovered, p.LineSoft, p.Ink.Alpha(0.15))), s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}), theme.MotionAttr(anim.BackToLatestTransition())).Label(msgs.ChatScrollBottomLabel()).Tooltip(tip).OnHover(hovered.Set).OnClick(func() {
 				if ui.Untrack(readSnap).hasLater {
 					vp.ResetToLatest()
-					bumpWindow()
-					return
+				} else {
+					vp.UnreadWhileAway, vp.PendingJumpMsgID, vp.PendingAnchorKey = 0, 0, ""
+					vp.Window.Latest()
+					a.returnToBottom(vp, ui.Current().Now(), reduced || a.ReduceMotion())
 				}
-				vp.UnreadWhileAway, vp.PendingJumpMsgID, vp.PendingAnchorKey = 0, 0, ""
-				vp.Window.Latest()
-				a.returnToBottom(vp, ui.Current().Now(), reduced)
 				bumpWindow()
 			})
 			back.Children(func() {
@@ -367,33 +395,4 @@ func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptVi
 			})
 		})
 	})
-}
-
-func buildTranscriptEdgeFade(key string, atTop bool, show func() bool, height func() float32, angle float32, p theme.Palette) {
-	pos := s.Bottom(0)
-	if atTop {
-		pos = s.Top(0)
-	}
-	ui.Show(show, func() {
-		ui.Box().Key(key).Style(s.Position(s.Absolute), pos, s.Left(0), s.Right(0), s.ZIndex(10), s.Height(func() s.Length { return s.Px(height()) })).
-			IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.FillGradient(r, anim.PlumeEdgeFadeGradient(p.Shell, angle), 0)
-		})
-	})
-}
-
-func boolFloat(b bool) float32 {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func hoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
-	return func() s.Color {
-		if hovered.Get() {
-			return hover
-		}
-		return idle
-	}
 }

@@ -40,6 +40,11 @@ func (a *view) buildArchivedPage(p theme.Palette, m locales.Messages) {
 		a.Settings.ArchivedSelected = map[string]bool{}
 	}
 	querySig := ui.NewSignal(a.Settings.ArchivedQuery)
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		if querySig.Peek() != a.Settings.ArchivedQuery {
+			querySig.Set(a.Settings.ArchivedQuery)
+		}
+	})
 	reduced := a.ReduceMotion()
 
 	resolveData := func() (query string, allCount int, archived []session.Summary, groups []archivedProjectGroup, forceExpanded bool) {

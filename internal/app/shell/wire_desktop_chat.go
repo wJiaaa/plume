@@ -209,6 +209,7 @@ func (a *app) wireChatHosts() {
 		SendQueueItemNow:              a.turns.SendQueueItemNow,
 		RemoveQueueItem:               a.turns.RemoveQueueItem,
 		EditQueueItem:                 a.turns.EditQueueItem,
+		HandleGlobalKey:               a.handleRichInputConflictShortcut,
 	}
 	a.chat.transcript = chattranscript.Host{
 		Composer:               &a.chat.composer,

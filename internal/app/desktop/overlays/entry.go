@@ -102,6 +102,8 @@ type Host struct {
 	StopProjectScript            func(sessionID, jobID string)
 	TogglePanelKindShortcut      func(kind state.PanelTabKind)
 	TriggerEndpointDiscovery     func(sessionID string)
+
+	cmdKTrack theme.DialogMotionTrack
 }
 
 func (h *Host) orEmpty() *Host {

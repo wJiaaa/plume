@@ -121,7 +121,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		FileCacheGen:  ac.FileCacheGen,
 		ExtCacheGen:   ac.ExtCacheGen,
 		Locale:        loc,
-		CurrentID:     pc.sid,
+		CurrentID:     pc.sid(),
 		SessionsSig:   sessionsSig,
 		TouchedSig:    touchedSig,
 		MCPPromptsSig: a.mcpPromptsSignature(trig.Kind),
@@ -175,7 +175,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		if isSub && !isSide {
 			return nil
 		}
-		ranked := commands.RankEntries(a.slashCommandEntriesFor(pc.sid, m, ac.Commands), q)
+		ranked := commands.RankEntries(a.slashCommandEntriesFor(pc.sid(), m, ac.Commands), q)
 		out := make([]state.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
 			if isSide && isSidechatBlockedSlashCommand(entry.Name, entry.Action) {
@@ -269,8 +269,9 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 			out = append(out, state.AcItem{Id: "file-" + f.Rel, GroupKey: "files", Group: groupLabel, Kind: kind, Title: base, Subtitle: dirPart, Insert: insert, Icon: icon})
 		}
 		sessCount := 0
+		sid := pc.sid()
 		for _, s := range a.Sessions {
-			if s.Archived || s.ID == pc.sid {
+			if s.Archived || s.ID == sid {
 				continue
 			}
 			title := s.Title
@@ -376,8 +377,8 @@ func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComp
 	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() || !a.IsNativeUIPluginEnabled() || pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 || len(view.Messages) == 0 {
 		return ""
 	}
-	if pc.sid != "" {
-		if sum, ok := a.FindSession(pc.sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+	if sid := pc.sid(); sid != "" {
+		if sum, ok := a.FindSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
 			return ""
 		}
 	}

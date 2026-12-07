@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -259,7 +260,10 @@ func (a *App) DismissSidebarHoverCard() {
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。
-func (a *App) CloseSessionMenu() { a.SessionList.Menu = nil }
+func (a *App) CloseSessionMenu() {
+	a.SessionList.Menu = nil
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+}
 
 // HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。
 func (a *App) HasSessionDialog() bool {

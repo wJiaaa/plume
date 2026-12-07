@@ -291,3 +291,81 @@ func BuildSingleStackedLayout(a *state.App, h *Host, p theme.Palette, stageH, pa
 		Compact:       func() bool { return compact },
 	}, chatContent)
 }
+
+// SplitProgressSnapEps 定义侧栏/面板弹簧滑行尾帧的吸附阈值，消除亚像素抖动导致的重排。
+const SplitProgressSnapEps float32 = 0.002
+
+// SnapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，返回吸附后的进度及是否仍在运动。
+func SnapSplitProgress(raw float32, open bool) (float32, bool) {
+	p := min(float32(1), max(float32(0), raw))
+	if open && p >= 1-SplitProgressSnapEps {
+		return 1, false
+	}
+	if !open && p <= SplitProgressSnapEps {
+		return 0, false
+	}
+	return p, true
+}
+
+// PanelSlideLayout 汇总当前帧右侧面板的开关、全屏与上下排滑行状态。
+type PanelSlideLayout struct {
+	Open, WantMax, MaxMoving, FullyMaximized, SingleStacked bool
+	PanelProgress, MaxProgress                              float32
+}
+
+// PanelHorizontalGeometry 描述横排右侧面板在当前滑行帧的目标内宽与对话剩余宽度。
+type PanelHorizontalGeometry struct {
+	RegularInnerW, FullInnerW, TargetInnerW, CurPanelW, BasePanelW, ChatRemainingW float32
+}
+
+// HorizontalGeometry 计算横排右侧面板在当前帧的几何尺寸。
+func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, curSidebarW, panelW float32) PanelHorizontalGeometry {
+	if sl.SingleStacked {
+		return PanelHorizontalGeometry{}
+	}
+	regularInnerW := max(float32(0), panelW-1)
+	fullInnerW := regularInnerW
+	if frameInnerW > 0 {
+		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
+	}
+	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.MaxProgress)
+	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
+		targetInnerW = float32(math.Round(float64(targetInnerW)))
+	}
+	curPanelW := kit.SplitShellWidth(targetInnerW, sl.PanelProgress)
+	return PanelHorizontalGeometry{
+		RegularInnerW: regularInnerW, FullInnerW: fullInnerW, TargetInnerW: targetInnerW,
+		CurPanelW: curPanelW, BasePanelW: kit.SplitShellWidth(regularInnerW, sl.PanelProgress),
+		ChatRemainingW: max(float32(0), fullInnerW-curPanelW),
+	}
+}
+
+// BuildFrozenStageSlot 为主舞台或 macOS 顶行包一层稳定键控槽位：全屏展开/折叠途中定宽裁剪并柔和淡隐，全程零重挂 content。
+func BuildFrozenStageSlot(clipKey, innerKey string, baseW func() float32, freeze, clipCond func() bool, maxProgress func() float32, veilColor func() (s.Color, bool), content func()) {
+	clip := ui.Row().Key(clipKey).Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
+		s.When(clipCond, s.Overflow(s.Clip)),
+	).IgnoreInput(clipCond)
+	clip.Children(func() {
+		inner := ui.Row().Key(innerKey).Style(
+			s.Height(s.Fill), s.Align(s.Stretch),
+			s.Dynamic(func() s.Attr {
+				if freeze() {
+					if w := baseW(); w > 0 {
+						return s.Of(s.Width(w), s.NoShrink(true))
+					}
+				}
+				return s.Of(s.Grow(1), s.MinWidth(0))
+			}),
+		)
+		inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+			if col, ok := veilColor(); ok {
+				if mp := maxProgress(); mp > 0 {
+					painter.Fill(r, col.Alpha(min(float32(1), mp)), 0)
+				}
+			}
+		})
+		ui.Watch(maxProgress, func(_, _ float32) { inner.Repaint() })
+		inner.Children(content)
+	})
+}

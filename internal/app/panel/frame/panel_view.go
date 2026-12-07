@@ -39,6 +39,7 @@ func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgre
 	width := kit.SplitShellWidth(innerPanelW, panelProgress)
 	if !fullyMaximized && width < 0.5 && !a.Panels.PanelOpen {
 		a.Panels.PanelLastBodyW = 0
+		a.Panels.PanelRect = ui.Rect{}
 		ui.Box().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(
 			s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
 		)
@@ -62,12 +63,18 @@ func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgre
 	}
 	shell := ui.Row().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(shellAttrs...)
 	shellSize := shell.Size()
+	layoutRev := a.Signals.Signal(kit.DomainLayout)
 	ui.Effect(func() {
 		_ = shellSize.Get()
+		_ = layoutRev.Get()
 		if shell.Valid() {
 			a.Panels.PanelRect = shell.Bounds()
-			if fullyMaximized && a.Panels.PanelRect.W > 0 {
-				a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
+			if a.Panels.PanelRect.W > 0 && !a.Panels.PanelResizer.Dragging && !a.SidebarResizer.Dragging && !maxMoving {
+				if fullyMaximized {
+					a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
+				} else {
+					a.Panels.PanelLastBodyW = max(float32(0), a.Panels.PanelRect.W-1)
+				}
 			}
 		}
 	})
@@ -80,7 +87,9 @@ func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgre
 			a.Panels.PanelLastBodyW = bodyW
 		}
 	} else if a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging || maxMoving {
-		frozenTermW = a.Panels.PanelLastBodyW
+		if maxMoving {
+			frozenTermW = a.Panels.PanelLastBodyW
+		}
 	} else {
 		a.Panels.PanelLastBodyW = bodyW
 	}
@@ -111,10 +120,25 @@ func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgre
 					s.Align(s.Center), s.Padding(0, toggleRightPad, 0, 10),
 					s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
 				).Children(func() {
-					a.buildPanelHeaderControls(p, compact, p.Shell, maxMoving)
+					a.buildPanelHeaderControls(p, compact, p.Shell, panelProgress < 1 || maxMoving)
 				})
 			}
 			a.buildPanelPane(p, bodyW, frozenTermW)
+			if panelProgress >= 1 && !maxMoving && a.Panels.PanelOpen && a.host.pendingTermFocusID != 0 {
+				if tab := a.ActivePanelTab(); tab != nil && tab.Id == a.host.pendingTermFocusID && tab.Kind == state.PanelTerminal && tab.Term != nil {
+					a.host.pendingTermFocusID = 0
+					if c := currentUIContext(); c != nil {
+						t := tab
+						c.Post(func() {
+							if t.Handle.Valid() {
+								t.Handle.Focus()
+							}
+						})
+					} else if tab.Handle.Valid() {
+						tab.Handle.Focus()
+					}
+				}
+			}
 		})
 	})
 }
@@ -269,6 +293,7 @@ func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, p theme.Palette, 
 	case state.PanelTrace:
 		a.buildTracePane(p, bodyW)
 	case state.PanelTerminal, "":
+		a.ensureTerminalToggleWiring()
 		terminal.BuildTerminalPane(a.App, a.host.Terminal, tab, p, frozenTermW)
 	default:
 		a.buildPluginPanelTabContent(tab, p, bodyW)

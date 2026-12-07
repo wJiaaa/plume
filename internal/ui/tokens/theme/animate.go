@@ -107,7 +107,7 @@ func NewResolver(target func() Target) *Resolver {
 	initPal := computeSteadyPalette(initT)
 	c := ui.Current()
 
-	darkAnimSpec := ui.Animation{Duration: DarkDuration, Ease: motion.EaseOutStrong, NonMotion: true}
+	darkAnimSpec := ui.Animation{Duration: DarkDuration, Ease: motion.EaseOut, NonMotion: true}
 	accentAnimSpec := ui.Animation{Duration: AccentDuration, Ease: motion.EaseOutStrong, NonMotion: true}
 	contrastAnimSpec := ui.Animation{Duration: ContrastDuration, Ease: motion.EaseOut, NonMotion: true}
 

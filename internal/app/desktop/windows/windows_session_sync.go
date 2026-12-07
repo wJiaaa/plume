@@ -136,8 +136,11 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 			updatedMain = true
 		}
 	}
-	if updatedMain && a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
+	if updatedMain {
+		a.Signals.Notify(kit.DomainComposer)
+		if a.RT.HasDispatch() {
+			a.RT.Dispatch(func() {})
+		}
 	}
 }
 
@@ -264,8 +267,8 @@ func (a *view) closeSessionWindow(sessionID string) {
 	if sw.InputDirty {
 		a.syncSessionWindowDraft(sw)
 	}
-	a.cleanupSessionWindowOverlays(sw)
 	a.drainPopoutToasts(&sw.PendingToasts)
+	a.cleanupSessionWindowOverlays(sw)
 	a.SetPopoutWindowFocused(sw, false)
 	sw.Closing = true
 	delete(a.Panels.SessionWindows, sessionID)

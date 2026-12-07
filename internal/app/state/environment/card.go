@@ -185,7 +185,9 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 				st.Touch()
 			}
 			card.OnPressOutside(closeOverlay)
-			card.OverlayShortcut(0, ui.KeyEscape, closeOverlay)
+			ui.Show(wantOpenSig, func() {
+				ui.Shortcut(0, ui.KeyEscape, closeOverlay)
+			})
 		}
 
 		// 捕获阶段监听右键按下，确保点击卡片内子按钮或空白内衬均稳定弹出显隐菜单。

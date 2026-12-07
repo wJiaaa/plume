@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
@@ -217,7 +218,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 
 	// 3. 侧栏会话行「⋯」菜单：贴在「⋯」按钮右侧 8px。
 	rowRect := findSidebarSessionRow(t, h, "侧栏弹层会话")
-	h.tester.Move(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.MoveTo(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 	moreBtn, ok := h.tester.Find("「侧栏弹层会话」的会话操作")
 	if !ok {
@@ -239,7 +240,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if !ok {
 		t.Fatal("侧栏找不到项目行 side-proj")
 	}
-	h.tester.Move(projRow.X+24, projRow.Y+projRow.H/2)
+	h.tester.MoveTo(ui.Point{X: projRow.X + 24, Y: projRow.Y + projRow.H/2})
 	h.settle()
 	projMore, ok := h.tester.Find("「side-proj」的项目操作")
 	if !ok {
@@ -258,6 +259,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 
 	// 5. 收起侧栏使锚点元素消失时，项目操作菜单应自动关闭而不是跳去左上角。
 	h.app.SidebarOpen = false
+	h.notifyAll()
 	h.tester.Frame() // 触发收起动画
 	h.settle()       // 推进时钟直至侧栏完全收起
 	if h.app.Workspace.ProjectMenu != nil {
@@ -285,32 +287,34 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 
 func TestPopoverFlipAndColumnBounds(t *testing.T) {
 	// 1. 顶部空间不足时，首选 popoverTop 的弹层应自动翻到触发器下方 8px。
-	open := true
-	var anchor ui.Handle
-	var cardRect, triggerRect ui.Rect
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0.5)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16, 40).Children(func() {
-			btn := ui.ButtonBase(c.Key("top-trigger")).Size(100, 28).Label("顶部按钮").Bind(&anchor)
-			triggerRect = btn.Bounds()
+	open := ui.NewSignal(true)
+	var anchor ui.Element
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16, 40)).Children(func() {
+			ui.ButtonBase().Key("top-trigger").Style(s.Width(100), s.Height(28)).Label("顶部按钮").Ref(&anchor)
 		})
-		if open {
-			kit.Popover(c, p, kit.PopoverSpec{
-				Key:          "flip-test",
-				AnchorHandle: anchor,
-				Placement:    kit.PopoverTop,
-				Align:        kit.PopoverAlignStart,
-				Width:        kit.PopoverWidthDefault,
-				Label:        "自动翻边测试",
-				OnClose:      func() { open = false },
+		ui.Show(open, func() {
+			kit.Popover(p, kit.PopoverSpec{
+				Key:       "flip-test",
+				Anchor:    anchor,
+				Placement: kit.PopoverTop,
+				Align:     kit.PopoverAlignStart,
+				Width:     kit.PopoverWidthDefault,
+				Label:     "自动翻边测试",
+				OnClose:   func() { open.Set(false) },
 				Body: func(_ ui.Element) {
-					ui.Box(c).FillWidth().Height(140)
+					ui.Box().Style(s.Width(s.Fill), s.Height(140))
 				},
 			})
-		}
+		})
 	}, 480, 360)
 	tt.Frame()
 	tt.Frame()
+	triggerRect, ok := tt.Find("顶部按钮")
+	if !ok {
+		t.Fatal("找不到顶部按钮")
+	}
 	cardRect, ok := tt.Find("自动翻边测试")
 	if !ok {
 		t.Fatal("找不到自动翻边测试弹层")
@@ -383,7 +387,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 
 	// 1. 打开侧栏会话菜单，悬停「打开方式」后子菜单浮在右侧且不撑高父菜单。
 	rowRect := findSidebarSessionRow(t, h, "移到项目子菜单测试")
-	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 
 	parentBefore, ok := h.tester.Find("会话选项")
@@ -398,7 +402,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		t.Fatal("未悬停或点击「打开方式」前不应弹出子菜单")
 	}
 
-	h.tester.Move(openInRow.X+openInRow.W/2, openInRow.Y+openInRow.H/2)
+	h.tester.MoveTo(ui.Point{X: openInRow.X + openInRow.W/2, Y: openInRow.Y + openInRow.H/2})
 	h.settle()
 
 	parentAfter, ok := h.tester.Find("会话选项")
@@ -415,12 +419,12 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 
 	// 2. 指针从「打开方式」经间隙移进子菜单（< 160ms）应保持打开。
 	gapX := (parentAfter.X + parentAfter.W + newWinRow.X) / 2
-	h.tester.Move(gapX, openInRow.Y+openInRow.H/2)
+	h.tester.MoveTo(ui.Point{X: gapX, Y: openInRow.Y + openInRow.H/2})
 	h.tester.Advance(80 * time.Millisecond)
 	if h.app.SessionList.Menu == nil || !h.app.SessionList.Menu.OpenInSubmenu {
 		t.Fatal("在 160ms 宽限内穿过间隙时「打开方式」子菜单不应提前关闭")
 	}
-	h.tester.Move(newWinRow.X+newWinRow.W/2, newWinRow.Y+newWinRow.H/2)
+	h.tester.MoveTo(ui.Point{X: newWinRow.X + newWinRow.W/2, Y: newWinRow.Y + newWinRow.H/2})
 	h.settle()
 	if h.app.SessionList.Menu == nil || !h.app.SessionList.Menu.OpenInSubmenu {
 		t.Fatal("指针进入「打开方式」子菜单后应保持打开")
@@ -431,7 +435,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到「重命名」菜单项")
 	}
-	h.tester.Move(renameRow.X+renameRow.W/2, renameRow.Y+renameRow.H/2)
+	h.tester.MoveTo(ui.Point{X: renameRow.X + renameRow.W/2, Y: renameRow.Y + renameRow.H/2})
 	h.tester.Advance(200 * time.Millisecond)
 	h.settle()
 	if h.app.SessionList.Menu == nil || h.app.SessionList.Menu.OpenInSubmenu {
@@ -442,7 +446,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	}
 
 	// 4. 再次悬停打开子菜单，按一次 Escape 仅关子菜单，再按一次关父菜单。
-	h.tester.Move(openInRow.X+openInRow.W/2, openInRow.Y+openInRow.H/2)
+	h.tester.MoveTo(ui.Point{X: openInRow.X + openInRow.W/2, Y: openInRow.Y + openInRow.H/2})
 	h.settle()
 	if h.app.SessionList.Menu == nil || !h.app.SessionList.Menu.OpenInSubmenu {
 		t.Fatal("再次悬停「打开方式」应重新打开子菜单")
@@ -459,13 +463,13 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	}
 
 	// 5. 「项目」原地切换页：支持返回、选择项目、显示当前项目、以及「从 X 中移除」（不再有「无项目」）。
-	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 	projEntry, ok := h.tester.AccessByRole(ui.RoleMenuItem, "项目")
 	if !ok {
 		t.Fatalf("会话菜单缺少「项目」项，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.ClickAt(projEntry.Bounds.X+projEntry.Bounds.W/2, projEntry.Bounds.Y+projEntry.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: projEntry.Bounds.X + projEntry.Bounds.W/2, Y: projEntry.Bounds.Y + projEntry.Bounds.H/2})
 	h.settle()
 	if h.tester.HasText("无项目") {
 		t.Fatal("「项目」页不应再出现「无项目」项")
@@ -477,7 +481,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if !ok {
 		t.Fatal("「项目」页中找不到 RoleMenuItem「alpha-proj」")
 	}
-	h.tester.ClickAt(projItem.Bounds.X+projItem.Bounds.W/2, projItem.Bounds.Y+projItem.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: projItem.Bounds.X + projItem.Bounds.W/2, Y: projItem.Bounds.Y + projItem.Bounds.H/2})
 	h.applyUntil("会话已移到 alpha-proj", func() bool {
 		cur, found := h.app.FindSession(s.ID)
 		return found && cur.ProjectID == pA.ID
@@ -489,13 +493,13 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 
 	// 再次进入「项目」页：当前项目置灰带提示，并出现「从 alpha-proj 中移除」。
 	rowRect = findSidebarSessionRow(t, h, "移到项目子菜单测试")
-	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 	projEntry, ok = h.tester.AccessByRole(ui.RoleMenuItem, "项目")
 	if !ok {
 		t.Fatal("再次打开会话菜单找不到「项目」")
 	}
-	h.tester.ClickAt(projEntry.Bounds.X+projEntry.Bounds.W/2, projEntry.Bounds.Y+projEntry.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: projEntry.Bounds.X + projEntry.Bounds.W/2, Y: projEntry.Bounds.Y + projEntry.Bounds.H/2})
 	h.settle()
 	if !h.tester.HasText("当前项目") {
 		t.Fatalf("已归属项目时应标出「当前项目」，画面上是 %q", h.tester.Texts())
@@ -504,7 +508,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if !ok {
 		t.Fatalf("已归属项目时应显示「从 alpha-proj 中移除」，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.ClickAt(removeItem.Bounds.X+removeItem.Bounds.W/2, removeItem.Bounds.Y+removeItem.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: removeItem.Bounds.X + removeItem.Bounds.W/2, Y: removeItem.Bounds.Y + removeItem.Bounds.H/2})
 	h.applyUntil("会话已从 alpha-proj 移出", func() bool {
 		cur, found := h.app.FindSession(s.ID)
 		return found && cur.ProjectID == ""
@@ -519,7 +523,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if !ok {
 		t.Fatal("右侧菜单中找不到「打开方式」")
 	}
-	h.tester.Move(openInRow.X+openInRow.W/2, openInRow.Y+openInRow.H/2)
+	h.tester.MoveTo(ui.Point{X: openInRow.X + openInRow.W/2, Y: openInRow.Y + openInRow.H/2})
 	h.settle()
 	flippedNewWin, ok := h.tester.Find("新窗口")
 	if !ok {
@@ -562,7 +566,7 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	if !h.tester.Focused("消息") {
 		t.Fatal("初始进入会话时消息输入框应处于聚焦态（正例校验）")
 	}
-	h.tester.ClickAt(450, 120)
+	h.tester.ClickAt(ui.Point{X: 450, Y: 120})
 	h.settle()
 	if h.tester.Focused("消息") {
 		t.Fatal("点击空白后消息输入框应失焦")
@@ -592,7 +596,7 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	h.tester.ClickAt(450, 120)
+	h.tester.ClickAt(ui.Point{X: 450, Y: 120})
 	h.settle()
 	if h.app.Overlays.PermMenuOpen {
 		t.Fatal("点击外部空白应关闭权限菜单")

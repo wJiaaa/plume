@@ -42,15 +42,22 @@ func horizontalScrollAxis(sc ui.Element, st *ui.ScrollState) scrollAxis {
 }
 
 type scrollPhysicsDriver struct {
-	c          *ui.Context
-	ph         *nativeScrollPhysics
-	overSig    *ui.Signal[float32]
-	axis       scrollAxis
-	reduced    bool
-	horizontal bool
-	loop       *ui.FrameLoop
-	cancelIdle func()
-	disposed   bool
+	c             *ui.Context
+	ph            *nativeScrollPhysics
+	overSig       *ui.Signal[float32]
+	axis          scrollAxis
+	reduced       bool
+	reducedFn     func() bool
+	horizontal    bool
+	loop          *ui.FrameLoop
+	cancelIdle    func()
+	disposed      bool
+	applyingWheel bool
+	wheelActive   bool
+	wheelStart    time.Time
+	wheelTotal    float32
+	wheelRem      float32
+	wheelPrevFrac float32
 }
 
 func mountScrollPhysics(key string, sc ui.Element, st *ui.ScrollState, horizontal, reduced bool) *scrollPhysicsDriver {
@@ -97,11 +104,19 @@ func mountScrollPhysics(key string, sc ui.Element, st *ui.ScrollState, horizonta
 	return drv
 }
 
+func (d *scrollPhysicsDriver) isReduced() bool {
+	return d.reduced || (d.reducedFn != nil && d.reducedFn()) || (d.c != nil && d.c.Preferences().ReduceMotion)
+}
+
 func (d *scrollPhysicsDriver) syncFromState(pos, maxPos float32, scrolling bool) {
 	if d.disposed {
 		return
 	}
-	if d.reduced {
+	if d.applyingWheel {
+		d.ph.lastY, d.ph.hasLastY = pos, true
+		return
+	}
+	if d.isReduced() {
 		d.ph.lastY, d.ph.hasLastY = pos, true
 		return
 	}
@@ -111,6 +126,7 @@ func (d *scrollPhysicsDriver) syncFromState(pos, maxPos float32, scrolling bool)
 	}
 	moved := abs32(pos-d.ph.lastY) > 1
 	if scrolling || moved {
+		d.stopWheelGlide()
 		d.ph.stopBounce()
 		d.clearIdleTimer()
 		d.stopLoop()
@@ -127,7 +143,7 @@ func (d *scrollPhysicsDriver) afterScroll(now time.Time) {
 	if d.disposed {
 		return
 	}
-	if d.reduced {
+	if d.isReduced() {
 		d.cancel()
 		return
 	}
@@ -157,16 +173,105 @@ func (d *scrollPhysicsDriver) step(now time.Time) bool {
 	if d.disposed {
 		return false
 	}
+	wheelAnim := d.stepWheelGlide(now)
 	// 帧首 OnFrame 早于帧末 ScrollState.sync 运行，不能用尚未刷新的陈旧 ScrollState 偏移误杀刚启动的回弹；
 	// 外部滚动位移与 ScrollTo 动画由 ui.Watch -> syncFromState 在 sync 后权威同步，此处沿用 d.ph.lastY 推进弹簧。
-	over, animating, idleWait := d.ph.stepAxisPhysics(now, d.ph.lastY, d.axis.maxPos(), d.axis.scrolling(), d.reduced)
+	over, animating, idleWait := d.ph.stepAxisPhysics(now, d.ph.lastY, d.axis.maxPos(), d.axis.scrolling(), d.isReduced())
 	d.overSig.Set(over)
 	if idleWait > 0 {
 		d.scheduleIdle(idleWait)
 	} else {
 		d.clearIdleTimer()
 	}
-	return animating
+	return animating || wheelAnim
+}
+
+const listWheelGlideDuration = 150 * time.Millisecond
+
+func (d *scrollPhysicsDriver) stopWheelGlide() {
+	d.wheelActive = false
+	d.wheelTotal, d.wheelRem, d.wheelPrevFrac = 0, 0, 0
+}
+
+// handleListWheel 为虚拟列表（ui.List）提供外接鼠标滚轮 150ms cubic ease-out 增量滑行，
+// 跨未测量行时不因总高重测而截断，并立即打断正在进行的程序化 ScrollTo 动画。
+func (d *scrollPhysicsDriver) handleListWheel(now time.Time, ev ui.ScrollEvent, claim *innerScrollClaim) bool {
+	if d.disposed || d.axis.pos == nil || d.axis.maxPos == nil || d.axis.setPos == nil {
+		return false
+	}
+	if claim != nil && claim.matched(now, ev) {
+		return false
+	}
+	maxY := d.axis.maxPos()
+	if maxY <= 0.5 {
+		d.stopWheelGlide()
+		return false
+	}
+	curY := d.axis.pos()
+	atStartPush := curY <= 0.5 && ev.DY < 0
+	atEndPush := curY >= maxY-0.5 && ev.DY > 0
+	if atStartPush || atEndPush {
+		d.stopWheelGlide()
+		return false
+	}
+	if claim != nil {
+		claim.mark(now, ev)
+	}
+	d.ph.cancelBounce()
+	d.ph.momentumBouncedDir = 0
+	d.overSig.Set(0)
+	if d.axis.scrolling != nil && d.axis.scrolling() {
+		d.applyingWheel = true
+		d.axis.setPos(curY)
+		d.applyingWheel = false
+		d.ph.lastY = curY
+	}
+	if d.wheelActive && (d.wheelRem*ev.DY > 0) {
+		d.wheelTotal = d.wheelRem + ev.DY
+	} else {
+		d.wheelTotal = ev.DY
+	}
+	d.wheelRem = d.wheelTotal
+	d.wheelStart = now
+	d.wheelPrevFrac = 0
+	d.wheelActive = true
+	d.startLoop()
+	return true
+}
+
+func (d *scrollPhysicsDriver) stepWheelGlide(now time.Time) bool {
+	if !d.wheelActive || d.axis.pos == nil || d.axis.maxPos == nil || d.axis.setPos == nil {
+		return false
+	}
+	elapsed := now.Sub(d.wheelStart)
+	t := float32(elapsed) / float32(listWheelGlideDuration)
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	inv := 1 - t
+	frac := 1 - inv*inv*inv
+	delta := (frac - d.wheelPrevFrac) * d.wheelTotal
+	d.wheelPrevFrac = frac
+	d.wheelRem -= delta
+	if delta != 0 {
+		maxY := d.axis.maxPos()
+		nextY := min(maxY, max(float32(0), d.axis.pos()+delta))
+		d.applyingWheel = true
+		d.axis.setPos(nextY)
+		d.applyingWheel = false
+		d.ph.lastY = nextY
+		if (nextY <= 0.5 && d.wheelTotal < 0) || (nextY >= maxY-0.5 && d.wheelTotal > 0) {
+			d.stopWheelGlide()
+			return false
+		}
+	}
+	if t >= 1 || abs32(d.wheelRem) < 0.25 {
+		d.stopWheelGlide()
+		return false
+	}
+	return true
 }
 
 func (d *scrollPhysicsDriver) startLoop() {
@@ -206,6 +311,7 @@ func (d *scrollPhysicsDriver) clearIdleTimer() {
 }
 
 func (d *scrollPhysicsDriver) cancel() {
+	d.stopWheelGlide()
 	d.ph.cancelBounce()
 	d.clearIdleTimer()
 	d.stopLoop()

@@ -190,8 +190,20 @@ func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	d, th, b := st.doc, &st.th, st.doc.Block(j)
 	if st.matchesBlockHook(b.Kind) {
 		extra := int(st.imgTick.Peek())
-		if b.Kind == parser.Table && (st.fade != nil || st.reveal.Active()) {
-			extra = st.pass
+		if b.Kind == parser.Table {
+			if st.fade != nil || st.reveal.Active() {
+				extra = st.pass
+			} else {
+				ui.Untrack(func() struct{} {
+					rev, _, _ := st.o.readResolveMeta()
+					var iconRev uint64
+					if st.o.LinkIconRevision != nil {
+						iconRev = st.o.LinkIconRevision()
+					}
+					extra = int(st.imgTick.Peek() ^ (iconRev << 16) ^ (rev << 8))
+					return struct{}{}
+				})
+			}
 		}
 		now := [4]int{b.End, int(b.Revision()), b.Next, extra}
 		if r.ver == nil {

@@ -114,7 +114,7 @@ func BuildEdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 }
 
 // SplitPaneToggleButton 渲染侧栏/右侧面板折叠切换按钮。
-func SplitPaneToggleButton[V ui.BoolValue](key, label, tip string, open V, rightSide, reduced bool, p theme.Palette, onClick func()) ui.Element {
+func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide, reduced bool, p theme.Palette, onClick func()) ui.Element {
 	return layout.SplitPaneToggle(p, key, label, tip, open, rightSide, reduced, onClick)
 }
 

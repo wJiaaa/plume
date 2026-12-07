@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -58,6 +60,7 @@ func TestSidebarStickyHeadersMatchOuterSurfaceWithoutColorDiff(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.app.Sessions = list
+			h.app.Signals.Notify()
 			h.tester.SetDark(tc.dark)
 			h.tester.SetVibrancy(tc.vibrancy)
 			h.settle()
@@ -135,6 +138,7 @@ func TestSidebarVibrancyStickyBackdropOnlyWhenPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Sessions = list
+	h.app.Signals.Notify()
 	h.tester.SetDark(false)
 	h.tester.SetVibrancy(true)
 	h.settle()
@@ -152,10 +156,10 @@ func TestSidebarVibrancyStickyBackdropOnlyWhenPinned(t *testing.T) {
 	}
 
 	// 向下滚动让「聊天」分组头真正吸顶：此时应柔和浮出半透明磨砂遮挡底防止下方会话文字穿帮。
-	h.tester.Scroll(120, 300, 0, 320)
+	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 320)
 	h.settle()
-	if h.app.SidebarScroll.Y <= 10 {
-		t.Fatalf("侧栏长列表应已向下滚动，实际 Scroll.Y=%.1f", h.app.SidebarScroll.Y)
+	if h.app.SidebarScroll.Y() <= 10 {
+		t.Fatalf("侧栏长列表应已向下滚动，实际 Scroll.Y=%.1f", h.app.SidebarScroll.Y())
 	}
 	hdrPinned, ok := h.tester.Find("聊天")
 	if !ok {
@@ -167,7 +171,7 @@ func TestSidebarVibrancyStickyBackdropOnlyWhenPinned(t *testing.T) {
 	}
 
 	// 滚回顶部后，自动恢复 100% 透明与外圈零色差。
-	h.tester.Scroll(120, 300, 0, -600)
+	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, -600)
 	h.settle()
 	hdrReset, ok := h.tester.Find("聊天")
 	if !ok {

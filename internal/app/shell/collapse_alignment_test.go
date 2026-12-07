@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -46,6 +48,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 		},
 	}
 	h.app.CurrentID = sess.ID
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("停在 · 实现核心逻辑") {
@@ -70,6 +73,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 
 	// ReduceMotion=on 时单帧展开与收起。
 	h.app.Prefs.ReduceMotion = "on"
+	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("ReduceMotion=on 展开待办卡失败: %v", err)
@@ -135,6 +139,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
+	h.notifyAll()
 	h.settle()
 	h.applyUntil("等待 5 文件交付卡异步摘要加载", func() bool {
 		if h.app.AgentRuntime.Workflow.Delivery == nil {
@@ -241,8 +246,10 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
+	h.notifyAll()
 	h.settle()
 	h.app.Overlays.ContextMenuOpen = true
+	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
 		h.tester.Frame()
@@ -290,7 +297,7 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	restMsgPx := sampleRegion(int(msgRect.X), int(msgRect.Y), int(msgRect.W), int(msgRect.H))
 	restCachePx := sampleRegion(int(cacheRect.X), int(cacheRect.Y), int(cacheRect.W), int(cacheRect.H))
 
-	h.tester.Move(rulesRect.X+rulesRect.W/2, rulesRect.Y+rulesRect.H/2)
+	h.tester.MoveTo(ui.Point{X: rulesRect.X + rulesRect.W/2, Y: rulesRect.Y + rulesRect.H/2})
 	h.tester.Advance(240 * time.Millisecond)
 	h.settle()
 
@@ -305,7 +312,7 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	}
 
 	// 2. 移出浮层后应恢复静息态像素。
-	h.tester.Move(2, 2)
+	h.tester.MoveTo(ui.Point{X: 2, Y: 2})
 	h.tester.Advance(240 * time.Millisecond)
 	h.settle()
 	resetMsgPx := sampleRegion(int(msgRect.X), int(msgRect.Y), int(msgRect.W), int(msgRect.H))
@@ -351,9 +358,11 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
+	h.notifyAll()
 	h.settle()
 
 	h.app.Overlays.ContextMenuOpen = true
+	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
 		h.tester.Frame()
@@ -366,8 +375,8 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 		t.Fatalf("找不到「规则」分段行，画面=%q", h.tester.Texts())
 	}
 	// 点击「规则」行展开记忆文件列表，随后移出指针以在无 hover 底色下采样真渲染像素。
-	h.tester.ClickAt(rulesRect.X+rulesRect.W/2, rulesRect.Y+rulesRect.H/2)
-	h.tester.Move(2, 2)
+	h.tester.ClickAt(ui.Point{X: rulesRect.X + rulesRect.W/2, Y: rulesRect.Y + rulesRect.H/2})
+	h.tester.MoveTo(ui.Point{X: 2, Y: 2})
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
 		h.tester.Frame()

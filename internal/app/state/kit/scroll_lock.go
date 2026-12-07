@@ -27,6 +27,11 @@ type NestedScrollLock struct {
 	glideUntil      time.Time
 	lastPos         float64
 	posInit         bool
+	pendingDir      int
+	pendingStart    float64
+	pendingDelta    float64
+	boundaryDir     int
+	boundaryPos     float64
 }
 
 // GuardNestedScroll 为标准 ui.ScrollView 容器附加防穿透滚动锁（可选传入外部已绑定的 *ui.ScrollState）。
@@ -46,18 +51,22 @@ func GuardNestedScroll(sc ui.Element, state ...*ui.ScrollState) {
 }
 
 // GuardNestedEditorScroll 为带独立滚动偏移的编辑器或 Diff 视图附加防穿透滚动锁。
+// 注意 MyGo 1.0 中 editor.View/DiffView 通过 Placer 挂在 Pass 2 滚动分发，而外层普通容器的 OnScroll 位于 Pass 1；
+// 因此这里通过追踪前一次放行后的实际位移增量精准探测编辑器的上下边界，未触界时放行给内层编辑器，触界后锁定同波连滚直至停顿。
 func GuardNestedEditorScroll(box ui.Element, scrollY func() float64) {
 	c := ui.Current()
 	lock := &NestedScrollLock{}
 	if scrollY != nil {
 		lock.ObservePosition(c.Now(), scrollY())
+		box.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			lock.ObservePosition(c.Now(), scrollY())
+		})
 	}
 	box.OnScroll(func(ev ui.ScrollEvent) bool {
-		pos := 0.0
-		if scrollY != nil {
-			pos = scrollY()
+		if scrollY == nil {
+			return lock.HandleBubbledScroll(ev, c.Now(), 0)
 		}
-		return lock.HandleBubbledScroll(ev, c.Now(), pos)
+		return lock.HandleEditorPreScroll(ev, c.Now(), scrollY())
 	})
 }
 
@@ -146,6 +155,47 @@ func (l *NestedScrollLock) HandleBubbledScroll(ev ui.ScrollEvent, now time.Time,
 		dir = -1
 	}
 	return l.handleBoundaryHit(ev, now, dir)
+}
+
+// HandleEditorPreScroll 在 Pass 1 截获编辑器容器滚轮：结合上一次放行后的位移增量判定编辑器是否已顶到边界，
+// 未触界时放行给 Pass 2 的 editor.View/DiffView 正常滚动，触界后拦截同波连滚与惯性帧，停顿后放行给外层滚动容器。
+func (l *NestedScrollLock) HandleEditorPreScroll(ev ui.ScrollEvent, now time.Time, pos float64) bool {
+	if !isVerticalScrollEvent(ev) {
+		return false
+	}
+	dir := 1
+	absDY := float64(ev.DY)
+	if ev.DY < 0 {
+		dir = -1
+		absDY = -absDY
+	}
+	if l.pendingDir != 0 {
+		moved := (pos - l.pendingStart) * float64(l.pendingDir)
+		if moved < l.pendingDelta-0.5 || (l.pendingDir < 0 && pos <= 0.5) {
+			l.boundaryDir = l.pendingDir
+			l.boundaryPos = pos
+		} else {
+			l.boundaryDir = 0
+		}
+		l.pendingDir = 0
+	}
+	l.ObservePosition(now, pos)
+
+	atBoundary := (dir < 0 && pos <= 0.5) ||
+		(l.boundaryDir == dir && ((dir > 0 && pos >= l.boundaryPos-0.5) || (dir < 0 && pos <= l.boundaryPos+0.5)))
+	if atBoundary {
+		return l.handleBoundaryHit(ev, now, dir)
+	}
+	if l.boundaryDir != 0 && l.boundaryDir != dir {
+		l.boundaryDir = 0
+	}
+	l.lockDir = dir
+	l.lastEventAt = now
+	l.lastWasMomentum = ev.Momentum
+	l.pendingDir = dir
+	l.pendingStart = pos
+	l.pendingDelta = absDY
+	return false
 }
 
 func (l *NestedScrollLock) handleBoundaryHit(ev ui.ScrollEvent, now time.Time, dir int) bool {

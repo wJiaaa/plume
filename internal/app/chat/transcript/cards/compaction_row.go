@@ -3,6 +3,7 @@ package cards
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -205,6 +206,114 @@ func buildCompactionLiveRow(p theme.Palette, key, text, detail string, reduced b
 			ui.Text(detail).Style(
 				s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 			).Tooltip(detail)
+		}
+	})
+}
+
+func startRetryTicker(c *ui.Context, interval time.Duration, onTick func(time.Time)) {
+	var cancel func()
+	var schedule func()
+	schedule = func() {
+		cancel = c.After(interval, func() {
+			cancel = nil
+			onTick(c.Now())
+			schedule()
+		})
+	}
+	schedule()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	})
+}
+
+// BuildRetryRowFor 渲染助手消息下方的自动重试状态行与可展开错误详情面板。
+func BuildRetryRowFor(scopeKey func(string) string, reduced bool, m *state.ChatMessage, p theme.Palette, onHold func(time.Time, float32)) {
+	c := ui.Current()
+	msgs, entries := locales.In(c.Locale()), m.Retries
+	if len(entries) == 0 && m.Retry != nil {
+		n := m.Retry
+		entries = []*state.RetryEntry{{Outcome: "waiting", Attempt: n.Attempt, MaxTries: n.MaxAttempts, Reason: n.Reason, Detail: n.Detail, Repeated: 1, Deadline: c.Now().Add(max(time.Second, n.Delay)), Expanded: m.RetryExpanded}}
+	}
+	if len(entries) == 0 {
+		return
+	}
+	palSig, nowSig := ui.NewSignal(p), ui.NewSignal(c.Now())
+	for _, e := range entries {
+		if e.Outcome != "gave_up" && e.Outcome != "recovered" && e.Outcome != "stopped" && !e.Deadline.IsZero() {
+			startRetryTicker(c, 500*time.Millisecond, nowSig.Set)
+			break
+		}
+	}
+	ui.Column().Key(scopeKey(fmt.Sprintf("retry-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		for idx, item := range entries {
+			entry := item
+			if entry.Outcome == "gave_up" {
+				continue
+			}
+			summaryFn := func() string {
+				switch entry.Outcome {
+				case "recovered":
+					return msgs.ChatRetryRecovered(entry.Attempt, entry.Reason)
+				case "stopped":
+					if entry.MaxTries <= 0 {
+						return msgs.ChatRetryStoppedUnlimited(entry.Attempt, entry.Reason)
+					}
+					return msgs.ChatRetryStopped(entry.Attempt, entry.MaxTries, entry.Reason)
+				default:
+					remSec, reason := int(math.Ceil(max(1.0, entry.Deadline.Sub(nowSig.Get()).Seconds()))), entry.Reason
+					if entry.Repeated >= 3 {
+						reason = msgs.ChatRetryRepeatedReason(entry.Repeated, reason)
+					}
+					if entry.MaxTries <= 0 {
+						return msgs.ChatRetryWaitingUnlimited(entry.Attempt, reason, remSec)
+					}
+					return msgs.ChatRetryWaiting(entry.Attempt, entry.MaxTries, reason, remSec)
+				}
+			}
+			expandable, rowKey := strings.TrimSpace(entry.Detail) != "" && strings.TrimSpace(entry.Detail) != strings.TrimSpace(entry.Reason), fmt.Sprintf("retry-%d-%d", m.Id, idx)
+			renderLeadAndText := func() {
+				switch entry.Outcome {
+				case "recovered":
+					ui.Icon(icons.CheckCircle).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+				case "stopped":
+					ui.Icon(icons.CircleStop).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+				default:
+					anim.DrawStatusSpinner(13, p.InkFaint, reduced)
+				}
+				ui.Text(summaryFn).Style(s.FontSize(13), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			}
+			if !expandable {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(2, 2)).Children(renderLeadAndText)
+				continue
+			}
+			expSig, btnHovered := ui.NewSignal(entry.Expanded), ui.NewSignal(false)
+			arrowCol := anim.ChevronHoverColor(palSig, btnHovered, func(pl theme.Palette) s.Color { return pl.InkFaint }, func(pl theme.Palette) s.Color { return pl.InkMuted })
+			var detailShown ui.Reader[float32]
+			ui.ButtonBase().Key(scopeKey(rowKey+"-hdr")).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Padding(2, 2), s.Align(s.Center), s.Cursor(s.CursorPointer)).Label(summaryFn).Expanded(expSig).OnHover(btnHovered.Set).OnClick(func() {
+				shrinking := float32(0)
+				if entry.Expanded && detailShown != nil {
+					shrinking = ui.Untrack(detailShown.Get)
+				}
+				if onHold != nil {
+					onHold(c.Now(), shrinking)
+				}
+				entry.Expanded = !entry.Expanded
+				m.RetryExpanded = entry.Expanded
+				expSig.Set(entry.Expanded)
+			}).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
+					renderLeadAndText()
+					anim.RotatingChevron(expSig, 10, arrowCol.Peek(), 0.25, reduced)
+				})
+			})
+			detailShown = anim.PlumeCollapse(scopeKey(rowKey+"-detail-collapse"), expSig, reduced, func() {
+				ui.Box().Key(scopeKey(rowKey+"-detail")).Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(p.RBtn), s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
+					ui.Text(entry.Detail).Style(s.Font("monospace"), s.FontSize(12), s.LineHeight(1.45), s.TextColor(p.InkFaint)).Selectable()
+				})
+			})
 		}
 	})
 }

@@ -20,33 +20,29 @@ const (
 	PopoverMenuRowH   float32 = 28  // 标准菜单行高
 	PopoverMaxHeight  float32 = 340 // 普通列表菜单默认上限
 
-	PopoverWidthCompact float32 = 190 // 纯动作菜单（会话菜单、项目菜单）
-	PopoverWidthDefault float32 = 224 // 普通下拉/单选菜单（思考档位）
-	PopoverWidthWide    float32 = 272 // 带搜索框、两行说明或滚动列表
-	PopoverWidthPanel   float32 = 300 // 读数与详情面板（通知、上下文用量）
+	PopoverWidthCompact float32 = 190
+	PopoverWidthDefault float32 = 224
+	PopoverWidthWide    float32 = 272
+	PopoverWidthPanel   float32 = 300
 )
 
-// PopoverPlacement 定义浮层相对锚点的首选展开方向。
-type PopoverPlacement uint8
+// PopoverPlacement、PopoverAlign、PopoverSurface 分别定义浮层展开方向、对齐方式与正文内衬样式。
+type (
+	PopoverPlacement uint8
+	PopoverAlign     uint8
+	PopoverSurface   uint8
+)
 
 const (
 	PlacementTop PopoverPlacement = iota
 	PlacementBottom
 	PlacementRight
 )
-
-// PopoverAlign 定义浮层沿对齐轴的对齐方式。
-type PopoverAlign uint8
-
 const (
 	AlignStart PopoverAlign = iota
 	AlignCenter
 	AlignEnd
 )
-
-// PopoverSurface 定义浮层正文的内衬与滚动渐隐样式。
-type PopoverSurface uint8
-
 const (
 	SurfaceMenu  PopoverSurface = iota // 四边 4px 内衬 + 细滚动条 + 上下渐隐边
 	SurfacePanel                       // 整块交给内容，不加外圈内衬与渐隐
@@ -102,12 +98,7 @@ func popoverPlacement(placement PopoverPlacement, align PopoverAlign, gap float3
 	case AlignEnd:
 		al = style.End
 	}
-	return ui.Placement{
-		Side:       side,
-		Align:      al,
-		Offset:     gap,
-		EdgeMargin: PopoverEdgeMargin,
-	}
+	return ui.Placement{Side: side, Align: al, Offset: gap, EdgeMargin: PopoverEdgeMargin}
 }
 
 // PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的 MyGo 1.0 浮层过渡规格。
@@ -115,19 +106,14 @@ func popoverPlacement(placement PopoverPlacement, align PopoverAlign, gap float3
 func PopoverMotion(placement PopoverPlacement) motion.Spec {
 	sp := motion.PopoverSpec()
 	sp.Transition.Flip = true
-	var offsetAttr style.Attr
+	offsetAttr := style.Of(style.Y(-6), style.Opacity(0))
 	switch placement {
 	case PlacementTop:
 		offsetAttr = style.Of(style.Y(6), style.Opacity(0))
 	case PlacementRight:
 		offsetAttr = style.Of(style.X(-6), style.Opacity(0))
-	default: // PlacementBottom
-		offsetAttr = style.Of(style.Y(-6), style.Opacity(0))
 	}
-	sp.Enter = offsetAttr
-	sp.Exit = offsetAttr
-	sp.HasEnter = true
-	sp.HasExit = true
+	sp.Enter, sp.Exit, sp.HasEnter, sp.HasExit = offsetAttr, offsetAttr, true, true
 	return sp
 }
 
@@ -213,7 +199,7 @@ func Popover(p theme.Palette, spec PopoverSpec) {
 		})
 	}
 
-	ui.AttachTo(target, place, func(card ui.Element) {
+	buildCard := func(card ui.Element) {
 		attrs := []style.Attr{
 			style.Direction(style.Vertical),
 			style.Align(style.Stretch),
@@ -254,7 +240,7 @@ func Popover(p theme.Palette, spec PopoverSpec) {
 			}))
 		}
 		if gap > 0 && spec.Placement == PlacementRight && spec.Align == AlignStart && spec.Surface == SurfaceMenu && spec.Header == nil {
-			attrs = append(attrs, style.Margin(0, 0, PopoverMenuInset+1, 0))
+			attrs = append(attrs, style.Y(-(PopoverMenuInset + 1)))
 		}
 		if !spec.FromPoint && spec.Placement != PlacementRight && wantW > 0 && spec.Column.Valid() {
 			attrs = append(attrs, style.Dynamic(func() style.Attr {
@@ -285,9 +271,16 @@ func Popover(p theme.Palette, spec PopoverSpec) {
 		card.Key(spec.Key).Style(attrs...).Role(role).Label(spec.Label)
 
 		if spec.OnClose != nil {
-			card.OnPressOutside(spec.OnClose)
+			closed := false
+			closeOnce := func() {
+				if !closed {
+					closed = true
+					spec.OnClose()
+				}
+			}
+			card.OnPressOutside(closeOnce)
 			if !spec.HandleEscape {
-				card.OverlayShortcut(0, ui.KeyEscape, spec.OnClose)
+				card.OverlayShortcut(0, ui.KeyEscape, closeOnce)
 			}
 		}
 		if spec.OnCard != nil {
@@ -317,10 +310,7 @@ func Popover(p theme.Palette, spec PopoverSpec) {
 			overflowing := ui.NewMemo(func() bool { return scrollState.MaxY() > 0.5 })
 
 			scrollWrap.Children(func() {
-				layout.NativeScroll(p, spec.Key+"-scroll", scrollState, layout.NativeScrollOptions{
-					TopInset:    4,
-					BottomInset: 4,
-				}, func() {
+				layout.NativeScroll(p, spec.Key+"-scroll", scrollState, layout.NativeScrollOptions{TopInset: 4, BottomInset: 4}, func() {
 					bodyAttrs := []style.Attr{style.Width(style.Fill)}
 					if spec.Surface == SurfaceMenu {
 						bodyAttrs = append(bodyAttrs, style.When(overflowing, style.Padding(0, 12, 0, 0)))
@@ -386,11 +376,9 @@ func Popover(p theme.Palette, spec PopoverSpec) {
 		}
 		if spec.Footer != nil {
 			ui.Column().Key(spec.Key+"-footer").Style(
-				style.Width(style.Fill),
-				style.NoShrink(true),
-				style.BorderColor(p.LineFloat),
-				style.BorderWidth(1, 0, 0, 0),
+				style.Width(style.Fill), style.NoShrink(true), style.BorderColor(p.LineFloat), style.BorderWidth(1, 0, 0, 0),
 			).Children(spec.Footer)
 		}
-	})
+	}
+	ui.AttachTo(target, place, buildCard)
 }

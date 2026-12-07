@@ -178,11 +178,8 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry
 	if tc == nil {
 		return ""
 	}
-	if tc.Status != "" {
+	if tc.Status != "" || !tc.Done {
 		return tc.Status
-	}
-	if !tc.Done {
-		return ""
 	}
 	if extractToolJSONBool(tc.Details, "cancelled") {
 		return "stopped"
@@ -218,16 +215,14 @@ func (a *view) buildSingleBgJobBadge(cp *state.ChatPane, groupKey string, snap b
 		startAt = fallbackStart
 	}
 	elapsedReader := elapsedClockSignal(startAt)
-	btn := ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-bgbadge-"+groupKey)).Style(s.Height(20), s.Padding(0, 7), s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(bg), s.Hover(s.Background(bg.Alpha(0.85))), theme.HoverAttr(p.Animating)).Label(label)
-	btn.Children(func() {
+	ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-bgbadge-"+groupKey)).Style(s.Height(20), s.Padding(0, 7), s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(bg), s.Hover(s.Background(bg.Alpha(0.85))), theme.HoverAttr(p.Animating)).Label(label).Children(func() {
 		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
 			ui.Show(func() bool { return elapsedReader.Get() != "" }, func() {
 				ui.Text(elapsedReader.Get).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(fg.Alpha(0.85)), s.SingleLine(true))
 			})
 		})
-	})
-	btn.OnClick(func() {
+	}).OnClick(func() {
 		if a.host.OpenTasksPanel != nil {
 			a.host.OpenTasksPanel(snap.ID)
 		}
@@ -257,8 +252,10 @@ func approvalSourceLabel(a *state.App, paneSID, reqSID string) string {
 		return ""
 	}
 	if a != nil {
-		if sum, ok := a.FindSession(reqSID); ok && strings.TrimSpace(sum.Title) != "" {
-			return strings.TrimSpace(sum.Title)
+		if sum, ok := a.FindSession(reqSID); ok {
+			if title := strings.TrimSpace(sum.Title); title != "" {
+				return title
+			}
 		}
 	}
 	return reqSID
@@ -331,9 +328,6 @@ func (a *view) isHumanCardPaneActive(cp *state.ChatPane) bool {
 	}
 	return a.IsActivePane(cp)
 }
-
-// canConsumeHumanCardShortcutForPane 焦点与激活窗格守卫：双分屏同时存在卡片时仅激活屏消费快捷键，
-// 同时避免模态、非模态 Popover、输入框或右侧面板/终端聚焦时抢键。
 func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
 	return a.isHumanCardPaneActive(cp) && !a.hasAnyBlockingModalForAsk() &&
 		(a.host.HasAnyOverlayOpen == nil || !a.host.HasAnyOverlayOpen()) &&

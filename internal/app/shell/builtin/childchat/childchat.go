@@ -47,6 +47,7 @@ type paneEntry struct {
 	app          *state.App
 	claimedSID   string
 	claimRelease func()
+	regGen       uint64
 }
 
 // Host 是子会话聊天窗格所需的宿主依赖，直接复用 transcript.Host 契约以避免插件层直引 chat/*。
@@ -285,9 +286,15 @@ func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
 	}
 
 	canWrite := !opts.ReadOnly && !opts.ComposerDisabled
+	entry.regGen++
+	gen := entry.regGen
 	if canWrite && !opts.Popout {
 		a.RegisterVisibleChildPane(chatPane)
-		ui.OnCleanup(func() { unregisterVisibleChildPane(a, chatPane) })
+		ui.OnCleanup(func() {
+			if entry.regGen == gen {
+				unregisterVisibleChildPane(a, chatPane)
+			}
+		})
 	} else {
 		unregisterVisibleChildPane(a, chatPane)
 	}

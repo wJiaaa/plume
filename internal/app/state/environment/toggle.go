@@ -44,67 +44,88 @@ func BuildToggleScoped(p theme.Palette, m locales.Messages, st *State, host Host
 		})
 	}
 	wrap.Children(func() {
-		ui.Dynamic(func() {
+		type toggleState struct {
+			open   bool
+			label  string
+			hasDot bool
+		}
+		stateMemo := ui.NewMemo(func() toggleState {
 			_ = st.Version()
 			prefs := host.currentPrefs()
-			effectiveOpen := st.IsEffectiveOpen(host.Mode, prefs)
+			mode := host.Mode
+			if st.LastStageWidth > 0 {
+				mode = ResolveCardMode(st.LastStageWidth)
+			}
+			effectiveOpen := st.IsEffectiveOpen(mode, prefs)
 			var noted []string
 			if !effectiveOpen {
 				noted = CollectAttention(prefs, sections)
 			}
-			label := buildToggleLabel(m.EnvToggleLabel(), noted)
+			return toggleState{
+				open:   effectiveOpen,
+				label:  buildToggleLabel(m.EnvToggleLabel(), noted),
+				hasDot: len(noted) > 0,
+			}
+		})
 
-			var ref *ui.Element
-			if bindHandle {
-				ref = &st.ToggleBtn
+		btnKey := keyPrefix + "env-toggle"
+		btn := ui.ButtonBase().Key(btnKey).Group().Style(
+			s.Width(theme.HeightMD), s.Height(theme.HeightMD), s.NoShrink(true),
+			s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.Dynamic(func() s.Attr {
+				if stateMemo.Get().open {
+					return s.Of(s.Background(p.Elevated), s.TextColor(p.Ink))
+				}
+				return s.Of(s.Background(s.Transparent), s.TextColor(p.Icon))
+			}),
+			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+			theme.HoverAttr(p.Animating),
+		).Label(func() string { return stateMemo.Get().label }).Expanded(func() bool { return stateMemo.Get().open })
+		theme.AttachTooltip(btn, func() string { return stateMemo.Get().label }, theme.TooltipTop)
+		if bindHandle {
+			btn.Ref(&st.ToggleBtn)
+		}
+		btn.Children(func() {
+			action.AnimatedIconGroup(btnKey+"-anim", icons.SquareMenu, toggleIconSize, s.Color{}, p.Reduced)
+		})
+		btn.OnClick(func() {
+			st.TogglePressedInside = false
+			curMode := host.Mode
+			if st.LastStageWidth > 0 {
+				curMode = ResolveCardMode(st.LastStageWidth)
 			}
-			action.IconButton(p, action.IconSpec{
-				Key:         keyPrefix + "env-toggle",
-				Icon:        icons.SquareMenu,
-				Label:       label,
-				Tooltip:     label,
-				Size:        theme.HeightMD,
-				IconSize:    toggleIconSize,
-				Radius:      p.RBtn,
-				Active:      effectiveOpen,
-				Expanded:    effectiveOpen,
-				HasExpanded: true,
-				ShrinkZero:  true,
-				Ref:         ref,
-				OnClick: func() {
-					st.TogglePressedInside = false
-					if host.Mode == ModeOverlay {
-						st.OverlayOpen = !st.OverlayOpen
-						if !st.OverlayOpen {
-							st.CloseMenus()
-							if host.OnCloseSubMenus != nil {
-								host.OnCloseSubMenus()
-							}
-						}
-						st.Touch()
-						return
+			if curMode == ModeOverlay {
+				st.OverlayOpen = !st.OverlayOpen
+				if !st.OverlayOpen {
+					st.CloseMenus()
+					if host.OnCloseSubMenus != nil {
+						host.OnCloseSubMenus()
 					}
-					next := host.currentPrefs().Normalized()
-					next.Open = !next.Open
-					if !next.Open {
-						st.CloseMenus()
-						if host.OnCloseSubMenus != nil {
-							host.OnCloseSubMenus()
-						}
-					}
-					if host.OnSavePrefs != nil {
-						host.OnSavePrefs(next)
-					}
-					st.Touch()
-				},
-			})
-			if len(noted) > 0 {
-				ui.Box().Key(keyPrefix+"env-toggle-dot").Style(
-					s.Position(s.Absolute), s.Top(toggleDotTop), s.Right(toggleDotRight),
-					s.Width(toggleDotSize), s.Height(toggleDotSize), s.Radius(toggleDotSize/2),
-					s.Background(p.Accent),
-				).IgnoreInput(true)
+				}
+				st.Touch()
+				return
 			}
+			next := host.currentPrefs().Normalized()
+			next.Open = !next.Open
+			if !next.Open {
+				st.CloseMenus()
+				if host.OnCloseSubMenus != nil {
+					host.OnCloseSubMenus()
+				}
+			}
+			if host.OnSavePrefs != nil {
+				host.OnSavePrefs(next)
+			}
+			st.Touch()
+		})
+		ui.Show(func() bool { return stateMemo.Get().hasDot }, func() {
+			ui.Box().Key(keyPrefix+"env-toggle-dot").Style(
+				s.Position(s.Absolute), s.Top(toggleDotTop), s.Right(toggleDotRight),
+				s.Width(toggleDotSize), s.Height(toggleDotSize), s.Radius(toggleDotSize/2),
+				s.Background(p.Accent),
+			).IgnoreInput(true)
 		})
 	})
 }

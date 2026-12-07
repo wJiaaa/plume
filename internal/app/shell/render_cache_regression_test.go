@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -185,7 +186,8 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
 	}
 	h.app.CurrentID = "s-narrow-3col"
-	h.tester.SetSize(760, 450)
+	h.app.Signals.Notify()
+	h.tester.Resize(760, 450)
 	h.settle()
 
 	inputRect, ok := h.tester.Find("消息")
@@ -212,31 +214,37 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 	h := newHarness(t)
 	src := "| 列名 | 值 |\n| --- | --- |\n| `inline_code_sample` | 123 |\n"
 
-	codeSize := float32(12)
-	cwd := "/tmp/a"
-	imageRev := uint64(1)
+	codeSizeSig := ui.NewSignal(float32(12))
+	cwdSig := ui.NewSignal("/tmp/a")
+	imageRevSig := ui.NewSignal(uint64(1))
+	var cache *chatmd.TableMeasureCache
 	var widths []float32
 	var seenCWD string
 	var seenImgRev uint64
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio, c)
-		th := chatmd.ReplyMarkdownTheme(&h.app.App, p)
-		th.CodeSize = codeSize
-		var opts markdown.Options
-		opts.Theme = th
-		opts.BlockKinds = markdown.BlockKindMask(parser.Table)
-		opts.Block = func(bc *ui.Context, d *parser.Document, idx int) bool {
-			if d.Block(idx).Kind != parser.Table {
-				return false
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			codeSize := codeSizeSig.Get()
+			cwd := cwdSig.Get()
+			imageRev := imageRevSig.Get()
+			p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio)
+			th := chatmd.ReplyMarkdownTheme(&h.app.App, p)
+			th.CodeSize = codeSize
+			var opts markdown.Options
+			opts.Theme = th
+			opts.BlockKinds = markdown.BlockKindMask(parser.Table)
+			opts.Block = func(d *parser.Document, idx int) bool {
+				if d.Block(idx).Kind != parser.Table {
+					return false
+				}
+				ui.Box().Key("tbl-wrap").Style(s.Width(s.Fill))
+				cache = chatmd.MeasureMarkdownTable(&h.app.App, &h.app.chat.markdown, cache, d, idx, th, 8, 18, cwd, imageRev)
+				widths = append([]float32(nil), cache.ColWidths...)
+				seenCWD = cache.Cwd
+				seenImgRev = cache.ImageRev
+				return true
 			}
-			box := ui.Box(bc.Key("tbl-wrap")).FillWidth()
-			mc := chatmd.MeasureMarkdownTable(&h.app.App, &h.app.chat.markdown, bc, box, d, idx, th, 8, 18, cwd, imageRev)
-			widths = append([]float32(nil), mc.ColWidths...)
-			seenCWD = mc.Cwd
-			seenImgRev = mc.ImageRev
-			return true
-		}
-		markdown.View(c.Key("tbl-view"), src, &opts)
+			markdown.View(src, &opts).Key("tbl-view")
+		})
 	}, 600, 400)
 
 	tester.Frame()
@@ -246,15 +254,15 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 	wSmall := widths[0]
 
 	// 放大代码字号后必须触发重测使首列变宽。
-	codeSize = 24
+	codeSizeSig.Set(24)
 	tester.Frame()
 	if widths[0] <= wSmall {
 		t.Fatalf("放大 th.CodeSize 后表格首列应重新测量变宽：before=%.1f after=%.1f", wSmall, widths[0])
 	}
 
 	// 变更 cwd 与 imageRev 必须更新缓存元数据。
-	cwd = "/tmp/b"
-	imageRev = 9
+	cwdSig.Set("/tmp/b")
+	imageRevSig.Set(9)
 	tester.Frame()
 	if seenCWD != "/tmp/b" || seenImgRev != 9 {
 		t.Fatalf("表格测量缓存未更新 cwd/imageRev：cwd=%q rev=%d", seenCWD, seenImgRev)
@@ -263,25 +271,25 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 
 // P1-10：overlay.ContextMenu 与设置模型浮层按 Escape 必须正常关闭。
 func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
-	closed := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		if !closed {
-			p := theme.Compute(false, ui.Hex("#339cff"), 1.0)
-			overlay.ContextMenu(c, p, overlay.ContextMenuSpec{
+	closed := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Show(func() bool { return !closed.Get() }, func() {
+			p := theme.Compute(false, s.Hex("#339cff"), 1.0)
+			overlay.ContextMenu(p, overlay.ContextMenuSpec{
 				Key:     "esc-test-ctx",
 				Point:   ui.Point{X: 80, Y: 80},
 				Label:   "上下文测试菜单",
-				OnClose: func() { closed = true },
+				OnClose: func() { closed.Set(true) },
 				Body: func() {
-					ui.Text(c, "菜单项一")
+					ui.Text("菜单项一")
 				},
 			})
-		}
+		})
 	}, 400, 300)
 	tester.Frame()
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !closed {
+	if !closed.Peek() {
 		t.Fatal("overlay.ContextMenu 按 Escape 应关闭，不应因 HandleEscape 反转而失灵")
 	}
 
@@ -289,6 +297,7 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsModels.TransferMenuOpen = true
+	h.app.Signals.Notify()
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
@@ -339,7 +348,7 @@ func TestQuestionNavKeyboardFocusRetainsHighlightWithoutHover(t *testing.T) {
 	if err := h.tester.Click("跳转到第 1 个问题：第一个问题内容"); err != nil {
 		t.Fatalf("点击第一道刻痕失败：%v，画面上是 %q", err, h.tester.Texts())
 	}
-	h.tester.Move(700, 300)
+	h.tester.MoveTo(ui.Point{X: 700, Y: 300})
 	h.tester.Frame()
 	view := h.app.CurrentView()
 	if view.QnavHovered != -1 || view.QnavEngaged {

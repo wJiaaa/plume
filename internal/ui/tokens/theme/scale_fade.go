@@ -305,3 +305,71 @@ func AttachDialogEnterScale(card ui.Element, reduced bool) ui.Element {
 	ui.OnCleanup(cancel)
 	return card
 }
+
+// BindDialogMotion 将常驻模态浮层的持久化 DialogMotionTrack 绑定到当前作用域，
+// 每次开关边沿实时读取 reduced，并在主题重挂载时延续原轨迹进度避免已开弹窗闪隐。
+func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (mounted ui.Reader[bool], animating ui.Reader[bool]) {
+	if track == nil {
+		track = &DialogMotionTrack{}
+	}
+	c := ui.Current()
+	readReduced := func() bool {
+		return reduced != nil && reduced()
+	}
+	initOpen := ui.Untrack(open)
+	prog, moving, rem := track.Sync(c.Now(), initOpen, ui.Untrack(readReduced))
+	initMounted := initOpen || moving || prog > dialogEffectEpsilon
+	initAnimating := initMounted && (moving || prog < 1-dialogEffectEpsilon)
+
+	mountedSig := ui.NewSignal(initMounted)
+	animatingSig := ui.NewSignal(initAnimating)
+	curOpen := initOpen
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
+
+	var scheduleTimer func(d time.Duration)
+	scheduleTimer = func(d time.Duration) {
+		stopTimer()
+		if d <= 0 {
+			d = 16 * time.Millisecond
+		}
+		cancel = c.After(d, func() {
+			cancel = nil
+			pNow, stillMoving, nextRem := track.Sample(c.Now())
+			if stillMoving {
+				scheduleTimer(nextRem)
+				return
+			}
+			animatingSig.Set(curOpen && pNow < 1-dialogEffectEpsilon)
+			if !curOpen && pNow <= dialogEffectEpsilon {
+				mountedSig.Set(false)
+			}
+		})
+	}
+	if moving {
+		scheduleTimer(rem)
+	}
+
+	ui.Watch(open, func(nextOpen, _ bool) {
+		curOpen = nextOpen
+		stopTimer()
+		pNow, isMoving, nextRem := track.Sync(c.Now(), nextOpen, ui.Untrack(readReduced))
+		if !nextOpen && !isMoving && pNow <= dialogEffectEpsilon {
+			mountedSig.Set(false)
+			animatingSig.Set(false)
+			return
+		}
+		mountedSig.Set(true)
+		animatingSig.Set(isMoving || pNow < 1-dialogEffectEpsilon)
+		if isMoving {
+			scheduleTimer(nextRem)
+		}
+	})
+	return mountedSig, animatingSig
+}

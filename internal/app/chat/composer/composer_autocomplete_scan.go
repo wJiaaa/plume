@@ -5,14 +5,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/commands"
-	"plume/internal/infra/locales"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 )
 
 func (a *view) ensureWorkspaceFilesLoaded() {
@@ -25,10 +26,10 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	if pc.isLegacy && a.host.CurrentScopeRoots != nil {
 		roots = a.host.CurrentScopeRoots()
 	} else {
-		if pc.cwd != "" {
-			roots = append(roots, pc.cwd)
+		if cwd := pc.cwd(); cwd != "" {
+			roots = append(roots, cwd)
 		}
-		if proj := a.ProjectForSession(pc.sid); proj != nil {
+		if proj := a.ProjectForSession(pc.sid()); proj != nil {
 			for _, extra := range proj.ExtraFolders() {
 				if extra != "" && !slices.Contains(roots, extra) {
 					roots = append(roots, extra)
@@ -135,7 +136,7 @@ func (a *view) refreshLocalExtensions(force bool) {
 }
 
 func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
-	ac, cwd := pc.ac, pc.cwd
+	ac, sid, cwd := pc.ac, pc.sid(), pc.cwd()
 	key := cwd + "\x00" + a.DataDir
 	if !force && ((ac.ExtCacheKey == key && time.Since(ac.ExtCacheAt) < acCacheTTL) || (ac.ExtCacheLoading && ac.ExtCacheKey == key)) {
 		return
@@ -146,7 +147,7 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 	}
 	ac.ExtCacheKey, ac.ExtCacheLoading = key, true
 	ac.ExtCacheGen++
-	gen, dataDir, sid, skillMgr, notify := ac.ExtCacheGen, a.DataDir, pc.sid, a.skillManager(), a.host.NotifyPopoutWindows
+	gen, dataDir, skillMgr, notify := ac.ExtCacheGen, a.DataDir, a.skillManager(), a.host.NotifyPopoutWindows
 	go func() {
 		cmds, skills := discoverLocalCommands(cwd, dataDir), discoverManagedSkills(skillMgr, cwd, dataDir)
 		update(func() {

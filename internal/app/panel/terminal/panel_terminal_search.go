@@ -114,6 +114,15 @@ func (a *view) panelTabNeedsCloseConfirm(tab *state.PanelTab) bool {
 	return extractTerminalProcessNameForDir(tab.Title, tab.Dir) != ""
 }
 
+func (a *view) isPopoutTerminalTab(tab *state.PanelTab) bool {
+	for _, pw := range a.Panels.PanelWindows {
+		if pw != nil && pw.Tab == tab {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *view) openTerminalSearch(tab *state.PanelTab) {
 	if tab == nil || tab.Term == nil {
 		return
@@ -151,6 +160,16 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 			return
 		}
 		fn()
+	}
+	// ⌃` 在主面板停靠终端聚焦时直接切回面板收起：MyGo 1.0 terminal.View 仅放行 ui.Super，
+	// 若不在此拦截会被编码送入 PTY 并消费按键，导致窗口级 ⌃` 快捷键永远收不到。
+	if mods == ui.Ctrl && key == ui.KeyBackquote && a.host.ToggleTerminalPanel != nil && !a.isPopoutTerminalTab(tab) {
+		if a.Overlays.CmdKOpen || (a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false)) {
+			return false
+		}
+		a.CloseTransientPopovers()
+		a.host.ToggleTerminalPanel()
+		return true
 	}
 	// macOS ⌘F、Windows/Linux Ctrl+Shift+F 打开终端查找条（同步刷新 Popout 独立终端窗）。
 	if (runtime.GOOS == "darwin" && mods == ui.Cmd && key == ui.KeyF) ||

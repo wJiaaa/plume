@@ -27,10 +27,7 @@ const (
 	TaskStopped TaskState = "stopped"
 )
 
-// IsActive 报告任务是否处于尚未结束的排队或运行态。
-func (s TaskState) IsActive() bool { return s == TaskQueued || s == TaskRunning }
-
-// IsTerminal 报告任务是否已进入终态（done / failed / stopped）。
+func (s TaskState) IsActive() bool   { return s == TaskQueued || s == TaskRunning }
 func (s TaskState) IsTerminal() bool { return s == TaskDone || s == TaskFailed || s == TaskStopped }
 
 // StopReason 标识子智能体任务停止或结束的细粒度原因。
@@ -125,6 +122,7 @@ type Store struct {
 	mu       sync.Mutex
 	path     string
 	clock    func() time.Time
+	onChange func()
 	tasks    map[string]TaskRecord
 	order    []string
 	choices  map[string]AgentChoice
@@ -177,13 +175,22 @@ func (s *Store) nowMsLocked() int64 {
 	return time.Now().UnixMilli()
 }
 
+// SetOnChange 注册任务记录变更后的通知回调（在释放内部锁后触发）。
+func (s *Store) SetOnChange(fn func()) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
 // SaveTask 原子保存或更新单条任务记录并落盘。
 func (s *Store) SaveTask(rec TaskRecord) error {
 	if s == nil || strings.TrimSpace(rec.ID) == "" {
 		return errors.New("subagents store: empty task id")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.nowMsLocked()
 	if rec.CreatedAt == 0 {
 		if old, ok := s.tasks[rec.ID]; ok && old.CreatedAt > 0 {
@@ -197,7 +204,13 @@ func (s *Store) SaveTask(rec TaskRecord) error {
 		s.order = append(s.order, rec.ID)
 	}
 	s.tasks[rec.ID] = rec.Clone()
-	return s.flushLocked()
+	err := s.flushLocked()
+	onChange := s.onChange
+	s.mu.Unlock()
+	if err == nil && onChange != nil {
+		onChange()
+	}
+	return err
 }
 
 // GetTask 按任务 ID 查询副本。
@@ -374,7 +387,6 @@ func defaultRoleTag(name string) string {
 	}
 	return firstNonEmpty(upper, "AGT")
 }
-
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {

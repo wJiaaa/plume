@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	deskbridge "plume/internal/app/desktop/bridge"
 	panelgit "plume/internal/app/panel/git"
 	"plume/internal/app/state"
@@ -105,6 +107,7 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	seedEnvProjectSession(t, h, "空目录项目会话", cwd, true)
@@ -151,6 +154,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Signals.Notify()
 	h.app.Models = nil
 	if _, ok := h.app.ActiveModel(); ok {
 		t.Fatalf("测试夹具应处于无可用模型状态")
@@ -195,6 +199,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 
 	const manualMsg = "feat: manual fallback commit"
 	h.app.Workspace.EnvCommitState.CommitMsg = manualMsg
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 弹窗右下角按钮顺序为 [取消, 提交]（无远端）；基于唯一的「取消」按钮向右偏移 24px 真实点击弹窗主「提交」按钮。
@@ -202,7 +207,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到提交弹窗内的取消按钮 %q", m.CommonCancel())
 	}
-	h.tester.ClickAt(cancelRect.X+cancelRect.W+24, cancelRect.Y+cancelRect.H/2)
+	h.tester.ClickAt(ui.Point{X: cancelRect.X + cancelRect.W + 24, Y: cancelRect.Y + cancelRect.H/2})
 	h.applyUntil("等待手动提交完成且工作区变干净", func() bool {
 		return !h.app.Workspace.EnvCommitState.CommitDialogOpen &&
 			!h.app.Workspace.GitStatusBusy && h.app.Workspace.GitStatus != nil && len(h.app.Workspace.GitStatus.Changes) == 0
@@ -223,6 +228,7 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Signals.Notify()
 	h.app.setGateway(testGateway)
 	const wantMsg = "feat(env): auto generated commit"
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
@@ -268,6 +274,7 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Signals.Notify()
 
 	bareDir := t.TempDir()
 	runEnvTestGit(t, bareDir, "init", "--bare")
@@ -345,6 +352,7 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Signals.Notify()
 
 	cwd := initEnvTestRepo(t, "main")
 	seedEnvProjectSession(t, h, "分支新建与底条同步", cwd, true)
@@ -365,7 +373,8 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h.settle()
 
 	const newBranch = "feat/env-smoke"
-	h.app.Overlays.EnvCard.BranchQuery = newBranch
+	h.app.Overlays.EnvCard.SetBranchQuery(newBranch)
+	h.app.Signals.Notify()
 	h.settle()
 
 	createLabel := m.EnvGitCreateBranch(newBranch)
@@ -398,6 +407,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Signals.Notify()
 
 	cwd := initEnvTestRepo(t, "main")
 	seedEnvProjectSession(t, h, "单飞并发与帧时预算", cwd, true)
@@ -409,6 +419,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 
 	// 模拟同目录正在刷新（gitStatusBusy == true），验证连续渲染、悬停与回调均不会递增 gitStatusGen。
 	h.app.Workspace.GitStatusBusy = true
+	h.app.Signals.Notify()
 	genBefore := h.app.Workspace.GitStatusGen
 
 	m := locales.In("zh-Hans")
@@ -418,9 +429,9 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	}
 	// 反复移出再悬停到干净操作行触发 OnHover -> OnRefreshGit，并直接调用宿主 OnRefreshGit。
 	for range 3 {
-		h.tester.Move(10, 10)
+		h.tester.MoveTo(ui.Point{X: 10, Y: 10})
 		h.tester.Frame()
-		h.tester.Move(actRect.X+actRect.W/2, actRect.Y+actRect.H/2)
+		h.tester.MoveTo(ui.Point{X: actRect.X + actRect.W/2, Y: actRect.Y + actRect.H/2})
 		h.tester.Frame()
 	}
 	host := envview.Host{SessionID: h.app.CurrentID, CWD: cwd}
@@ -433,6 +444,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 		t.Fatalf("gitStatusBusy=true 期间同一 cwd 触发了并发重复刷新: before=%d after=%d", genBefore, h.app.Workspace.GitStatusGen)
 	}
 	h.app.Workspace.GitStatusBusy = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 稳态帧时预算：连续构建 20 帧环境卡片打开态（含分支与 Git 操作两节），断言每帧 < 16ms。

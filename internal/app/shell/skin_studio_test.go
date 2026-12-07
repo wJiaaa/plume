@@ -30,6 +30,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 
 	var copiedText string
 	h.app.Host.WriteClipboardText = func(s string) { copiedText = s }
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 通过顶栏「搜索」打开 Cmd+K 命令面板并点击「换肤工坊」，以模态弹窗打开（不展开右侧边面板）。
@@ -93,7 +94,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	}
 
 	// 4. 滚到底部并保存当前皮肤副本：数量增至 13，激活新副本。
-	h.app.SkinStudio.Scroll.Y = 600
+	h.app.SkinStudio.Scroll.ScrollTo(0, 600)
 	h.settle()
 	if err := h.tester.Click("保存当前皮肤"); err != nil {
 		t.Fatalf("click save current skin failed: %v", err)
@@ -103,6 +104,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatal("expected save dialog open")
 	}
 	h.app.SkinStudio.SaveName = "清晨晴空定制"
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("保存副本"); err != nil {
 		t.Fatalf("click save copy submit failed: %v", err)
@@ -120,7 +122,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	}
 
 	// 5. 删除当前自定义副本：弹出确认框，确认后恢复原外观。
-	h.app.SkinStudio.Scroll.Y = 600
+	h.app.SkinStudio.Scroll.ScrollTo(0, 600)
 	h.settle()
 	if err := h.tester.Click("删除「清晨晴空定制」"); err != nil {
 		t.Fatalf("click delete custom skin failed: %v", err)
@@ -141,7 +143,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	}
 
 	// 6. 滚回顶部，导入别人分享的皮肤（先测低对比度报错，再测合法 JSON 导入并应用）。
-	h.app.SkinStudio.Scroll.Y = 0
+	h.app.SkinStudio.Scroll.ScrollTo(0, 0)
 	h.settle()
 	if err := h.tester.Click("导入别人分享的皮肤"); err != nil {
 		t.Fatalf("click import button failed: %v", err)
@@ -151,6 +153,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatal("expected import dialog open")
 	}
 	h.app.SkinStudio.ImportSource = `{"name":"坏对比","base":"light","colors":{"bgRoot":"#FFFFFF","bgMain":"#FFFFFF","bgSidebar":"#FFFFFF","bgElevated":"#FFFFFF","bgHover":"#FFFFFF","bgActive":"#FFFFFF","textPrimary":"#F0F0F0","textSecondary":"#F0F0F0","textTertiary":"#F0F0F0","accent":"#0000FF","accentDim":"#EEEEEE","border":"#DDDDDD"}}`
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("文字与背景太接近") {
 		t.Fatalf("expected low contrast error in import dialog: %q", h.tester.Texts())
@@ -159,6 +162,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	rawMap["name"] = "分享的晴空"
 	validJSON, _ := json.Marshal(rawMap)
 	h.app.SkinStudio.ImportSource = string(validJSON)
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("导入并应用"); err != nil {
 		t.Fatalf("click import and apply failed: %v", err)
@@ -195,6 +199,7 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	// 9. 打开设置「外观」页，确认显示换肤工坊接管横幅，且点击「打开换肤工坊」能关闭设置并打开换肤工坊弹窗。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("分享的晴空") {
 		t.Fatalf("expected appearance settings banner naming active skin: %q", h.tester.Texts())
@@ -227,16 +232,18 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	if h.app.SkinStudio.DialogOpen {
 		t.Fatal("点击关闭按钮后应关闭换肤工坊弹窗")
 	}
-	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+	// 移开指针离开关闭按钮坐标，避免重开弹窗 3 秒 settle 后原生 Tooltip 弹出拦截首次 Escape。
+	h.tester.MoveTo(ui.Point{X: 10, Y: 10})
+	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio)
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if h.app.SkinStudio.DialogOpen {
 		t.Fatal("按 Escape 后应关闭换肤工坊弹窗")
 	}
-	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio)
 	h.settle()
-	h.tester.ClickAt(8, 8)
+	h.tester.ClickAt(ui.Point{X: 8, Y: 8})
 	h.settle()
 	if h.app.SkinStudio.DialogOpen {
 		t.Fatal("点击外侧暗幕后应关闭换肤工坊弹窗")
@@ -304,9 +311,10 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Signals.Notify()
 	h.tester.SetDark(true)
-	h.tester.SetSize(1280, 900)
-	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+	h.tester.Resize(1280, 900)
+	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio)
 	h.settle()
 
 	// 2. 面板主体不渲染副标题说明，只保留「换肤工坊」标题。
@@ -356,11 +364,12 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 
 		h.app.SkinStudio.DialogOpen = false
 		h.app.Prefs.Theme = string(mygo.ThemeLight)
+		h.app.Signals.Notify()
 		h.tester.SetDark(false)
 		h.settle()
 		dumpSkinStudioPNG(t, filepath.Join(dir, "main_light_rail_composer_1280x900.png"), h.tester.Image())
 
-		panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+		panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio)
 		h.settle()
 		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_light_1280x900.png"), h.tester.Image())
 
@@ -369,11 +378,11 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 		h.settle()
 		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_sky_1280x900.png"), h.tester.Image())
 
-		h.tester.SetSize(760, 560)
+		h.tester.Resize(760, 560)
 		h.settle()
 		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_narrow_760x560.png"), h.tester.Image())
 
-		h.tester.SetSize(460, 620)
+		h.tester.Resize(460, 620)
 		h.settle()
 		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_compact_460x620.png"), h.tester.Image())
 	}
@@ -398,6 +407,7 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Signals.Notify()
 	h.tester.SetDark(false)
 
 	var applied []mygo.ThemeSource

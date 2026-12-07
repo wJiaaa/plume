@@ -37,6 +37,9 @@ type ComposerDraftState struct {
 	PendingFocusEnd        bool
 	PendingFocus           bool
 	WelcomeShown           int
+	WelcomeAnimatedShown   int
+	WelcomeLineAnimatedKey string
+	WelcomeLastH           float32
 	WelcomeScroll          *ui.ScrollState
 	ComposerArriveAt       time.Time
 	ComposerLastCardY      float32

@@ -102,6 +102,7 @@ func (a *view) setSessionPinned(id string, pinned bool) {
 			break
 		}
 	}
+	a.DismissSidebarHoverCard()
 	a.Signals.Notify(kit.DomainSidebar)
 	doneMsg := locales.SessionMenuUnpinnedToast()
 	if pinned {
@@ -183,6 +184,7 @@ func (a *view) setSessionArchived(id string, archived bool) {
 	}
 	var archivedNotified map[string]bool
 	if archived {
+		a.DismissSidebarHoverCard()
 		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅对父会话及直接子会话结清未读来信与广播归档事件。
 		archivedNotified = a.applyArchivedLocalForIDs(a.collectDirectTreeIDs(id), wasArchived)
 		if !wasArchived && projID != "" && a.Prefs.CollapseProjectOnArchive {
@@ -310,6 +312,7 @@ func (a *view) deleteSessionWithOptions(id string, removeChatWorkspace bool) {
 	if len(chatDirs) > 0 {
 		go state.CleanupChatWorkspaces(chatRootSnap, dataDirSnap, chatDirs, removeChatWorkspace)
 	}
+	a.DismissSidebarHoverCard()
 	a.removeSessionsFromSlice(cleaned)
 	a.SyncKeepAwake()
 	if cleaned[a.CurrentID] {

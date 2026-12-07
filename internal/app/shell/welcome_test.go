@@ -86,7 +86,7 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 	if math.Abs(float64(logoRect.W-70)) > 0.5 || math.Abs(float64(logoRect.H-70)) > 0.5 {
 		t.Fatalf("常规窗口下欢迎页 Logo 应为 70×70，实际 %+v", logoRect)
 	}
-	greetRect, ok := h.tester.Find(chatrun.Greeting(h.tester.Now()))
+	greetRect, ok := h.tester.Find(chatrun.Greeting(h.now()))
 	if !ok {
 		t.Fatal("找不到欢迎页问候语")
 	}
@@ -182,12 +182,14 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 
 	// 多行输入应平滑撑高输入框，清空后回弹恢复单行扁平高度。
 	h.app.Composer.Input = "第一行内容\n第二行内容\n第三行内容"
+	h.notifyAll()
 	h.settle()
 	grownInput, ok := h.tester.Find("消息")
 	if !ok || grownInput.H <= inputRect.H+20 {
 		t.Fatalf("输入多行内容后输入框应自适应增高：empty=%+v grown=%+v", inputRect, grownInput)
 	}
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.settle()
 	restoredInput, ok := h.tester.Find("消息")
 	if !ok || math.Abs(float64(restoredInput.H-inputRect.H)) > 1 {
@@ -197,13 +199,13 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 	// 窄窗（compact < 760px）：Logo 与问候语同步缩档且输入框不溢出窗口右缘。
 	h.tester.SetDark(false)
 	h.tester.Key(ui.Cmd, ui.KeyB)
-	h.tester.SetSize(640, 620)
+	h.tester.Resize(640, 620)
 	h.settle()
 	compactLogo, ok := h.tester.Find("Plume Logo")
 	if !ok || math.Abs(float64(compactLogo.W-56)) > 0.5 || math.Abs(float64(compactLogo.H-56)) > 0.5 {
 		t.Fatalf("compact 档 Logo 应缩至 56×56，实际 ok=%v rect=%+v", ok, compactLogo)
 	}
-	compactGreet, ok := h.tester.Find(chatrun.Greeting(h.tester.Now()))
+	compactGreet, ok := h.tester.Find(chatrun.Greeting(h.now()))
 	if !ok {
 		t.Fatal("窄窗下找不到问候语")
 	}
@@ -267,7 +269,7 @@ func TestWelcomeSendAndReturnToNewChat(t *testing.T) {
 	if _, ok := h.tester.Find("Plume Logo"); !ok {
 		t.Fatalf("回到欢迎页后应重新显示居中 Plume Logo，画面上是 %q", h.tester.Texts())
 	}
-	if !h.tester.HasText(chatrun.Greeting(h.tester.Now())) {
+	if !h.tester.HasText(chatrun.Greeting(h.now())) {
 		t.Fatalf("回到欢迎页后应重新显示问候语，画面上是 %q", h.tester.Texts())
 	}
 	recenteredInput, ok := h.tester.Find("消息")
@@ -281,17 +283,19 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	// 很矮的窗口 + 多行草稿：欢迎页可滚动，滚到底部发送按钮完整可见。
-	h.tester.SetSize(1000, 320)
+	h.tester.Resize(1000, 320)
 	h.app.Composer.Input = strings.Repeat("多行测试输入用来撑高输入框。\n", 9)
+	h.notifyAll()
+	h.tester.Frame()
 	h.tester.Frame()
 
-	if h.app.Composer.WelcomeScroll.MaxY <= 0 {
-		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", h.app.Composer.WelcomeScroll.MaxY)
+	if kit.ScrollMaxY(h.app.Composer.WelcomeScroll) <= 0 {
+		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", kit.ScrollMaxY(h.app.Composer.WelcomeScroll))
 	}
-	h.tester.Scroll(kit.RailWidth+kit.SidebarDefaultWidth+40, kit.MainToolbarHeight+40, 0, 400)
+	h.tester.Scroll(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 40, Y: kit.MainToolbarHeight + 40}, 0, 400)
 	h.tester.Frame()
-	if h.app.Composer.WelcomeScroll.Y <= 0 {
-		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", h.app.Composer.WelcomeScroll.Y, h.app.Composer.WelcomeScroll.MaxY)
+	if kit.ScrollY(h.app.Composer.WelcomeScroll) <= 0 {
+		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", kit.ScrollY(h.app.Composer.WelcomeScroll), kit.ScrollMaxY(h.app.Composer.WelcomeScroll))
 	}
 	sendBtn, ok := h.tester.Find("发送")
 	if !ok || sendBtn.Y+sendBtn.H > 320 {
@@ -301,8 +305,8 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	// 回到新对话时重置欢迎页滚动位置。
 	h.app.sessions.OpenSession("dummy")
 	h.app.sessions.OpenSession("")
-	if h.app.Composer.WelcomeScroll.Y != 0 {
-		t.Fatalf("切回新对话应重置欢迎页滚动偏移，实际 %.1f", h.app.Composer.WelcomeScroll.Y)
+	if kit.ScrollY(h.app.Composer.WelcomeScroll) != 0 {
+		t.Fatalf("切回新对话应重置欢迎页滚动偏移，实际 %.1f", kit.ScrollY(h.app.Composer.WelcomeScroll))
 	}
 }
 
@@ -335,7 +339,7 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到左侧模型按钮")
 	}
-	h.tester.Move(modelBtn.X+modelBtn.W/2, modelBtn.Y+modelBtn.H/2)
+	h.tester.MoveTo(ui.Point{X: modelBtn.X + modelBtn.W/2, Y: modelBtn.Y + modelBtn.H/2})
 	h.tester.Frame()
 	if err := h.tester.Click("模型 B"); err != nil {
 		t.Fatalf("点击模型按钮失败：%v", err)
@@ -360,7 +364,7 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到右侧权限按钮")
 	}
-	h.tester.Move(permBtn.X+permBtn.W/2, permBtn.Y+permBtn.H/2)
+	h.tester.MoveTo(ui.Point{X: permBtn.X + permBtn.W/2, Y: permBtn.Y + permBtn.H/2})
 	h.tester.Frame()
 	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
 		t.Fatalf("点击权限按钮失败：%v", err)
@@ -384,7 +388,7 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 	if h.tester.HasText("计划") {
 		t.Fatal("极简输入框底栏不应再渲染已移除的「计划」按钮")
 	}
-	h.tester.Move(sendRect.X+sendRect.W/2, sendRect.Y+sendRect.H/2)
+	h.tester.MoveTo(ui.Point{X: sendRect.X + sendRect.W/2, Y: sendRect.Y + sendRect.H/2})
 	h.tester.Frame()
 	if err := h.tester.Click("发送"); err != nil {
 		t.Fatalf("点击正圆发送按钮失败：%v", err)
@@ -428,7 +432,7 @@ func TestWelcomeDailyQuoteRestoredAndToggleable(t *testing.T) {
 	if !h.tester.HasText(wantQuote) {
 		t.Fatalf("启用每日一句插件后欢迎页应显示当日语录 %q，画面上是 %q", wantQuote, h.tester.Texts())
 	}
-	greetRect, okG := h.tester.Find(chatrun.Greeting(h.tester.Now()))
+	greetRect, okG := h.tester.Find(chatrun.Greeting(h.now()))
 	quoteRect, okQ := h.tester.Find(wantQuote)
 	inputRect, okI := h.tester.Find("消息")
 	if !okG || !okQ || !okI {

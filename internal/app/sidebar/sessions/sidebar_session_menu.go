@@ -1,4 +1,4 @@
-// sidebar_session_menu.go 渲染项目排序菜单与会话右键/更多操作菜单。
+// sidebar_session_menu.go 渲染会话右键/更多操作菜单。
 package sessions
 
 import (
@@ -15,89 +15,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildProjectSortMenu 画「项目」标题右侧的列表排序与展开/收起菜单（对齐旧版 ListMenu.tsx）。
-func (a *view) buildProjectSortMenu(p theme.Palette) {
-	ui.Show(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		_ = a.Signals.Watch(kit.DomainSidebar)
-		return a.SessionList.ProjectSortMenuOpen
-	}, func() {
-		m := locales.In(ui.Current().Locale())
-		curMode := a.Prefs.ResolvedProjectSortMode()
-		allCollapsed := len(a.Projects) > 0
-		for _, proj := range a.Projects {
-			if !a.isSectionCollapsed(state.ProjectKeyPrefix + proj.ID) {
-				allCollapsed = false
-				break
-			}
-		}
-		closeMenu := func() {
-			a.SessionList.ProjectSortMenuOpen = false
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-		}
-		kit.Popover(p, kit.PopoverSpec{
-			Key:       "project-sort-menu",
-			Anchor:    a.SessionList.ProjectSortBtnHandle,
-			Placement: kit.PopoverBottom,
-			Align:     kit.PopoverAlignEnd,
-			Width:     kit.PopoverWidthCompact,
-			Role:      ui.RoleMenu,
-			Label:     m.ProjectSortMenuLabel(),
-			OnClose:   closeMenu,
-			Body: func(_ ui.Element) {
-				kit.PopoverMenuSectionLabel("psort-label", m.ProjectSortBy(), 4, p)
-				sortOpts := []struct {
-					mode  string
-					label string
-					icon  *ui.SVG
-				}{
-					{"manual", m.ProjectSortManual(), icons.GripVertical},
-					{"updated", m.ProjectSortUpdated(), icons.Clock},
-					{"created", m.ProjectSortCreated(), icons.CalendarPlus},
-				}
-				for _, opt := range sortOpts {
-					mode := opt.mode
-					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-						Key:      "psort-" + mode,
-						Icon:     opt.icon,
-						IconSize: 14,
-						Title:    opt.label,
-						Selected: curMode == mode,
-						OnClick: func() {
-							closeMenu()
-							if a.host.SetGlobalProjectSortMode != nil {
-								a.host.SetGlobalProjectSortMode(mode)
-							}
-						},
-					})
-				}
-				if len(a.Projects) > 0 {
-					kit.PopoverMenuSeparator(p)
-					foldKey, foldIcon, foldTitle, nextCollapsed := "psort-collapse-all", icons.ChevronsDownUp, m.ProjectCollapseAll(), true
-					if allCollapsed {
-						foldKey, foldIcon, foldTitle, nextCollapsed = "psort-expand-all", icons.ChevronsUpDown, m.ProjectExpandAll(), false
-					}
-					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-						Key:      foldKey,
-						Icon:     foldIcon,
-						IconSize: 14,
-						Title:    foldTitle,
-						OnClick: func() {
-							closeMenu()
-							if a.host.SetAllProjectsCollapsed != nil {
-								a.host.SetAllProjectsCollapsed(nextCollapsed)
-							}
-						},
-					})
-				}
-			},
-		})
-	})
-}
-
 type sessionMenuRenderKey struct {
-	menu *state.SessionMenuState
-	mode string
+	menu   *state.SessionMenuState
+	mode   string
+	anchor ui.Element
 }
 
 // buildSessionMenu 画对齐旧 Plume SessionMenu.tsx + Popover.tsx 的 190px 动作菜单。
@@ -109,16 +30,31 @@ func (a *view) buildSessionMenu(p theme.Palette) {
 		if menu == nil {
 			return sessionMenuRenderKey{}
 		}
-		return sessionMenuRenderKey{menu: menu, mode: menu.Mode}
+		anchor, _ := a.resolveSessionMenuAnchor(menu)
+		return sessionMenuRenderKey{menu: menu, mode: menu.Mode, anchor: anchor}
 	}, func(k sessionMenuRenderKey) {
 		if k.menu == nil {
 			return
 		}
-		a.renderActiveSessionMenu(k.menu, p)
+		if !k.menu.FromPoint && !k.anchor.Valid() {
+			// 允许同帧侧栏行 revealMemo 挂载 moreBtn 并回填锚点，次帧若仍无锚点则自动收起。
+			menu := k.menu
+			ui.Current().Post(func() {
+				if a.SessionList.Menu != menu {
+					return
+				}
+				if anc, _ := a.resolveSessionMenuAnchor(menu); !anc.Valid() {
+					a.CloseSessionMenu()
+					a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				}
+			})
+			return
+		}
+		a.renderActiveSessionMenu(k.menu, k.anchor, p)
 	})
 }
 
-func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, p theme.Palette) {
+func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.Element, p theme.Palette) {
 	summary, ok := a.FindSession(menu.SessionID)
 	if !ok {
 		a.CloseSessionMenu()
@@ -182,17 +118,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, p theme.Pal
 		spec.Point = menu.Point
 		spec.Placement = kit.PopoverBottom
 	case menu.BelowAnchor:
-		anchorHandle := a.ChatTitleMenuHandle
-		colHandle := a.ChatPaneHandle
-		if cp := state.AnchorPane(a.App); cp != nil && cp.IsPopout() {
-			anchorHandle = cp.TitleMenuHandle
-			colHandle = cp.PaneHandle
-		} else if a.Composer.Panes.IsSplit() {
-			if cp := a.Composer.Panes.PaneForSession(menu.SessionID); cp != nil {
-				anchorHandle = cp.TitleMenuHandle
-				colHandle = cp.PaneHandle
-			}
-		}
+		anchorHandle, colHandle := a.resolveSessionMenuAnchor(menu)
 		spec.Anchor = anchorHandle
 		spec.Column = colHandle
 		spec.Placement = kit.PopoverBottom
@@ -206,7 +132,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, p theme.Pal
 			})
 		}
 	default:
-		spec.Anchor = a.SessionMenuAnchorHandle
+		spec.Anchor = anchor
 	}
 
 	rowRadius := kit.PopoverRowRadius(p)

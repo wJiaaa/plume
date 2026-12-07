@@ -160,8 +160,7 @@ func (a *view) buildGitHistoryView(tab *state.PanelTab, st *state.GitPanelState,
 			Reduced: a.ReduceMotion() || p.Reduced, TopInset: 4, BottomInset: 4,
 		}, func() {
 			ui.DynamicOn(func() bool {
-				w := hostSize.Get().Width
-				return w == 0 || w >= gitSplitMinWidth
+				return a.gitCanSplitWidth(hostSize.Get().Width)
 			}, func(canSplit bool) {
 				ui.Column().Key(fmt.Sprintf("git-hist-list-%d", tab.Id)).Style(s.Width(s.Fill), s.Padding(4, 6, 10, 6)).Children(func() {
 					for idx, row := range rows {

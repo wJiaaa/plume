@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -23,27 +23,42 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type selQuoteVisKey struct {
+	hasAnchor, dismissed, keyboardPending, pressing bool
+	ax, ay, ah                                      float32
+	readyNano                                       int64
+}
+
+func selQuoteStateKey(q *state.SelectionQuoteState) (selQuoteVisKey, bool) {
+	active := q.HasAnchor || q.KeyboardPending || q.Pressing || q.ClickingCard
+	return selQuoteVisKey{
+		q.HasAnchor, q.Dismissed, q.KeyboardPending, q.Pressing,
+		q.AnchorLocalX, q.AnchorTopDocY, q.AnchorSpanH, q.ReadyAt.UnixNano(),
+	}, active
+}
+
+func observeSelQuote(q *state.SelectionQuoteState, ev ui.InputEvent, now time.Time, scrollY, lineH float32) bool {
+	before, wasActive := selQuoteStateKey(q)
+	q.ObserveRootInput(ev, now, scrollY, lineH)
+	after, nowActive := selQuoteStateKey(q)
+	return (wasActive || nowActive) && before != after
+}
+
 func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
-	now := ui.Current().Now()
-	lineH := a.Prefs.FontSizeValue() * 1.6
-	seen := map[*state.SessionView]bool{}
-	hitPane := a.PaneAtPoint(ev.X, ev.Y)
+	now, lineH, changed := ui.Current().Now(), a.Prefs.FontSizeValue()*1.6, false
+	seen, hitPane := map[*state.SessionView]bool{}, a.PaneAtPoint(ev.X, ev.Y)
 	for _, cp := range a.VisiblePanes() {
 		sv := a.ViewForPane(cp)
-		if sv == nil || seen[sv] {
-			continue
-		}
-		// 若指针松手发生在另一窗格内且当前窗格未按压，跳过非目标窗格，避免双屏误触发。
-		if ev.Kind == ui.InputPointerUp && !sv.SelQuote.Pressing && hitPane != nil && hitPane != cp {
+		if sv == nil || seen[sv] || (ev.Kind == ui.InputPointerUp && !sv.SelQuote.Pressing && hitPane != nil && hitPane != cp) {
 			continue
 		}
 		seen[sv] = true
-		sv.SelQuote.ObserveRootInput(ev, now, kit.ScrollY(sv.ScrollState), lineH)
+		changed = observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) || changed
 	}
 	if sv := a.CurrentView(); sv != nil && !seen[sv] {
-		sv.SelQuote.ObserveRootInput(ev, now, kit.ScrollY(sv.ScrollState), lineH)
+		changed = observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) || changed
 	}
-	if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+	if changed {
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 }
@@ -52,10 +67,7 @@ func (a *view) observeSelectionQuotePopoutInput(sw *state.SessionPopoutWindow, e
 	if sw == nil {
 		return
 	}
-	now := ui.Current().Now()
-	lineH := a.Prefs.FontSizeValue() * 1.6
-	sw.Viewport.SelQuote.ObserveRootInput(ev, now, kit.ScrollY(sw.Viewport.ScrollState), lineH)
-	if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp {
+	if observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.Prefs.FontSizeValue()*1.6) {
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 }
@@ -320,9 +332,7 @@ func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.Ch
 			s.Height(30), s.Gap(2), s.Align(s.Center),
 		).Label(msgs.ChatVersionStatus(active+1, total)).Children(func() {
 			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, msgs.ChatVersionPrev(), sessionRunning || active <= 0, -1)
-			ui.Text(fmt.Sprintf("%d / %d", active+1, total)).Style(
-				s.FontSize(12), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true),
-			).Unselectable()
+			ui.Text(fmt.Sprintf("%d / %d", active+1, total)).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true)).Unselectable()
 			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, msgs.ChatVersionNext(), sessionRunning || active >= total-1, +1)
 		})
 	}
@@ -330,11 +340,7 @@ func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.Ch
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
 	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
-		kit.IconButton(p, kit.IconButtonSpec{
-			Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw,
-			Label: msgs.RetryConfirmButton(), Tooltip: msgs.ChatRegenerateTooltip(),
-			Size: 30, IconSize: 15, Radius: p.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) },
-		})
+		kit.IconButton(p, kit.IconButtonSpec{Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw, Label: msgs.RetryConfirmButton(), Tooltip: msgs.ChatRegenerateTooltip(), Size: 30, IconSize: 15, Radius: p.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) }})
 	}
 	feedbackBtn := func(suffix string, offIcon, onIcon *ui.SVG, label string, val int) {
 		isActive := ui.NewMemo(func() bool { return feedbackSig.Get() == val })
@@ -364,29 +370,12 @@ func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.Ch
 	feedbackBtn("down", icons.ThumbsDown, icons.ThumbsDownFilled, msgs.ChatBadResponse(), -1)
 }
 
-func formatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {
-	return formatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)
+func formatTurnStatsBadge(stats *state.TurnFooterStats) (string, string) {
+	return cards.FormatTurnStatsBadge(stats)
 }
-
-func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (badge, tip string) {
-	if stats == nil || stats.TotalDuration <= 0 {
-		return "", ""
-	}
-	decode := stats.DecodeDuration
-	if decode <= 0 {
-		decode = stats.TotalDuration
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		badge = fmt.Sprintf("%s · %.1f tok/s", kit.FormatSpan(stats.TotalDuration), float64(stats.OutputTokens)/decode.Seconds())
-	} else {
-		badge = kit.FormatSpan(stats.TotalDuration)
-	}
-	var lines []string
-	if stats.ModelDuration > 0 && stats.RequestCount > 0 {
-		lines = append(lines, m.ChatTurnMetaSummary(kit.FormatSpan(stats.TotalDuration), kit.FormatSpan(stats.ModelDuration), stats.RequestCount))
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		lines = append(lines, m.ChatTurnMetaDecode(stats.OutputTokens, kit.FormatSpan(decode)))
-	}
-	return badge, strings.Join(lines, "\n")
+func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (string, string) {
+	return cards.FormatTurnStatsBadgeFor(m, stats)
+}
+func hoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
+	return cards.HoverColor(hovered, idle, hover)
 }

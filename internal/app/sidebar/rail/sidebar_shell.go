@@ -18,19 +18,7 @@ import (
 )
 
 func (a *view) sidebarTreeStructuralSig(groups *state.SidebarGroupsCache, tick uint64) uint64 {
-	h := kit.FnvMixUint64(groups.Sig, tick)
-	h = kit.FnvMixBool(h, sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyPinned))
-	h = kit.FnvMixBool(h, sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyProjects))
-	h = kit.FnvMixBool(h, sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyRecent))
-	for _, proj := range a.Projects {
-		h = kit.FnvMixString(h, proj.ID)
-		h = kit.FnvMixString(h, proj.Name)
-		h = kit.FnvMixBool(h, sidebarsess.IsSectionCollapsed(a.App, state.ProjectKeyPrefix+proj.ID))
-		if a.SessionList.ShownByProject != nil {
-			h = kit.FnvMixUint64(h, uint64(a.SessionList.ShownByProject[proj.ID]))
-		}
-	}
-	return h
+	return sidebarsess.SidebarTreeStructuralSig(a.App, groups, tick)
 }
 
 func (a *view) buildSidebarFooter(p theme.Palette, keyPrefix string) {
@@ -43,7 +31,7 @@ func (a *view) buildSidebarFooter(p theme.Palette, keyPrefix string) {
 }
 
 // buildSidebarInner 画侧栏顶部双自定义导航区、中部可滚动会话列表与底部左下角「设置」入口，供外置常驻侧栏与窄窗抽屉共用。
-func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.ScrollState, stickyBg s.Color, vibrantOuter bool, sidebarW float32) {
+func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.ScrollState, stickyBg s.Color, vibrantOuter ui.Reader[bool], sidebarW float32) {
 	ui.Effect(func() { sidebarsess.BeginSidebarHoverCardFrame(a.App, a.host.Sessions) })
 	m := locales.In(ui.Current().Locale())
 	reduced := a.ReduceMotion() || p.Reduced
@@ -69,7 +57,7 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 				).Children(func() {
 					customSidebar.BuildRailPageSidebar(p, m, state.PageSidebarReq{
 						PageID: pageID, KeyPrefix: keyPrefix, Width: sidebarW,
-						StickyBg: stickyBg, VibrantOuter: vibrantOuter, ReducedMotion: reduced,
+						StickyBg: stickyBg, VibrantOuter: vibrantOuter != nil && vibrantOuter.Peek(), ReducedMotion: reduced,
 					})
 				})
 				a.buildSidebarFooter(p, keyPrefix)
@@ -81,11 +69,14 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 		// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
 		scrollTopYSig := ui.NewSignal[float32](0)
 		applyStickyBg := func(el ui.Element) {
-			if !vibrantOuter {
+			if vibrantOuter == nil {
 				el.Style(s.Background(stickyBg))
 				return
 			}
 			alpha := anim.AnimateToOrJump(func() float32 {
+				if !vibrantOuter.Get() {
+					return 0
+				}
 				if scroll != nil && scroll.Y() > 1 {
 					if r := el.Bounds(); r.H > 0 && r.Y <= scrollTopYSig.Get()+14 {
 						return 1
@@ -94,6 +85,9 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 				return 0
 			}, anim.HoverFadeAnimation(), func() bool { return reduced })
 			el.Style(s.Dynamic(func() s.Attr {
+				if !vibrantOuter.Get() {
+					return s.Background(stickyBg)
+				}
 				av := alpha.Get()
 				if av <= 0.005 {
 					return s.Attr{}
@@ -147,10 +141,17 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 					return []s.Attr{s.Width(s.Fill), s.Padding(16, 0, 0, 0)}
 				}
 
+				sectionOpen := func(secKey string) func() bool {
+					return func() bool {
+						_ = a.Signals.Watch(kit.DomainSidebar)
+						return !sidebarsess.IsSectionCollapsed(a.App, secKey)
+					}
+				}
+
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10)).Children(func() {
 					if len(pinned) > 0 {
 						ui.Column().Key(keyPrefix + "sec-wrap-pinned").Style(sectionWrapAttrs()...).Children(func() {
-							open := !sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyPinned)
+							open := sectionOpen(state.SectionKeyPinned)
 							a.sectionHeader(keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, false, open, pinned, len(pinned), p, applyStickyBg, func() {
 								sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyPinned)
 							}, "", nil, nil)
@@ -163,7 +164,7 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 
 					// 「项目」分区在没有项目时也保留，创建第一个项目不必离开侧栏（对齐旧 Plume ProjectList.tsx）。
 					ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...).Children(func() {
-						open := !sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyProjects)
+						open := sectionOpen(state.SectionKeyProjects)
 						a.sectionHeader(keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, false, open, groups.AllProjectSessions, len(a.Projects), p, applyStickyBg, func() {
 							sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyProjects)
 						}, m.SidebarNewProject(), func() { projects.OpenProjectCreateDialog(a.App) }, func() {
@@ -173,7 +174,12 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 								a.SessionList.ProjectSortMenuOpen = next
 								a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 							}, nil)
-							sortBtn.Ref(&a.SessionList.ProjectSortBtnHandle)
+							if prev := a.SessionList.ProjectSortBtnHandle; prev != sortBtn {
+								a.SessionList.ProjectSortBtnHandle = sortBtn
+								if a.SessionList.ProjectSortMenuOpen {
+									ui.Current().Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+								}
+							}
 						})
 						anim.PlumeCollapse(keyPrefix+"col-projects", open, reduced, func() {
 							ui.Column().Style(s.Width(s.Fill)).Children(func() {
@@ -187,7 +193,7 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 
 					if len(loose) > 0 {
 						ui.Column().Key(keyPrefix + "sec-wrap-recent").Style(sectionWrapAttrs()...).Children(func() {
-							open := !sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyRecent)
+							open := sectionOpen(state.SectionKeyRecent)
 							a.sectionHeader(keyPrefix+"sec-recent", m.SidebarSectionChats(), true, true, open, loose, len(loose), p, applyStickyBg, func() {
 								sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
 							}, m.SidebarNewLooseChat(), a.openLooseNewChat, nil)
@@ -261,7 +267,7 @@ func (a *view) buildSidebarDrawer(p theme.Palette, topInset float32) {
 			kit.ApplyDialogShadow(drawer, p)
 			drawer.OverlayShortcut(0, ui.KeyEscape, closeDrawer)
 			drawer.Children(func() {
-				a.buildSidebarInner(p, "drawer-", kit.EnsureScroll(&a.SidebarDrawerScroll), p.SidebarSurface, false, drawerW)
+				a.buildSidebarInner(p, "drawer-", kit.EnsureScroll(&a.SidebarDrawerScroll), p.SidebarSurface, nil, drawerW)
 			})
 		})
 	})
@@ -272,11 +278,11 @@ func (a *view) buildSidebarDrawer(p theme.Palette, topInset float32) {
 func (a *view) buildSidebar(p theme.Palette, sidebarW, openProgress, topSpacerH float32) {
 	width := kit.SplitShellWidth(sidebarW, openProgress)
 	if width < 0.5 {
+		a.closeAnchoredSidebarMenus()
 		ui.Box().Key("sidebar-shell").Style(s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip))
 		return
 	}
-	vibrant := ui.Current().Vibrancy().Peek()
-	outerBg := p.WindowOuterColor(vibrant)
+	vibrancy := ui.Current().Vibrancy()
 
 	ui.Column().Key("sidebar-shell").Style(
 		s.Width(width), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
@@ -286,8 +292,10 @@ func (a *view) buildSidebar(p theme.Palette, sidebarW, openProgress, topSpacerH 
 		}
 		body := ui.Column().Key("sidebar-body").Style(s.Width(sidebarW), s.Grow(1), s.MinHeight(0), s.NoShrink(true))
 		if openProgress < 0.999 {
-			scrim := outerBg.Alpha(1 - openProgress)
-			body.DrawOver(func(painter *ui.Painter, r ui.Rect) { painter.Fill(r, scrim, 0) })
+			body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				scrim := p.WindowOuterColor(vibrancy.Peek()).Alpha(1 - openProgress)
+				painter.Fill(r, scrim, 0)
+			})
 		}
 		body.Children(func() {
 			contentAttrs := []s.Attr{s.Grow(1), s.Width(s.Fill), s.MinHeight(0)}
@@ -295,7 +303,7 @@ func (a *view) buildSidebar(p theme.Palette, sidebarW, openProgress, topSpacerH 
 				contentAttrs = append(contentAttrs, s.Pose(s.Transform{X: -12 * (1 - openProgress)}))
 			}
 			ui.Column().Key("sidebar-content").Style(contentAttrs...).IgnoreInput(!a.SidebarOpen).Children(func() {
-				a.buildSidebarInner(p, "", kit.EnsureScroll(&a.SidebarScroll), p.WindowBg, vibrant, sidebarW)
+				a.buildSidebarInner(p, "", kit.EnsureScroll(&a.SidebarScroll), p.WindowBg, vibrancy, sidebarW)
 			})
 		})
 	})
@@ -304,7 +312,7 @@ func (a *view) buildSidebar(p theme.Palette, sidebarW, openProgress, topSpacerH 
 // sectionHeader 对齐旧 Plume ProjectList.tsx 的 SectionLabel：
 // 28px 高、13px medium、折叠箭头紧跟标题后悬停显示并旋转 90°；折起时右侧显示状态摘要或数量，悬停动作按钮出现时让位。
 func (a *view) sectionHeader(
-	key, title string, first, held, open bool, sessions []session.Summary, count int,
+	key, title string, first, held bool, open func() bool, sessions []session.Summary, count int,
 	p theme.Palette, applyStickyBg func(ui.Element), onToggle func(), actionLabel string, onAction, extraActions func(),
 ) {
 	wrapAttrs := []s.Attr{s.Width(s.Fill)}
@@ -337,7 +345,7 @@ func (a *view) sectionHeader(
 					anim.RotatingChevronReveal(open, hoveredSig, 12, p.InkMuted, reduced)
 				}
 				ui.Spacer()
-				if !open {
+				ui.Show(func() bool { return !open() }, func() {
 					alpha := anim.AnimateToOrJump(func() float32 {
 						if (onAction != nil || extraActions != nil) && hoveredSig.Get() {
 							return 0
@@ -347,7 +355,7 @@ func (a *view) sectionHeader(
 					ui.Row().Key(key+"-summary").Style(
 						s.MinWidth(20), s.Justify(s.End), s.Align(s.Center), ui.LiveOpacity(alpha),
 					).Children(func() { sidebarsess.BuildGroupActivity(a.App, a.host.Sessions, sessions, count, p.InkFaint, p) })
-				}
+				})
 			})
 		}
 		if collapsible {

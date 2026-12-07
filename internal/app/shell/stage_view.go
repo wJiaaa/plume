@@ -23,110 +23,124 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const splitProgressSnapEps float32 = 0.002
-
-// snapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，消除回弹亚像素抖动导致的尾帧重排。
-func snapSplitProgress(raw float32, open bool) (progress float32, moving bool) {
-	progress = min(float32(1), max(float32(0), raw))
-	if open {
-		if progress >= 1-splitProgressSnapEps {
-			return 1, false
-		}
-		return progress, true
-	}
-	if progress <= splitProgressSnapEps {
-		return 0, false
-	}
-	return progress, true
+func snapSplitProgress(raw float32, open bool) (float32, bool) {
+	return panelframe.SnapSplitProgress(raw, open)
 }
 
 func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32) float32 {
 	if winW <= 0 {
 		return 1
 	}
-	actualSideW := curSidebarW
-	if actualSideW < 0.5 {
-		actualSideW = 0
+	if curSidebarW < 0.5 {
+		curSidebarW = 0
 	}
-	frameInnerW := max(float32(0), winW-actualSideW-leftInset-kit.CardInset-2)
-	actualPanelW := curPanelW
-	if actualPanelW < 0.5 && !a.Panels.PanelOpen {
-		actualPanelW = 0
+	if curPanelW < 0.5 && !a.Panels.PanelOpen {
+		curPanelW = 0
 	}
-	return max(float32(1), frameInnerW-actualPanelW)
+	return max(float32(1), max(float32(0), winW-curSidebarW-leftInset-kit.CardInset-2)-curPanelW)
 }
 
-type panelSlideLayout struct {
-	open, wantMax, maxMoving, fullyMaximized, singleStacked bool
-	panelProgress, maxProgress                              float32
+type topTitleKey struct {
+	show, hasStage, hasTop, isWS        bool
+	sid, title, projID, projName, wsCWD string
+	plugs                               int
 }
 
-type panelHorizontalGeometry struct {
-	regularInnerW, fullInnerW, targetInnerW, curPanelW, basePanelW, chatRemainingW float32
+func (a *app) topTitleKey() topTitleKey {
+	a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainPlugins)
+	var stage stateplugins.StageLayoutContributor
+	plugs := 0
+	if a.RT != nil && a.RT.Plugins != nil {
+		stage = a.RT.Plugins.ActiveStageLayout()
+		plugs = len(a.RT.Plugins.EnabledPlugins())
+	}
+	_, hasTop := stage.(stateplugins.StageTopRowContributor)
+	show := a.sessions.HasActiveChatTitle() && (stage == nil || hasTop)
+	if !show {
+		return topTitleKey{hasStage: stage != nil, hasTop: hasTop, plugs: plugs}
+	}
+	sid, title, projID, projName, wsCWD, isWS := a.CurrentID, "", "", "", "", false
+	if sid != "" {
+		title = a.sessions.SessionTitleByID(sid)
+	}
+	if pr := a.ProjectForSession(sid); pr != nil {
+		projID, projName = pr.ID, pr.Name
+	} else if sid != "" {
+		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
+			wsCWD, isWS = chatCWD, true
+		}
+	}
+	return topTitleKey{true, stage != nil, hasTop, isWS, sid, title, projID, projName, wsCWD, plugs}
 }
 
-func (sl panelSlideLayout) horizontalGeometry(frameInnerW, curSidebarW, panelW float32) panelHorizontalGeometry {
-	if sl.singleStacked {
-		return panelHorizontalGeometry{}
+func (a *app) stageColumnSigSlot(stageActive bool) float32 {
+	base, mode, share := a.ChatMaxWidth(), float32(0), a.ChatSplit.Share
+	if !stageActive && !a.Composer.Panes.IsSplit() {
+		return base
 	}
-	regularInnerW := max(float32(0), panelW-1)
-	fullInnerW := regularInnerW
-	if frameInnerW > 0 {
-		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
+	if stageActive {
+		mode += 10000
 	}
-	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.maxProgress)
-	if sl.maxProgress > 0 && sl.maxProgress < 1 {
-		targetInnerW = float32(math.Round(float64(targetInnerW)))
+	if a.Composer.Panes.IsSplit() {
+		mode += 20000
 	}
-	curPanelW := kit.SplitShellWidth(targetInnerW, sl.panelProgress)
-	return panelHorizontalGeometry{
-		regularInnerW: regularInnerW, fullInnerW: fullInnerW, targetInnerW: targetInnerW,
-		curPanelW: curPanelW, basePanelW: kit.SplitShellWidth(regularInnerW, sl.panelProgress),
-		chatRemainingW: max(float32(0), fullInnerW-curPanelW),
+	if share <= 0 {
+		share = 0.5
 	}
-}
-
-// buildFrozenStageSlot 为主舞台或 macOS 顶行包一层稳定键控槽位：全屏展开/折叠途中定宽裁剪并柔和淡隐，全程零重挂 content。
-func buildFrozenStageSlot(clipKey, innerKey string, baseW func() float32, freeze, clipCond func() bool, maxProgress func() float32, veilColor func() (s.Color, bool), content func()) {
-	clip := ui.Row().Key(clipKey).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
-		s.When(clipCond, s.Overflow(s.Clip)),
-	).IgnoreInput(clipCond)
-	clip.Children(func() {
-		inner := ui.Row().Key(innerKey).Style(
-			s.Height(s.Fill), s.Align(s.Stretch),
-			s.Dynamic(func() s.Attr {
-				if freeze() {
-					if w := baseW(); w > 0 {
-						return s.Of(s.Width(w), s.NoShrink(true))
-					}
-				}
-				return s.Of(s.Grow(1), s.MinWidth(0))
-			}),
-		)
-		inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			if col, ok := veilColor(); ok {
-				if mp := maxProgress(); mp > 0 {
-					painter.Fill(r, col.Alpha(min(float32(1), mp)), 0)
-				}
-			}
-		})
-		ui.Watch(maxProgress, func(_, _ float32) { inner.Repaint() })
-		inner.Children(content)
-	})
+	return base + mode + float32(math.Round(float64(share)*1000))
 }
 
 func (a *app) buildStageBodySlot(p theme.Palette, baseStageW func() float32, freeze func() bool, maxProgress func() float32, content func()) {
-	buildFrozenStageSlot("main-stage-clip", "main-stage-inner", baseStageW, freeze, freeze, maxProgress, func() (s.Color, bool) {
-		return p.Shell, freeze()
-	}, content)
+	panelframe.BuildFrozenStageSlot("main-stage-clip", "main-stage-inner", baseStageW, freeze, freeze, maxProgress, func() (s.Color, bool) { return p.Shell, freeze() }, content)
 }
 
 func (a *app) buildStageTopSlot(p theme.Palette, baseTopW func() float32, freeze func() bool, maxProgress func() float32, vibrancy ui.Reader[bool], content func()) {
-	clipCond := func() bool { return freeze() || maxProgress() > 0 }
-	buildFrozenStageSlot("stage-top-clip", "stage-top-inner", baseTopW, freeze, clipCond, maxProgress, func() (s.Color, bool) {
-		return p.WindowOuterColor(false), !vibrancy.Peek()
-	}, content)
+	panelframe.BuildFrozenStageSlot("stage-top-clip", "stage-top-inner", baseTopW, freeze, func() bool { return freeze() || maxProgress() > 0 }, maxProgress, func() (s.Color, bool) { return p.WindowOuterColor(false), !vibrancy.Peek() }, content)
+}
+
+func (a *app) buildChatStageContent(p theme.Palette, m locales.Messages, inCardChatTop bool, geomMemo *ui.Memo[shellFrameGeom]) {
+	singleChat := func() {
+		if !inCardChatTop {
+			chattranscript.BuildChatPane(&a.App, &a.chat.transcript, p)
+			return
+		}
+		ui.Column().Key("chat-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			titleMemo := ui.NewMemo(a.topTitleKey)
+			ui.Row().Key("chat-top-row").Style(
+				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6),
+				s.Padding(func() s.Edges { return s.Pad(0, geomMemo.Get().chatPadRight, 0, 10) }),
+				s.When(func() bool { return titleMemo.Get().show }, s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat))),
+			).Children(func() {
+				ui.DynamicOn(titleMemo.Get, func(tk topTitleKey) {
+					if tk.show {
+						a.Overlays.EnvCard.SyncStageWidth(geomMemo.Peek().stageW)
+						a.sessions.BuildChatTitleControl(p)
+						ui.Spacer().Style(s.MinWidth(4))
+						a.buildMainSessionToolbar(p, m)
+					}
+				})
+			})
+			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() { chattranscript.BuildChatPane(&a.App, &a.chat.transcript, p) })
+		})
+	}
+	stageActiveMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
+		return a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
+	})
+	ui.DynamicOn(stageActiveMemo.Get, func(active bool) {
+		if active && a.RT != nil && a.RT.Plugins != nil {
+			if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
+				g := geomMemo.Peek()
+				a.ChatSplit.StageW = g.stageW
+				ok := sl.BuildStageBody(p, g.stageW, g.stageH, a.makeStagePaneRenderer(p, g.chatPadRight))
+				a.ChatSplit.StageW = 0
+				if ok {
+					return
+				}
+			}
+		}
+		singleChat()
+	})
 }
 
 func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewState) {
@@ -144,12 +158,12 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 				return topKey{standalone: true, railID: ls.railPageID}
 			}
 			var splitTop bool
-			if !g.slide.fullyMaximized && a.RT != nil && a.RT.Plugins != nil {
+			if !g.slide.FullyMaximized && a.RT != nil && a.RT.Plugins != nil {
 				if ts, ok := a.RT.Plugins.ActiveStageLayout().(stateplugins.StageTopRowContributor); ok {
 					splitTop = ts.IsSplitRendered(ls.winW, g.stageW)
 				}
 			}
-			return topKey{fullyMax: g.slide.fullyMaximized, singleStacked: g.slide.singleStacked, splitTop: splitTop}
+			return topKey{fullyMax: g.slide.FullyMaximized, singleStacked: g.slide.SingleStacked, splitTop: splitTop}
 		})
 		ui.DynamicOn(topMemo.Get, func(tk topKey) {
 			if tk.standalone {
@@ -166,15 +180,14 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 			}
 			if !tk.fullyMax {
 				baseTopW := func() float32 {
-					g := vs.geomMemo.Get()
-					if g.curSidebarW < 0.5 {
+					if g := vs.geomMemo.Get(); g.curSidebarW < 0.5 {
 						return g.stageW + 1
+					} else {
+						return g.stageW
 					}
-					return g.stageW
 				}
-				freezeTop := func() bool { g := vs.geomMemo.Get(); return !g.slide.singleStacked && g.slide.maxProgress > 0 }
-				maxProg := func() float32 { return vs.geomMemo.Get().slide.maxProgress }
-				a.buildStageTopSlot(p, baseTopW, freezeTop, maxProg, vs.vibrancy, func() {
+				freezeTop := func() bool { g := vs.geomMemo.Get(); return !g.slide.SingleStacked && g.slide.MaxProgress > 0 }
+				a.buildStageTopSlot(p, baseTopW, freezeTop, func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, vs.vibrancy, func() {
 					if tk.splitTop {
 						ui.Dynamic(func() {
 							g := vs.geomMemo.Get()
@@ -190,14 +203,8 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 						s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6),
 						s.Padding(func() s.Edges { g := vs.geomMemo.Get(); return s.Pad(0, g.chatPadRight, 0, g.titlePadLeft) }),
 					).DragWindow().Children(func() {
-						ui.Dynamic(func() {
-							a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays, kit.DomainPlugins)
-							var stage stateplugins.StageLayoutContributor
-							if a.RT != nil && a.RT.Plugins != nil {
-								stage = a.RT.Plugins.ActiveStageLayout()
-							}
-							_, hasTop := stage.(stateplugins.StageTopRowContributor)
-							if a.sessions.HasActiveChatTitle() && (stage == nil || hasTop) {
+						ui.DynamicOn(a.topTitleKey, func(tk topTitleKey) {
+							if tk.show {
 								a.Overlays.EnvCard.SyncStageWidth(vs.geomMemo.Peek().stageW)
 								a.sessions.BuildChatTitleControl(p)
 								ui.Spacer().Style(s.MinWidth(4))
@@ -210,7 +217,7 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 			if !tk.singleStacked {
 				ui.Dynamic(func() {
 					ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-					panelframe.BuildPanelTopRow(&a.App, &a.panels.frame, p, 1+g.geom.targetInnerW, g.slide.panelProgress, g.slide.maxProgress, g.panelTopLeftPad, ls.panelTogglePad, ls.narrowDrawer)
+					panelframe.BuildPanelTopRow(&a.App, &a.panels.frame, p, 1+g.geom.TargetInnerW, g.slide.PanelProgress, g.slide.MaxProgress, g.panelTopLeftPad, ls.panelTogglePad, ls.narrowDrawer)
 				})
 			}
 		})
@@ -232,11 +239,10 @@ func (a *app) resolveStagePane(req stateplugins.PaneRenderReq) *pane.ChatPane {
 			m.Secondary = cp
 		}
 	}
-	cp.Mode = pane.ModeFull
+	cp.Mode, cp.SessionID = pane.ModeFull, req.SessionID
 	if req.IsChild {
 		cp.Mode = pane.ModeChild
 	}
-	cp.SessionID = req.SessionID
 	if req.Width > 0 {
 		cp.StageW = req.Width
 	}
@@ -268,9 +274,7 @@ func (a *app) buildStagePaneTitleControls(p theme.Palette, req stateplugins.Stag
 
 func (a *app) makeStageTitleRenderer(p theme.Palette) func(stateplugins.StagePaneTopRowReq) {
 	return func(req stateplugins.StagePaneTopRowReq) {
-		ui.Row().Key("split-"+req.PaneID+"-top-full").Style(
-			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, req.PadRight, 0, req.PadLeft),
-		).DragWindow().Children(func() { a.buildStagePaneTitleControls(p, req) })
+		ui.Row().Key("split-"+req.PaneID+"-top-full").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, req.PadRight, 0, req.PadLeft)).DragWindow().Children(func() { a.buildStagePaneTitleControls(p, req) })
 	}
 }
 
@@ -379,20 +383,16 @@ func (r *pluginEngineRunner) RunEngineTurn(ctx context.Context, pid string, req 
 	if onEv != nil {
 		emit = func(ev pluginruntime.EngineTurnEvent) {
 			onEv(turnctl.EngineTurnEvent{
-				TurnID: ev.TurnID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text,
-				ToolCallID: ev.ToolCallID, ToolName: ev.ToolName, ToolInput: ev.ToolInput, ToolOutput: ev.ToolOutput,
-				DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError,
-				Attempt: ev.Attempt, MaxAttempts: ev.MaxAttempts, RetryAfterMs: ev.RetryAfterMs,
-				UsedTokens: ev.UsedTokens, WindowTokens: ev.WindowTokens,
+				TurnID: ev.TurnID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text, ToolCallID: ev.ToolCallID, ToolName: ev.ToolName,
+				ToolInput: ev.ToolInput, ToolOutput: ev.ToolOutput, DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError,
+				Attempt: ev.Attempt, MaxAttempts: ev.MaxAttempts, RetryAfterMs: ev.RetryAfterMs, UsedTokens: ev.UsedTokens, WindowTokens: ev.WindowTokens,
 			})
 		}
 	}
 	res, err := r.rt.RunEngineTurn(ctx, pid, pluginruntime.EngineTurnInput{
-		TurnID: req.TurnID, SessionID: req.SessionID, EngineID: req.EngineID, ModelID: req.ModelID,
-		Text: req.Text, DisplayText: req.DisplayText, CWD: req.CWD, PermissionMode: req.PermissionMode,
-		ThinkingEffort: req.ThinkingEffort, ReadOnly: req.ReadOnly, Continue: req.Continue,
-		Action: req.Action, ResetSession: req.ResetSession, Attachments: atts,
-		SystemPromptAppend: req.SystemPromptAppend, Briefing: req.Briefing, MCPServers: mcps,
+		TurnID: req.TurnID, SessionID: req.SessionID, EngineID: req.EngineID, ModelID: req.ModelID, Text: req.Text, DisplayText: req.DisplayText,
+		CWD: req.CWD, PermissionMode: req.PermissionMode, ThinkingEffort: req.ThinkingEffort, ReadOnly: req.ReadOnly, Continue: req.Continue,
+		Action: req.Action, ResetSession: req.ResetSession, Attachments: atts, SystemPromptAppend: req.SystemPromptAppend, Briefing: req.Briefing, MCPServers: mcps,
 	}, emit)
 	return turnctl.EngineTurnResult(res), err
 }

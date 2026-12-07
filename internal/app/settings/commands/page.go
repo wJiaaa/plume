@@ -24,15 +24,15 @@ func BuildPage(p theme.Palette, m locales.Messages, st *State, host Host) {
 		return
 	}
 	st.ensureSignals()
-	choices := DeduplicateProjects(host.Projects)
 	reduced := host.Reduced || p.Reduced
 
 	ui.Column().Key("cmd-page").Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
-		buildScopeButton(p, m, st, choices, reduced)
+		buildScopeButton(p, m, st, host, reduced)
 
 		// 页面主体列表与诊断区随 st.pageRev 增量刷新；顶部 ScopeBtn 始终保持挂载以稳定锚点。
 		ui.Dynamic(func() {
 			_ = st.pageRev.Get()
+			choices := DeduplicateProjects(host.currentProjects())
 			activeProj := st.ActiveProject(choices)
 			activeCWD := ""
 			activeScope := commands.ScopeUser
@@ -56,7 +56,7 @@ func BuildPage(p theme.Palette, m locales.Messages, st *State, host Host) {
 	})
 }
 
-func buildScopeButton(p theme.Palette, m locales.Messages, st *State, choices []ProjectChoice, reduced bool) {
+func buildScopeButton(p theme.Palette, m locales.Messages, st *State, host Host, reduced bool) {
 	openSig := st.scopeMenuSig
 	btn := ui.ButtonBase().Key("cmd-scope-btn").
 		Style(
@@ -83,7 +83,7 @@ func buildScopeButton(p theme.Palette, m locales.Messages, st *State, choices []
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 			ui.Icon(func() *ui.SVG {
 				_ = st.pageRev.Get()
-				if st.ActiveProject(choices) != nil {
+				if st.ActiveProject(DeduplicateProjects(host.currentProjects())) != nil {
 					return icons.Folder
 				}
 				return icons.Monitor
@@ -91,7 +91,7 @@ func buildScopeButton(p theme.Palette, m locales.Messages, st *State, choices []
 
 			ui.Text(func() string {
 				_ = st.pageRev.Get()
-				if proj := st.ActiveProject(choices); proj != nil {
+				if proj := st.ActiveProject(DeduplicateProjects(host.currentProjects())); proj != nil {
 					return proj.Name
 				}
 				return m.CmdSourcePersonal()

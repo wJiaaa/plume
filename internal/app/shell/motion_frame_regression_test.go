@@ -14,6 +14,7 @@ import (
 
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/tokens/theme"
@@ -48,6 +49,7 @@ func TestPhase1MotionFramesThemeTransitionMonotonic(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = true
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.notifyAll()
 	h.tester.SetDark(false)
 	// 先收敛在纯浅色稳态。
 	for range 25 {
@@ -126,6 +128,7 @@ func TestPhase1MotionFramesSidebarStickyAndToastStability(t *testing.T) {
 			}
 		}
 	}
+	h.notifyAll()
 	h.settle()
 	h.tester.Frame()
 	if h.tester.HasText("进行中") || !h.tester.HasText("StickyProj") {
@@ -136,7 +139,7 @@ func TestPhase1MotionFramesSidebarStickyAndToastStability(t *testing.T) {
 	h.app.EnqueueToast(ui.Toast{ID: "sync-fail", Title: "同步失败示例", Type: "error"})
 	h.app.EnqueueToast(ui.Toast{ID: "sync-fail", Title: "同步失败示例", Type: "error"})
 	for frame := 0; frame < 15; frame++ {
-		h.app.SidebarScroll.Y = float32(frame * 16)
+		kit.EnsureScroll(&h.app.SidebarScroll).ScrollTo(0, float32(frame*16))
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 	}
@@ -168,6 +171,7 @@ func TestPhase1MotionFramesTerminalSyncWithTheme(t *testing.T) {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.notifyAll()
 	h.tester.SetDark(false)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)

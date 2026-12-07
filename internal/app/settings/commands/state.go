@@ -62,6 +62,7 @@ type State struct {
 // Host 注入宿主项目列表、内置命令列表与实际 IO/桌面动作回调。
 type Host struct {
 	Projects       []ProjectChoice
+	ProjectsFn     func() []ProjectChoice
 	Builtins       []BuiltinItem
 	DataDir        string
 	Reduced        bool
@@ -71,6 +72,13 @@ type Host struct {
 	OnCreate       func(name string, scope commands.Scope, cwd string)
 	OnRemove       func(cmd commands.DiskCommand, cwd string)
 	OnScopeChanged func(cwd string)
+}
+
+func (h Host) currentProjects() []ProjectChoice {
+	if h.ProjectsFn != nil {
+		return h.ProjectsFn()
+	}
+	return h.Projects
 }
 
 func (s *State) ensureSignals() {

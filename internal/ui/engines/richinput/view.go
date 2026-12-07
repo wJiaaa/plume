@@ -357,8 +357,9 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		})
 	}
 	if opts.Chips != nil || opts.ChipsVersion != nil {
+		wrapSize := wrap.Size()
 		ui.Watch(func() int {
-			_ = wrap.Size().Get()
+			_ = wrapSize.Get()
 			chips := opts.chips()
 			return opts.chipsVersion() ^ len(chips)
 		}, func(_, _ int) {

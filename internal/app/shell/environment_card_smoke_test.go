@@ -46,6 +46,7 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 	h.settle()
 
 	m := locales.In("zh-Hans")
@@ -114,7 +115,7 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 		t.Fatalf("测试夹具期望第二轮气泡在卡片下方: bubbleY=%.1f cardBottom=%.1f", secondBubbleRect.Y, cardBottom)
 	}
 	// 悬停到第二轮用户气泡触发其底部操作行，再点击紧邻右下角的编辑按钮。
-	h.tester.Move(secondBubbleRect.X+secondBubbleRect.W-10, secondBubbleRect.Y+secondBubbleRect.H/2)
+	h.tester.MoveTo(ui.Point{X: secondBubbleRect.X + secondBubbleRect.W - 10, Y: secondBubbleRect.Y + secondBubbleRect.H/2})
 	h.settle()
 	// 第二轮操作行位于气泡底部下方约 16px，编辑按钮靠气泡右端。
 	// 从右向左扫描找到最后一个匹配区域或直接定位右侧操作按钮（时间、复制、撤回、编辑、分叉：编辑为倒数第二颗 26px 按钮）。
@@ -124,7 +125,7 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 		t.Fatalf("穿透点击坐标应落在卡片下方空白通道内: click=(%.1f,%.1f) cardLeft=%.1f cardBottom=%.1f editRect=%+v",
 			editX, editY, cardLeft, cardBottom, editRect)
 	}
-	h.tester.ClickAt(editX, editY)
+	h.tester.ClickAt(ui.Point{X: editX, Y: editY})
 	h.settle()
 	if !lastUser.InlineEditing {
 		t.Fatalf("点击环境卡片下方空白通道应穿透命中下方用户消息编辑按钮（click=(%.1f,%.1f)）", editX, editY)
@@ -139,6 +140,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	now := time.Now().UnixMilli()
@@ -160,7 +162,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	}
 
 	// 右键卡片打开「显示哪些内容」菜单。
-	h.tester.RightClickAt(openInRect.X+openInRect.W/2, openInRect.Y+openInRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: openInRect.X + openInRect.W/2, Y: openInRect.Y + openInRect.H/2})
 	h.settle()
 	if !h.app.Overlays.EnvCard.SectionsMenu {
 		t.Fatalf("右键环境卡片应打开「显示哪些内容」菜单")
@@ -171,7 +173,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	}
 
 	// 取消勾选首项「打开方式」：卡片进入空态「选择显示的内容」，菜单保持打开，偏好记录隐藏项。
-	h.tester.ClickAt(popRect.X+popRect.W/2, popRect.Y+40)
+	h.tester.ClickAt(ui.Point{X: popRect.X + popRect.W/2, Y: popRect.Y + 40})
 	h.settle()
 	if h.app.Prefs.EnvironmentCard == nil || !h.app.Prefs.EnvironmentCard.IsHidden(envview.SectionOpenIn) {
 		t.Fatalf("取消勾选后 prefs.EnvironmentCard 应隐藏 openIn: %+v", h.app.Prefs.EnvironmentCard)
@@ -196,7 +198,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	if !ok {
 		t.Fatalf("菜单保持打开时应能再次定位 %q", m.EnvSectionsTitle())
 	}
-	h.tester.ClickAt(popRect.X+popRect.W/2, popRect.Y+40)
+	h.tester.ClickAt(ui.Point{X: popRect.X + popRect.W/2, Y: popRect.Y + 40})
 	h.settle()
 	if h.app.Prefs.EnvironmentCard == nil || h.app.Prefs.EnvironmentCard.IsHidden(envview.SectionOpenIn) {
 		t.Fatalf("再次点击应恢复 openIn 显示: %+v", h.app.Prefs.EnvironmentCard)
@@ -233,6 +235,7 @@ func TestEnvironmentCardDarkModeAndReducedMotion(t *testing.T) {
 	h.app.setThemeSource(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.Prefs.ReduceMotion = "on"
+	h.app.Signals.Notify()
 	h.settle()
 
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
@@ -286,6 +289,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 			h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: cardOpen}
 			h.app.setGateway(testGateway)
+			h.app.Signals.Notify()
 
 			now := time.Now().UnixMilli()
 			seedEnvironmentSession(t, h, "环境卡片重排探针", cwd, []llm.Message{
@@ -313,7 +317,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 
 			view := h.app.CurrentView()
 			closedListW := view.SelQuote.ListRect.W
-			panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, tmpFile)
+			panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, tmpFile)
 
 			var total, maxD time.Duration
 			over16, over33 := 0, 0
@@ -363,6 +367,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	now := time.Now().UnixMilli()
@@ -402,7 +407,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到消息文本")
 	}
-	h.tester.ClickAt(msgRect.X+10, msgRect.Y+msgRect.H/2)
+	h.tester.ClickAt(ui.Point{X: msgRect.X + 10, Y: msgRect.Y + msgRect.H/2})
 	h.settle()
 	if !h.app.Overlays.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
 		t.Fatalf("宽屏并排态点击左栏正文不应关闭环境卡片")
@@ -410,6 +415,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 
 	// 2. 展开左侧边栏（stageW 跌破 1000px）：自动收起且不覆写 Prefs.Open。
 	h.app.SidebarOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText(revealLabel) || h.app.Overlays.EnvCard.DockedActive || h.app.Overlays.EnvCard.OverlayOpen {
 		t.Fatalf("跌破并排阈值后应自动收起环境卡片: docked=%v overlay=%v", h.app.Overlays.EnvCard.DockedActive, h.app.Overlays.EnvCard.OverlayOpen)
@@ -441,7 +447,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	if !ok {
 		t.Fatalf("窄屏找不到消息文本")
 	}
-	h.tester.ClickAt(msgRect.X+10, msgRect.Y+msgRect.H/2)
+	h.tester.ClickAt(ui.Point{X: msgRect.X + 10, Y: msgRect.Y + msgRect.H/2})
 	h.settle()
 	if h.app.Overlays.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
 		t.Fatalf("窄屏悬浮态点击卡片外部应自动关闭")
@@ -479,6 +485,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 
 	// 4. 重新收起左侧边栏回到宽屏：自动恢复并排显示。
 	h.app.SidebarOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.Overlays.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
 		t.Fatalf("回到宽屏后应依据 Prefs.Open=true 自动恢复并排显示: docked=%v texts=%q", h.app.Overlays.EnvCard.DockedActive, h.tester.Texts())
@@ -486,6 +493,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 
 	// 5. 关闭减弱动效验证宽屏开关时中间会话窗的平滑弹簧过渡（非单帧瞬跳）。
 	h.app.Prefs.ReduceMotion = "off"
+	h.app.Signals.Notify()
 	h.settle()
 	openListW := view.SelQuote.ListRect.W
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {

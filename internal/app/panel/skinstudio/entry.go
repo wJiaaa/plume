@@ -20,6 +20,7 @@ type Host struct {
 
 	backdrop         *backdropRuntime
 	quickCardHovered bool
+	dialogTrack      theme.DialogMotionTrack
 }
 
 func (h *Host) orEmpty() *Host {

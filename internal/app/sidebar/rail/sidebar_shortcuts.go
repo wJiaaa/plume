@@ -371,3 +371,23 @@ func (a *view) buildSidebarShortcutRow(
 	})
 	ui.Show(func() bool { return showDrop(false) }, func() { drawShortcutDropLine(keyPrefix+"sc-drop-after-"+item.ID, p.Accent) })
 }
+
+func (a *view) closeAnchoredSidebarMenus() {
+	if (a.Workspace.ProjectMenu != nil && !a.Workspace.ProjectMenu.FromPoint) ||
+		(a.SessionList.Menu != nil && !a.SessionList.Menu.FromPoint && !a.SessionList.Menu.BelowAnchor) {
+		ui.Current().Post(func() {
+			changed := false
+			if a.Workspace.ProjectMenu != nil && !a.Workspace.ProjectMenu.FromPoint {
+				a.Workspace.ProjectMenu = nil
+				changed = true
+			}
+			if a.SessionList.Menu != nil && !a.SessionList.Menu.FromPoint && !a.SessionList.Menu.BelowAnchor {
+				a.CloseSessionMenu()
+				changed = true
+			}
+			if changed {
+				a.Signals.Notify(kit.DomainOverlays)
+			}
+		})
+	}
+}

@@ -42,6 +42,8 @@ type Host struct {
 	OpenSubagentTask        func(sessionID, taskID string)
 	OpenSideChatSession     func(parentID, sideID string)
 	OpenPreviewArtifact     func(sessionID, snapID string)
+
+	pendingTermFocusID int
 }
 
 func (h *Host) orEmpty() *Host {

@@ -180,8 +180,9 @@ func acSourceLabel(m locales.Messages, sourceKind string) string {
 
 func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedSig uint64) {
 	sessionsSig = 14695981039346656037
+	sid := pc.sid()
 	for _, s := range a.Sessions {
-		if s.Archived || s.ID == pc.sid {
+		if s.Archived || s.ID == sid {
 			continue
 		}
 		sessionsSig = kit.FnvMixString(sessionsSig, s.ID)
@@ -207,8 +208,8 @@ func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, que
 	reg := a.RT.Plugins
 	mentions := reg.MentionItems(stateplugins.MentionQuery{
 		PaneID:    pc.cp.ID,
-		SessionID: pc.sid,
-		CWD:       pc.cwd,
+		SessionID: pc.sid(),
+		CWD:       pc.cwd(),
 		Query:     query,
 	}, m)
 	if len(mentions) == 0 {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatrun "plume/internal/app/chat/running"
@@ -28,7 +29,7 @@ func openPreviewTabs(t *testing.T, h *harness, names ...string) []*state.PanelTa
 		if err := os.WriteFile(p, []byte("package demo\n// "+name+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, p)
+		panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, p)
 		out = append(out, h.app.ActivePanelTab())
 	}
 	h.settle()
@@ -87,7 +88,7 @@ func TestSidePanelHeaderLayoutAndRightActionPartition(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到 alpha.go 标签")
 	}
-	h.tester.ClickAt(alphaRect.X+2, alphaRect.Y+alphaRect.H/2)
+	h.tester.ClickAt(ui.Point{X: alphaRect.X + 2, Y: alphaRect.Y + alphaRect.H/2})
 	h.tester.Frame()
 	if panelframe.PanelTabLabel(h.app.ActivePanelTab()) != "alpha.go" {
 		t.Fatalf("点击标签左缘内边距应选中 alpha.go，实际 %q", panelframe.PanelTabLabel(h.app.ActivePanelTab()))
@@ -117,8 +118,8 @@ func TestSidePanelHeaderLayoutAndRightActionPartition(t *testing.T) {
 	if addAfter.X+addAfter.W > popAfter.X-3 {
 		t.Fatalf("溢出后 + 按钮不应压到右侧操作区：add=%v pop=%v", addAfter, popAfter)
 	}
-	if h.app.Panels.PanelTabScroll.MaxX <= 20 {
-		t.Fatalf("6 个长标签在默认面板宽下应产生横向溢出：MaxX=%v", h.app.Panels.PanelTabScroll.MaxX)
+	if h.app.Panels.PanelTabScroll == nil || h.app.Panels.PanelTabScroll.MaxX() <= 20 {
+		t.Fatalf("6 个长标签在默认面板宽下应产生横向溢出：MaxX=%v", h.app.Panels.PanelTabScroll.MaxX())
 	}
 }
 
@@ -134,20 +135,20 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 		"file-five-longname.go",
 		"file-six-longname.go",
 	)
-	if h.app.Panels.PanelTabScroll.MaxX <= 50 {
-		t.Fatalf("前置条件失败：标签条未发生足够横向溢出 MaxX=%v", h.app.Panels.PanelTabScroll.MaxX)
+	if h.app.Panels.PanelTabScroll == nil || h.app.Panels.PanelTabScroll.MaxX() <= 50 {
+		t.Fatalf("前置条件失败：标签条未发生足够横向溢出 MaxX=%v", h.app.Panels.PanelTabScroll.MaxX())
 	}
 
 	// 1. 新开的最后一个标签处于激活态，应自动滚入视野（X > 0）。
-	if h.app.Panels.PanelTabScroll.X <= 0 {
-		t.Fatalf("新增并激活末尾标签后应自动向右滚入视野，实际 X=%v MaxX=%v", h.app.Panels.PanelTabScroll.X, h.app.Panels.PanelTabScroll.MaxX)
+	if h.app.Panels.PanelTabScroll.X() <= 0 {
+		t.Fatalf("新增并激活末尾标签后应自动向右滚入视野，实际 X=%v MaxX=%v", h.app.Panels.PanelTabScroll.X(), h.app.Panels.PanelTabScroll.MaxX())
 	}
 
 	// 2. 切回第一个标签时，自动滚回左端视野。
-	panelframe.SelectPanelTab(&h.app.App, &h.app.panels.frame, nil, tabs[0].Id)
+	panelframe.SelectPanelTab(&h.app.App, &h.app.panels.frame, tabs[0].Id)
 	h.settle()
-	if h.app.Panels.PanelTabScroll.X > 1 {
-		t.Fatalf("切换到首标签后应自动滚回最左端，实际 X=%v", h.app.Panels.PanelTabScroll.X)
+	if h.app.Panels.PanelTabScroll.X() > 1 {
+		t.Fatalf("切换到首标签后应自动滚回最左端，实际 X=%v", h.app.Panels.PanelTabScroll.X())
 	}
 
 	// 3. 普通鼠标垂直滚轮（不按 Shift）直接横向滚动标签条；Ctrl+滚轮与 Shift+滚轮不重复拦截。
@@ -155,17 +156,17 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到首标签")
 	}
-	if panelframe.HandlePanelTabScrollInput(&h.app.App, ui.InputEvent{Kind: ui.InputScroll, DY: 90, Mods: ui.Ctrl, Time: h.tester.Now()}, false) {
+	if panelframe.HandlePanelTabScrollInput(&h.app.App, ui.ScrollEvent{DY: 90, Mods: ui.Ctrl}, false) {
 		t.Fatal("Ctrl+滚轮应放行给缩放，不应被标签条消费")
 	}
-	if panelframe.HandlePanelTabScrollInput(&h.app.App, ui.InputEvent{Kind: ui.InputScroll, DY: 90, Mods: ui.Shift, Time: h.tester.Now()}, false) {
+	if panelframe.HandlePanelTabScrollInput(&h.app.App, ui.ScrollEvent{DY: 90, Mods: ui.Shift}, false) {
 		t.Fatal("Shift+滚轮应放行给 MyGo 原生横滚，避免重复滚动")
 	}
 	wheelX, wheelY := firstRect.X+20, firstRect.Y+firstRect.H/2
-	h.tester.Move(wheelX, wheelY)
-	h.tester.Wheel(wheelX, wheelY, 0, 90)
+	h.tester.MoveTo(ui.Point{X: wheelX, Y: wheelY})
+	h.tester.Wheel(ui.Point{X: wheelX, Y: wheelY}, 0, 90, false, 0)
 	h.tester.Advance(300 * time.Millisecond)
-	scrolledX := h.app.Panels.PanelTabScroll.X
+	scrolledX := h.app.Panels.PanelTabScroll.X()
 	if scrolledX <= 20 {
 		t.Fatalf("普通垂直滚轮应直接横向滚动标签条，实际 X=%v", scrolledX)
 	}
@@ -173,19 +174,19 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	// 4. 后续帧重建不应强制把用户手动滚走的滚动条拉回当前标签。
 	h.tester.Frame()
 	h.tester.Frame()
-	assertNear(t, "手动滚走后不应被强行拉回", h.app.Panels.PanelTabScroll.X, scrolledX)
+	assertNear(t, "手动滚走后不应被强行拉回", h.app.Panels.PanelTabScroll.X(), scrolledX)
 
 	// 5. 触摸板原生横向滚动后的 250ms 窗口内，垂直分量不重复叠加；滚回 0 以便中键测试首标签。
-	h.tester.Scroll(wheelX, wheelY, 15, 0)
-	afterNativeX := h.app.Panels.PanelTabScroll.X
-	h.tester.Scroll(wheelX, wheelY, 0, 40)
-	assertNear(t, "触摸板横划窗口内垂直抖动不应叠加横滚", h.app.Panels.PanelTabScroll.X, afterNativeX)
+	h.tester.Scroll(ui.Point{X: wheelX, Y: wheelY}, 15, 0)
+	afterNativeX := h.app.Panels.PanelTabScroll.X()
+	h.tester.Scroll(ui.Point{X: wheelX, Y: wheelY}, 0, 40)
+	assertNear(t, "触摸板横划窗口内垂直抖动不应叠加横滚", h.app.Panels.PanelTabScroll.X(), afterNativeX)
 
 	h.tester.Advance(300 * time.Millisecond)
-	h.tester.Wheel(wheelX, wheelY, 0, -500)
+	h.tester.Wheel(ui.Point{X: wheelX, Y: wheelY}, 0, -500, false, 0)
 	h.tester.Advance(300 * time.Millisecond)
-	if h.app.Panels.PanelTabScroll.X > 1 {
-		t.Fatalf("反向滚轮应滚回左端，实际 X=%v", h.app.Panels.PanelTabScroll.X)
+	if h.app.Panels.PanelTabScroll.X() > 1 {
+		t.Fatalf("反向滚轮应滚回左端，实际 X=%v", h.app.Panels.PanelTabScroll.X())
 	}
 
 	// 6. 中键按下后拖出标签再松开不应关闭标签；在标签内完成中键点击应关闭该标签。
@@ -194,16 +195,16 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 		t.Fatal("找不到第二个标签")
 	}
 	midX, midY := secondRect.X+secondRect.W/2, secondRect.Y+secondRect.H/2
-	h.tester.PressButton(2, midX, midY)
-	h.tester.Move(midX, midY+120)
-	h.tester.ReleaseButton(2, midX, midY+120)
+	h.tester.PressButton(ui.Point{X: midX, Y: midY}, 2, 1)
+	h.tester.MoveTo(ui.Point{X: midX, Y: midY + 120})
+	h.tester.ReleaseButton(ui.Point{X: midX, Y: midY + 120}, 2)
 	h.tester.Frame()
 	if len(h.app.Panels.PanelTabs) != 6 {
 		t.Fatalf("中键拖出标签外松开不应关闭标签，当前 tabs=%d", len(h.app.Panels.PanelTabs))
 	}
 
-	h.tester.PressButton(2, midX, midY)
-	h.tester.ReleaseButton(2, midX, midY)
+	h.tester.PressButton(ui.Point{X: midX, Y: midY}, 2, 1)
+	h.tester.ReleaseButton(ui.Point{X: midX, Y: midY}, 2)
 	h.settle()
 	if len(h.app.Panels.PanelTabs) != 5 {
 		t.Fatalf("中键点击标签应关闭该标签，期望 5 个，实际 %d", len(h.app.Panels.PanelTabs))
@@ -250,8 +251,8 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	}
 	// 全屏时右侧面板调宽热区禁用。
 	panelDividerX := float32(1240) - kit.CardInset - state.NormalizePanelWidth(h.app.Prefs.PanelWidth)
-	h.tester.Move(panelDividerX, 300)
-	if h.tester.Cursor() == ui.CursorResizeColumn {
+	h.tester.MoveTo(ui.Point{X: panelDividerX, Y: 300})
+	if h.tester.Cursor() == s.CursorResizeColumn {
 		t.Fatal("全屏模式下不应触发分栏调宽光标")
 	}
 
@@ -297,14 +298,14 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	}
 
 	// 5. 终端全屏且焦点在终端 PTY 时，按 Esc 交给终端而不强制退出全屏。
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame, nil)
+	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
 	h.settle()
 	if err := h.tester.Click("全屏"); err != nil {
 		t.Fatalf("终端标签点击全屏失败：%v", err)
 	}
 	h.settle()
 	// 点击终端正文区域聚焦 PTY。
-	h.tester.ClickAt(600, 360)
+	h.tester.ClickAt(ui.Point{X: 600, Y: 360})
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
@@ -329,12 +330,12 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	}
 
 	// 7. 窄窗（< compactWindowWidth）下隐藏全屏按钮，拉宽后重新显示。
-	h.tester.SetSize(int(kit.CompactWindowWidth)-60, 760)
+	h.tester.Resize(kit.CompactWindowWidth-60, 760)
 	h.tester.Frame()
 	if _, ok := h.tester.Find("全屏"); ok {
 		t.Fatal("窄窗模式下不应显示全屏按钮")
 	}
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.Frame()
 	if _, ok := h.tester.Find("全屏"); !ok {
 		t.Fatal("恢复宽窗后应重新显示全屏按钮")
@@ -388,8 +389,9 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 		h.app.Prefs.ReduceMotion = "off"
 		h.app.SidebarOpen = true
 		h.app.Panels.PanelOpen = false
+		h.notifyAll()
 		// 940x660 + 侧栏展开：非 compact（全屏按钮可见），右侧可用宽 940-248-8=684 < 720 且高度充足，触发单屏上下排。
-		h.tester.SetSize(940, 660)
+		h.tester.Resize(940, 660)
 		h.settle()
 		chatBefore := h.app.ActivePane().PaneRect
 		if chatBefore.W < 600 {
@@ -401,7 +403,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 
 	t.Run("OpenStaysBottomWithoutRemountReplay", func(t *testing.T) {
 		h, chatBefore, shellBg := newNarrowHarness(t)
-		greetText := chatrun.Greeting(h.tester.Now())
+		greetText := chatrun.Greeting(h.now())
 		greetBefore, ok := h.tester.Find(greetText)
 		if !ok {
 			t.Fatalf("初始欢迎页应可见问候语 %q，texts=%q", greetText, h.tester.Texts())
@@ -436,7 +438,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 
 	t.Run("CloseSlidesDownWithoutRightTeleportOrHeaderOverlap", func(t *testing.T) {
 		h, chatBefore, shellBg := newNarrowHarness(t)
-		greetLabel := chatrun.Greeting(h.tester.Now())
+		greetLabel := chatrun.Greeting(h.now())
 		if err := h.tester.Click("打开面板"); err != nil {
 			t.Fatalf("点击打开面板失败：%v", err)
 		}

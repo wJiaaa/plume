@@ -163,6 +163,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 			h.app.Sessions[i].ProjectID = proj.ID
 		}
 	}
+	h.app.Signals.Notify()
 	if err := h.app.RT.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
 		{ID: "sc-dev", Name: "Dev NoURL", Command: "echo dev", StopOnArchive: true},
 	}, ""); err != nil {
@@ -173,7 +174,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	h.app.RT.TermExec = stubExec
 
 	// 1. UI 主线程启动脚本：必须命中 RunFromUIWithExit 而非阻塞 Run。
-	turnhost.RunProjectScript(&h.app.App, nil, sid, proj.ID, cwd, "sc-dev")
+	turnhost.RunProjectScript(&h.app.App, sid, proj.ID, cwd, "sc-dev")
 	if stubExec.runFromUI != 1 || stubExec.runBlocked != 0 {
 		t.Fatalf("RunProjectScript 必须走 RunFromUIWithExit 防主线程死锁: ui=%d blocked=%d", stubExec.runFromUI, stubExec.runBlocked)
 	}
@@ -199,7 +200,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	}
 
 	// 4. 再次运行后模拟脚本自然退出：onExit 应经 Update 自动清理 RunningScripts[sid]。
-	turnhost.RunProjectScript(&h.app.App, nil, sid, proj.ID, cwd, "sc-dev")
+	turnhost.RunProjectScript(&h.app.App, sid, proj.ID, cwd, "sc-dev")
 	tabID2 := h.app.AgentRuntime.RunningScripts[sid].JobID
 	stubExec.triggerExit(tabID2, 0)
 	h.applyUntil("脚本退出自动清理 RunningScripts", func() bool {
@@ -339,6 +340,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 			Fields:  []content.FormField{{Name: "secret_env", Label: "环境名", Type: "string", Required: true}},
 		},
 	}, func(mcp.ElicitAnswer) error { return nil })
+	h.app.Signals.Notify()
 	h.settle()
 
 	textsOnS2 := h.tester.Texts()
@@ -359,6 +361,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 		t.Fatalf("切回源会话后应渲染完整 Elicitation 表单，画面=%q", h.tester.Texts())
 	}
 	h.app.AgentRuntime.Elicitation.Close()
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 验证 startTurn 收尾调用 Wakeups.MarkTurnEnded 解除周期 Cron 防叠发锁（先红后绿）：
@@ -461,6 +464,7 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	stopped := false
 	h.app.Views[sid].Cancel = func() { stopped = true }
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.Signals.Notify()
 	h.settle()
 	for _, info := range h.tester.AccessAll() {
 		if info.Name == "旧对话专属标题XYZ" && (info.Bounds.Y < kit.MainToolbarHeight || info.Bounds.X >= kit.SidebarDefaultWidth) {
@@ -469,11 +473,13 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	}
 	prevSidebarOpen := h.app.SidebarOpen
 	h.app.SidebarOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
 		t.Fatalf("收起侧栏后扩展页不得残留旧对话标题，画面=%q", h.tester.Texts())
 	}
 	h.app.SidebarOpen = prevSidebarOpen
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -542,6 +548,7 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	}
 	h.app.AgentRuntime.HookRunsModal.Close()
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 4. UI P1-8：验证自定义 /命令展开走 discoverManagedSkills（被禁用技能不得被注入）。
@@ -629,20 +636,23 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 	// 1. UI P1-3：窄窗（< 820px）下在对话页展开侧栏会显示侧栏抽屉；切到扩展页后绝不可再渲染侧栏抽屉遮挡正文。
 	m := locales.In("zh-Hans")
 	h.app.SidebarOpen = true
-	h.tester.SetSize(int(kit.CompactWindowWidth)-60, 760)
+	h.app.Signals.Notify()
+	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); !ok {
 		t.Fatalf("窄窗对话页开启侧栏时应渲染侧栏抽屉")
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.Signals.Notify()
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); ok {
 		t.Fatalf("窄窗切到「扩展」页时严禁渲染侧栏抽屉遮挡扩展正文，texts=%q", h.tester.Texts())
 	}
 
 	// 恢复宽窗验证扩展页快捷键协调。
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.app.AgentRuntime.LeaveExtensions()
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 先打开一个真实终端面板标签。
@@ -658,6 +668,7 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 
 	// 2. 切到扩展页后按终端搜索快捷键（macOS ⌘F / 其他 Ctrl+Shift+F）：应留在扩展页且不打开隐藏的终端搜索栏。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.Signals.Notify()
 	h.settle()
 	if runtime.GOOS == "darwin" {
 		h.tester.Key(ui.Cmd, ui.KeyF)
@@ -685,6 +696,7 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 	}
 	for _, tc := range cases {
 		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+		h.app.Signals.Notify()
 		h.settle()
 		h.tester.Key(tc.mods, tc.key)
 		h.settle()
@@ -694,6 +706,7 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.app.SidebarOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
@@ -721,6 +734,7 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 			Fields:  []content.FormField{{Name: "api_key", Label: "私密令牌", Type: "string", Required: true}},
 		},
 	}, func(mcp.ElicitAnswer) error { return nil })
+	h.app.Signals.Notify()
 	h.settle()
 
 	welcomeTexts := h.tester.Texts()

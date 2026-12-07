@@ -261,12 +261,31 @@ func (a *view) finishPanelDrag() {
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
 func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
+	c := currentUIContext()
 	m := locales.In(currentLocale())
+	liveWinW := func() float32 {
+		if c != nil {
+			if w := c.Size().Get().Width; w > 0 {
+				return w
+			}
+		}
+		return winW
+	}
+	liveSideW := func(ww float32) float32 {
+		if !a.SidebarOpen || (ww > 0 && ww < kit.CompactWindowWidth) {
+			return 0
+		}
+		mw := kit.SidebarMaxWidth
+		if ww > 0 {
+			mw = max(kit.SidebarMinWidth, min(kit.SidebarMaxWidth, ww-kit.ContentMinWidth-kit.CardInset))
+		}
+		return min(max(state.NormalizeSidebarWidth(a.Prefs.SidebarWidth), kit.SidebarMinWidth), mw)
+	}
 	prefPtr := &a.Prefs.PanelWidth
 	defW := kit.PanelDefaultWidth
 	onCommit := func() {
 		a.SavePreferences()
-		a.Signals.Notify(kit.DomainLayout)
+		a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 	}
 	onReset := func() {
 		a.Prefs.PanelWidth = kit.PanelDefaultWidth
@@ -281,7 +300,7 @@ func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, p
 		defW = min(maxPanelW, max(minPanelW, defaultTarget))
 		onCommit = func() {
 			a.syncPanelPersistence()
-			a.Signals.Notify(kit.DomainLayout)
+			a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 		}
 		onReset = func() {
 			st.Width = 0
@@ -302,9 +321,21 @@ func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, p
 		PrefWidth:    prefPtr,
 		Active:       activeSig,
 		InvertDelta:  true,
-		LeftX:        func(w float32) float32 { return winW - kit.CardInset - w - 4 },
+		DynamicBounds: func() (float32, float32, float32, float32) {
+			_ = a.Signals.Watch(kit.DomainLayout)
+			ww := liveWinW()
+			pw, minW, maxW := a.panelWidthFor(ww, liveSideW(ww))
+			dw := kit.PanelDefaultWidth
+			if a.CurrentID != "" {
+				splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
+				dw = min(maxW, max(minW, defaultSessionPanelWidth(ww, splitActive)))
+			}
+			return pw, minW, maxW, dw
+		},
+		LeftX: func(w float32) float32 { return liveWinW() - kit.CardInset - w - 4 },
 		Recompute: func() float32 {
-			w, _, _ := a.panelWidthFor(winW, sidebarW)
+			ww := ui.Untrack(liveWinW)
+			w, _, _ := a.panelWidthFor(ww, liveSideW(ww))
 			return w
 		},
 		OnChange: func(float32) { a.Signals.Notify(kit.DomainLayout) },

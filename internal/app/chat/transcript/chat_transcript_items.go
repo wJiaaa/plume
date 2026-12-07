@@ -389,3 +389,12 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	}
 	return appendTranscriptTailIfNeeded(items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
 }
+
+func snapItemHasTail(sn transcriptSnap, key string) bool {
+	for i := len(sn.items) - 1; i >= 0; i-- {
+		if sn.items[i].Key == key {
+			return sn.items[i].HasTail
+		}
+	}
+	return false
+}

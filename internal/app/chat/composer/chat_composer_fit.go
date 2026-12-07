@@ -117,18 +117,17 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 }
 
 // measureComposerFitLevelFor 根据当前帧目标窗格卡片宽度与各按钮文案实测宽度同步计算退让级别。
-func (a *view) measureComposerFitLevelFor(pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
-	if cardW <= 0 {
+func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
+	if cardW <= 0 || c == nil {
 		return ComposerFitAll
 	}
-	c := ui.Current()
 	m := locales.In(c.Locale())
 	measureW := func(str string) float32 {
 		return c.ShapeText(str, s.FontSize(theme.FontControl), 0).Width
 	}
 	permLabel := chattools.PermissionModeLabelFor(m, a.Prefs.ResolvedPermissionMode())
 	if a.host.EffectivePermissionLabelFor != nil {
-		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd)
+		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd())
 	}
 	permTextW := measureW(permLabel)
 	metrics := ComposerFitMetrics{
@@ -170,21 +169,20 @@ func centerScalePose(sc *ui.Animated) s.Attr {
 
 func (a *view) buildComposerAttachBtn(p theme.Palette, pc paneComposer, m locales.Messages, disabled, reduced bool, microSpring ui.Animation) {
 	attHovered, attPressed := ui.NewSignal(false), ui.NewSignal(false)
-	attScale := anim.AnimateToOrJump(func() float32 {
-		switch {
-		case !disabled && attPressed.Get():
-			return theme.PressScaleDown
-		case !disabled && attHovered.Get():
-			return 1.04
-		default:
-			return 1
-		}
-	}, microSpring, func() bool { return reduced })
-	attAttrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center), centerScalePose(attScale)}
+	attAttrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center)}
 	if disabled {
 		attAttrs = append(attAttrs, s.Opacity(0.45))
 	} else {
-		attAttrs = append(attAttrs, s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Dynamic(func() s.Attr {
+		attScale := anim.AnimateToOrJump(func() float32 {
+			if attPressed.Get() {
+				return theme.PressScaleDown
+			}
+			if attHovered.Get() {
+				return 1.04
+			}
+			return 1
+		}, microSpring, func() bool { return reduced })
+		attAttrs = append(attAttrs, centerScalePose(attScale), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Dynamic(func() s.Attr {
 			if attPressed.Get() {
 				return s.Background(p.Elevated)
 			}
@@ -200,20 +198,21 @@ func (a *view) buildComposerAttachBtn(p theme.Palette, pc paneComposer, m locale
 		bindPressState(btn, nil, attPressed)
 	}
 	btn.Children(func() {
-		kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, p.Icon, func() bool { return !disabled && attHovered.Get() }, reduced)
+		kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, p.Icon, func() bool { h := attHovered.Get(); return !disabled && h }, reduced)
 	})
 }
 
 // buildComposerToolbarFor 为目标 ChatPane 渲染 Retained 响应式底部工具栏（零输入框重建与失焦）。
 func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW func() float32, hasModelFn, runningFn, canSendFn func() bool, submit func()) {
-	m, isChild := locales.In(ui.Current().Locale()), pc.cp.Mode == pane.ModeChild
+	c := ui.Current()
+	m, isChild := locales.In(c.Locale()), pc.cp.Mode == pane.ModeChild
 	steer, disabled, reduced := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled, a.ReduceMotion() || p.Reduced
 	microSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}
 	extItemsW := ui.NewSignal(float32(0))
 	fitMemo := ui.NewMemo(func() int {
-		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
+		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
 		_, hasCtx := a.contextUsageForPane(pc)
-		return a.measureComposerFitLevelFor(pc, cardW(), hasCtx, hasModelFn(), extItemsW.Get())
+		return a.measureComposerFitLevelFor(c, pc, cardW(), hasCtx, hasModelFn(), extItemsW.Get())
 	})
 	ui.Watch(fitMemo.Get, func(level, _ int) {
 		if level >= ComposerFitNoMeter && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
@@ -240,7 +239,7 @@ func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW f
 			modelSlotMemo := ui.NewMemo(func() modelSlotKey { return modelSlotKey{hasModelFn(), fitMemo.Get() >= ComposerFitNoThinkLabel} })
 			ui.DynamicOn(modelSlotMemo.Get, func(mk modelSlotKey) {
 				if mk.hasModel && pc.cp.Child.ReadOnlyModelBadge {
-					if pc.sid != "" {
+					if pc.sid() != "" {
 						modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, p, pc.cp, pc.cp.Child.ModelBadgeTip)
 					}
 				} else if mk.hasModel && !steer {
@@ -259,7 +258,7 @@ func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW f
 			}
 			ui.Dynamic(func() {
 				a.watchDomains(kit.DomainChat, kit.DomainComposer)
-				if info, hasCtx := a.contextUsageForPane(pc); hasCtx && (fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid != "")) {
+				if info, hasCtx := a.contextUsageForPane(pc); hasCtx && (fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
 					a.buildContextRingTriggerFor(pc, info, p)
 				}
 			})
@@ -315,8 +314,8 @@ func (a *view) buildComposerSendBtn(p theme.Palette, pc paneComposer, m locales.
 	).Disabled(func() bool { return actMode.Get() == 0 }).Label(actLabel).Tooltip(actLabel).OnHover(actHovered.Set).OnClick(func() {
 		switch actMode.Peek() {
 		case 1:
-			if pc.sid != "" && a.host.StopSession != nil {
-				a.host.StopSession(pc.sid)
+			if sid := pc.sid(); sid != "" && a.host.StopSession != nil {
+				a.host.StopSession(sid)
 			} else if a.host.StopCurrent != nil {
 				a.host.StopCurrent()
 			}

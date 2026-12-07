@@ -14,6 +14,7 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -25,7 +26,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 520
 	h.app.Prefs.ReduceMotion = "on"
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	bannerPath := filepath.Join(root, "resize.png")
@@ -34,8 +35,9 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-rsz", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}}
 	h.app.CurrentID = "s-rsz"
+	h.notifyAll()
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bannerPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, bannerPath)
 	h.applyUntil("大图加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.Bitmap != nil
@@ -45,7 +47,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 	}
-	if h.tester.FramePending() {
+	if h.tester.FrameRequested() {
 		t.Fatal("图片预览静止后不应持续请求 FramePending")
 	}
 
@@ -54,7 +56,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	origFitted := st.ImgView.FittedScale
 
 	// 1. 一键全屏放大面板（窗口宽度不变），验证 Services.Invalidate 驱动 1 帧后底栏百分比与 LastViewW 同步收敛且停止重绘。
-	panelframe.SetPanelMaximized(&h.app.App, nil, true)
+	panelframe.SetPanelMaximized(&h.app.App, true)
 	for range 6 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -69,13 +71,13 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	if !h.tester.HasText(wantPct) {
 		t.Fatalf("面板全屏后底栏应更新为最新百分比 %s，texts=%q", wantPct, h.tester.Texts())
 	}
-	if h.tester.FramePending() {
+	if h.tester.FrameRequested() {
 		t.Fatal("面板全屏收敛后 FramePending 必须为 false，严禁触发永久重绘死循环")
 	}
 
 	// 2. 仅改变窗口高度（宽度不变），同样应同步收敛且无空转重绘。
 	origH := st.ImgView.LastViewH
-	h.tester.SetSize(1200, 440)
+	h.tester.Resize(1200, 440)
 	for range 6 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -87,7 +89,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	if !h.tester.HasText(wantShortPct) {
 		t.Fatalf("窗口变矮后底栏应更新为最新百分比 %s，texts=%q", wantShortPct, h.tester.Texts())
 	}
-	if h.tester.FramePending() {
+	if h.tester.FrameRequested() {
 		t.Fatal("窗口改高收敛后 FramePending 必须为 false")
 	}
 }
@@ -97,7 +99,7 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	bigPath := filepath.Join(root, "huge.log")
@@ -115,9 +117,10 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-big", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}}
 	h.app.CurrentID = "s-big"
+	h.notifyAll()
 
 	// 跳行打开 >4 MiB 大文件（进入 PreviewSliceHead），先确认第 12 行被高亮。
-	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, bigPath, 12)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, bigPath, 12)
 	h.applyUntil("大文件首段加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.TextTruncated && tab.Preview.Ed != nil
@@ -151,7 +154,7 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 520
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	fileA := filepath.Join(root, "alpha.go")
@@ -166,8 +169,9 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-srch", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}}
 	h.app.CurrentID = "s-srch"
+	h.notifyAll()
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, fileA)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, fileA)
 	h.applyUntil("alpha.go 加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode
@@ -217,7 +221,7 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	mdPath := filepath.Join(root, "notes.md")
@@ -237,9 +241,10 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-md", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}}
 	h.app.CurrentID = "s-md"
+	h.notifyAll()
 
 	// 同时打开未改动对照文件与 Markdown 渲染态文件。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, stillPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, stillPath)
 	h.applyUntil("unchanged.go 加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode
@@ -247,14 +252,14 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	stillSt := h.app.ActivePanelTab().Preview
 	stillGen := stillSt.LoadGen
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, mdPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, mdPath)
 	h.applyUntil("notes.md 渲染态加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown && !tab.Preview.ShowSource
 	})
 	h.settle()
 	mdSt := h.app.ActivePanelTab().Preview
-	mdSt.ScrollState.Y = 140
+	kit.EnsureScroll(&mdSt.ScrollState).ScrollTo(0, 140)
 	h.tester.Frame()
 
 	// 仅改写 Markdown 文件并推进 mtime，同时对两标签派发焦点自动刷新。
@@ -271,8 +276,8 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 		return mdSt.Mode == state.PreviewMarkdown && !mdSt.ShowSource && strings.Contains(mdSt.Text, "External Update")
 	})
 	h.settle()
-	if mdSt.ScrollState.Y < 100 {
-		t.Fatalf("Markdown 渲染态热刷新应保留滚动位：scrollY=%v", mdSt.ScrollState.Y)
+	if kit.ScrollY(mdSt.ScrollState) < 100 {
+		t.Fatalf("Markdown 渲染态热刷新应保留滚动位：scrollY=%v", kit.ScrollY(mdSt.ScrollState))
 	}
 	if stillSt.LoadGen != stillGen {
 		t.Fatalf("同批次未改动对照文件不应触发误刷新：before=%d after=%d", stillGen, stillSt.LoadGen)

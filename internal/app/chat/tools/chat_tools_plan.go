@@ -65,8 +65,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	if pp == nil {
 		return
 	}
-	c := ui.Current()
-	m, reqID := locales.In(c.Locale()), pa.Req.ID
+	m, reqID := locales.In(ui.Current().Locale()), pa.Req.ID
 	a.AgentRuntime.Workflow.EnsureInit()
 	rev := a.AgentRuntime.Workflow.PlanReviews[reqID]
 	if rev == nil {
@@ -80,23 +79,28 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	effMode, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(sid))
 	st := &planCardState{
 		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), extraCount: extraCount,
-		reduced: a.ReduceMotion() || p.Reduced, m: m,
-		showAutoAccept: !tightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow(),
-		revTick:        ui.NewSignal(uint64(0)), fbSig: ui.NewSignal(rev.Feedback),
-		fbFocusSig: ui.NewSignal(rev.FeedbackFocus), mp: &modelpicker.State{},
-		expiryReader: approvalExpirySignal(m, pa.ExpiresAt),
+		reduced: a.ReduceMotion() || p.Reduced, m: m, showAutoAccept: !tightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow(),
+		revTick: ui.NewSignal(uint64(0)), fbSig: ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus),
+		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(m, pa.ExpiresAt),
 	}
 	if rev.ModelMenuOpen {
 		st.mp.Toggle()
 	}
+	ui.Watch(func() [2]any { _ = a.Signals.Watch(kit.DomainOverlays); return [2]any{rev.ModelMenuOpen, rev.Feedback} }, func(v, _ [2]any) {
+		if !rev.ModelMenuOpen && st.mp.Open {
+			st.mp.Close()
+		}
+		if rev.Feedback != st.fbSig.Peek() {
+			st.fbSig.Set(rev.Feedback)
+		}
+	})
 	ui.Watch(st.fbSig.Get, func(next, _ string) { rev.Feedback = next })
 	st.revMemo = ui.NewMemo(func() planRevSnap {
 		_ = st.revTick.Get()
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return planRevSnap{rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(st.fbSig.Get()) != "", rev.CombineNotes() != ""}
+		return planRevSnap{rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(st.fbSig.Get()) != "" || strings.TrimSpace(rev.Feedback) != "", rev.CombineNotes() != ""}
 	})
-
-	winSize := c.Size()
+	winSize := ui.Current().Size()
 	vpMemo := ui.NewMemo(func() planVP {
 		compact, maxH, stageW := planCardViewportCompactAndHeight(a.App, cp, winSize.Get())
 		return planVP{compact, maxH, stageW}
@@ -149,12 +153,13 @@ func (a *view) registerPlanCardShortcuts(st *planCardState) {
 	}
 	inRev := func() bool { return st.revMemo.Peek().editing || fbFocused() }
 	ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
-		if can() {
-			if inRev() {
-				a.submitPlanRevision(st)
-			} else {
-				a.acceptPlanApproval(st, false, false)
-			}
+		if !can() {
+			return
+		}
+		if inRev() {
+			a.submitPlanRevision(st)
+		} else {
+			a.acceptPlanApproval(st, false, false)
 		}
 	})
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() {
@@ -220,11 +225,11 @@ func (a *view) buildPlanCardHeader(st *planCardState, p theme.Palette) {
 			ui.Text(fmt.Sprintf("+%d", st.extraCount)).Style(meta)
 		}
 		if a.host.OpenPlanPanel != nil {
-			openBtn := ui.ButtonBase().Key(paneScopedKey(st.cp, "plan-open-panel-"+st.reqID)).Style(s.NoShrink(true), s.Padding(2, 4), s.Radius(p.RSM), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(p.AccentDim)), theme.HoverAttr(p.Animating)).Label(st.m.PlanOpenPanelButton())
-			openBtn.Children(func() {
+			ui.ButtonBase().Key(paneScopedKey(st.cp, "plan-open-panel-"+st.reqID)).Style(s.NoShrink(true), s.Padding(2, 4), s.Radius(p.RSM), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(p.AccentDim)), theme.HoverAttr(p.Animating)).Label(st.m.PlanOpenPanelButton()).OnClick(func() {
+				a.host.OpenPlanPanel(st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan)
+			}).Children(func() {
 				ui.Text(st.m.PlanOpenPanelButton()).Style(s.FontSize(theme.FontSmall), s.TextColor(p.Accent), s.SingleLine(true))
 			})
-			openBtn.OnClick(func() { a.host.OpenPlanPanel(st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan) })
 		}
 	})
 }
@@ -292,7 +297,6 @@ func (a *view) buildPlanReviseInput(st *planCardState, p theme.Palette) {
 		})
 	})
 }
-
 func (a *view) buildPlanActions(st *planCardState, p theme.Palette) {
 	planBtn := func(key, label, tip string, primary, disabled bool, keyKind string, maxW float32, showKeys bool, onClick func()) {
 		tone := kit.ActionToneOutline
@@ -301,12 +305,21 @@ func (a *view) buildPlanActions(st *planCardState, p theme.Palette) {
 		}
 		kit.ActionButton(p, kit.ActionButtonSpec{Key: paneScopedKey(st.cp, key), Label: label, Tooltip: tip, Tone: tone, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, MaxWidth: maxW, Keycaps: kit.ShortcutKeycaps(showKeys, keyKind), Disabled: disabled, OnClick: onClick})
 	}
-	// Justify(s.End) 配合左组后的 Spacer：单行时左组靠左、交接与主动作靠右；换行时主动作组靠右不落单。
+	type planActionsKey struct {
+		rs           planRevSnap
+		met          planMetrics
+		handoffModel string
+		commentCount int
+		answering    bool
+	}
+	actionsMemo := ui.NewMemo(func() planActionsKey {
+		_ = st.revTick.Get()
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return planActionsKey{st.revMemo.Get(), st.metricsMemo.Get(), st.rev.HandoffModel, len(st.rev.Comments), st.pa.Answering}
+	})
 	ui.Row().Key(paneScopedKey(st.cp, "plan-actions-"+st.reqID)).Style(s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
-		ui.Dynamic(func() {
-			_ = st.revTick.Get()
-			_ = a.Signals.Watch(kit.DomainOverlays)
-			rs, met := st.revMemo.Get(), st.metricsMemo.Get()
+		ui.DynamicOn(actionsMemo.Get, func(ak planActionsKey) {
+			rs, met := ak.rs, ak.met
 			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				if rs.editing && len(st.rev.Comments) == 0 {
 					planBtn("plan-cancel-revise-"+st.reqID, st.m.CommonCancel(), "", false, st.pa.Answering, "esc", 0, met.showKeys, func() { a.setPlanRevising(st, false) })
@@ -374,18 +387,13 @@ func (a *view) buildPlanHandoffSplit(st *planCardState, p theme.Palette, actions
 			}))
 		}
 		mBtn := ui.ButtonBase().Key(paneScopedKey(st.cp, "plan-model-btn-"+st.reqID)).Style(mAttrs...).Ref(&st.rev.ModelBtnHandle).Disabled(st.pa.Answering).Label(st.m.PlanHandoffModelAria()).Tooltip(tip)
-		mBtn.Children(func() { ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint)) })
-		mBtn.OnClick(func() {
-			a.CloseTransientPopovers()
-			st.rev.ModelMenuOpen = !st.rev.ModelMenuOpen
-			if st.rev.ModelMenuOpen {
-				if !st.mp.Open {
-					st.mp.Toggle()
-				}
-			} else {
-				st.mp.Close()
+		mBtn.Children(func() { ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint)) }).OnClick(func() {
+			want := !st.rev.ModelMenuOpen
+			if want {
+				a.CloseTransientPopovers()
 			}
-			st.notify(a)
+			st.rev.ModelMenuOpen = want
+			st.mp.SetOpen(want)
 		})
 	})
 }

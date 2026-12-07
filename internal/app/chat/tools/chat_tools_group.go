@@ -54,9 +54,7 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 			a.Overlays.RenderPane = prev
 		}
 	})
-	ui.Show(func() bool { return len(snapMemo.Get().calls) > 0 }, func() {
-		a.renderToolGroupWrap(c, sv, cp, groupKey, sid, cwd, loc, m, p, reduced, snapMemo)
-	})
+	ui.Show(func() bool { return len(snapMemo.Get().calls) > 0 }, func() { a.renderToolGroupWrap(c, sv, cp, groupKey, sid, cwd, loc, m, p, reduced, snapMemo) })
 }
 
 func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGroupSnap, hk string) (cur *state.ToolCallEntry, glide bool, headline, swKey string, lbl ToolCallLabel, marks toolMarks) {
@@ -117,7 +115,7 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 		return p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))
 	}
 
-	var hdr ui.Element
+	var hdr, cardBodyEl ui.Element
 	var cardShown ui.Reader[float32]
 	wrap.Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "toolgrp-headrow-"+groupKey)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
@@ -206,8 +204,8 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 				return
 			}
 			next, shrinking := !sn.open, float32(0)
-			if !next && cardShown != nil {
-				shrinking = cardShown.Peek()
+			if !next {
+				shrinking = collapseShrinkHeight(cardShown, cardBodyEl)
 			}
 			a.HoldTranscriptFor(cp, sv, c.Now(), shrinking)
 			if sv != nil {
@@ -219,7 +217,8 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 			a.Signals.Notify(kit.DomainChat)
 		})
 		cardShown = anim.PlumeCollapse(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, reduced, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
+			cardBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0))
+			cardBodyEl.Children(func() {
 				ui.DynamicOn(func() bool { return snapMemo.Get().single }, func(isSingle bool) {
 					sn := ui.Untrack(snapMemo.Get)
 					if len(sn.calls) == 0 {
@@ -227,9 +226,9 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 					}
 					if isSingle {
 						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() { a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd, p) })
-						return
+					} else {
+						ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0)).Children(func() { a.buildToolGroupRows(sv, cp, groupKey, loc, cwd, p, reduced, snapMemo) })
 					}
-					ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0)).Children(func() { a.buildToolGroupRows(sv, cp, groupKey, loc, cwd, p, reduced, snapMemo) })
 				})
 			})
 		})
@@ -293,7 +292,6 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 		}, showAll, false, reduced, func() { showAll.Set(!showAll.Peek()) })
 	})
 }
-
 func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
 	c := ui.Current()
 	m, reduced, sid := locales.In(c.Locale()), a.ReduceMotion() || p.Reduced, ""
@@ -369,6 +367,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			})
 		})
 		var detailShown ui.Reader[float32]
+		var detailBodyEl ui.Element
 		row.OnClick(func() {
 			rs := rMemo.Peek()
 			if !rs.expandable {
@@ -385,15 +384,16 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 				return
 			}
 			shrinking := float32(0)
-			if tc.Expanded && detailShown != nil {
-				shrinking = detailShown.Peek()
+			if tc.Expanded {
+				shrinking = collapseShrinkHeight(detailShown, detailBodyEl)
 			}
 			a.HoldTranscriptFor(cp, sv, c.Now(), shrinking)
 			tc.Expanded = !tc.Expanded
 			a.Signals.Notify(kit.DomainChat)
 		})
 		detailShown = anim.PlumeCollapse(itemKey+"-body", func() bool { rs := rMemo.Get(); return rs.expandable && rs.expanded }, reduced, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 10, 0)).Children(func() { a.buildToolCallDetail(sid, itemKey, tc, cwd, p) })
+			detailBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 10, 0))
+			detailBodyEl.Children(func() { a.buildToolCallDetail(sid, itemKey, tc, cwd, p) })
 		})
 	})
 }

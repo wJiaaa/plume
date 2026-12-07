@@ -1,4 +1,4 @@
-// sidebar_session_menu_sub.go 渲染会话菜单的「项目」原地切换页与「打开方式」悬停子菜单。
+// sidebar_session_menu_sub.go 渲染项目排序菜单、会话菜单「项目」原地切换页与「打开方式」悬停子菜单。
 package sessions
 
 import (
@@ -15,6 +15,108 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState) (anchor, col ui.Element) {
+	if menu == nil || menu.FromPoint {
+		return ui.Element{}, ui.Element{}
+	}
+	if menu.BelowAnchor {
+		anchor, col = a.ChatTitleMenuHandle, a.ChatPaneHandle
+		if cp := state.AnchorPane(a.App); cp != nil && cp.IsPopout() {
+			anchor, col = cp.TitleMenuHandle, cp.PaneHandle
+		} else if a.Composer.Panes.IsSplit() {
+			if cp := a.Composer.Panes.PaneForSession(menu.SessionID); cp != nil {
+				anchor, col = cp.TitleMenuHandle, cp.PaneHandle
+			}
+		}
+		return anchor, col
+	}
+	if a.SessionMenuAnchorHandle.Valid() {
+		return a.SessionMenuAnchorHandle, ui.Element{}
+	}
+	return ui.Element{}, ui.Element{}
+}
+
+type projectSortMenuKey struct {
+	open   bool
+	anchor ui.Element
+}
+
+// buildProjectSortMenu 画「项目」标题右侧的列表排序与展开/收起菜单（对齐旧版 ListMenu.tsx）。
+func (a *view) buildProjectSortMenu(p theme.Palette) {
+	ui.DynamicOn(func() projectSortMenuKey {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		if !a.SessionList.ProjectSortMenuOpen {
+			return projectSortMenuKey{}
+		}
+		return projectSortMenuKey{open: true, anchor: a.SessionList.ProjectSortBtnHandle}
+	}, func(k projectSortMenuKey) {
+		if !k.open || !k.anchor.Valid() {
+			return
+		}
+		m := locales.In(ui.Current().Locale())
+		closeMenu := func() {
+			a.SessionList.ProjectSortMenuOpen = false
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		}
+		kit.Popover(p, kit.PopoverSpec{
+			Key: "project-sort-menu", Anchor: k.anchor, Placement: kit.PopoverBottom, Align: kit.PopoverAlignEnd,
+			Width: kit.PopoverWidthCompact, Role: ui.RoleMenu, Label: m.ProjectSortMenuLabel(), OnClose: closeMenu,
+			Body: func(_ ui.Element) {
+				ui.Dynamic(func() {
+					_ = a.Signals.Watch(kit.DomainSidebar)
+					_ = a.Signals.Watch(kit.DomainSettings)
+					curMode := a.Prefs.ResolvedProjectSortMode()
+					allCollapsed := len(a.Projects) > 0
+					for _, proj := range a.Projects {
+						if !a.isSectionCollapsed(state.ProjectKeyPrefix + proj.ID) {
+							allCollapsed = false
+							break
+						}
+					}
+					kit.PopoverMenuSectionLabel("psort-label", m.ProjectSortBy(), 4, p)
+					sortOpts := []struct {
+						mode, label string
+						icon        *ui.SVG
+					}{
+						{"manual", m.ProjectSortManual(), icons.GripVertical},
+						{"updated", m.ProjectSortUpdated(), icons.Clock},
+						{"created", m.ProjectSortCreated(), icons.CalendarPlus},
+					}
+					for _, opt := range sortOpts {
+						mode := opt.mode
+						kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+							Key: "psort-" + mode, Icon: opt.icon, IconSize: 14, Title: opt.label, Selected: curMode == mode,
+							OnClick: func() {
+								closeMenu()
+								if a.host.SetGlobalProjectSortMode != nil {
+									a.host.SetGlobalProjectSortMode(mode)
+								}
+							},
+						})
+					}
+					if len(a.Projects) > 0 {
+						kit.PopoverMenuSeparator(p)
+						foldKey, foldIcon, foldTitle, nextCollapsed := "psort-collapse-all", icons.ChevronsDownUp, m.ProjectCollapseAll(), true
+						if allCollapsed {
+							foldKey, foldIcon, foldTitle, nextCollapsed = "psort-expand-all", icons.ChevronsUpDown, m.ProjectExpandAll(), false
+						}
+						kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+							Key: foldKey, Icon: foldIcon, IconSize: 14, Title: foldTitle,
+							OnClick: func() {
+								closeMenu()
+								if a.host.SetAllProjectsCollapsed != nil {
+									a.host.SetAllProjectsCollapsed(nextCollapsed)
+								}
+							},
+						})
+					}
+				})
+			},
+		})
+	})
+}
 
 // buildSessionMenuProjectsPage 在同一菜单卡片内渲染「返回 / 项目列表 / 从 X 中移除」页面（对齐旧版 SessionMenu mode="projects"）。
 func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summary session.Summary, p theme.Palette) {
