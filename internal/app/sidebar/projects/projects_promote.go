@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -97,6 +98,9 @@ func (a *view) bindPromotedChatProject(sessionID, targetDir string) (*project.Pr
 		}
 	}
 	a.moveSessionToProject(sessionID, proj.ID)
-	a.host.SyncOpenPanelsWorkspace(true)
+	if a.host.SyncOpenPanelsWorkspace != nil {
+		a.host.SyncOpenPanelsWorkspace(true)
+	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 	return proj, nil
 }

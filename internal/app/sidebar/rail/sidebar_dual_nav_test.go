@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -42,14 +43,15 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -108,6 +110,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	if homeBack.W < 60 {
 		t.Fatalf("切回对话后「主页」应重新展开成胶囊，实际=%v", homeBack.W)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
@@ -117,14 +120,15 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 长按顶部导航「定时任务」满 420ms 仅进入顶部导航独立编辑态并打开专属「自定义顶部导航」浮层，绝不触发下方快捷列表编辑态！
@@ -133,11 +137,11 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatal("未找到顶部导航「定时任务」")
 	}
 	sx, sy := rSched.X+rSched.W/2, rSched.Y+rSched.H/2
-	tester.Move(sx, sy)
-	tester.Press(sx, sy)
+	tester.MoveTo(ui.Point{X: sx, Y: sy})
+	tester.Press(ui.Point{X: sx, Y: sy}, 0)
 	tester.Advance(450 * time.Millisecond)
 	tester.Frame()
-	tester.Release(sx, sy)
+	tester.Release(ui.Point{X: sx, Y: sy})
 	tester.Frame()
 	if !a.SessionList.Shortcuts.TopNavEditMode || !a.SessionList.Shortcuts.TopNavPickerOpen {
 		t.Fatalf("长按顶部导航项应进入独立顶部导航编辑态并打开专属浮层：topEdit=%v topPicker=%v",
@@ -193,6 +197,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatal("点击「完成」后应退出顶部导航编辑态")
 	}
 	a.Prefs.ResetAllSidebarNav()
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
 	// 3. 横向拖拽重排顶部导航非 home 项（「SSH 主机」拖到「定时任务」左侧）。
@@ -201,11 +206,11 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	if !okSSH {
 		t.Fatal("未找到顶部导航「SSH 主机」")
 	}
-	tester.Move(rSSH.X+rSSH.W/2, rSSH.Y+rSSH.H/2)
-	tester.Press(rSSH.X+rSSH.W/2, rSSH.Y+rSSH.H/2)
-	tester.Move(rSched2.X+2, rSched2.Y+rSched2.H/2)
+	tester.MoveTo(ui.Point{X: rSSH.X + rSSH.W/2, Y: rSSH.Y + rSSH.H/2})
+	tester.Press(ui.Point{X: rSSH.X + rSSH.W/2, Y: rSSH.Y + rSSH.H/2}, 0)
+	tester.MoveTo(ui.Point{X: rSched2.X + 2, Y: rSched2.Y + rSched2.H/2})
 	tester.Frame()
-	tester.Release(rSched2.X+2, rSched2.Y+rSched2.H/2)
+	tester.Release(ui.Point{X: rSched2.X + 2, Y: rSched2.Y + rSched2.H/2})
 	tester.Frame()
 	wantTop := []string{stateprefs.SidebarTopNavHome, "ssh", "scheduled"}
 	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, wantTop) {
@@ -224,6 +229,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	if a.Prefs.IsSidebarTopNavPinned("ssh") || !a.Prefs.IsSidebarShortcutPinned("ssh") {
 		t.Fatalf("右键迁移后 ssh 应仅在快捷列表：top=%v list=%v", a.Prefs.IsSidebarTopNavPinned("ssh"), a.Prefs.IsSidebarShortcutPinned("ssh"))
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
@@ -250,14 +256,15 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	p.Reduced = true
 	sidebarW := float32(236)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, sidebarW, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, sidebarW, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 入口一溢出：末尾应出现「更多顶部导航」图标，且尾部项「部署」隐藏于更多菜单中。
@@ -310,6 +317,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 
 	// 3. 进入编辑态时，入口二临时全量展开（5 项全部可见以便拖拽/移除），退出编辑态自动重折叠回 4 项 + 更多。
 	a.SessionList.Shortcuts.EditMode = true
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find("知识库"); !ok {
 		t.Fatal("进入编辑态时入口二应临时展开全部已固定项（含「知识库」）")
@@ -318,10 +326,12 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 		t.Fatal("进入编辑态时入口二不应显示「更多快捷功能」占位行")
 	}
 	a.SessionList.Shortcuts.EditMode = false
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find("更多快捷功能"); !ok {
 		t.Fatal("退出编辑态后入口二应恢复「更多快捷功能」收纳行")
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
@@ -341,14 +351,15 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 290, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 290, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 默认态下，锁定唯一入口的插件自动归属对应入口，不串位。
@@ -387,6 +398,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	a.Prefs.ResetAllSidebarNav()
 	a.SessionList.Shortcuts.TopNavEditMode = true
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find("仅快捷页 · 仅限快捷列表"); !ok {
 		t.Fatalf("顶部导航浮层应将 list-only 标注为「仅限快捷列表」，texts=%q", tester.Texts())
@@ -401,6 +413,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	a.SessionList.Shortcuts.TopNavPickerOpen = false
 	a.SessionList.Shortcuts.EditMode = true
 	a.SessionList.Shortcuts.PickerOpen = true
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find("仅顶栏页 · 仅限顶部导航"); !ok {
 		t.Fatalf("快捷列表浮层应将 top-only 标注为「仅限顶部导航」，texts=%q", tester.Texts())
@@ -410,6 +423,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	if a.Prefs.IsSidebarShortcutPinned("top-only") {
 		t.Fatal("禁用态的「仅顶栏页」在快捷列表浮层中点击不得生效")
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func dumpEditMotionShot(t *testing.T, tester *ui.Tester, name string) {
@@ -438,14 +452,15 @@ func TestSidebarShortcutEditSlotSmoothMotionNoTearOrOverlap(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 420, 420)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -458,6 +473,7 @@ func TestSidebarShortcutEditSlotSmoothMotionNoTearOrOverlap(t *testing.T) {
 
 	// 1. 进入编辑态：验证平滑展开中段（45ms / 90ms / 150ms）下方行逐帧下移，无滞后跳变，且最终稳定推开 35px。
 	a.SessionList.Shortcuts.EditMode = true
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	tester.Advance(45 * time.Millisecond)
 	tester.Frame()
@@ -493,31 +509,25 @@ func TestSidebarShortcutEditSlotSmoothMotionNoTearOrOverlap(t *testing.T) {
 	if err := tester.Click("完成自定义"); err != nil {
 		t.Fatalf("点击「完成自定义」失败: %v", err)
 	}
-	tester.Move(doneRect.X+doneRect.W/2, doneRect.Y+doneRect.H/2)
-	tester.Frame()
-
-	tester.Advance(35 * time.Millisecond)
-	tester.Frame()
+	// MyGo 1.0 中 Click/MoveTo 各自推进 16ms 帧时钟，MoveTo 后恰好处于收起 32ms 临界阻尼前段。
+	tester.MoveTo(ui.Point{X: doneRect.X + doneRect.W/2, Y: doneRect.Y + doneRect.H/2})
 	extClose35, _ := tester.Find("插件市场")
 	dumpEditMotionShot(t, tester, "05_close_35ms")
 	if _, visibleAt35 := tester.Find("自定义侧栏功能"); !visibleAt35 {
-		t.Fatal("收起 35ms 临界阻尼前段编辑槽应仍在柔和上滑收回，不应瞬间凭空蒸发留白缝")
+		t.Fatalf("收起 35ms 临界阻尼前段编辑槽应仍在柔和上滑收回，不应瞬间凭空蒸发留白缝（openFull=%v close35=%v idle=%v texts=%q）", extOpenFull.Y, extClose35.Y, extIdle.Y, tester.Texts())
 	}
 
-	tester.Advance(45 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(32 * time.Millisecond)
 	extClose80, _ := tester.Find("插件市场")
 	dumpEditMotionShot(t, tester, "06_close_80ms")
 
-	tester.Advance(80 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(64 * time.Millisecond)
 	dumpEditMotionShot(t, tester, "07_close_160ms")
 	if _, stillVisible := tester.Find("自定义侧栏功能"); stillVisible {
 		t.Fatal("收起至 160ms 末段时编辑槽应已优雅淡隐，不残留半透明破框")
 	}
 
 	tester.Advance(180 * time.Millisecond)
-	tester.Frame()
 	extCloseDone, _ := tester.Find("插件市场")
 	dumpEditMotionShot(t, tester, "08_close_done")
 
@@ -527,6 +537,7 @@ func TestSidebarShortcutEditSlotSmoothMotionNoTearOrOverlap(t *testing.T) {
 	if math.Abs(float64(extCloseDone.Y-extIdle.Y)) > 0.5 {
 		t.Fatalf("收起结束后下方行应精准回到初始高度：want=%v got=%v", extIdle.Y, extCloseDone.Y)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarShortcutAddRemoveAndExitToMoreNoWhiteFogOrBounce(t *testing.T) {
@@ -538,16 +549,18 @@ func TestSidebarShortcutAddRemoveAndExitToMoreNoWhiteFogOrBounce(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 420, 480)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 	a.SessionList.Shortcuts.EditMode = true
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	tester.Advance(350 * time.Millisecond)
 	tester.Frame()
@@ -555,6 +568,7 @@ func TestSidebarShortcutAddRemoveAndExitToMoreNoWhiteFogOrBounce(t *testing.T) {
 	// 1. 编辑态新增第 5 项「SSH 主机」：验证中段帧单调平滑展开，且整片行区零纯白渐变膏药遮罩（lum 绝不高于侧栏灰底+2）。
 	projBeforeAdd, _ := tester.Find("项目")
 	a.Prefs.ToggleSidebarShortcut("ssh")
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	bgR, _, _, _ := tester.Image().At(150, 450).RGBA()
 	bgLum := int(bgR >> 8)
@@ -609,4 +623,5 @@ func TestSidebarShortcutAddRemoveAndExitToMoreNoWhiteFogOrBounce(t *testing.T) {
 	if _, ok := tester.Find("更多快捷功能"); !ok {
 		t.Fatal("退出编辑态后 5 项应平稳收敛展示「更多快捷功能」行")
 	}
+	assertCleanRailSignals(t, tester)
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -42,11 +43,11 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 	v := &view{App: a, host: host}
 	now := time.Now()
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Children(func() {
-			for _, s := range a.Sessions {
-				v.sessionRow(c, "row-", s, now, p, sessionRowOpts{})
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			for _, sess := range a.Sessions {
+				v.sessionRow("row-", sess, now, p, sessionRowOpts{})
 			}
 		})
 	}, 260, 200)
@@ -57,4 +58,5 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 			t.Fatalf("侧栏空闲态会话行 %q 应调用 Host.SessionWorktreeMark 渲染 ⑂ 标记", id)
 		}
 	}
+	assertCleanRailSignals(t, tester)
 }

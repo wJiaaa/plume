@@ -20,17 +20,17 @@ import (
 type Host struct {
 	Sessions *sidebarsess.Host
 
-	BuildSessionTreeNodes             func(c *ui.Context, keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette)
-	BuildWorktreeComposerBar          func(c *ui.Context, p theme.Palette, sessionID string)
+	BuildSessionTreeNodes             func(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette)
+	BuildWorktreeComposerBar          func(p theme.Palette, sessionID string)
 	SessionHasWorktree                func(sessionID string) bool
 	WorktreePickForProject            func(projectID string) bool
 	SetWorktreePickForProject         func(projectID string, on bool)
 	DisposeSessionView                func(view *state.SessionView)
 	InvalidateAutocompleteCaches      func()
 	NotifyPopoutWindows               func()
-	OpenFilesPanelFor                 func(c *ui.Context, cwd string, extra []string)
-	OpenGitPanel                      func(c *ui.Context)
-	OpenGitPanelFor                   func(c *ui.Context, cwd string)
+	OpenFilesPanelFor                 func(cwd string, extra []string)
+	OpenGitPanel                      func()
+	OpenGitPanelFor                   func(cwd string)
 	OpenSession                       func(sessionID string)
 	ReloadSessions                    func()
 	ShowSession                       func(sessionID string)
@@ -66,17 +66,17 @@ func ArchiveProjectSessions(a *state.App, h *Host, projectID string) {
 	(&view{App: a, host: h.orEmpty()}).archiveProjectSessions(projectID)
 }
 
-func BuildBranchMenuPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildBranchMenuPopover(c, p)
+func BuildBranchMenuPopover(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildBranchMenuPopover(p)
 }
 
-func BuildComposerWorkspaceBar(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildComposerWorkspaceBarFor(c, p, a.Overlays.RenderPane)
+func BuildComposerWorkspaceBar(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildComposerWorkspaceBarFor(p, a.Overlays.RenderPane)
 }
 
 // BuildComposerWorkspaceBarFor 为指定 ChatPane 渲染会话隔离的工作区项目与 Git 状态条。
-func BuildComposerWorkspaceBarFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildComposerWorkspaceBarFor(c, p, cp)
+func BuildComposerWorkspaceBarFor(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildComposerWorkspaceBarFor(p, cp)
 }
 
 // GitStatusForCWD 按目标工作目录读取 WorkspaceCache 隔离的 Git 状态快照（不覆盖激活窗格状态）。
@@ -94,43 +94,43 @@ func EnsureWorkspaceConfigFor(a *state.App, h *Host, cwd string) {
 	(&view{App: a, host: h.orEmpty()}).ensureWorkspaceConfigFor(cwd)
 }
 
-func BuildProjectCreateDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectCreateDialog(c, p)
+func BuildProjectCreateDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectCreateDialog(p)
 }
 
-func BuildProjectFoldersDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectFoldersDialog(c, p)
+func BuildProjectFoldersDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectFoldersDialog(p)
 }
 
-func BuildProjectMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectMenu(c, p)
+func BuildProjectMenu(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectMenu(p)
 }
 
-func BuildProjectPickerPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectPickerPopover(c, p)
+func BuildProjectPickerPopover(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectPickerPopover(p)
 }
 
 // ToggleProjectPickerFor 切换打开或关闭目标窗格的项目选择器浮层（供顶栏项目面包屑与工作区条共用）。
-func ToggleProjectPickerFor(a *state.App, c *ui.Context, cp *state.ChatPane) {
+func ToggleProjectPickerFor(a *state.App, cp *state.ChatPane) {
 	v := &view{App: a}
 	pickerOpen := a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 	if pickerOpen {
-		v.closeProjectPicker(c)
+		v.closeProjectPicker()
 		return
 	}
-	v.openProjectPickerFor(c, cp)
+	v.openProjectPickerFor(cp)
 }
 
-func BuildProjectRemoveDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectRemoveDialog(c, p)
+func BuildProjectRemoveDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectRemoveDialog(p)
 }
 
-func BuildSidebarCarriedPill(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildSidebarCarriedPill(c, p)
+func BuildSidebarCarriedPill(a *state.App, p theme.Palette) {
+	(&view{App: a}).buildSidebarCarriedPill(p)
 }
 
-func BuildSidebarProjectGroup(a *state.App, h *Host, c *ui.Context, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, applyStickyBg func(ui.Element)) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(c, keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p, applyStickyBg)
+func BuildSidebarProjectGroup(a *state.App, h *Host, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, applyStickyBg func(ui.Element)) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p, applyStickyBg)
 }
 
 func CreateProject(a *state.App, h *Host, name string, folders []string) *project.Project {

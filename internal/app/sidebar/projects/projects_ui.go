@@ -2,11 +2,15 @@
 package projects
 
 import (
+	"path/filepath"
+	"slices"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
 
 	"plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
@@ -83,6 +87,7 @@ func (a *view) moveProject(from, to int) {
 	next = append(next, rest[to:]...)
 	a.Projects = next
 	a.saveProjects()
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, from, to int) {
@@ -112,6 +117,7 @@ func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, 
 	a.Projects[idx].SessionOrder = next
 	a.Projects[idx].SortMode = "manual"
 	a.saveProjects()
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) setGlobalProjectSortMode(mode string) {
@@ -132,6 +138,7 @@ func (a *view) setGlobalProjectSortMode(mode string) {
 	if changedProj {
 		a.saveProjects()
 	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
 func (a *view) setAllProjectsCollapsed(collapsed bool) {
@@ -147,6 +154,7 @@ func (a *view) setAllProjectsCollapsed(collapsed bool) {
 	if !changed {
 		a.SavePreferences()
 	}
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) saveProjects() {
@@ -216,5 +224,51 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 	a.SavePreferences()
 	a.onWorkspaceChanged()
 	a.PushToast(ui.Toast{Title: locales.ProjectAddedToast(created.Name), Type: "success"})
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 	return &a.Projects[len(a.Projects)-1]
+}
+
+// openProjectCreateDialog 打开「创建项目」对话框（对齐旧 Plume ProjectList.tsx 的 setCreating(true)）。
+func (a *view) openProjectCreateDialog() {
+	a.CloseTransientPopovers()
+	a.Workspace.ProjectCreate = &state.ProjectCreateState{}
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+// pickProjectCreateFolder 调系统目录选择框，把选中的目录追加进草稿（已在列表里的不重复加）。
+func (a *view) pickProjectCreateFolder() {
+	dlg := a.Host.OpenDirDialog
+	if dlg == nil || a.RT == nil || !a.RT.HasDispatch() {
+		return
+	}
+	st := a.Workspace.ProjectCreate
+	update := a.RT.Dispatch
+	go func() {
+		paths, err := dlg(mygo.OpenDialogOptions{
+			Title:     locales.ProjectCreateAddFolderTitle(),
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		picked := filepath.Clean(paths[0])
+		update(func() {
+			if a.Workspace.ProjectCreate != st || slices.Contains(st.Folders, picked) {
+				return
+			}
+			st.Folders = append(st.Folders, picked)
+			a.Signals.Notify(kit.DomainOverlays)
+		})
+	}()
+}
+
+func (a *view) submitProjectCreate() {
+	st := a.Workspace.ProjectCreate
+	if st == nil || len(st.Folders) == 0 {
+		return
+	}
+	if a.createProject(st.Name, st.Folders) != nil {
+		a.Workspace.ProjectCreate = nil
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	}
 }

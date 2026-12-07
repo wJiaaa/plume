@@ -3,6 +3,7 @@ package rail
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -20,17 +21,18 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 	toggledSidebar := 0
 	a := &state.App{SidebarOpen: true}
 	h := &Host{
-		ToggleCmdK:         func(*ui.Context) { cmdKHits++ },
+		ToggleCmdK:         func() { cmdKHits++ },
 		ToggleSidebarClean: func() { toggledSidebar++ },
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		BuildTopToolbarForPage(a, h, c, p, 82, 40, true, nil)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildTopToolbarForPage(a, h, p, 82, 40, true, nil)
 	}, 420, 80)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	m := locales.In("zh-Hans")
@@ -56,6 +58,7 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 	if toggledSidebar != 1 {
 		t.Fatalf("点击侧栏开关应触发 ToggleSidebarClean，实际=%d", toggledSidebar)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
@@ -67,11 +70,12 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebar(a, h, p, 248, 1, 40)
 	}, 320, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	m := locales.In("zh-Hans")
@@ -89,6 +93,7 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	if !a.Settings.SettingsOpen {
 		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 type stubPageSidebarPlugin struct {
@@ -97,20 +102,24 @@ type stubPageSidebarPlugin struct {
 	clicked       int
 }
 
-func (s *stubPageSidebarPlugin) HasRailPageSidebar(pageID string) bool {
-	return pageID == s.sidebarPageID
+func (st *stubPageSidebarPlugin) HasRailPageSidebar(pageID string) bool {
+	return pageID == st.sidebarPageID
 }
 
-func (s *stubPageSidebarPlugin) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
-	ui.Column(c.Key(req.KeyPrefix+"stub-custom-sb")).Grow(1).FillWidth().Padding(8, 10).Gap(6).Children(func() {
-		ui.Text(c, "插件自定义侧栏头部").FontSize(13).TextColor(p.Ink)
-		btn := ui.ButtonBase(c.Key(req.KeyPrefix+"stub-custom-sb-act")).FillWidth().Height(30).Padding(0, 10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label("执行侧栏动作")
+func (st *stubPageSidebarPlugin) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
+	ui.Column().Key(req.KeyPrefix+"stub-custom-sb").Style(
+		s.Grow(1), s.Width(s.Fill), s.Padding(8, 10), s.Gap(6),
+	).Children(func() {
+		ui.Text("插件自定义侧栏头部").Style(s.FontSize(13), s.TextColor(p.Ink))
+		btn := ui.ButtonBase().Key(req.KeyPrefix+"stub-custom-sb-act").Style(
+			s.Width(s.Fill), s.Height(30), s.Padding(0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+		).Label("执行侧栏动作")
 		btn.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "触发动作").FontSize(13).TextColor(p.Ink).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text("触发动作").Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
 			})
 		})
-		btn.OnClick(func() { s.clicked++ })
+		btn.OnClick(func() { st.clicked++ })
 	})
 }
 
@@ -151,11 +160,12 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebar(a, h, p, 248, 1, 40)
 	}, 1200, 600)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 默认主页态：显示「新对话」与聊天记录，不显示插件自定义侧栏。
@@ -188,15 +198,16 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	}
 
 	// 3. 窄窗抽屉同样渲染自定义侧栏。
-	drawerTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		BuildSidebarDrawer(a, h, c, p, 40)
+	drawerTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(a, h, p, 40)
 	}, 520, 600)
 	drawerTester.SetLocale("zh-Hans")
 	drawerTester.Frame()
 	if !drawerTester.HasText("插件自定义侧栏头部") || drawerTester.HasText(m.MenuNewChat()) {
 		t.Fatalf("窄窗抽屉应同样呈现插件自定义侧栏，got=%v", drawerTester.Texts())
 	}
+	assertCleanRailSignals(t, drawerTester)
 
 	// 4. 切到未声明自定义侧栏的「定时任务」页：自动回落默认会话侧栏。
 	if err := tester.Click("定时任务"); err != nil {
@@ -220,4 +231,5 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	if a.Overlays.ActivePluginRailPage != "" || !tester.HasText(m.MenuNewChat()) || !tester.HasText("普通聊天记录") {
 		t.Fatalf("点击主页后应完整恢复默认会话侧栏，page=%q texts=%v", a.Overlays.ActivePluginRailPage, tester.Texts())
 	}
+	assertCleanRailSignals(t, tester)
 }

@@ -2,8 +2,7 @@
 package rail
 
 import (
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -14,52 +13,29 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const shortcutEditSlotHeight, shortcutRowSlotHeight = float32(35), float32(32)
-
-var (
-	shortcutEditOpenAnim  = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06}, NonMotion: true}
-	shortcutEditCloseAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0}, NonMotion: true}
-	shortcutRowMotionAnim = shortcutEditCloseAnim
-)
-
-// buildSidebarTopNavOnly 在插件自定义接管左侧主侧栏主体区时，仅保留最顶部入口一横向胶囊导航栏，
-// 与默认侧栏顶栏保持 0px 像素对齐，确保用户随时可切回主页或其他插件入口。
-func (a *view) buildSidebarTopNavOnly(c *ui.Context, p theme.Palette, keyPrefix string, availW float32) {
-	m := locales.In(c.Locale())
-	catalog := a.buildShortcutCatalog(m)
-	topNavPinned, _ := a.resolveDualNavPinned(catalog)
-	st := &a.SessionList.Shortcuts
-	if st.TopNavRects == nil {
-		st.TopNavRects = make(map[string]ui.Rect, len(catalog))
-	}
-	reduced := p.Reduced || a.ReduceMotion(c)
-	topNavEditOpen := st.TopNavEditMode || st.TopNavPickerOpen
-	ui.Column(c.Key(keyPrefix+"sidebar-top-zone")).FillWidth().Shrink(0).Padding(4, 10, 4, 10).Children(func() {
-		a.buildSidebarTopNavBar(c, p, keyPrefix, availW, topNavPinned, topNavEditOpen, reduced)
-	})
+type shortcutListSnap struct {
+	catalog       []sidebarShortcutItem
+	byID          map[string]sidebarShortcutItem
+	listPinned    []sidebarShortcutItem
+	visibleList   []sidebarShortcutItem
+	overflowList  []sidebarShortcutItem
+	pinnedIDs     []string
+	pinnedIndex   map[string]int
+	listEditOpen  bool
+	canDrag       bool
+	wantMore      bool
+	overflowCount int
 }
 
-// buildSidebarTopZone 渲染侧栏顶部固定区：入口一（顶部横向胶囊导航栏）、「新对话」主按钮、稳锚虚线自定义编辑槽与入口二（快捷列表及溢出更多行）。
-func (a *view) buildSidebarTopZone(c *ui.Context, p theme.Palette, keyPrefix string, availW float32) {
-	m := locales.In(c.Locale())
+func (a *view) computeShortcutListSnap(m locales.Messages) *shortcutListSnap {
 	catalog := a.buildShortcutCatalog(m)
 	byID := make(map[string]sidebarShortcutItem, len(catalog))
 	for _, it := range catalog {
 		byID[it.ID] = it
 	}
-	topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+	_, listPinned := a.resolveDualNavPinned(catalog)
 	st := &a.SessionList.Shortcuts
-	if st.ItemRects == nil {
-		st.ItemRects = make(map[string]ui.Rect, len(catalog))
-	}
-	if st.LeavingCollapses == nil {
-		st.LeavingCollapses = make(map[string]bool, len(catalog))
-	}
-
-	reduced := p.Reduced || a.ReduceMotion(c)
-	topNavEditOpen := st.TopNavEditMode || st.TopNavPickerOpen
 	listEditOpen := st.EditMode || st.PickerOpen
-
 	visibleList, overflowList := partitionShortcutListItems(listPinned, state.SidebarShortcutMaxVisible, listEditOpen)
 	pinnedIDs := make([]string, 0, len(visibleList))
 	pinnedIndex := make(map[string]int, len(visibleList))
@@ -72,323 +48,326 @@ func (a *view) buildSidebarTopZone(c *ui.Context, p theme.Palette, keyPrefix str
 			st.Drag = state.SidebarShortcutDragState{}
 		}
 	}
-	st.OrderTrack = syncShortcutOrderTrack(st.OrderTrack, pinnedIDs, catalog, st.LeavingCollapses)
-	canDrag := len(visibleList) > 1
+	return &shortcutListSnap{
+		catalog: catalog, byID: byID, listPinned: listPinned,
+		visibleList: visibleList, overflowList: overflowList,
+		pinnedIDs: pinnedIDs, pinnedIndex: pinnedIndex,
+		listEditOpen: listEditOpen, canDrag: len(visibleList) > 1,
+		wantMore:      !listEditOpen && len(overflowList) > 0,
+		overflowCount: max(len(overflowList), max(0, len(listPinned)-state.SidebarShortcutMaxVisible)),
+	}
+}
 
-	ui.Column(c.Key(keyPrefix+"sidebar-top-zone")).FillWidth().Shrink(0).Padding(4, 10, 4, 10).Children(func() {
-		a.buildSidebarTopNavBar(c, p, keyPrefix, availW, topNavPinned, topNavEditOpen, reduced)
-		ui.Box(c.Key(keyPrefix + "topnav-gap")).FillWidth().Height(4).Shrink(0)
-		a.newChatRow(c, p)
+// buildSidebarTopZone 渲染侧栏顶部固定区：入口一（顶部横向胶囊导航栏）、「新对话」主按钮、稳锚虚线自定义编辑槽与入口二（快捷列表及溢出更多行）。
+func (a *view) buildSidebarTopZone(p theme.Palette, keyPrefix string, availW float32) {
+	m := locales.In(ui.Current().Locale())
+	st := &a.SessionList.Shortcuts
+	if st.ItemRects == nil {
+		st.ItemRects = make(map[string]ui.Rect)
+	}
+	if st.LeavingCollapses == nil {
+		st.LeavingCollapses = make(map[string]bool)
+	}
+	reduced := p.Reduced || a.ReduceMotion()
+
+	snapMemo := ui.NewMemo(func() *shortcutListSnap {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		return a.computeShortcutListSnap(m)
+	})
+
+	var prevPinned map[string]bool
+	orderTrackFn := func() []string {
+		sn := snapMemo.Get()
+		if prevPinned != nil {
+			for id := range prevPinned {
+				if _, stillPinned := sn.pinnedIndex[id]; !stillPinned && !reduced {
+					st.LeavingCollapses[id] = true
+				}
+			}
+		}
+		for id := range sn.pinnedIndex {
+			delete(st.LeavingCollapses, id)
+		}
+		st.OrderTrack = syncShortcutOrderTrack(st.OrderTrack, sn.pinnedIDs, sn.catalog, st.LeavingCollapses)
+		nextPinned := make(map[string]bool, len(sn.pinnedIndex))
+		for id := range sn.pinnedIndex {
+			nextPinned[id] = true
+		}
+		prevPinned = nextPinned
+		return append([]string(nil), st.OrderTrack...)
+	}
+
+	ui.Column().Key(keyPrefix+"sidebar-top-zone").Style(
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10),
+	).Children(func() {
+		a.buildSidebarTopNavBar(p, keyPrefix, availW, reduced)
+		ui.Box().Key(keyPrefix+"topnav-gap").Style(s.Width(s.Fill), s.Height(4), s.NoShrink(true))
+		a.newChatRow(p)
 
 		// 固定在「新对话」正下方的 0px 稳定锚点：无论下方增删多少项或虚线槽展开到何处，右侧「自定义快捷列表」浮层始终纹丝不动。
-		ui.Box(c.Key(keyPrefix + "shortcuts-top-anchor")).FillWidth().Height(0).Shrink(0).
-			IgnoreInput(true).Bind(&st.TopAnchorHandle)
+		ui.Box().Key(keyPrefix+"shortcuts-top-anchor").Style(
+			s.Width(s.Fill), s.Height(0), s.NoShrink(true),
+		).IgnoreInput(true).Ref(&st.TopAnchorHandle)
 
-		// 入口二专属同步微动效编辑槽：居中无裁切刚体缩放展开/收起，零顶切、零底切、零白雾、零毛边残影。
-		listEditP := a.buildAnimatedShortcutEditSlot(c, p, keyPrefix, listEditOpen, reduced)
-		closingListEdit := !listEditOpen && listEditP > 0.01
+		listEditOpenFn := func() bool { return snapMemo.Get().listEditOpen }
+		listEditP := a.buildAnimatedShortcutEditSlot(p, keyPrefix, listEditOpenFn, reduced)
+		closingListEditFn := func() bool { return !listEditOpenFn() && listEditP.Get() > 0.01 }
 
-		// 有序进退场槽位与互补「更多」行：以固定高度刚体缩放替代 PlumeCollapse，彻底消除纯白膏药遮罩与退出抽搐。
-		wantMore := !listEditOpen && len(overflowList) > 0
-		overflowCount := max(len(overflowList), max(0, len(listPinned)-state.SidebarShortcutMaxVisible))
-		if len(st.OrderTrack) > 0 || wantMore || overflowCount > 0 {
-			listTopPad := float32(0)
-			if len(visibleList) > 0 || len(st.LeavingCollapses) > 0 || wantMore {
-				listTopPad = 3
-			}
-			ui.Column(c.Key(keyPrefix+"shortcuts-list")).FillWidth().Padding(listTopPad, 0, 0, 0).Children(func() {
-				for _, id := range st.OrderTrack {
-					if id == state.SidebarTopNavHome {
-						continue
-					}
-					item, ok := byID[id]
-					if !ok {
-						continue
-					}
-					idx, isPinned := pinnedIndex[id]
-					rowP := a.buildAnimatedShortcutRowSlot(c, p, keyPrefix, idx, item, pinnedIDs, isPinned, isPinned && canDrag, listEditOpen, listEditP, closingListEdit, reduced)
-					if !isPinned && rowP > 0.02 {
-						st.LeavingCollapses[id] = true
-					} else {
-						delete(st.LeavingCollapses, id)
-					}
+		// 有序进退场槽位与互补「更多」行：以 ui.For 保活全部槽位并做固定高度刚体缩放，兼顾新增从 0 展开与移出原地收拢。
+		ui.Column().Key(keyPrefix+"shortcuts-list").Style(
+			s.Width(s.Fill),
+			s.Dynamic(func() s.Attr {
+				sn := snapMemo.Get()
+				if len(sn.visibleList) > 0 || len(st.LeavingCollapses) > 0 || sn.wantMore {
+					return s.Padding(3, 0, 0, 0)
 				}
-				a.buildAnimatedShortcutMoreSlot(c, p, keyPrefix, wantMore, overflowList, overflowCount, listEditP, closingListEdit, reduced)
+				return s.Padding(0)
+			}),
+		).Children(func() {
+			ui.For(orderTrackFn, func(id string) string { return id }, func(id string) {
+				if id == state.SidebarTopNavHome {
+					return
+				}
+				if item, ok := snapMemo.Peek().byID[id]; ok {
+					a.buildAnimatedShortcutRowSlot(p, keyPrefix, item, snapMemo, listEditP, closingListEditFn, reduced)
+				}
 			})
-		}
+			a.buildAnimatedShortcutMoreSlot(p, keyPrefix, snapMemo, listEditP, closingListEditFn, reduced)
+		})
 	})
 }
 
 // buildAnimatedShortcutEditSlot 以居中无裁切刚体缩放展开/收起编辑槽，四边圆角虚线永不破框、零顶切零毛边。
-func (a *view) buildAnimatedShortcutEditSlot(c *ui.Context, p theme.Palette, keyPrefix string, open, reduced bool) float32 {
-	slot := ui.Box(c.Key(keyPrefix + "shortcuts-edit-slot")).FillWidth().Shrink(0)
-	target, trAnim := float32(0), shortcutEditCloseAnim
-	if open {
-		target, trAnim = 1, shortcutEditOpenAnim
-	}
-	prog := max(float32(0), min(float32(1), anim.AnimateToOrJump(slot, "list-edit-p", target, trAnim, reduced)))
-	slot.Height(shortcutEditSlotHeight * prog)
-	alpha := max(float32(0), min(float32(1), (prog-0.22)/0.68))
-	if alpha <= 0.01 {
-		return prog
-	}
-	slot.Children(func() {
-		// 稳态占据 [5, 33]（中心 cy=19）；按 sy=prog 居中缩放后视觉范围恒为 [5*prog, 33*prog]，绝不切边也不越界。
-		wrap := ui.Box(c.Key(keyPrefix + "shortcuts-edit-wrap")).Absolute().Top(19*prog - 14).Left(0).Right(0).Height(28).Opacity(alpha)
-		if !open {
-			wrap.IgnoreInput(true)
-		}
-		if prog < 0.995 {
-			wrap.Scale(0.96+0.04*prog, prog)
-		}
-		wrap.Children(func() { a.buildShortcutEditHeaderSlot(c, p, keyPrefix, open, reduced) })
-	})
+func (a *view) buildAnimatedShortcutEditSlot(p theme.Palette, keyPrefix string, openFn func() bool, reduced bool) ui.Reader[float32] {
+	prog := animateEditProgress(openFn, reduced)
+	buildAnimatedShortcutRigidSlot(
+		keyPrefix+"shortcuts-edit-slot", prog, shortcutEditSlotHeight, 28, 19, 0.96, 0.68,
+		nil, func() bool { return !openFn() },
+		func() { a.buildShortcutEditHeaderSlot(p, keyPrefix, openFn, reduced) },
+	)
 	return prog
 }
 
 // buildAnimatedShortcutRowSlot 用固定 32px 临界阻尼刚体缩放承载快捷行增删进退场，彻底移除白色渐变遮罩与腰斩裁切。
-func (a *view) buildAnimatedShortcutRowSlot(c *ui.Context, p theme.Palette, keyPrefix string, idx int, item sidebarShortcutItem, pinnedIDs []string, isPinned, canDrag, listEditOpen bool, listEditP float32, closingListEdit, reduced bool) float32 {
-	rowKey := keyPrefix + "shortcut-slot-" + item.ID
-	slot := ui.Box(c.Key(rowKey)).FillWidth().Shrink(0)
-	target := float32(0)
-	if isPinned {
-		target = 1
-	}
-	rowP := max(float32(0), min(float32(1), anim.AnimateToOrJump(slot, "row-p", target, shortcutRowMotionAnim, reduced)))
-	slot.Height(shortcutRowSlotHeight * rowP)
-	rowAlpha := max(float32(0), min(float32(1), (rowP-0.22)/0.70))
-	if rowAlpha <= 0.01 {
-		return rowP
-	}
-	slot.Children(func() {
-		wrap := ui.Box(c.Key(rowKey + "-wrap")).Absolute().Top(16*rowP - 15).Left(0).Right(0).Height(30).Opacity(rowAlpha)
-		if !isPinned {
-			wrap.IgnoreInput(true)
+func (a *view) buildAnimatedShortcutRowSlot(
+	p theme.Palette, keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
+	listEditP ui.Reader[float32], closingListEditFn func() bool, reduced bool,
+) {
+	st := &a.SessionList.Shortcuts
+	isPinnedFn := func() bool { _, ok := snapMemo.Get().pinnedIndex[item.ID]; return ok }
+	rowP := anim.AnimateToOrJump(func() float32 {
+		if isPinnedFn() {
+			return 1
 		}
-		if rowP < 0.995 {
-			wrap.Scale(0.97+0.03*rowP, rowP)
-			if isPinned {
-				wrap.Translate(-6*(1-rowP), 0)
-			}
+		return 0
+	}, shortcutRowMotionAnim, func() bool { return reduced })
+	ui.Watch(func() bool { return !isPinnedFn() && clamp01(rowP.Get()) > 0.02 }, func(leaving, _ bool) {
+		if leaving {
+			st.LeavingCollapses[item.ID] = true
+		} else {
+			delete(st.LeavingCollapses, item.ID)
 		}
-		wrap.Children(func() {
-			a.buildSidebarShortcutRow(c, p, keyPrefix, idx, item, pinnedIDs, canDrag, listEditOpen, listEditP, closingListEdit || !isPinned, reduced)
-		})
 	})
-	return rowP
-}
-
-// buildAnimatedShortcutMoreSlot 与第 5 项共享同一 220ms 临界阻尼曲线，退出编辑态时高度互补（32*(1-t)+32*t≡32px）杜绝上下抽搐。
-func (a *view) buildAnimatedShortcutMoreSlot(c *ui.Context, p theme.Palette, keyPrefix string, wantMore bool, overflow []sidebarShortcutItem, overflowCount int, listEditP float32, closingListEdit, reduced bool) {
-	slot := ui.Box(c.Key(keyPrefix + "shortcuts-more-slot")).FillWidth().Shrink(0)
-	target := float32(0)
-	if wantMore {
-		target = 1
-	}
-	moreP := max(float32(0), min(float32(1), anim.AnimateToOrJump(slot, "more-p", target, shortcutRowMotionAnim, reduced)))
-	slot.Height(shortcutRowSlotHeight * moreP)
-	moreAlpha := max(float32(0), min(float32(1), (moreP-0.22)/0.70))
-	if moreAlpha <= 0.01 || overflowCount <= 0 {
-		return
-	}
-	slot.Children(func() {
-		wrap := ui.Box(c.Key(keyPrefix + "shortcuts-more-wrap")).Absolute().Top(16*moreP - 15).Left(0).Right(0).Height(30).Opacity(moreAlpha)
-		if !wantMore || closingListEdit {
-			wrap.IgnoreInput(true)
-		}
-		if moreP < 0.995 {
-			wrap.Scale(0.97+0.03*moreP, moreP)
-		}
-		wrap.Children(func() {
-			a.buildShortcutListMoreRow(c, p, keyPrefix, overflow, overflowCount, listEditP, wantMore && !closingListEdit, reduced)
-		})
-	})
+	buildAnimatedShortcutRigidSlot(
+		keyPrefix+"shortcut-slot-"+item.ID, rowP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
+		isPinnedFn, func() bool { return !isPinnedFn() },
+		func() {
+			a.buildSidebarShortcutRow(p, keyPrefix, item, snapMemo, listEditP, func() bool {
+				return closingListEditFn() || !isPinnedFn()
+			}, reduced)
+		},
+	)
 }
 
 func (a *view) buildSidebarShortcutRow(
-	c *ui.Context,
-	p theme.Palette,
-	keyPrefix string,
-	idx int,
-	item sidebarShortcutItem,
-	pinnedIDs []string,
-	canDrag, editMode bool,
-	editP float32,
-	closingEdit, reduced bool,
+	p theme.Palette, keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
+	editP ui.Reader[float32], closingEditFn func() bool, reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
-	if canDrag && st.Drag.Started && st.Drag.To == idx && st.Drag.From > idx {
-		drawShortcutDropLine(c, keyPrefix+"sc-drop-before-"+item.ID, p.Accent)
+	rowKey := keyPrefix + "shortcut-" + item.ID
+	itemIndex := func() int {
+		if idx, ok := snapMemo.Get().pinnedIndex[item.ID]; ok {
+			return idx
+		}
+		return -1
+	}
+	canDrag := func() bool { sn := snapMemo.Get(); _, ok := sn.pinnedIndex[item.ID]; return ok && sn.canDrag }
+	isDragging := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.Drag.Started }
+	showDrop := func(before bool) bool {
+		if !canDrag() || !isDragging() {
+			return false
+		}
+		idx := itemIndex()
+		return idx >= 0 && st.Drag.To == idx && ((before && st.Drag.From > idx) || (!before && st.Drag.From < idx))
+	}
+	ui.Show(func() bool { return showDrop(true) }, func() { drawShortcutDropLine(keyPrefix+"sc-drop-before-"+item.ID, p.Accent) })
+
+	hoveredSig, pressedSig, chargeSig := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal[float32](0)
+	activeFn := func() bool {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSettings)
+		return a.isShortcutActive(item.ID)
+	}
+	removePFn := func() float32 {
+		if isDragging() {
+			return 0
+		}
+		return editP.Get()
 	}
 
-	rowKey := keyPrefix + "shortcut-" + item.ID
-	shell := ui.Box(c.Key(rowKey)).FillWidth().Height(30).Radius(p.RBtn)
-	if canDrag {
-		if r := shell.Bounds(); r.H > 0 {
+	var shell ui.Element
+	shell = ui.Box().Key(rowKey).Style(
+		s.Width(s.Fill), s.Height(30), s.Radius(p.RBtn),
+		s.Opacity(func() float32 {
+			if canDrag() && isDragging() && st.Drag.ItemID == item.ID {
+				return 0.42
+			}
+			return 1
+		}),
+		s.Background(func() s.Color {
+			if !closingEditFn() && pressedSig.Get() {
+				return p.Elevated
+			}
+			if activeFn() || (!closingEditFn() && hoveredSig.Get()) {
+				return p.CardHover
+			}
+			return s.Transparent
+		}),
+		theme.HoverAttr(p.Animating),
+	)
+	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
+	shell.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if r.H > 0 {
+			if st.ItemRects == nil {
+				st.ItemRects = map[string]ui.Rect{}
+			}
 			st.ItemRects[item.ID] = r
 		}
-	}
-	if canDrag && st.Drag.Started && st.Drag.ItemID == item.ID {
-		shell.Opacity(0.42)
-	}
+	})
+	shell.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		if prog := chargeSig.Peek(); prog > 0.01 {
+			drawLongPressChargeOverlay(painter, r, prog, p.Accent)
+		}
+	})
 
-	active := a.isShortcutActive(item.ID)
-	// 退场收拢期间抑制光标误触 Hover 高亮，待列表稳稳落位后再自然响应悬停。
-	hovered := !closingEdit && shell.Hovered()
-	pressed := false
-	var chargeProgress float32
-	removeP := editP
-	if st.Drag.Started {
-		removeP = 0
-	}
+	pillP := anim.AnimateToOrJump(func() float32 {
+		if activeFn() && !snapMemo.Get().listEditOpen && editP.Get() < 0.25 {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return reduced })
+
 	shell.Children(func() {
-		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(30).Padding(0, 8, 0, 10).Radius(p.RBtn).
-			Cursor(ui.CursorPointer).Label(item.Title)
-		if closingEdit {
-			mainBtn.IgnoreInput(true)
-		}
-		pressed = !closingEdit && mainBtn.Pressed()
-		if !closingEdit && mainBtn.RightClicked() {
-			a.openShortcutContextMenu(mainBtn, item.ID, item.Title)
-		}
+		mainBtn := ui.ButtonBase().Key(rowKey+"-btn").Style(
+			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+		).Label(item.Title).IgnoreInput(closingEditFn)
+		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
+		theme.ApplyPressMotion(mainBtn, reduced)
 
-		dragSuppressed, lpSuppressed := a.handleShortcutPointer(c, mainBtn, shell, item, idx, pinnedIDs, canDrag, &chargeProgress)
+		consumeGesture := a.bindNavItemGesture(mainBtn, navGestureSpec{
+			Slot: state.SidebarNavSlotShortcutList, ItemID: item.ID, Title: item.Title,
+			CanDrag:       func() bool { sn := snapMemo.Peek(); _, ok := sn.pinnedIndex[item.ID]; return ok && sn.canDrag },
+			Index:         func() int { return snapMemo.Peek().pinnedIndex[item.ID] },
+			IDs:           func() []string { return snapMemo.Peek().pinnedIDs },
+			Host:          func() ui.Element { return shell },
+			Charge:        chargeSig,
+			SuppressCheck: func() bool { return !snapMemo.Peek().listEditOpen && editP.Peek() > 0.01 },
+			OnRightClick:  func(pt ui.Point) { a.openShortcutContextMenuAt(pt, item.ID, item.Title) },
+			OnLongPress:   func() { a.enterShortcutsEditMode(true) },
+			OnReorder: func(ids []string, from, to int) {
+				if a.Prefs.MoveSidebarShortcut(ids, from, to) {
+					a.SavePreferences()
+				}
+			},
+		})
 
-		iconFg, textFg, weight := p.Icon, p.InkMuted, theme.WeightRegular
-		if active || hovered || pressed {
-			iconFg, textFg = p.Ink, p.Ink
-		}
-		if active {
-			weight = theme.WeightMedium
-		}
-		theme.ApplyPressMotion(mainBtn, pressed && !st.Drag.Started, reduced)
+		hotFn := func() bool { return activeFn() || (!closingEditFn() && (hoveredSig.Get() || pressedSig.Get())) }
 		mainBtn.Children(func() {
-			ui.Row(c).FillWidth().Padding(0, 24*removeP, 0, 0).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(
+				s.Width(s.Fill), s.Align(s.Center),
+				s.Dynamic(func() s.Attr { return s.Padding(0, 24*removePFn(), 0, 0) }),
+			).Children(func() {
 				// 拖拽手柄与上方编辑槽 100% 同频平滑伸缩（0→20px），图标文字同步滑移零硬跳。
-				if editP > 0.02 {
-					gripFg := p.InkFaint
-					if hovered {
-						gripFg = p.InkMuted
+				ui.Show(func() bool { return editP.Get() > 0.02 }, func() {
+					ui.Box().Key(rowKey+"-grip").Style(
+						s.Height(16), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Overflow(s.Clip),
+						s.Dynamic(func() s.Attr { ep := editP.Get(); return s.Of(s.Width(12*ep), s.Margin(0, 8*ep, 0, 0)) }),
+						ui.LiveOpacity(editP.Get),
+						ui.LivePose(func() s.Transform {
+							if ep := editP.Get(); ep < 0.995 {
+								return s.Transform{Scale: 0.75 + 0.25*ep}
+							}
+							return s.Transform{}
+						}),
+					).Children(func() {
+						ui.Icon(icons.GripVertical).Style(s.Width(12), s.Height(12), s.TextColor(func() s.Color {
+							if hoveredSig.Get() {
+								return p.InkMuted
+							}
+							return p.InkFaint
+						}))
+					})
+				})
+				ui.Box().Style(s.NoShrink(true), s.TextColor(func() s.Color {
+					if hotFn() {
+						return p.Ink
 					}
-					grip := ui.Box(c.Key(rowKey+"-grip")).Width(12*editP).Height(16).Margin(0, 8*editP, 0, 0).
-						Center().Shrink(0).Clip().Opacity(editP)
-					if editP < 0.995 {
-						s := 0.75 + 0.25*editP
-						grip.Scale(s, s)
-					}
-					grip.Children(func() {
-						ui.Icon(c, icons.GripVertical).Size(12, 12).TextColor(gripFg)
+					return p.Icon
+				})).Children(func() {
+					kit.AnimatedIcon(rowKey+"-icon", item.Icon, 15, s.Color{}, func() bool {
+						return !closingEditFn() && hoveredSig.Get() && !isDragging()
+					}, reduced)
+				})
+				ui.Box().Key(rowKey+"-ic-gap").Style(s.Width(8), s.NoShrink(true))
+				ui.Text(item.Title).Style(
+					s.FontSize(13.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.Dynamic(func() s.Attr {
+						w, col := theme.WeightRegular, p.InkMuted
+						if activeFn() {
+							w = theme.WeightMedium
+						}
+						if hotFn() {
+							col = p.Ink
+						}
+						return s.Of(s.FontWeight(w), s.TextColor(col))
+					}),
+				)
+				if item.BadgeCount > 0 {
+					ui.Show(func() bool { return removePFn() <= 0.04 && !activeFn() }, func() {
+						buildShortcutBadgePill(rowKey+"-badge", item.BadgeCount, item.BadgeDanger, p)
 					})
 				}
-				kit.AnimatedIcon(c, rowKey+"-icon", item.Icon, 15, iconFg, hovered && !st.Drag.Started, reduced)
-				ui.Box(c.Key(rowKey + "-ic-gap")).Width(8).Shrink(0)
-				ui.Text(c, item.Title).FontSize(13.5).FontWeight(weight).TextColor(textFg).SingleLine().Grow(1).MinWidth(0)
-				if removeP <= 0.04 && !active && item.BadgeCount > 0 {
-					buildShortcutBadgePill(c, rowKey+"-badge", item.BadgeCount, item.BadgeDanger, p)
-				}
 			})
 		})
-		if !closingEdit && !dragSuppressed && !lpSuppressed && mainBtn.Clicked() {
-			a.activateShortcut(c, item.ID)
-		}
-
-		// 左侧激活态弹性伸缩强调色胶囊条：退场礼让拖拽把手，避免蓝条与 ⋮⋮ 挤在同一行左侧混叠。
-		pillTarget := float32(0)
-		if active && !editMode && editP < 0.25 {
-			pillTarget = 1
-		}
-		pillP := anim.AnimateToOrJump(shell, "active-pill", pillTarget, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, reduced)
-		if pillP > 0.02 {
-			pillH := 14 * pillP
-			ui.Box(c.Key(rowKey + "-pill")).Absolute().Left(2).Top((30 - pillH) / 2).Width(2.5).Height(pillH).
-				Radius(1.25).Background(p.Accent.Alpha(pillP)).IgnoreInput(true)
-		}
-
-		// 收紧右侧 × 按钮淡出阈值，使其与左侧拖拽把手同步干净退场，消除退场末尾 2 帧残影鬼影。
-		rmAlpha := max(float32(0), min(float32(1), (removeP-0.18)/0.68))
-		if rmAlpha > 0.02 {
-			rmWrap := ui.Row(c.Key(rowKey + "-remove-wrap")).Absolute().Right(5).Top(4).Height(22).
-				AlignItems(ui.Center).Opacity(rmAlpha)
-			if !editMode {
-				rmWrap.IgnoreInput(true)
+		mainBtn.OnClick(func() {
+			if !consumeGesture() {
+				a.activateShortcut(item.ID)
 			}
-			if removeP < 0.995 {
-				s := 0.80 + 0.20*rmAlpha
-				rmWrap.Scale(s, s)
-			}
-			rmWrap.Children(func() {
-				kit.SidebarSmallIconButton(c, rowKey+"-remove", "从侧栏移出 "+item.Title, "从侧栏移出", icons.Close, false, p, func() {
+		})
+
+		buildShortcutActivePill(rowKey+"-pill", pillP, p.Accent)
+		rmAlphaFn := func() float32 { return clamp01((removePFn() - 0.18) / 0.68) }
+		ui.Show(func() bool { return rmAlphaFn() > 0.02 }, func() {
+			ui.Row().Key(rowKey+"-remove-wrap").Style(
+				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Height(22), s.Align(s.Center),
+				ui.LiveOpacity(rmAlphaFn),
+				ui.LivePose(func() s.Transform {
+					if removePFn() >= 0.995 {
+						return s.Transform{}
+					}
+					return s.Transform{Scale: 0.80 + 0.20*rmAlphaFn()}
+				}),
+			).IgnoreInput(func() bool { return !snapMemo.Get().listEditOpen }).Children(func() {
+				kit.SidebarSmallIconButton(rowKey+"-remove", "从侧栏移出 "+item.Title, "从侧栏移出", icons.Close, false, p, func() {
 					a.Prefs.ToggleSidebarShortcut(item.ID)
 					a.SavePreferences()
+					a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 				}, nil)
 			})
-		}
+		})
 	})
-
-	bg := ui.Transparent
-	if pressed {
-		bg = p.Elevated
-	} else if active || hovered {
-		bg = p.CardHover
-	}
-	p.Hover(shell.Background(bg))
-	if chargeProgress > 0.01 {
-		prog := chargeProgress
-		shell.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			drawLongPressChargeOverlay(painter, r, prog, p.Accent)
-		})
-	}
-	if canDrag && st.Drag.Started && st.Drag.To == idx && st.Drag.From < idx {
-		drawShortcutDropLine(c, keyPrefix+"sc-drop-after-"+item.ID, p.Accent)
-	}
-}
-
-// buildShortcutEditHeaderSlot 渲染固定位于全部快捷项正上方的圆角虚线「+ 添加功能」槽与「完成」收起钮。
-func (a *view) buildShortcutEditHeaderSlot(c *ui.Context, p theme.Palette, keyPrefix string, activeEdit, reduced bool) {
-	st := &a.SessionList.Shortcuts
-	ui.Row(c.Key(keyPrefix + "shortcuts-edit-bar")).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-		btn := ui.ButtonBase(c.Key(keyPrefix+"btn-customize-shortcuts")).Grow(1).MinWidth(0).Height(28).Padding(0, 10).
-			Radius(p.RBtn).Center().Cursor(ui.CursorPointer).Label("自定义侧栏功能")
-		hovered, pressed := activeEdit && btn.Hovered(), activeEdit && btn.Pressed()
-		fillBg, strokeCol, fg := ui.Transparent, p.Ink.Alpha(theme.Lerp(0.18, 0.24, p.DarkMix)), p.InkMuted
-		switch {
-		case pressed:
-			fillBg, strokeCol, fg = p.Elevated, p.Ink.Alpha(theme.Lerp(0.34, 0.44, p.DarkMix)), p.Ink
-		case activeEdit && st.PickerOpen:
-			fillBg, strokeCol, fg = p.CardHover, p.Ink.Alpha(theme.Lerp(0.32, 0.42, p.DarkMix)), p.Ink
-		case hovered:
-			fillBg, strokeCol, fg = p.Ink.Alpha(theme.Lerp(0.04, 0.07, p.DarkMix)), p.Ink.Alpha(theme.Lerp(0.32, 0.42, p.DarkMix)), p.Ink
-		}
-		p.Hover(btn.Background(fillBg).TextColor(fg))
-		theme.ApplyPressMotion(btn, pressed, reduced)
-		btn.Draw(func(painter *ui.Painter, r ui.Rect) {
-			if r.W > 2 && r.H > 2 {
-				painter.StrokePath(dashedRoundedRectPath(r, p.RBtn), 1, strokeCol)
-			}
-		})
-		btn.Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				// 仅主动悬停时触发 + 旋转微动效，杜绝点「完成」关闭浮层瞬间误回转呈 ×。
-				kit.AnimatedIcon(c, keyPrefix+"btn-customize-plus", icons.Plus, 13.5, fg, hovered, reduced)
-				ui.Text(c, "添加功能").FontSize(12).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
-			})
-		})
-		btn.OnClick(func() { a.toggleShortcutsPicker(c) })
-
-		doneBtn := ui.ButtonBase(c.Key(keyPrefix+"btn-customize-done")).Height(28).Padding(0, 9).Radius(p.RBtn).
-			Center().Shrink(0).Cursor(ui.CursorPointer).Label("完成自定义")
-		doneHovered, donePressed := activeEdit && doneBtn.Hovered(), activeEdit && doneBtn.Pressed()
-		doneBg, doneFg := p.Ink.Alpha(theme.Lerp(0.05, 0.08, p.DarkMix)), p.InkMuted
-		if donePressed {
-			doneBg, doneFg = p.Elevated, p.Ink
-		} else if doneHovered {
-			doneBg, doneFg = p.CardHover, p.Ink
-		}
-		p.Hover(doneBtn.Background(doneBg).TextColor(doneFg))
-		theme.ApplyPressMotion(doneBtn, donePressed, reduced)
-		doneBtn.Children(func() {
-			ui.Text(c, "完成").FontSize(12).FontWeight(theme.WeightMedium).TextColor(doneFg).SingleLine()
-		})
-		doneBtn.OnClick(func() { a.exitShortcutsEditMode(c) })
-	})
+	ui.Show(func() bool { return showDrop(false) }, func() { drawShortcutDropLine(keyPrefix+"sc-drop-after-"+item.ID, p.Accent) })
 }

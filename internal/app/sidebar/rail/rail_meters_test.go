@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -28,18 +29,20 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 	countButtons := func(reg *stateplugins.Registry) int {
 		a := &state.App{RT: &state.Runtime{Plugins: reg}}
 		h := &Host{
-			ToggleCmdK:              func(*ui.Context) {},
+			ToggleCmdK:              func() {},
 			UnreadNotificationCount: func() int { return 0 },
 			HasUpdateIndicator:      func() bool { return false },
-			OpenSkinStudio:          func(*ui.Context) {},
+			OpenSkinStudio:          func() {},
 		}
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			BuildRail(a, h, c, p, 0)
-			BuildRailMeterPopover(a, h, c, p)
+		tester := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			BuildRail(a, h, p, 0)
+			BuildRailMeterPopover(a, h, p)
 		}, 360, 560)
 		tester.SetLocale("zh-Hans")
+		t.Cleanup(func() { tester.SetLocale("") })
 		tester.Frame()
+		assertCleanRailSignals(t, tester)
 
 		n := 0
 		for _, info := range tester.AccessAll() {
@@ -94,10 +97,10 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 
 	a := &state.App{RT: &state.Runtime{Plugins: reg}}
 	h := &Host{
-		ToggleCmdK:              func(*ui.Context) {},
+		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 		OpenPluginSettings: func(pluginID string) {
 			openedSettingsID = pluginID
 		},
@@ -106,15 +109,16 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c.Key("root")).Fill().Children(func() {
-			BuildRail(a, h, c, p, 0)
-			ui.Box(c.Key("stage")).Grow(1).FillHeight().Background(p.Shell)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildRail(a, h, p, 0)
+			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
 		})
-		BuildRailMeterPopover(a, h, c, p)
+		BuildRailMeterPopover(a, h, p)
 	}, 480, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
@@ -139,7 +143,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 
 	// 2. 悬停满 120ms 后弹出右侧详情卡，包含标题、余量与刷新按钮；点击刷新触发回调。
 	bx, by := meterRect.X+meterRect.W/2, meterRect.Y+meterRect.H/2
-	tester.Move(bx, by)
+	tester.MoveTo(ui.Point{X: bx, Y: by})
 	tester.Frame()
 	if a.SessionList.RailMeter.ShownID != "" {
 		t.Fatal("悬停 0ms 时不应立即弹出详情卡")
@@ -171,6 +175,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	if a.SessionList.RailMeter.ShownID != "" {
 		t.Fatalf("点击打开设置后应关闭悬停详情卡，got=%q", a.SessionList.RailMeter.ShownID)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestRailMetersCapAtFour(t *testing.T) {
@@ -193,19 +198,20 @@ func TestRailMetersCapAtFour(t *testing.T) {
 
 	a := &state.App{RT: &state.Runtime{Plugins: reg}}
 	h := &Host{
-		ToggleCmdK:              func(*ui.Context) {},
+		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildRail(a, h, c, p, 0)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildRail(a, h, p, 0)
 	}, 120, 640)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	for _, want := range titles[:4] {
@@ -216,9 +222,10 @@ func TestRailMetersCapAtFour(t *testing.T) {
 	if _, ok := tester.Find("Meter 5"); ok {
 		t.Fatal("第 5 项配额环应被 4 项上限截断")
 	}
+	assertCleanRailSignals(t, tester)
 }
 
-func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want ui.Color, tol int) bool {
+func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want s.Color, tol int) bool {
 	t.Helper()
 	img := tester.Image()
 	b := img.Bounds()
@@ -237,7 +244,7 @@ func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want ui.Color, 
 	return false
 }
 
-func colorDiffClose(got color.RGBA, want ui.Color, tol int) bool {
+func colorDiffClose(got color.RGBA, want s.Color, tol int) bool {
 	abs := func(v int) int {
 		if v < 0 {
 			return -v

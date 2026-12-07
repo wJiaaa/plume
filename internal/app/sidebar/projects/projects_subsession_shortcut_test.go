@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -14,6 +15,19 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 )
+
+func assertCleanProjectSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 	now := time.Now().UnixMilli()
@@ -59,20 +73,21 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 			GitStatus:     &gitutil.Status{IsRepo: true, Branch: "main", Added: 3, Removed: 1, Changes: []gitutil.FileChange{{Path: "a.go"}, {Path: "b.go"}}},
 		},
 	}
-	h := &Host{OpenGitPanel: func(*ui.Context) {}}
+	h := &Host{OpenGitPanel: func() {}}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(600).Height(60).Children(func() {
-			BuildComposerWorkspaceBar(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(600), s.Height(60)).Children(func() {
+			BuildComposerWorkspaceBar(a, h, p)
 		})
 	}, 640, 80)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	label := locales.In("zh-Hans").WorkspaceOpenGitPanel()
-	acc, ok := tester.Access(label)
+	acc, ok := tester.AccessNamed(label)
 	if !ok {
 		t.Fatalf("工作区栏应渲染「%s」按钮，all=%+v", label, tester.AccessAll())
 	}
@@ -80,4 +95,56 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 	if !strings.Contains(acc.Description, wantKey) {
 		t.Fatalf("Git 按钮提示应更新为 %q，实际=%q", wantKey, acc.Description)
 	}
+	assertCleanProjectSignals(t, tester)
+}
+
+func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
+	a := &state.App{
+		Projects: []project.Project{
+			{ID: "p1", Name: "项目一", Path: "/tmp/p1"},
+			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
+		},
+	}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	now := time.Now()
+
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			_ = a.Signals.Watch(kit.DomainSidebar)
+			ui.Column().Style(s.Width(240)).Children(func() {
+				for idx, proj := range a.Projects {
+					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, p, nil)
+				}
+			})
+		})
+		BuildSidebarCarriedPill(a, p)
+	}, 320, 200)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.Frame()
+
+	r1, ok1 := tester.Find(locales.In("zh-Hans").SidebarProjectLabel("项目一"))
+	r2, ok2 := tester.Find(locales.In("zh-Hans").SidebarProjectLabel("项目二"))
+	if !ok1 || !ok2 {
+		t.Fatalf("未找到项目分组头：ok=%v/%v", ok1, ok2)
+	}
+
+	// 1. 0px 原地单击应折叠项目且 ProjDrag 清零，不误抑点击。
+	tester.ClickAt(r1.Center())
+	tester.Frame()
+	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
+		t.Fatalf("0px 单击后 ProjDrag 必须彻底清零：%+v", a.SessionList.ProjDrag)
+	}
+
+	// 2. 向下拖过第二项中线并松手应完成项目重排并清态。
+	tester.Drag(r1.Center(), ui.Point{X: r2.Center().X, Y: r2.Y + r2.H - 2})
+	tester.Frame()
+	if a.Projects[0].ID != "p2" || a.Projects[1].ID != "p1" {
+		t.Fatalf("项目拖拽重排顺序不符：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
+	}
+	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
+		t.Fatalf("拖拽松手后 ProjDrag 必须彻底清零：%+v", a.SessionList.ProjDrag)
+	}
+	assertCleanProjectSignals(t, tester)
 }

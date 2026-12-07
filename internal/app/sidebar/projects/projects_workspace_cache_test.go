@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -56,11 +57,11 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 	a.Composer.Panes.ActiveID = left.ID
 	a.CurrentID = "sess-a"
 
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() { BuildComposerWorkspaceBarFor(a, nil, c, p, left) })
-			ui.Column(c).Grow(1).Children(func() { BuildComposerWorkspaceBarFor(a, nil, c, p, right) })
+	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, p, left) })
+			ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, p, right) })
 		})
 	}, 1000, 120)
 	tester.Frame()
@@ -80,4 +81,5 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 	if eB := a.WorkspaceCacheEntryFor(dirB); !eB.HasCfg || eB.ProjectCfg.PermissionMode != "ask" {
 		t.Fatalf("dirB 的项目配置应写入 WorkspaceCache[dirB]，got=%+v", eB)
 	}
+	assertCleanProjectSignals(t, tester)
 }

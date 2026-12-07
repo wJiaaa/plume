@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -32,118 +33,124 @@ func (a *view) visibleRailMeters() []state.RailMeterItem {
 	return items
 }
 
-func (a *view) buildRailMeters(c *ui.Context, p theme.Palette) {
-	rm := &a.SessionList.RailMeter
-	items := a.visibleRailMeters()
-	if len(items) == 0 {
-		rm.HoveredID = ""
-		rm.ShownID = ""
-		rm.HoverSince = time.Time{}
-		rm.LeaveSince = time.Time{}
-		return
-	}
-	if rm.Handles == nil {
-		rm.Handles = make(map[string]ui.Handle, len(items))
-	}
-
-	hoveredID := ""
-	ui.Column(c.Key("rail-meters")).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-		for _, item := range items {
-			it := item
-			h := rm.Handles[it.ID]
-			btn := a.buildRailMeterButton(c, p, it, &h)
-			rm.Handles[it.ID] = h
-			if btn.Hovered() && !btn.Pressed() {
-				hoveredID = it.ID
-			}
+func (a *view) buildRailMeters(p theme.Palette) {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		rm := &a.SessionList.RailMeter
+		items := a.visibleRailMeters()
+		if len(items) == 0 {
+			rm.HoveredID, rm.ShownID = "", ""
+			rm.HoverSince, rm.LeaveSince = time.Time{}, time.Time{}
+			return
 		}
-		ui.Box(c.Key("rail-meters-sep")).Width(22).Height(1).Margin(2, 0, 2, 0).Background(p.LineSoft)
+		if rm.Handles == nil {
+			rm.Handles = make(map[string]ui.Element, len(items))
+		}
+		ui.Column().Key("rail-meters").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+			for _, item := range items {
+				it := item
+				rm.Handles[it.ID] = a.buildRailMeterButton(p, it)
+			}
+			ui.Box().Key("rail-meters-sep").Style(s.Width(22), s.Height(1), s.Margin(2, 0), s.Background(p.LineSoft))
+		})
 	})
-	rm.HoveredID = hoveredID
-	if rm.Suppressed != "" && rm.HoveredID != rm.Suppressed {
-		rm.Suppressed = ""
-	}
 }
 
 // buildSidebarMeters 在无活动栏极简侧栏的底栏上方横排渲染活跃插件环形配额指示器（无项时零占用）。
-func (a *view) buildSidebarMeters(c *ui.Context, p theme.Palette, keyPrefix string) {
-	rm := &a.SessionList.RailMeter
-	items := a.visibleRailMeters()
-	if len(items) == 0 {
-		rm.HoveredID = ""
-		rm.ShownID = ""
-		rm.HoverSince = time.Time{}
-		rm.LeaveSince = time.Time{}
-		return
-	}
-	if rm.Handles == nil {
-		rm.Handles = make(map[string]ui.Handle, len(items))
-	}
-	hoveredID := ""
-	ui.Row(c.Key(keyPrefix+"sidebar-meters")).FillWidth().AlignItems(ui.Center).Gap(4).Padding(0, 2, 4, 2).Children(func() {
-		for _, item := range items {
-			it := item
-			h := rm.Handles[it.ID]
-			btn := a.buildRailMeterButton(c, p, it, &h)
-			rm.Handles[it.ID] = h
-			if btn.Hovered() && !btn.Pressed() {
-				hoveredID = it.ID
-			}
+func (a *view) buildSidebarMeters(p theme.Palette, keyPrefix string) {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		rm := &a.SessionList.RailMeter
+		items := a.visibleRailMeters()
+		if len(items) == 0 {
+			rm.HoveredID, rm.ShownID = "", ""
+			rm.HoverSince, rm.LeaveSince = time.Time{}, time.Time{}
+			return
 		}
+		if rm.Handles == nil {
+			rm.Handles = make(map[string]ui.Element, len(items))
+		}
+		ui.Row().Key(keyPrefix+"sidebar-meters").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4), s.Padding(0, 2, 4, 2)).Children(func() {
+			for _, item := range items {
+				it := item
+				rm.Handles[it.ID] = a.buildRailMeterButton(p, it)
+			}
+		})
 	})
-	rm.HoveredID = hoveredID
-	if rm.Suppressed != "" && rm.HoveredID != rm.Suppressed {
-		rm.Suppressed = ""
-	}
 }
 
 // buildRail 渲染轻量兼容竖条容器（底部挂接配额环与搜索入口，供独立槽位验证测试使用）。
-func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
-	m := locales.In(c.Locale())
-	ui.Column(c.Key("app-rail")).Width(48).FillHeight().Shrink(0).Background(p.WindowBg).Children(func() {
+func (a *view) buildRail(p theme.Palette, topSpacerH float32) {
+	m := locales.In(ui.Current().Locale())
+	ui.Column().Key("app-rail").Style(
+		s.Width(48), s.Height(s.Fill), s.NoShrink(true), s.Background(p.WindowBg),
+	).Children(func() {
 		if topSpacerH > 0 {
-			ui.Box(c).Height(topSpacerH).Shrink(0)
+			ui.Box().Style(s.Height(topSpacerH), s.NoShrink(true))
 		}
-		ui.Box(c).Grow(1)
-		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {
-			a.buildRailMeters(c, p)
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:      "rail-search",
-				Icon:     icons.Search,
-				Label:    m.RailSearch(),
-				Size:     32,
-				IconSize: 17,
-				Radius:   p.RBtn,
-				Tone:     kit.IconToneMuted,
-				Active:   a.Overlays.CmdKOpen,
-				OnClick: func() {
-					if a.host.ToggleCmdK != nil {
-						a.host.ToggleCmdK(c)
-					}
-				},
+		ui.Box().Style(s.Grow(1))
+		ui.Column().Key("rail-bottom").Style(
+			s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Padding(6, 0, 8, 0), s.Gap(6),
+		).Children(func() {
+			a.buildRailMeters(p)
+			ui.Dynamic(func() {
+				_ = a.Signals.Watch(kit.DomainOverlays)
+				kit.IconButton(p, kit.IconButtonSpec{
+					Key:      "rail-search",
+					Icon:     icons.Search,
+					Label:    m.RailSearch(),
+					Size:     32,
+					IconSize: 17,
+					Radius:   p.RBtn,
+					Tone:     kit.IconToneMuted,
+					Active:   a.Overlays.CmdKOpen,
+					OnClick: func() {
+						if a.host.ToggleCmdK != nil {
+							a.host.ToggleCmdK()
+						}
+					},
+				})
 			})
 		})
 	})
 }
 
-func (a *view) buildRailMeterButton(c *ui.Context, p theme.Palette, item state.RailMeterItem, handle *ui.Handle) ui.Element {
+func (a *view) buildRailMeterButton(p theme.Palette, item state.RailMeterItem) ui.Element {
 	dual := !item.Disabled && len(item.Rings) >= 2
 	iconSize := float32(14)
 	if dual {
 		iconSize = 12
 	}
 
-	btn := ui.ButtonBase(c.Key("rail-meter-"+item.ID)).Size(36, 36).Radius(18).Center().
-		Cursor(ui.CursorPointer).Label(item.Title).Bind(handle)
+	btn := ui.ButtonBase().Key("rail-meter-"+item.ID).Style(
+		s.Width(36), s.Height(36), s.Radius(18), s.Justify(s.Center), s.Align(s.Center),
+		s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			if a.SessionList.RailMeter.ShownID == item.ID {
+				return p.CardHover
+			}
+			return s.Transparent
+		}),
+		s.Hover(s.Background(p.CardHover)),
+		s.Pressed(s.Background(p.Elevated)),
+		theme.HoverAttr(p.Animating),
+	).Label(item.Title)
 
-	active := a.SessionList.RailMeter.ShownID == item.ID
-	bg := ui.Transparent
-	if btn.Pressed() {
-		bg = p.Elevated
-	} else if active || btn.Hovered() {
-		bg = p.CardHover
-	}
-	p.Hover(btn.Background(bg))
+	btn.OnHover(func(in bool) {
+		if in {
+			a.enterRailMeterHover(item.ID)
+			return
+		}
+		a.leaveRailMeterHover(item.ID)
+	})
+	btn.OnPress(func(down bool) {
+		if down {
+			a.leaveRailMeterHover(item.ID)
+		}
+	})
 
 	trackCol := p.Ink.Alpha(theme.Lerp(0.12, 0.16, p.DarkMix))
 	btn.Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -164,13 +171,14 @@ func (a *view) buildRailMeterButton(c *ui.Context, p theme.Palette, item state.R
 
 	btn.Children(func() {
 		svg, mono := resolveRailMeterVisualIcon(item.IconName, item.Icon)
-		img := ui.Image(c, svg).Size(iconSize, iconSize).Shrink(0)
+		attrs := []s.Attr{s.Width(iconSize), s.Height(iconSize), s.NoShrink(true)}
 		if mono {
-			img.TextColor(p.Ink)
+			attrs = append(attrs, s.TextColor(p.Ink))
 		}
 		if item.Disabled {
-			img.Opacity(0.45)
+			attrs = append(attrs, s.Opacity(0.45))
 		}
+		ui.Image(svg).Fit(ui.Contain).Style(attrs...)
 	})
 
 	btn.OnClick(func() {
@@ -178,6 +186,7 @@ func (a *view) buildRailMeterButton(c *ui.Context, p theme.Palette, item state.R
 		a.SessionList.RailMeter.Suppressed = item.ID
 		a.Overlays.CmdKOpen = false
 		a.SkinStudio.DialogOpen = false
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		if a.host.OpenPluginSettings != nil && item.PluginID != "" {
 			a.host.OpenPluginSettings(item.PluginID)
 		}
@@ -185,7 +194,7 @@ func (a *view) buildRailMeterButton(c *ui.Context, p theme.Palette, item state.R
 	return btn
 }
 
-func drawMeterArc(painter *ui.Painter, cx, cy, radius, strokeW float32, trackCol ui.Color, remaining float64, p theme.Palette) {
+func drawMeterArc(painter *ui.Painter, cx, cy, radius, strokeW float32, trackCol s.Color, remaining float64, p theme.Palette) {
 	painter.StrokePath(meterCircleFromTop(cx, cy, radius), strokeW, trackCol)
 	ratio := float32(math.Min(1, math.Max(0, remaining/100)))
 	if ratio <= 0 {
@@ -195,7 +204,7 @@ func drawMeterArc(painter *ui.Painter, cx, cy, radius, strokeW float32, trackCol
 	painter.StrokePath(meterCircleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
 }
 
-func railMeterColor(remaining float64, p theme.Palette) ui.Color {
+func railMeterColor(remaining float64, p theme.Palette) s.Color {
 	switch {
 	case remaining > 50:
 		return p.Ok

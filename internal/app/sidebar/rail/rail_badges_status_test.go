@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -15,6 +16,19 @@ import (
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
 )
+
+func assertCleanRailSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("unexpected signal writes inside reactive body: %v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects without dependencies: %v", se)
+	}
+}
 
 func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testing.T) {
 	mgr := bgjobs.NewManager(scratch.NewManager(t.TempDir()), nil, nil)
@@ -90,19 +104,20 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 	// 4. 验证侧栏状态点悬停 Tooltip 真实区分「等待后台任务」与「正在执行」。
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(260).Height(320).Children(func() {
-			BuildSidebar(a, h, c, p, 260, 1, 0)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
+			BuildSidebar(a, h, p, 260, 1, 0)
 		})
 	}, 280, 360)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	bgRow, ok := tester.Find("后台命令会话")
 	if !ok {
 		t.Fatal("侧栏应渲染「后台命令会话」行")
 	}
-	tester.Move(bgRow.X+16, bgRow.Y+bgRow.H/2)
+	tester.MoveTo(ui.Point{X: bgRow.X + 16, Y: bgRow.Y + bgRow.H/2})
 	tester.Advance(700 * time.Millisecond)
 	tester.Frame()
 	if !tester.HasText("等待后台任务") {
@@ -114,12 +129,13 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 		t.Fatal("侧栏应渲染「主动推理会话」行")
 	}
 	wantRun := locales.In("zh-Hans").SidebarStatusRunning()
-	tester.Move(actRow.X+16, actRow.Y+actRow.H/2)
+	tester.MoveTo(ui.Point{X: actRow.X + 16, Y: actRow.Y + actRow.H/2})
 	tester.Advance(700 * time.Millisecond)
 	tester.Frame()
 	if !tester.HasText(wantRun) {
 		t.Fatalf("悬停主动推理会话状态点应弹出「%s」提示，texts=%q", wantRun, tester.Texts())
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
@@ -138,14 +154,15 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(420).Height(60).Children(func() {
-			BuildTopToolbarForPage(a, h, c, p, 12, 40, false, func() {
-				ui.Text(c, "PAGE-TOOLBAR-SLOT").FontSize(12).TextColor(p.Ink)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(420), s.Height(60)).Children(func() {
+			BuildTopToolbarForPage(a, h, p, 12, 40, false, func() {
+				ui.Text("PAGE-TOOLBAR-SLOT").Style(s.FontSize(12), s.TextColor(p.Ink))
 			})
 		})
 	}, 440, 80)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	m := locales.In("zh-Hans")
@@ -170,4 +187,5 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	if a.Overlays.ActivePluginRailPage != "" || len(stepped) != 1 || stepped[0] != -1 {
 		t.Fatalf("在独立页点击后退应退出独立页并步进历史：page=%q stepped=%v", a.Overlays.ActivePluginRailPage, stepped)
 	}
+	assertCleanRailSignals(t, tester)
 }

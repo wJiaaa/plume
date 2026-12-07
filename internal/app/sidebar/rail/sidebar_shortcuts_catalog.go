@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarext "plume/internal/app/sidebar/extensions"
@@ -204,9 +205,43 @@ func (a *view) resolvedPinnedShortcuts(catalog []sidebarShortcutItem) []sidebarS
 	return shortcuts
 }
 
+func (a *view) isHomeActive() bool {
+	return a.Overlays.ActivePluginRailPage == "" && !a.AgentRuntime.SidebarNav.IsExtensions()
+}
+
+func (a *view) isShortcutActive(id string) bool {
+	if a.Settings.SettingsOpen {
+		return false
+	}
+	if id == state.SidebarShortcutExtensions {
+		return a.Overlays.ActivePluginRailPage == "" && a.AgentRuntime.SidebarNav.IsExtensions()
+	}
+	return a.Overlays.ActivePluginRailPage == id
+}
+
+func (a *view) isTopNavItemActive(id string) bool {
+	if id == state.SidebarTopNavHome {
+		return a.isHomeActive()
+	}
+	return a.isShortcutActive(id)
+}
+
+func (a *view) activeTopNavID() string {
+	switch {
+	case a.isHomeActive():
+		return state.SidebarTopNavHome
+	case a.Overlays.ActivePluginRailPage != "":
+		return a.Overlays.ActivePluginRailPage
+	case a.AgentRuntime.SidebarNav.IsExtensions():
+		return state.SidebarShortcutExtensions
+	default:
+		return ""
+	}
+}
+
 // drawTopNavVerticalDropLine 绘制顶部横向胶囊导航拖拽重排时的竖向落点指示线。
-func drawTopNavVerticalDropLine(c *ui.Context, key string, col ui.Color) {
-	ui.Box(c.Key(key)).Width(6).Height(30).Shrink(0).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+func drawTopNavVerticalDropLine(key string, col s.Color) {
+	ui.Box().Key(key).Style(s.Width(6), s.Height(30), s.NoShrink(true)).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
 		if r.H <= 8 {
 			return
 		}
@@ -289,14 +324,10 @@ func syncShortcutOrderTrack(prev []string, pinnedIDs []string, catalog []sidebar
 
 // dashedRoundedRectPath 构造内缩 0.5px 的平滑圆角虚线矩形路径，圆角与侧栏胶囊按钮保持一致。
 func dashedRoundedRectPath(r ui.Rect, radius float32) *ui.Path {
-	x := r.X + 0.5
-	y := r.Y + 0.5
-	w := max(float32(1), r.W-1)
-	h := max(float32(1), r.H-1)
+	x, y := r.X+0.5, r.Y+0.5
+	w, h := max(float32(1), r.W-1), max(float32(1), r.H-1)
 	rad := min(radius, min(w, h)/2)
-	k := rad * dashedRectBezierControl
-	x1 := x + w
-	y1 := y + h
+	k, x1, y1 := rad*dashedRectBezierControl, x+w, y+h
 	p := &ui.Path{}
 	p.MoveTo(x+rad, y)
 	p.LineTo(x1-rad, y)
@@ -312,8 +343,8 @@ func dashedRoundedRectPath(r ui.Rect, radius float32) *ui.Path {
 }
 
 // drawShortcutDropLine 绘制带两端细圆锚点的拖拽插入线，提升排序落点的清晰度与精致感。
-func drawShortcutDropLine(c *ui.Context, key string, col ui.Color) {
-	ui.Box(c.Key(key)).FillWidth().Height(6).Shrink(0).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+func drawShortcutDropLine(key string, col s.Color) {
+	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(6), s.NoShrink(true)).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
 		if r.W <= 8 {
 			return
 		}
@@ -325,7 +356,7 @@ func drawShortcutDropLine(c *ui.Context, key string, col ui.Color) {
 }
 
 // drawLongPressChargeOverlay 在长按蓄力超过 100ms 时于按钮底部绘制贴合圆角内缩的柔和渐进强调色进度线。
-func drawLongPressChargeOverlay(painter *ui.Painter, r ui.Rect, progress float32, col ui.Color) {
+func drawLongPressChargeOverlay(painter *ui.Painter, r ui.Rect, progress float32, col s.Color) {
 	if progress <= 0.01 || r.W <= 20 {
 		return
 	}
@@ -336,16 +367,17 @@ func drawLongPressChargeOverlay(painter *ui.Painter, r ui.Rect, progress float32
 }
 
 func formatShortcutBadgeCount(n int) string {
-	if n <= 0 {
+	switch {
+	case n <= 0:
 		return ""
-	}
-	if n > 99 {
+	case n > 99:
 		return "99+"
+	default:
+		return strconv.Itoa(n)
 	}
-	return strconv.Itoa(n)
 }
 
-func buildShortcutBadgePill(c *ui.Context, key string, count int, danger bool, p theme.Palette) {
+func buildShortcutBadgePill(key string, count int, danger bool, p theme.Palette) {
 	label := formatShortcutBadgeCount(count)
 	if label == "" {
 		return
@@ -354,9 +386,13 @@ func buildShortcutBadgePill(c *ui.Context, key string, count int, danger bool, p
 	if danger {
 		bg = p.Danger
 	}
-	ui.Box(c.Key(key)).MinWidth(16).Height(16).Padding(0, 4).Radius(8).
-		Background(bg).Center().Shrink(0).IgnoreInput(true).Children(func() {
-		ui.Text(c, label).Font("monospace").FontSize(9.5).FontWeight(600).LineHeight(1).
-			FontFeatures("tnum").TextColor(p.OnAccent).SingleLine()
+	ui.Box().Key(key).Style(
+		s.MinWidth(16), s.Height(16), s.Padding(0, 4), s.Radius(8),
+		s.Background(bg), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
+	).IgnoreInput(true).Children(func() {
+		ui.Text(label).Style(
+			s.Font("monospace"), s.FontSize(9.5), s.FontWeight(theme.WeightSemibold),
+			s.LineHeight(1), s.FontFeatures("tnum"), s.TextColor(p.OnAccent), s.SingleLine(true),
+		)
 	})
 }

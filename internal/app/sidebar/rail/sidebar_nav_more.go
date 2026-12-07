@@ -1,12 +1,13 @@
-// sidebar_nav_more.go 负责侧栏双自定义导航入口的溢出切分纯函数以及入口一、入口二溢出「更多」菜单浮层渲染。
+// sidebar_nav_more.go 负责双自定义导航入口的溢出「更多」菜单浮层、底部更多行及其展开动效槽位。
 package rail
 
 import (
 	"strconv"
-	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -15,303 +16,145 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	topNavItemHeight   = float32(30)
-	topNavIconWidth    = float32(34)
-	topNavItemGap      = float32(4)
-	topNavEditGap      = float32(6)
-	topNavExpandedMinW = float32(66)
-	topNavExpandedMaxW = float32(130)
-)
-
-// estimateTopNavLabelWidth 按中英文字符宽度精准估算顶部胶囊文字净宽，左右对称且杜绝单行省略截断。
-func estimateTopNavLabelWidth(title string) float32 {
-	var w float32
-	for _, r := range title {
-		if r > 0x7f {
-			w += 13.4
-		} else {
-			w += 7.8
-		}
-	}
-	return min(float32(88), max(float32(28), w+4))
-}
-
-// topNavLabelWrapWidth 返回激活胶囊文字容器的总宽（含左 5px + 右 10px 内边距，使胶囊左右视觉留白对称）。
-func topNavLabelWrapWidth(title string) float32 {
-	return estimateTopNavLabelWidth(title) + 15
-}
-
-// topNavExpandedWidth 计算顶部导航项处于选中 Pill 胶囊态（9px 左内边距 + 16px 图标 + 文字容器）时的目标宽度。
-func topNavExpandedWidth(title string) float32 {
-	raw := float32(9) + 16 + topNavLabelWrapWidth(title)
-	return min(topNavExpandedMaxW, max(topNavExpandedMinW, raw))
-}
-
-func topNavSlotBudgetWidth(item sidebarShortcutItem, activeID string) float32 {
-	if item.ID == activeID {
-		return topNavExpandedWidth(item.Title)
-	}
-	return topNavIconWidth
-}
-
-// partitionTopNavItems 根据侧栏实时可用宽度与软上限切分顶部横向胶囊栏的直出项与溢出项。
-// 永远保证至少展示首位「主页」项；编辑态自动为尾部原地「+」与「完成」按钮预留空间，避免溢出侧栏右缘。
-func partitionTopNavItems(
-	items []sidebarShortcutItem,
-	activeID string,
-	availW float32,
-	maxVisible int,
-	editMode bool,
-) (visible, overflow []sidebarShortcutItem) {
-	if len(items) == 0 {
-		return nil, nil
-	}
-	if availW <= 0 {
-		availW = kit.SidebarDefaultWidth - 20
-	}
-	if maxVisible <= 0 {
-		maxVisible = state.SidebarTopNavMaxVisible
-	}
-	gap := topNavItemGap
-	editReserve := float32(0)
-	if editMode {
-		// 编辑态所有项统一收缩为等宽紧凑图标，既为尾部「+」「完成」留足空间，也让横向拖拽重排手感更规整。
-		activeID = ""
-		gap = topNavEditGap
-		editReserve = 30 + gap + 42 + gap
-	}
-	effectiveAvail := max(topNavExpandedMinW, availW-editReserve)
-
-	var totalW float32
-	for i, it := range items {
-		if i > 0 {
-			totalW += gap
-		}
-		totalW += topNavSlotBudgetWidth(it, activeID)
-	}
-	if len(items) <= maxVisible && totalW <= effectiveAvail+0.5 {
-		return items, nil
-	}
-
-	moreReserve := topNavIconWidth + gap
-	budget := max(topNavExpandedMinW, effectiveAvail-moreReserve)
-	var used float32
-	cut := 0
-	for i, it := range items {
-		if i >= maxVisible {
-			break
-		}
-		need := topNavSlotBudgetWidth(it, activeID)
-		if i > 0 {
-			need += gap
-		}
-		if i > 0 && used+need > budget+0.5 {
-			break
-		}
-		used += need
-		cut = i + 1
-	}
-	if cut < 1 {
-		cut = 1
-	}
-	if cut >= len(items) {
-		return items, nil
-	}
-	return items[:cut], items[cut:]
-}
-
-// partitionShortcutListItems 按直出条数上限切分「新对话」下方快捷列表；编辑态临时全部展开以便排序管理。
-func partitionShortcutListItems(items []sidebarShortcutItem, maxVisible int, editMode bool) (visible, overflow []sidebarShortcutItem) {
-	if len(items) == 0 {
-		return nil, nil
-	}
-	if maxVisible <= 0 {
-		maxVisible = state.SidebarShortcutMaxVisible
-	}
-	if editMode || len(items) <= maxVisible {
-		return items, nil
-	}
-	return items[:maxVisible], items[maxVisible:]
-}
-
-func overflowHasActiveAndBadge(items []sidebarShortcutItem, isActive func(string) bool) (activeTitle string, badgeSum int) {
-	for _, it := range items {
-		if isActive != nil && isActive(it.ID) && activeTitle == "" {
-			activeTitle = it.Title
-		}
-		if it.BadgeCount > 0 {
-			badgeSum += it.BadgeCount
-		}
-	}
-	return activeTitle, badgeSum
-}
-
-func (a *view) buildTopNavMorePopover(c *ui.Context, p theme.Palette) {
-	st := &a.SessionList.Shortcuts
-	if !st.TopMoreOpen {
-		return
-	}
-	m := locales.In(c.Locale())
-	catalog := a.buildShortcutCatalog(m)
-	topNav, _ := a.resolveDualNavPinned(catalog)
-	availW := max(float32(0), a.resolvedSidebarInnerWidth(c)-20)
-	_, overflow := partitionTopNavItems(topNav, a.activeTopNavID(), availW, state.SidebarTopNavMaxVisible, st.TopNavEditMode || st.TopNavPickerOpen)
-	if len(overflow) == 0 {
-		st.TopMoreOpen = false
-		return
-	}
-	a.buildNavOverflowMenu(c, p, navOverflowSpec{
-		Key:            "sidebar-topnav-more-menu",
-		Label:          "更多顶部导航",
-		CustomizeTitle: "自定义顶部导航",
-		Slot:           state.SidebarNavSlotTopBar,
-		AnchorHandle:   st.TopMoreHandle,
-		Placement:      kit.PopoverBottom,
-		Items:          overflow,
-		OnClose: func() {
+func (a *view) buildTopNavMorePopover(p theme.Palette) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		return a.SessionList.Shortcuts.TopMoreOpen
+	}, func() {
+		st := &a.SessionList.Shortcuts
+		m := locales.In(ui.Current().Locale())
+		topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+		availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
+		_, overflow := partitionTopNavItems(topNav, a.activeTopNavID(), availW, state.SidebarTopNavMaxVisible, st.TopNavEditMode || st.TopNavPickerOpen)
+		if len(overflow) == 0 {
 			st.TopMoreOpen = false
-			st.TopMoreClosedAt = c.Now()
-		},
+			return
+		}
+		a.buildNavOverflowMenu(p, navOverflowSpec{
+			Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义顶部导航",
+			Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: kit.PopoverBottom, Items: overflow,
+			OnClose: func() {
+				st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+		})
 	})
 }
 
-func (a *view) buildShortcutListMorePopover(c *ui.Context, p theme.Palette) {
-	st := &a.SessionList.Shortcuts
-	if !st.ListMoreOpen {
-		return
-	}
-	m := locales.In(c.Locale())
-	catalog := a.buildShortcutCatalog(m)
-	_, shortcuts := a.resolveDualNavPinned(catalog)
-	_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, st.EditMode || st.PickerOpen)
-	if len(overflow) == 0 {
-		st.ListMoreOpen = false
-		return
-	}
-	a.buildNavOverflowMenu(c, p, navOverflowSpec{
-		Key:            "sidebar-list-more-menu",
-		Label:          "更多快捷功能",
-		CustomizeTitle: "自定义快捷列表",
-		Slot:           state.SidebarNavSlotShortcutList,
-		AnchorHandle:   st.ListMoreHandle,
-		Placement:      kit.PopoverRight,
-		Items:          overflow,
-		OnClose: func() {
+func (a *view) buildShortcutListMorePopover(p theme.Palette) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		return a.SessionList.Shortcuts.ListMoreOpen
+	}, func() {
+		st := &a.SessionList.Shortcuts
+		m := locales.In(ui.Current().Locale())
+		_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+		_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, st.EditMode || st.PickerOpen)
+		if len(overflow) == 0 {
 			st.ListMoreOpen = false
-			st.ListMoreClosedAt = c.Now()
-		},
+			return
+		}
+		a.buildNavOverflowMenu(p, navOverflowSpec{
+			Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义快捷列表",
+			Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: kit.PopoverRight, Items: overflow,
+			OnClose: func() {
+				st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+		})
 	})
 }
 
 type navOverflowSpec struct {
 	Key, Label, CustomizeTitle, Slot string
-	AnchorHandle                     ui.Handle
+	Anchor                           ui.Element
 	Placement                        kit.PopoverPlacement
 	Items                            []sidebarShortcutItem
 	OnClose                          func()
 }
 
-func (a *view) buildNavOverflowMenu(c *ui.Context, p theme.Palette, cfg navOverflowSpec) {
-	reduced := p.Reduced || a.ReduceMotion(c)
+func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
+	reduced := p.Reduced || a.ReduceMotion()
 	rowRadius := kit.PopoverRowRadius(p)
 	spec := kit.PopoverSpec{
-		Key:          cfg.Key,
-		AnchorHandle: cfg.AnchorHandle,
-		Placement:    cfg.Placement,
-		Align:        kit.PopoverAlignStart,
-		Width:        kit.PopoverWidthCompact,
-		MaxHeight:    kit.PopoverMaxHeight,
-		Surface:      kit.PopoverSurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        cfg.Label,
-		OnClose:      cfg.OnClose,
+		Key: cfg.Key, Anchor: cfg.Anchor, Placement: cfg.Placement, Align: kit.PopoverAlignStart,
+		Width: kit.PopoverWidthCompact, MaxHeight: kit.PopoverMaxHeight,
+		Surface: kit.PopoverSurfaceMenu, Role: ui.RoleMenu, Label: cfg.Label, OnClose: cfg.OnClose,
 	}
-	if !c.Resolve(cfg.AnchorHandle).Valid() {
-		spec.AnchorHandle = ui.Handle{}
-		spec.FromPoint = true
+	if !cfg.Anchor.Valid() {
+		spec.Anchor, spec.FromPoint, spec.Placement = ui.Element{}, true, kit.PopoverRight
 		spec.Point = ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
-		spec.Placement = kit.PopoverRight
 	}
 
 	spec.Body = func(_ ui.Element) {
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 			for _, item := range cfg.Items {
 				it := item
 				active := a.isTopNavItemActive(it.ID)
 				rowKey := cfg.Key + "-item-" + it.ID
-				row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(theme.HeightForm).Padding(0, theme.Space8).Radius(rowRadius).
-					Cursor(ui.CursorPointer).Label(it.Title)
-				hovered := row.Hovered()
-				pressed := row.Pressed()
-				bg := ui.Transparent
-				if pressed {
-					bg = p.Elevated
-				} else if active || hovered {
-					bg = p.CardHover
-				}
-				p.Hover(row.Background(bg))
-				theme.ApplyPressMotion(row, pressed, reduced)
-
-				iconFg, textFg, weight := p.Icon, p.Ink, theme.WeightRegular
-				if active || hovered || pressed {
-					iconFg = p.Ink
-				}
+				baseBg, iconFg, weight := s.Transparent, p.Icon, theme.WeightRegular
 				if active {
-					weight = theme.WeightMedium
+					baseBg, iconFg, weight = p.CardHover, p.Ink, theme.WeightMedium
 				}
+				row := ui.ButtonBase().Key(rowKey).Group().Style(
+					s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Radius(rowRadius),
+					s.Cursor(s.CursorPointer), s.Background(baseBg), s.TextColor(p.Ink),
+					s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
+					theme.HoverAttr(p.Animating),
+				).Label(it.Title)
+				theme.ApplyPressMotion(row, reduced)
+
 				row.Children(func() {
-					ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-						ui.Box(c.Key(rowKey + "-ic-slot")).Width(18).Shrink(0).Center().Children(func() {
-							kit.AnimatedIcon(c, rowKey+"-ic", it.Icon, 15, iconFg, hovered, reduced)
-						})
-						ui.Text(c, it.Title).FontSize(theme.FontControl).FontWeight(weight).
-							TextColor(textFg).SingleLine().Grow(1).MinWidth(0)
+					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+						ui.Box().Key(rowKey+"-ic-slot").Style(
+							s.Width(18), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
+							s.TextColor(iconFg), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)),
+						).Children(func() { kit.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}, reduced) })
+						ui.Text(it.Title).Style(
+							s.FontSize(theme.FontControl), s.FontWeight(weight),
+							s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						)
 						if it.BadgeCount > 0 {
-							buildShortcutBadgePill(c, rowKey+"-badge", it.BadgeCount, it.BadgeDanger, p)
+							buildShortcutBadgePill(rowKey+"-badge", it.BadgeCount, it.BadgeDanger, p)
 						} else if active {
-							ui.Icon(c, icons.Check).Size(13, 13).TextColor(p.Ink)
+							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Ink))
 						}
 					})
 				})
-				if row.RightClicked() {
-					cfg.OnClose()
-					if cfg.Slot == state.SidebarNavSlotTopBar {
-						a.openTopNavContextMenu(row, it.ID, it.Title)
-					} else {
-						a.openShortcutContextMenu(row, it.ID, it.Title)
+				row.OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerPress && ev.Button == 1 {
+						cfg.OnClose()
+						if cfg.Slot == state.SidebarNavSlotTopBar {
+							a.openTopNavContextMenu(row, it.ID, it.Title)
+						} else {
+							a.openShortcutContextMenuAt(ev.Window, it.ID, it.Title)
+						}
 					}
-				}
-				if row.Clicked() {
-					cfg.OnClose()
-					a.activateNavItem(c, it.ID)
-				}
+				})
+				row.OnClick(func() { cfg.OnClose(); a.activateNavItem(it.ID) })
 			}
 
-			kit.PopoverMenuSeparator(c, p)
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-				Key:   cfg.Key + "-customize",
-				Icon:  icons.Sliders,
-				Title: cfg.CustomizeTitle,
+			kit.PopoverMenuSeparator(p)
+			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: cfg.CustomizeTitle,
 				OnClick: func() {
 					cfg.OnClose()
 					if cfg.Slot == state.SidebarNavSlotTopBar {
-						a.enterTopNavEditMode(c, true)
+						a.enterTopNavEditMode(true)
 					} else {
-						a.enterShortcutsEditMode(c, true)
+						a.enterShortcutsEditMode(true)
 					}
 				},
 			})
 		})
 	}
-	kit.Popover(c, p, spec)
+	kit.Popover(p, spec)
 }
 
-func (a *view) resolvedSidebarInnerWidth(c *ui.Context) float32 {
-	if c == nil {
-		return kit.SidebarDefaultWidth
-	}
-	winW, _ := c.Size()
+func (a *view) resolvedSidebarInnerWidth() float32 {
+	winW := ui.Current().Size().Peek().Width
 	if winW > 0 && winW < kit.CompactWindowWidth {
 		return min(kit.SidebarDefaultWidth, max(float32(220), winW-kit.CardInset*2-36))
 	}
@@ -319,78 +162,229 @@ func (a *view) resolvedSidebarInnerWidth(c *ui.Context) float32 {
 	return w
 }
 
-// buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行，并与编辑态退场缩进同频对齐。
-func (a *view) buildShortcutListMoreRow(c *ui.Context, p theme.Palette, keyPrefix string, overflow []sidebarShortcutItem, overflowCount int, listEditP float32, interactive, reduced bool) {
-	st := &a.SessionList.Shortcuts
-	activeTitle, badgeSum := overflowHasActiveAndBadge(overflow, a.isShortcutActive)
-	active := activeTitle != "" || st.ListMoreOpen
-
-	rowKey := keyPrefix + "shortcut-list-more"
-	shell := ui.Box(c.Key(rowKey)).FillWidth().Height(30).Radius(p.RBtn).Bind(&st.ListMoreHandle)
-	hovered := interactive && shell.Hovered()
-	pressed := false
-	shell.Children(func() {
-		btn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(30).Padding(0, 8, 0, 10+20*listEditP).Radius(p.RBtn).
-			Cursor(ui.CursorPointer).Label("更多快捷功能")
-		if !interactive {
-			btn.IgnoreInput(true)
-		}
-		pressed = interactive && btn.Pressed()
-		theme.ApplyPressMotion(btn, pressed, reduced)
-
-		iconFg, textFg, weight := p.Icon, p.InkMuted, theme.WeightRegular
-		if active || hovered || pressed {
-			iconFg, textFg = p.Ink, p.Ink
-		}
-		if activeTitle != "" {
-			weight = theme.WeightMedium
-		}
-		btn.Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.AnimatedIcon(c, rowKey+"-icon", icons.MoreHorizontal, 15, iconFg, hovered, reduced)
-				title := "更多"
-				if activeTitle != "" {
-					title = "更多 · " + truncateNavLabel(activeTitle, 6)
-				}
-				ui.Text(c, title).FontSize(13.5).FontWeight(weight).TextColor(textFg).SingleLine().Grow(1).MinWidth(0)
-				if badgeSum > 0 {
-					buildShortcutBadgePill(c, rowKey+"-badge", badgeSum, true, p)
-				} else {
-					ui.Text(c, strconv.Itoa(overflowCount)).FontSize(11).FontWeight(theme.WeightMedium).TextColor(p.InkFaint).SingleLine()
-				}
-			})
-		})
-		if interactive && btn.RightClicked() {
-			a.openShortcutContextMenu(btn, "", "")
-		}
-		if interactive && btn.Clicked() {
-			a.toggleListMore(c)
-		}
-
-		pillTarget := float32(0)
-		if activeTitle != "" && listEditP < 0.25 {
-			pillTarget = 1
-		}
-		pillP := anim.AnimateToOrJump(shell, "list-more-active-pill", pillTarget, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, reduced)
-		if pillP > 0.02 {
-			pillH := 14 * pillP
-			ui.Box(c.Key(rowKey + "-pill")).Absolute().Left(2).Top((30 - pillH) / 2).Width(2.5).Height(pillH).
-				Radius(1.25).Background(p.Accent.Alpha(pillP)).IgnoreInput(true)
-		}
+// buildShortcutActivePill 渲染快捷项与「更多」行左侧通用的 2.5px 强调色竖胶囊激活指示条。
+func buildShortcutActivePill(key string, pillP ui.Reader[float32], accent s.Color) {
+	ui.Show(func() bool { return pillP.Get() > 0.02 }, func() {
+		ui.Box().Key(key).Style(
+			s.Position(s.Absolute), s.Left(2), s.Width(2.5), s.Radius(1.25),
+			s.Dynamic(func() s.Attr {
+				v := pillP.Get()
+				h := 14 * v
+				return s.Of(s.Top((30-h)/2), s.Height(h), s.Background(accent.Alpha(v)))
+			}),
+		).IgnoreInput(true)
 	})
-
-	bg := ui.Transparent
-	if pressed {
-		bg = p.Elevated
-	} else if active || hovered {
-		bg = p.CardHover
-	}
-	p.Hover(shell.Background(bg))
 }
 
-func truncateNavLabel(s string, maxRunes int) string {
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
+// buildAnimatedShortcutRigidSlot 复用无裁切居中刚体缩放模板承载编辑槽、快捷行与更多行进退场。
+func buildAnimatedShortcutRigidSlot(
+	key string, prog ui.Reader[float32], slotH, innerH, centerY, minScaleX, alphaDenom float32,
+	slideX func() bool, ignoreInput func() bool, body func(),
+) {
+	alphaFn := func() float32 { return clamp01((clamp01(prog.Get()) - 0.22) / alphaDenom) }
+	slot := ui.Box().Key(key).Style(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Height(func() s.Length { return s.Px(slotH * clamp01(prog.Get())) }),
+	)
+	slot.Children(func() {
+		ui.Show(func() bool { return alphaFn() > 0.01 }, func() {
+			wrap := ui.Box().Key(key+"-wrap").Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Height(innerH),
+				s.Top(func() s.Length { return s.Px(centerY*clamp01(prog.Get()) - innerH/2) }),
+				ui.LiveOpacity(alphaFn),
+				ui.LivePose(func() s.Transform {
+					pv := clamp01(prog.Get())
+					if pv >= 0.995 {
+						return s.Transform{}
+					}
+					tr := s.Transform{ScaleX: minScaleX + (1-minScaleX)*pv, ScaleY: pv}
+					if slideX != nil && slideX() {
+						tr.X = -6 * (1 - pv)
+					}
+					return tr
+				}),
+			).IgnoreInput(ignoreInput)
+			wrap.Children(body)
+		})
+	})
+}
+
+// buildAnimatedShortcutMoreSlot 与第 5 项共享同一 220ms 临界阻尼曲线，退出编辑态时高度互补（32*(1-t)+32*t≡32px）杜绝上下抽搐。
+func (a *view) buildAnimatedShortcutMoreSlot(
+	p theme.Palette, keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap],
+	listEditP ui.Reader[float32], closingListEditFn func() bool, reduced bool,
+) {
+	wantMoreFn := func() bool { return snapMemo.Get().wantMore }
+	moreP := anim.AnimateToOrJump(func() float32 {
+		if wantMoreFn() {
+			return 1
+		}
+		return 0
+	}, shortcutRowMotionAnim, func() bool { return reduced })
+	buildAnimatedShortcutRigidSlot(
+		keyPrefix+"shortcuts-more-slot", moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
+		nil, func() bool { return !wantMoreFn() || closingListEditFn() },
+		func() {
+			a.buildShortcutListMoreRow(p, keyPrefix, func() ([]sidebarShortcutItem, int) {
+				sn := snapMemo.Get()
+				return sn.overflowList, sn.overflowCount
+			}, listEditP, func() bool { return wantMoreFn() && !closingListEditFn() }, reduced)
+		},
+	)
+}
+
+// buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行，并与编辑态退场缩进同频对齐。
+func (a *view) buildShortcutListMoreRow(
+	p theme.Palette, keyPrefix string, overflowFn func() ([]sidebarShortcutItem, int),
+	listEditP ui.Reader[float32], interactiveFn func() bool, reduced bool,
+) {
+	st := &a.SessionList.Shortcuts
+	rowKey := keyPrefix + "shortcut-list-more"
+	hoveredSig := ui.NewSignal(false)
+	pressedSig := ui.NewSignal(false)
+
+	activeState := func() (activeTitle string, badgeSum, overflowCount int, active bool) {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		ov, cnt := overflowFn()
+		activeTitle, badgeSum = overflowHasActiveAndBadge(ov, a.isShortcutActive)
+		return activeTitle, badgeSum, cnt, activeTitle != "" || st.ListMoreOpen
 	}
-	return string([]rune(s)[:maxRunes]) + "…"
+
+	shell := ui.Box().Key(rowKey).Style(
+		s.Width(s.Fill), s.Height(30), s.Radius(p.RBtn),
+		s.Background(func() s.Color {
+			_, _, _, active := activeState()
+			inter := interactiveFn()
+			if inter && pressedSig.Get() {
+				return p.Elevated
+			}
+			if active || (inter && hoveredSig.Get()) {
+				return p.CardHover
+			}
+			return s.Transparent
+		}),
+		theme.HoverAttr(p.Animating),
+	).Ref(&st.ListMoreHandle)
+	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
+
+	pillP := anim.AnimateToOrJump(func() float32 {
+		if activeTitle, _, _, _ := activeState(); activeTitle != "" && listEditP.Get() < 0.25 {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return reduced })
+
+	shell.Children(func() {
+		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
+			s.Width(s.Fill), s.Height(30), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+			s.Dynamic(func() s.Attr { return s.Padding(0, 8, 0, 10+20*listEditP.Get()) }),
+		).Label("更多快捷功能").IgnoreInput(func() bool { return !interactiveFn() })
+		btn.OnPress(func(down bool) { pressedSig.Set(down) })
+		theme.ApplyPressMotion(btn, reduced)
+
+		btn.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				hot := func() bool {
+					_, _, _, active := activeState()
+					return active || (interactiveFn() && (hoveredSig.Get() || pressedSig.Get()))
+				}
+				ui.Box().Style(s.NoShrink(true), s.TextColor(func() s.Color {
+					if hot() {
+						return p.Ink
+					}
+					return p.Icon
+				})).Children(func() {
+					kit.AnimatedIcon(rowKey+"-icon", icons.MoreHorizontal, 15, s.Color{}, func() bool { return interactiveFn() && hoveredSig.Get() }, reduced)
+				})
+				ui.Text(func() string {
+					if activeTitle, _, _, _ := activeState(); activeTitle != "" {
+						return "更多 · " + truncateNavLabel(activeTitle, 6)
+					}
+					return "更多"
+				}).Style(
+					s.FontSize(13.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.Dynamic(func() s.Attr {
+						activeTitle, _, _, _ := activeState()
+						w, col := theme.WeightRegular, p.InkMuted
+						if activeTitle != "" {
+							w = theme.WeightMedium
+						}
+						if hot() {
+							col = p.Ink
+						}
+						return s.Of(s.FontWeight(w), s.TextColor(col))
+					}),
+				)
+				ui.Dynamic(func() {
+					_, badgeSum, cnt, _ := activeState()
+					if badgeSum > 0 {
+						buildShortcutBadgePill(rowKey+"-badge", badgeSum, true, p)
+						return
+					}
+					ui.Text(strconv.Itoa(cnt)).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
+				})
+			})
+		})
+		btn.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 1 && interactiveFn() {
+				a.openShortcutContextMenuAt(ev.Window, "", "")
+			}
+		})
+		btn.OnClick(func() {
+			if interactiveFn() {
+				a.toggleListMore()
+			}
+		})
+		buildShortcutActivePill(rowKey+"-pill", pillP, p.Accent)
+	})
+}
+
+func (a *view) prepareNavActivation() {
+	a.DismissSidebarHoverCard()
+	a.CloseTransientPopovers()
+	a.SessionList.Shortcuts.ExitAllEditModes()
+	a.Overlays.CmdKOpen, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, false
+}
+
+func (a *view) finishNavActivation(closeCompactDrawer bool) {
+	sidebarext.SyncRailNavState(&a.AgentRuntime.SidebarNav)
+	if closeCompactDrawer {
+		if winW := ui.Current().Size().Peek().Width; winW > 0 && winW < kit.CompactWindowWidth {
+			a.SidebarOpen = false
+		}
+	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
+}
+
+func (a *view) activateNavItem(id string) {
+	if id == state.SidebarTopNavHome {
+		a.activateTopNavHome()
+		return
+	}
+	a.activateShortcut(id)
+}
+
+func (a *view) activateTopNavHome() {
+	a.prepareNavActivation()
+	a.LeavePluginRailPage()
+	a.AgentRuntime.LeaveExtensions()
+	a.finishNavActivation(true)
+}
+
+func (a *view) activateShortcut(id string) {
+	a.prepareNavActivation()
+	if a.isShortcutActive(id) {
+		a.LeavePluginRailPage()
+		a.AgentRuntime.LeaveExtensions()
+		a.finishNavActivation(false)
+		return
+	}
+	if id == state.SidebarShortcutExtensions {
+		a.LeavePluginRailPage()
+		a.AgentRuntime.SidebarNav.SwitchTo("extensions")
+	} else {
+		a.OpenPluginRailPage(id)
+	}
+	a.finishNavActivation(true)
 }
