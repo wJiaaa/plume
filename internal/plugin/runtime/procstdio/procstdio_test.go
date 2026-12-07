@@ -65,6 +65,27 @@ func TestProcStdioHelperProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		mustWrite(os.Stdout, []byte("WROTE_OK"))
+	case "verify-seeded-dir":
+		var dir string
+		for i := 0; i+1 < len(os.Args); i++ {
+			if os.Args[i] == "--gemini-dir" {
+				dir = os.Args[i+1]
+				break
+			}
+		}
+		if dir == "" || dir == TempDirArgPlaceholder {
+			mustWrite(os.Stderr, []byte("missing or unexpanded --gemini-dir\n"))
+			os.Exit(21)
+		}
+		if _, err := os.ReadFile(filepath.Join(dir, "antigravity-cli", "settings.json")); err != nil {
+			mustWrite(os.Stderr, []byte("read seeded file: "+err.Error()+"\n"))
+			os.Exit(22)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "probe-write.tmp"), []byte("ok"), 0o600); err != nil {
+			mustWrite(os.Stderr, []byte("write inside tempDir: "+err.Error()+"\n"))
+			os.Exit(23)
+		}
+		mustWrite(os.Stdout, []byte("SEEDED_OK:"+dir))
 	case "spawn-grandchild":
 		exe, err := os.Executable()
 		if err != nil {

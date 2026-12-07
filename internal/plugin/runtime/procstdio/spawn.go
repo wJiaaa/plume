@@ -32,17 +32,18 @@ const (
 
 // SpawnRequest 描述拉起受控长生命周期子进程的请求（与 v2.1 process.stdio/spawn 契约 1:1 对齐）。
 type SpawnRequest struct {
-	Binary         string            `json:"binary"`
-	OverridePath   string            `json:"overridePath,omitempty"`
-	Args           []string          `json:"args,omitempty"`
-	CWD            string            `json:"cwd,omitempty"`
-	CWDMode        string            `json:"cwdMode,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	StripEnv       []string          `json:"stripEnv,omitempty"`
-	SandboxMode    string            `json:"sandboxMode,omitempty"`
-	AllowWriteDirs []string          `json:"allowWriteDirs,omitempty"`
-	TempDir        bool              `json:"tempDir,omitempty"`
-	TempDirEnvKey  string            `json:"tempDirEnvKey,omitempty"`
+	Binary           string            `json:"binary"`
+	OverridePath     string            `json:"overridePath,omitempty"`
+	Args             []string          `json:"args,omitempty"`
+	CWD              string            `json:"cwd,omitempty"`
+	CWDMode          string            `json:"cwdMode,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
+	StripEnv         []string          `json:"stripEnv,omitempty"`
+	SandboxMode      string            `json:"sandboxMode,omitempty"`
+	AllowWriteDirs   []string          `json:"allowWriteDirs,omitempty"`
+	TempDir          bool              `json:"tempDir,omitempty"`
+	TempDirEnvKey    string            `json:"tempDirEnvKey,omitempty"`
+	TempDirSeedFiles []TempDirSeedFile `json:"tempDirSeedFiles,omitempty"`
 }
 
 // SpawnResult 描述受控子进程拉起后的标识、PID、规范工作目录与可选私有临时目录。
@@ -133,6 +134,13 @@ func prepareSpawn(req SpawnRequest, dataDir string) (*preparedSpawn, error) {
 		}
 		prep.tempDir = tmp
 		prep.cleanupDirs = append(prep.cleanupDirs, tmp)
+		if seedErr := seedTempDirFiles(prep.tempDir, req.TempDirSeedFiles, dataDir); seedErr != nil {
+			return nil, seedErr
+		}
+	}
+	effectiveArgs, err := expandTempDirInArgs(req.Args, prep.tempDir)
+	if err != nil {
+		return nil, err
 	}
 
 	spawnBase := baseEnvMap
@@ -152,7 +160,7 @@ func prepareSpawn(req SpawnRequest, dataDir string) (*preparedSpawn, error) {
 	if prep.tempDir != "" {
 		scratchDirs = append(scratchDirs, prep.tempDir)
 	}
-	cmd, err := buildPlatformExecCmd(resolved.Path, req.Args, mode, resolvedCwd, dataDir, scratchDirs)
+	cmd, err := buildPlatformExecCmd(resolved.Path, effectiveArgs, mode, resolvedCwd, dataDir, scratchDirs)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +191,19 @@ func validateSpawnArgsAndModes(req SpawnRequest) error {
 	}
 	if req.TempDirEnvKey != "" && (!tempDirEnvKeyRe.MatchString(req.TempDirEnvKey) || isDangerousEnvKey(req.TempDirEnvKey)) {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid or forbidden tempDirEnvKey %q", req.TempDirEnvKey))
+	}
+	if len(req.TempDirSeedFiles) > 0 && !req.TempDir {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "tempDirSeedFiles requires tempDir=true")
+	}
+	if len(req.TempDirSeedFiles) > maxTempDirSeedFiles {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("tempDirSeedFiles exceeds limit %d", maxTempDirSeedFiles))
+	}
+	if !req.TempDir {
+		for _, arg := range req.Args {
+			if strings.Contains(arg, TempDirArgPlaceholder) {
+				return pluginapi.NewError(pluginapi.CodeInvalidArgument, "args reference ${PLUME_TEMP_DIR} without tempDir=true")
+			}
+		}
 	}
 	return nil
 }
@@ -343,41 +364,6 @@ func hardenNoProxy(env map[string]string) {
 		add(host)
 	}
 	env["NO_PROXY"] = strings.Join(items, ",")
-}
-
-func validateAllowWriteDirs(dirs []string, dataDir string) ([]string, error) {
-	if len(dirs) == 0 {
-		return nil, nil
-	}
-	var protected []string
-	if trimmed := strings.TrimSpace(dataDir); trimmed != "" {
-		protected = append(protected, workspace.Canonical(trimmed))
-	}
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		hc := workspace.Canonical(home)
-		for _, sub := range protectedHomeSubdirs {
-			protected = append(protected, filepath.Join(hc, sub))
-		}
-		for _, file := range protectedHomeRCFiles {
-			protected = append(protected, filepath.Join(hc, file))
-		}
-	}
-
-	out := make([]string, 0, len(dirs))
-	for _, raw := range dirs {
-		if raw == "" || strings.TrimSpace(raw) != raw || strings.ContainsRune(raw, '\x00') || !filepath.IsAbs(raw) {
-			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("allowWriteDirs entry %q must be a valid absolute path", raw))
-		}
-		canon := workspace.Canonical(raw)
-		for _, guard := range protected {
-			// 双向检查：既禁止目标落入受保护目录内，也禁止目标作为祖先目录包含受保护路径。
-			if workspace.WithinOrIs(guard, canon) || workspace.WithinOrIs(canon, guard) {
-				return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("allowWriteDirs entry %q overlaps protected path", raw))
-			}
-		}
-		out = append(out, canon)
-	}
-	return out, nil
 }
 
 func setEnvCaseAware(env map[string]string, key, val string, caseInsensitive bool) {

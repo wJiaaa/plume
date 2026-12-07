@@ -227,19 +227,26 @@ type ProcessResolveResult struct {
 	Platform    string `json:"platform,omitempty"`
 }
 
+// ProcessTempDirSeedFile 描述在启用 TempDir 时由宿主从用户目录只读复制到私有临时目录的单个非受保护配置小文件。
+type ProcessTempDirSeedFile struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
 // ProcessSpawnRequest 描述拉起受控长生命周期子进程的请求（process.stdio/spawn）。
 type ProcessSpawnRequest struct {
-	Binary         string            `json:"binary"`
-	OverridePath   string            `json:"overridePath,omitempty"`
-	Args           []string          `json:"args,omitempty"`
-	CWD            string            `json:"cwd,omitempty"`
-	CWDMode        string            `json:"cwdMode,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	StripEnv       []string          `json:"stripEnv,omitempty"`
-	SandboxMode    string            `json:"sandboxMode,omitempty"`
-	AllowWriteDirs []string          `json:"allowWriteDirs,omitempty"`
-	TempDir        bool              `json:"tempDir,omitempty"`
-	TempDirEnvKey  string            `json:"tempDirEnvKey,omitempty"`
+	Binary           string                   `json:"binary"`
+	OverridePath     string                   `json:"overridePath,omitempty"`
+	Args             []string                 `json:"args,omitempty"`
+	CWD              string                   `json:"cwd,omitempty"`
+	CWDMode          string                   `json:"cwdMode,omitempty"`
+	Env              map[string]string        `json:"env,omitempty"`
+	StripEnv         []string                 `json:"stripEnv,omitempty"`
+	SandboxMode      string                   `json:"sandboxMode,omitempty"`
+	AllowWriteDirs   []string                 `json:"allowWriteDirs,omitempty"`
+	TempDir          bool                     `json:"tempDir,omitempty"`
+	TempDirEnvKey    string                   `json:"tempDirEnvKey,omitempty"`
+	TempDirSeedFiles []ProcessTempDirSeedFile `json:"tempDirSeedFiles,omitempty"`
 }
 
 // ProcessSpawnResult 是受控子进程拉起成功后的句柄与环境信息。
