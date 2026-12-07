@@ -16,30 +16,35 @@ import (
 	dailyquotedomain "plume/internal/plugin/builtin/ops/dailyquote"
 )
 
-func TestWelcomeGreetingPromptLocalizedAndTimeIndependent(t *testing.T) {
+func TestWelcomeGreetingPromptLocalizedByTimeOfDay(t *testing.T) {
 	zh := locales.In("zh-Hans")
-	if got := chatrun.GreetingForName(zh, "Kittors"); got != "嗨 Kittors，今天想做点什么？" {
-		t.Fatalf("中文欢迎文案不符：got=%q", got)
-	}
-	if got := chatrun.GreetingForName(zh, ""); got != "今天想做点什么？" {
-		t.Fatalf("中文无名兜底欢迎文案不符：got=%q", got)
-	}
 	en := locales.In("en")
-	if got := chatrun.GreetingForName(en, "Kittors"); got != "Hey Kittors, what should we build today?" {
-		t.Fatalf("英文欢迎文案不符：got=%q", got)
+	morning := time.Date(2026, 11, 30, 8, 15, 0, 0, time.Local)
+	evening := time.Date(2026, 11, 30, 21, 15, 0, 0, time.Local)
+
+	if got := chatrun.GreetingFor(zh, "Kittors", morning); got != "早上好 Kittors，今天想做点什么？" {
+		t.Fatalf("中文早晨欢迎文案不符：got=%q", got)
 	}
-	if got := chatrun.GreetingForName(en, ""); got != "What should we build today?" {
-		t.Fatalf("英文无名兜底欢迎文案不符：got=%q", got)
+	if got := chatrun.GreetingFor(zh, "", evening); got != "晚上好，今天想做点什么？" {
+		t.Fatalf("中文无名晚上欢迎文案不符：got=%q", got)
+	}
+	if got := chatrun.GreetingFor(en, "Kittors", morning); got != "Good morning Kittors, what should we build today?" {
+		t.Fatalf("英文早晨欢迎文案不符：got=%q", got)
+	}
+	if got := chatrun.GreetingFor(en, "", evening); got != "Good evening, what should we build today?" {
+		t.Fatalf("英文无名晚上欢迎文案不符：got=%q", got)
 	}
 
-	// 新欢迎文案不随本机小时段变化，且不再显示旧的「晚上好/夜深了」时段词。
-	morning := chatrun.Greeting(time.Date(2026, 11, 30, 8, 15, 0, 0, time.Local))
-	evening := chatrun.Greeting(time.Date(2026, 11, 30, 21, 15, 0, 0, time.Local))
-	if morning != evening {
-		t.Fatalf("欢迎文案不应随时间段变化：morning=%q evening=%q", morning, evening)
+	gMorning := chatrun.Greeting(morning)
+	gEvening := chatrun.Greeting(evening)
+	if gMorning == gEvening {
+		t.Fatalf("欢迎文案应结合本机时段变化：morning=%q evening=%q", gMorning, gEvening)
 	}
-	if !strings.Contains(morning, "今天想做点什么？") || strings.Contains(morning, "晚上好") {
-		t.Fatalf("默认中文欢迎文案应为引导语而非时段词：got=%q", morning)
+	if !strings.Contains(gMorning, "早上好") || !strings.Contains(gMorning, "今天想做点什么？") {
+		t.Fatalf("早晨中文欢迎文案应结合时段与引导语：got=%q", gMorning)
+	}
+	if !strings.Contains(gEvening, "晚上好") || !strings.Contains(gEvening, "今天想做点什么？") {
+		t.Fatalf("晚上中文欢迎文案应结合时段与引导语：got=%q", gEvening)
 	}
 }
 
@@ -48,11 +53,8 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	// 已移除旧副标题、旧时段问候语、4 个快捷建议按钮、输入框顶部「聊天」条与底栏「计划」按钮。
+	// 已移除旧副标题、4 个快捷建议按钮、输入框顶部「聊天」条与底栏「计划」按钮。
 	for _, removed := range []string{
-		"晚上好",
-		"早上好",
-		"下午好",
 		"想聊点什么？",
 		"先在设置 › 模型里把 Plume 接到 Magpie",
 		"理解代码",

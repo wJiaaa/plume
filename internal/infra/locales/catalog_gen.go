@@ -2515,24 +2515,28 @@ func (msgs Messages) WelcomeGreetingEvening() string {
 	return Catalog.Format(msgs.locale, "welcomeGreetingEvening", nil)
 }
 
-// WelcomeHeroPrompt says "嗨 {name}，今天想做点什么？"
+// WelcomeHeroPrompt says "{greeting} {name}，今天想做点什么？"
 // in the language the app shows.
-func WelcomeHeroPrompt(name string) string { return In(i18n.Locale()).WelcomeHeroPrompt(name) }
-
-// WelcomeHeroPrompt says "嗨 {name}，今天想做点什么？"
-// in the language of msgs.
-func (msgs Messages) WelcomeHeroPrompt(name string) string {
-	return Catalog.Format(msgs.locale, "welcomeHeroPrompt", map[string]any{"name": name})
+func WelcomeHeroPrompt(greeting string, name string) string {
+	return In(i18n.Locale()).WelcomeHeroPrompt(greeting, name)
 }
 
-// WelcomeHeroPromptGeneric says "今天想做点什么？"
-// in the language the app shows.
-func WelcomeHeroPromptGeneric() string { return In(i18n.Locale()).WelcomeHeroPromptGeneric() }
-
-// WelcomeHeroPromptGeneric says "今天想做点什么？"
+// WelcomeHeroPrompt says "{greeting} {name}，今天想做点什么？"
 // in the language of msgs.
-func (msgs Messages) WelcomeHeroPromptGeneric() string {
-	return Catalog.Format(msgs.locale, "welcomeHeroPromptGeneric", nil)
+func (msgs Messages) WelcomeHeroPrompt(greeting string, name string) string {
+	return Catalog.Format(msgs.locale, "welcomeHeroPrompt", map[string]any{"greeting": greeting, "name": name})
+}
+
+// WelcomeHeroPromptGeneric says "{greeting}，今天想做点什么？"
+// in the language the app shows.
+func WelcomeHeroPromptGeneric(greeting string) string {
+	return In(i18n.Locale()).WelcomeHeroPromptGeneric(greeting)
+}
+
+// WelcomeHeroPromptGeneric says "{greeting}，今天想做点什么？"
+// in the language of msgs.
+func (msgs Messages) WelcomeHeroPromptGeneric(greeting string) string {
+	return Catalog.Format(msgs.locale, "welcomeHeroPromptGeneric", map[string]any{"greeting": greeting})
 }
 
 // WelcomeSubtitleDefault says "想聊点什么？"

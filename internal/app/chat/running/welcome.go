@@ -98,22 +98,46 @@ func isAllLowerASCII(s string) bool {
 	return hasLetter
 }
 
-// Greeting 返回当前语言与本机用户对应的欢迎引导文案；无可用用户名时回退通用文案。
-func Greeting(_ time.Time) string {
-	return GreetingForName(locales.In(i18n.Locale()), resolveWelcomeUserName())
+func timeGreeting(m locales.Messages, now time.Time) string {
+	hour := now.Hour()
+	switch {
+	case hour < 5:
+		return m.WelcomeGreetingLateNight()
+	case hour < 9:
+		return m.WelcomeGreetingEarlyMorning()
+	case hour < 11:
+		return m.WelcomeGreetingMorning()
+	case hour < 13:
+		return m.WelcomeGreetingNoon()
+	case hour < 18:
+		return m.WelcomeGreetingAfternoon()
+	default:
+		return m.WelcomeGreetingEvening()
+	}
 }
 
-// GreetingForName 按指定语言与称呼生成欢迎引导文案，供界面渲染与单元测试复用。
-func GreetingForName(m locales.Messages, name string) string {
+// Greeting 返回当前语言、本机时段与用户名对应的欢迎引导文案；无可用用户名时回退通用时段文案。
+func Greeting(now time.Time) string {
+	return GreetingFor(locales.In(i18n.Locale()), resolveWelcomeUserName(), now)
+}
+
+// GreetingFor 按指定语言、称呼与本机时间生成「时段问候 + 引导语」文案，供界面渲染与单元测试复用。
+func GreetingFor(m locales.Messages, name string, now time.Time) string {
+	g := timeGreeting(m, now)
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return m.WelcomeHeroPromptGeneric()
+		return m.WelcomeHeroPromptGeneric(g)
 	}
-	return m.WelcomeHeroPrompt(name)
+	return m.WelcomeHeroPrompt(g, name)
 }
 
-func greetingFor(m locales.Messages, _ time.Time) string {
-	return GreetingForName(m, resolveWelcomeUserName())
+// GreetingForName 按指定语言与称呼结合当前本机时间生成欢迎引导文案。
+func GreetingForName(m locales.Messages, name string) string {
+	return GreetingFor(m, name, time.Now())
+}
+
+func greetingFor(m locales.Messages, now time.Time) string {
+	return GreetingFor(m, resolveWelcomeUserName(), now)
 }
 
 // buildWelcomeFor 渲染极简新对话欢迎页：

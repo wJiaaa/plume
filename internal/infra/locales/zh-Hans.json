@@ -528,15 +528,25 @@
   "welcomeGreetingNoon": "中午好",
   "welcomeGreetingAfternoon": "下午好",
   "welcomeGreetingEvening": "晚上好",
-  "welcomeHeroPrompt": "嗨 {name}，今天想做点什么？",
+  "welcomeHeroPrompt": "{greeting} {name}，今天想做点什么？",
   "@welcomeHeroPrompt": {
     "placeholders": {
+      "greeting": {
+        "type": "String"
+      },
       "name": {
         "type": "String"
       }
     }
   },
-  "welcomeHeroPromptGeneric": "今天想做点什么？",
+  "welcomeHeroPromptGeneric": "{greeting}，今天想做点什么？",
+  "@welcomeHeroPromptGeneric": {
+    "placeholders": {
+      "greeting": {
+        "type": "String"
+      }
+    }
+  },
   "welcomeSubtitleDefault": "想聊点什么？",
   "welcomeSubtitleProject": "要在 {project} 里开发什么？",
   "@welcomeSubtitleProject": {
