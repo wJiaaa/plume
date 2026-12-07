@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corediag "plume/internal/core/agent/runtime/diagnostics"
@@ -13,17 +14,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildHookLayersSection(c *ui.Context, p theme.Palette, hooks []corediag.HookTraceEntry, lbl Labels) {
+func buildHookLayersSection(p theme.Palette, hooks []corediag.HookTraceEntry, lbl Labels) {
 	if len(hooks) == 0 {
 		return
 	}
-	ui.Column(c.Key("diag-detail-hooks")).FillWidth().Gap(theme.Space6).Children(func() {
-		ui.Text(c, lbl.HooksTitle).FontSize(theme.FontCaption).TextColor(p.InkFaint)
+	ui.Column().Key("diag-detail-hooks").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Text(lbl.HooksTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
 		for idx, hk := range hooks {
-			ui.Column(c.Key(fmt.Sprintf("diag-hook-%d", idx))).FillWidth().Gap(theme.Space2).Children(func() {
-				ui.Text(c, hk.Hook).Font("monospace").FontSize(theme.FontCaption).TextColor(p.InkMuted)
-				ui.Column(c).FillWidth().Padding(theme.Space2, 0, theme.Space2, theme.Space10).
-					BorderWidth(0, 0, 0, 1).BorderColor(p.LineSoft).Gap(theme.Space2).Children(func() {
+			ui.Column().Key(fmt.Sprintf("diag-hook-%d", idx)).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+				ui.Text(hk.Hook).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
+				ui.Column().Style(
+					s.Width(s.Fill), s.Padding(theme.Space2, 0, theme.Space2, theme.Space10),
+					s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.LineSoft), s.Gap(theme.Space2),
+				).Children(func() {
 					for _, layer := range hk.Layers {
 						var parts []string
 						switch layer.Outcome {
@@ -45,9 +48,9 @@ func buildHookLayersSection(c *ui.Context, p theme.Palette, hooks []corediag.Hoo
 							col = p.Danger
 						}
 						line := fmt.Sprintf("%s · %d · %s", layer.Plugin, layer.Order, strings.Join(parts, "，"))
-						ui.Text(c, line).FontSize(theme.FontCaption).TextColor(col)
+						ui.Text(line).Style(s.FontSize(theme.FontCaption), s.TextColor(col))
 					}
-					ui.Text(c, hookInnerText(hk, lbl)).FontSize(theme.FontCaption).TextColor(p.InkFaint)
+					ui.Text(hookInnerText(hk, lbl)).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
 				})
 			})
 		}
@@ -71,7 +74,7 @@ func hookInnerText(hk corediag.HookTraceEntry, lbl Labels) string {
 	}
 }
 
-func buildDetailInfoTab(c *ui.Context, p theme.Palette, entry corediag.Entry, host TraceHost, lbl Labels, ic Icons) {
+func buildDetailInfoTab(p theme.Palette, entry corediag.Entry, host TraceHost, lbl Labels, ic Icons) {
 	facts := [][2]string{
 		{lbl.StatusLabel, statusFact(entry.Status, lbl)},
 		{lbl.ProviderLabel, entry.Provider},
@@ -82,41 +85,41 @@ func buildDetailInfoTab(c *ui.Context, p theme.Palette, entry corediag.Entry, ho
 		{lbl.EndedLabel, FormatMillisDateTime(entry.FinishedAt)},
 		{lbl.ElapsedLabel, durationFact(entry.DurationMs)},
 	}
-	ui.Column(c.Key("diag-detail-facts")).FillWidth().Gap(theme.Space4).Children(func() {
+	ui.Column().Key("diag-detail-facts").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		for _, pair := range facts {
 			if strings.TrimSpace(pair[1]) == "" {
 				continue
 			}
-			ui.Row(c).FillWidth().Gap(theme.Space12).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, pair[0]).Width(72).FontSize(theme.FontCaption).TextColor(p.InkFaint).Shrink(0)
-				ui.Text(c, pair[1]).FontSize(theme.FontCaption).TextColor(p.Ink).Grow(1).MinWidth(0)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Start)).Children(func() {
+				ui.Text(pair[0]).Style(s.Width(72), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.NoShrink(true))
+				ui.Text(pair[1]).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
 			})
 		}
 	})
 	if entry.Usage != nil {
 		if raw, err := json.MarshalIndent(entry.Usage, "", "  "); err == nil {
-			buildDetailCodeBlock(c, p, "usage", lbl.TokensLabel, string(raw), host, lbl, ic)
+			buildDetailCodeBlock(p, "usage", lbl.TokensLabel, string(raw), host, lbl, ic)
 		}
 	}
 }
 
-func buildDetailRawTab(c *ui.Context, p theme.Palette, entry corediag.Entry, host TraceHost, lbl Labels, ic Icons) {
+func buildDetailRawTab(p theme.Palette, entry corediag.Entry, host TraceHost, lbl Labels, ic Icons) {
 	raw, err := corediag.ExportJSON([]corediag.Entry{entry})
 	if err != nil {
-		ui.Text(c, err.Error()).FontSize(theme.FontCaption).TextColor(p.Danger)
+		ui.Text(err.Error()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
 		return
 	}
-	buildDetailCodeBlock(c, p, "raw", lbl.TabRaw, string(raw), host, lbl, ic)
+	buildDetailCodeBlock(p, "raw", lbl.TabRaw, string(raw), host, lbl, ic)
 }
 
-func buildDetailCodeBlock(c *ui.Context, p theme.Palette, key, title, text string, host TraceHost, lbl Labels, _ Icons) {
+func buildDetailCodeBlock(p theme.Palette, key, title, text string, host TraceHost, lbl Labels, _ Icons) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	ui.Column(c.Key("diag-detail-blk-" + key)).FillWidth().Gap(theme.Space4).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontCaption).TextColor(p.InkFaint).Grow(1).MinWidth(0)
-			action.CopyButton(c, p, action.CopySpec{
+	ui.Column().Key("diag-detail-blk-"+key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.Grow(1), s.MinWidth(0))
+			action.CopyButton(p, action.CopySpec{
 				Key:      "diag-detail-copy-" + key,
 				Label:    lbl.Copy,
 				Tooltip:  lbl.Copy,
@@ -127,9 +130,11 @@ func buildDetailCodeBlock(c *ui.Context, p theme.Palette, key, title, text strin
 				OnWrite:  host.OnCopyText,
 			})
 		})
-		ui.Box(c).FillWidth().Radius(p.RSM).Background(p.CodeBg).Border(1, p.LineSoft).
-			Padding(theme.Space8).Children(func() {
-			ui.Text(c, text).Font("monospace").FontSize(theme.FontLabel).LineHeight(1.45).TextColor(p.CodeFg)
+		ui.Box().Style(
+			s.Width(s.Fill), s.Radius(p.RSM), s.Background(p.CodeBg),
+			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Padding(theme.Space8),
+		).Children(func() {
+			ui.Text(text).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(p.CodeFg))
 		})
 	})
 }
@@ -146,4 +151,19 @@ func durationFact(ms int64) string {
 		return ""
 	}
 	return FormatDurationMs(ms)
+}
+
+func traceStatusColor(p theme.Palette, st corediag.Status) s.Color {
+	switch st {
+	case corediag.StatusRunning:
+		return p.Accent
+	case corediag.StatusDone:
+		return p.Ok
+	case corediag.StatusError:
+		return p.Danger
+	case corediag.StatusCancelled, corediag.StatusInterrupted:
+		return p.Warning
+	default:
+		return p.InkFaint
+	}
 }

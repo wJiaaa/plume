@@ -1,11 +1,13 @@
-// tasks_host.go 定义右侧「后台任务」面板（⌘J）的宿主契约 TasksHost 与主布局入口 BuildTasksPanel。
+// tasks_host.go 定义右侧「后台任务」面板（⌘J）的宿主契约 TasksHost 与 1.0 响应式主布局入口 BuildTasksPanel。
 package diagnostics
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -31,6 +33,12 @@ type TasksHost struct {
 	Subagents []statediag.SubagentItem
 	LoadError string
 
+	// 可选 1.0 响应式读源与外部修订信号：非空时优先于静态快照字段使用。
+	JobsFunc      func() []bgjobs.JobSnapshot
+	SubagentsFunc func() []statediag.SubagentItem
+	LoadErrorFunc func() string
+	Revision      *ui.Signal[uint64]
+
 	// OnDiscoverEndpoints 在面板打开时按需触发一次端口发现（仅在面板打开且尚未发现或点击刷新时调用）。
 	OnDiscoverEndpoints func(sessionID string, jobs []bgjobs.JobSnapshot)
 	// OnStopJob 终止任务；force=false 软停（进入 StatusStopping），force=true 经二次确认后强杀进程树。
@@ -48,221 +56,312 @@ type TasksHost struct {
 	OnCopyText     func(text string)
 }
 
-func (h TasksHost) now(c *ui.Context) time.Time {
+func (h TasksHost) currentJobs() []bgjobs.JobSnapshot {
+	if h.JobsFunc != nil {
+		return h.JobsFunc()
+	}
+	return h.Jobs
+}
+
+func (h TasksHost) currentSubagents() []statediag.SubagentItem {
+	if h.SubagentsFunc != nil {
+		return h.SubagentsFunc()
+	}
+	return h.Subagents
+}
+
+func (h TasksHost) currentLoadError() string {
+	if h.LoadErrorFunc != nil {
+		return strings.TrimSpace(h.LoadErrorFunc())
+	}
+	return strings.TrimSpace(h.LoadError)
+}
+
+func (h TasksHost) nowAt(tick time.Time) time.Time {
 	if !h.Now.IsZero() {
 		return h.Now
 	}
-	if c != nil {
-		return c.Now()
+	if !tick.IsZero() {
+		return tick
 	}
 	return time.Now()
 }
 
 // BuildTasksPanel 渲染右侧「后台任务」面板主体（含筛选条、运行中/已结束分区、端口签与 240px 输出区）。
-func BuildTasksPanel(c *ui.Context, p theme.Palette, st *statediag.JobsPanelState, host TasksHost) {
+func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHost) {
 	if st == nil {
 		return
 	}
+	c := ui.Current()
 	st.ResetForSession(host.SessionID)
-	lbl := host.Labels.Resolve()
-	ic := host.Icons.Resolve()
-	now := host.now(c)
+	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
 
-	// 仅在面板实际打开时按需触发一次端口发现，且避免重复每帧调用。
+	initNow := resolveInitTime(host.Now)
+	initJobs := host.currentJobs()
+	discoveredNow := false
 	if host.Shown && host.OnDiscoverEndpoints != nil && (!st.EndpointsLoaded || st.EndpointsSessionID != host.SessionID) {
 		st.EndpointsLoaded = true
 		st.EndpointsSessionID = host.SessionID
-		host.OnDiscoverEndpoints(host.SessionID, host.Jobs)
+		host.OnDiscoverEndpoints(host.SessionID, initJobs)
+		discoveredNow = true
 	}
 
-	// 消费外部定位请求（如点击对话中的后台送达行）。
 	locatedID := ""
 	if st.LocateJobID != "" {
-		if found, id := st.ConsumeLocate(host.Jobs, now); found {
+		if found, id := st.ConsumeLocate(initJobs, initNow); found {
 			locatedID = id
 		}
 	}
 
-	runningJobs, endedJobs := st.PartitionJobs(host.Jobs)
-	runningSubs, endedSubs := partitionSubagents(host.Subagents, st.Filter)
-	hasRunning := len(runningJobs) > 0 || len(runningSubs) > 0
-	if hasRunning && host.Shown && c != nil {
-		// 存在运行中任务时按整秒唤醒以更新耗时计时。
-		c.After(time.Second)
+	bridge, created := acquireTasksBridge(st, initNow)
+	watchExternalRevision(host.Revision, bridge.syncFromState)
+	if !created && (discoveredNow || locatedID != "") && c != nil {
+		c.Post(bridge.syncFromState)
+	}
+	bindTasksTicker(st, host, bridge)
+
+	partitioned := func() (runJobs, endJobs []bgjobs.JobSnapshot, runSubs, endSubs []statediag.SubagentItem) {
+		_ = bridge.rev.Get()
+		_ = bridge.filter.Get()
+		runJobs, endJobs = st.PartitionJobs(host.currentJobs())
+		runSubs, endSubs = partitionSubagents(host.currentSubagents(), st.Filter)
+		return runJobs, endJobs, runSubs, endSubs
+	}
+	runningJobIDs := ui.NewMemoFunc(func() []string { rj, _, _, _ := partitioned(); return jobIDsOf(rj) }, slices.Equal)
+	endedJobIDs := ui.NewMemoFunc(func() []string { _, ej, _, _ := partitioned(); return jobIDsOf(ej) }, slices.Equal)
+	runningSubIDs := ui.NewMemoFunc(func() []string { _, _, rs, _ := partitioned(); return subagentIDsOf(rs) }, slices.Equal)
+	endedSubIDs := ui.NewMemoFunc(func() []string { _, _, _, es := partitioned(); return subagentIDsOf(es) }, slices.Equal)
+
+	lookupJob := func(id string) (bgjobs.JobSnapshot, bool) {
+		_ = bridge.rev.Get()
+		return peekJob(host, id)
+	}
+	lookupSub := func(id string) (statediag.SubagentItem, bool) {
+		_ = bridge.rev.Get()
+		for _, sub := range host.currentSubagents() {
+			if sub.ID == id {
+				return sub, true
+			}
+		}
+		return statediag.SubagentItem{}, false
 	}
 
-	root := ui.Column(c.Key("diag-tasks-panel")).Fill().MinHeight(0).MinWidth(0)
-	root.Children(func() {
-		buildTasksToolbar(c, p, st, host, lbl, ic)
+	ui.Column().Key("diag-tasks-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		buildTasksToolbar(p, st, host, bridge, lbl, ic)
 
-		if errMsg := strings.TrimSpace(host.LoadError); errMsg != "" {
-			ui.Box(c.Key("diag-tasks-load-err")).FillWidth().Padding(theme.Space6, theme.Space10, 0, theme.Space10).Children(func() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key:    "diag-tasks-load-err-banner",
-					Tone:   feedback.BannerDanger,
-					Icon:   ic.Alert,
-					Detail: errMsg,
-				})
+		buildReactiveBanner(p, "diag-tasks-load-err", feedback.BannerDanger, ic.Alert,
+			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
+			func() string { _ = bridge.rev.Get(); return host.currentLoadError() })
+		buildReactiveBanner(p, "diag-tasks-act-err", feedback.BannerDanger, ic.Alert,
+			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
+			func() string { _ = bridge.rev.Get(); return strings.TrimSpace(st.ActionError) })
+		buildReactiveBanner(p, "diag-tasks-locate-miss", feedback.BannerInfo, ic.Alert,
+			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
+			func() string {
+				_ = bridge.rev.Get()
+				if st.LocateMissing == "" {
+					return ""
+				}
+				return lbl.OutputGone
 			})
-		}
-		if errMsg := strings.TrimSpace(st.ActionError); errMsg != "" {
-			ui.Box(c.Key("diag-tasks-act-err")).FillWidth().Padding(theme.Space6, theme.Space10, 0, theme.Space10).Children(func() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key:    "diag-tasks-act-err-banner",
-					Tone:   feedback.BannerDanger,
-					Icon:   ic.Alert,
-					Detail: errMsg,
-				})
-			})
-		}
-		if st.LocateMissing != "" {
-			ui.Box(c.Key("diag-tasks-locate-miss")).FillWidth().Padding(theme.Space6, theme.Space10, 0, theme.Space10).Children(func() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key:    "diag-tasks-locate-miss-banner",
-					Tone:   feedback.BannerInfo,
-					Icon:   ic.Alert,
-					Detail: lbl.OutputGone,
-				})
-			})
-		}
 
-		totalVisible := len(runningJobs) + len(endedJobs) + len(runningSubs) + len(endedSubs)
-		if totalVisible == 0 && strings.TrimSpace(host.LoadError) == "" {
-			feedback.EmptyState(c, p, feedback.EmptySpec{
-				Key:      "diag-tasks-empty",
-				Icon:     ic.Tasks,
-				Title:    lbl.TasksTitle,
-				Subtitle: lbl.TaskEmpty,
-			})
-			return
-		}
+		isEmpty := ui.NewMemo(func() bool {
+			_ = bridge.rev.Get()
+			total := len(runningJobIDs.Get()) + len(endedJobIDs.Get()) + len(runningSubIDs.Get()) + len(endedSubIDs.Get())
+			return total == 0 && host.currentLoadError() == ""
+		})
 
-		layout.NativeScroll(c, p, "diag-tasks-scroll", &st.Scroll, layout.NativeScrollOptions{
-			Reduced:     host.Reduced || p.Reduced,
-			TopInset:    4,
-			BottomInset: 4,
+		ui.Show(isEmpty, func() {
+			feedback.EmptyState(p, feedback.EmptySpec{
+				Key: "diag-tasks-empty", Icon: ic.Tasks, Title: lbl.TasksTitle, Subtitle: lbl.TaskEmpty,
+			})
 		}, func() {
-			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-				ui.Column(c.Key("diag-tasks-list")).Grow(1).MinWidth(0).MaxWidth(896).
-					Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10).
-					Gap(theme.Space12).Children(func() {
-					if len(runningJobs)+len(runningSubs) > 0 {
-						alertTip := ""
-						if st.DiscoveryError != "" {
-							alertTip = lbl.PortFailed(st.DiscoveryError)
-						}
-						buildTaskGroup(c, p, "running", lbl.JobRunning, len(runningJobs)+len(runningSubs), alertTip, true, nil, ic, func() {
-							for _, sub := range runningSubs {
-								buildSubagentCard(c, p, st, host, sub, lbl, ic, now)
-							}
-							for _, job := range runningJobs {
-								buildJobCard(c, p, st, host, job, lbl, ic, now, job.ID == locatedID)
-							}
+			layout.NativeScroll(p, "diag-tasks-scroll", st.ScrollState(), layout.NativeScrollOptions{
+				Reduced: host.Reduced || p.Reduced, TopInset: 4, BottomInset: 4,
+			}, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+					ui.Column().Key("diag-tasks-list").Style(
+						s.Grow(1), s.MinWidth(0), s.MaxWidth(896),
+						s.Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10), s.Gap(theme.Space12),
+					).Children(func() {
+						ui.Show(func() bool { return len(runningJobIDs.Get())+len(runningSubIDs.Get()) > 0 }, func() {
+							buildTaskGroup(p, "running", lbl.JobRunning,
+								func() int { return len(runningJobIDs.Get()) + len(runningSubIDs.Get()) },
+								func() string {
+									_ = bridge.rev.Get()
+									if st.DiscoveryError != "" {
+										return lbl.PortFailed(st.DiscoveryError)
+									}
+									return ""
+								},
+								nil, nil, ic, func() {
+									ui.For(runningSubIDs, func(id string) string { return id }, func(id string) {
+										buildSubagentCard(p, st, host, bridge, id, lookupSub, lbl, ic)
+									})
+									ui.For(runningJobIDs, func(id string) string { return id }, func(id string) {
+										buildJobCard(p, st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
+									})
+								})
 						})
-					}
-					if len(endedJobs)+len(endedSubs) > 0 {
-						buildTaskGroup(c, p, "ended", lbl.JobEnded, len(endedJobs)+len(endedSubs), "", st.EndedOpen, func() {
-							st.EndedOpen = !st.EndedOpen
-						}, ic, func() {
-							for _, sub := range endedSubs {
-								buildSubagentCard(c, p, st, host, sub, lbl, ic, now)
-							}
-							for _, job := range endedJobs {
-								buildJobCard(c, p, st, host, job, lbl, ic, now, job.ID == locatedID)
-							}
+
+						ui.Show(func() bool { return len(endedJobIDs.Get())+len(endedSubIDs.Get()) > 0 }, func() {
+							buildTaskGroup(p, "ended", lbl.JobEnded,
+								func() int { return len(endedJobIDs.Get()) + len(endedSubIDs.Get()) },
+								nil, bridge.endedOpen,
+								func() {
+									st.EndedOpen = !st.EndedOpen
+									bridge.endedOpen.Set(st.EndedOpen)
+								}, ic, func() {
+									ui.For(endedSubIDs, func(id string) string { return id }, func(id string) {
+										buildSubagentCard(p, st, host, bridge, id, lookupSub, lbl, ic)
+									})
+									ui.For(endedJobIDs, func(id string) string { return id }, func(id string) {
+										buildJobCard(p, st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
+									})
+								})
 						})
-					}
+					})
 				})
 			})
 		})
 	})
 }
 
-func buildTasksToolbar(c *ui.Context, p theme.Palette, st *statediag.JobsPanelState, host TasksHost, lbl Labels, ic Icons) {
-	ui.Row(c.Key("diag-tasks-toolbar")).FillWidth().Shrink(0).
-		Padding(theme.Space6, theme.Space10, theme.Space6, theme.Space10).
-		Gap(theme.Space6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		sel := int(st.Filter)
-		if form.Segmented(c, p, "diag-tasks-filter", &sel, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, host.Reduced || p.Reduced) {
-			st.Filter = statediag.JobFilter(sel)
+func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge) {
+	c := ui.Current()
+	var cancelTick func()
+	stopTick := func() {
+		if cancelTick != nil {
+			cancelTick()
+			cancelTick = nil
 		}
-		ui.Spacer(c)
+	}
+	ui.OnCleanup(stopTick)
+	ui.Effect(func() {
+		_ = bridge.rev.Get()
+		now := host.nowAt(bridge.tick.Get())
+		stopTick()
+		if !host.Now.IsZero() || !host.Shown || c == nil {
+			return
+		}
+		delay := nextTasksRefreshDelay(st, host.currentJobs(), host.currentSubagents(), now)
+		if delay <= 0 {
+			return
+		}
+		cancelTick = c.After(delay, func() {
+			cancelTick = nil
+			nextNow := c.Now()
+			refreshExpandedRunningOutputs(st, host, host.currentJobs(), nextNow)
+			bridge.tick.Set(nextNow)
+			if st.HighlightJobID != "" {
+				if lit, _ := st.IsHighlighted(st.HighlightJobID, nextNow); !lit {
+					bridge.highlightJobID.Set("")
+				}
+			}
+		})
+	})
+}
+
+func buildTasksToolbar(p theme.Palette, st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
+	ui.Row().Key("diag-tasks-toolbar").Style(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Padding(theme.Space6, theme.Space10, theme.Space6, theme.Space10),
+		s.Gap(theme.Space6), s.Align(s.Center),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+	).Children(func() {
+		form.Segmented(p, "diag-tasks-filter", bridge.filter, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, host.Reduced || p.Reduced, func(sel int) {
+			st.Filter = statediag.JobFilter(sel)
+			bridge.bump()
+		})
+		ui.Spacer()
 		if host.OnDiscoverEndpoints != nil {
-			action.IconButton(c, p, action.IconSpec{
-				Key:      "diag-tasks-refresh",
-				Icon:     ic.Refresh,
-				Label:    lbl.Refresh,
-				Tooltip:  lbl.Refresh,
-				Size:     theme.HeightSM,
-				IconSize: 13,
-				Radius:   p.RSM,
+			action.IconButton(p, action.IconSpec{
+				Key: "diag-tasks-refresh", Icon: ic.Refresh, Label: lbl.Refresh, Tooltip: lbl.Refresh,
+				Size: theme.HeightSM, IconSize: 13, Radius: p.RSM,
 				OnClick: func() {
 					st.ActionError = ""
 					st.DiscoveryError = ""
-					host.OnDiscoverEndpoints(host.SessionID, host.Jobs)
+					host.OnDiscoverEndpoints(host.SessionID, host.currentJobs())
+					bridge.syncFromState()
 				},
 			})
 		}
 	})
 }
 
-func buildTaskGroup(c *ui.Context, p theme.Palette, kind, title string, count int, alertTip string, open bool, onToggle func(), ic Icons, body func()) {
-	ui.Column(c.Key("diag-tasks-group-" + kind)).FillWidth().Gap(theme.Space6).Children(func() {
-		ui.Row(c.Key("diag-tasks-group-head-" + kind)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			renderTitle := func(fg ui.Color) {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					if onToggle != nil {
-						rot := float32(0)
-						if open {
-							rot = 90
-						}
-						ui.Icon(c, ic.Chevron).Size(12, 12).TextColor(fg).Rotate(rot).Shrink(0)
+func buildTaskGroup(
+	p theme.Palette, kind, title string, countFn func() int, alertTipFn func() string,
+	openSig *ui.Signal[bool], onToggle func(), ic Icons, body func(),
+) {
+	ui.Column().Key("diag-tasks-group-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Row().Key("diag-tasks-group-head-"+kind).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			renderTitle := func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+					if onToggle != nil && openSig != nil {
+						ui.Icon(ic.Chevron).Style(s.Width(12), s.Height(12), s.NoShrink(true),
+							s.Rotate(func() float32 {
+								if openSig.Get() {
+									return 90
+								}
+								return 0
+							}))
 					}
-					ui.Text(c, title).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
-					ui.Text(c, strconv.Itoa(count)).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
+					ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+					ui.Text(func() string { return strconv.Itoa(countFn()) }).Style(
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true))
 				})
 			}
-			if onToggle != nil {
-				btn := ui.ButtonBase(c.Key("diag-tasks-group-toggle-"+kind)).Padding(theme.Space2, theme.Space4).
-					Radius(p.RSM).Cursor(ui.CursorPointer).Label(title).Expanded(open)
-				fg := p.InkFaint
-				if btn.Hovered() {
-					fg = p.InkMuted
-				}
-				p.Hover(btn.TextColor(fg))
-				btn.OnClick(onToggle)
-				btn.Children(func() { renderTitle(fg) })
+			if onToggle != nil && openSig != nil {
+				ui.ButtonBase().Key("diag-tasks-group-toggle-"+kind).Style(
+					s.Padding(theme.Space2, theme.Space4), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
+					s.TextColor(p.InkFaint), s.Hover(s.TextColor(p.InkMuted)), theme.HoverAttr(p.Animating),
+				).Label(title).Expanded(openSig).OnClick(onToggle).Children(renderTitle)
 			} else {
-				ui.Box(c).Padding(theme.Space2, theme.Space4).Children(func() { renderTitle(p.InkMuted) })
+				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(p.InkMuted)).Children(renderTitle)
 			}
-			ui.Spacer(c)
-			if alertTip != "" {
-				ui.Box(c.Key("diag-tasks-port-alert")).Tooltip(alertTip).Label(alertTip).Children(func() {
-					ui.Icon(c, ic.Alert).Size(12, 12).TextColor(p.Warning)
+			ui.Spacer()
+			if alertTipFn != nil {
+				ui.Show(func() bool { return alertTipFn() != "" }, func() {
+					ui.Dynamic(func() {
+						if tip := alertTipFn(); tip != "" {
+							ui.Box().Key("diag-tasks-port-alert").Tooltip(tip).Label(tip).Children(func() {
+								ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(p.Warning))
+							})
+						}
+					})
 				})
 			}
 		})
-		if open && body != nil {
-			ui.Column(c.Key("diag-tasks-group-body-" + kind)).FillWidth().Gap(theme.Space6).Children(body)
+		if body != nil {
+			if openSig != nil {
+				ui.Show(openSig, func() {
+					ui.Column().Key("diag-tasks-group-body-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(body)
+				})
+			} else {
+				ui.Column().Key("diag-tasks-group-body-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(body)
+			}
 		}
 	})
 }
 
-func partitionSubagents(list []statediag.SubagentItem, filter statediag.JobFilter) (running, ended []statediag.SubagentItem) {
-	for _, item := range list {
-		if item.Active() {
-			running = append(running, item)
-		} else {
-			ended = append(ended, item)
-		}
+func buildReactiveBanner(p theme.Palette, key string, tone feedback.BannerTone, icon *ui.SVG, pad s.Attr, detailFn func() string) {
+	ui.Show(func() bool { return detailFn() != "" }, func() {
+		ui.Dynamic(func() {
+			if msg := detailFn(); msg != "" {
+				ui.Box().Key(key).Style(s.Width(s.Fill), pad).Children(func() {
+					feedback.Banner(p, feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, Detail: msg})
+				})
+			}
+		})
+	})
+}
+
+func resolveInitTime(override time.Time) time.Time {
+	if !override.IsZero() {
+		return override
 	}
-	switch filter {
-	case statediag.JobFilterRunning:
-		return running, nil
-	case statediag.JobFilterEnded:
-		return nil, ended
-	default:
-		return running, ended
+	if c := ui.Current(); c != nil {
+		return c.Now()
 	}
+	return time.Now()
 }

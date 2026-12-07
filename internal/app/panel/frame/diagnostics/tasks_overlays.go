@@ -4,8 +4,10 @@ package diagnostics
 import (
 	"os"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -17,33 +19,45 @@ import (
 )
 
 // BuildTasksOverlays 挂载后台任务面板的强停二次确认弹窗与完整日志预览弹窗。
-func BuildTasksOverlays(c *ui.Context, p theme.Palette, st *statediag.JobsPanelState, host TasksHost) {
+func BuildTasksOverlays(p theme.Palette, st *statediag.JobsPanelState, host TasksHost) {
 	if st == nil {
 		return
 	}
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
+	initNow := host.Now
+	if initNow.IsZero() {
+		if c := ui.Current(); c != nil {
+			initNow = c.Now()
+		} else {
+			initNow = time.Now()
+		}
+	}
+	bridge, _ := acquireTasksBridge(st, initNow)
+	watchExternalRevision(host.Revision, bridge.syncFromState)
 
-	if st.ConfirmForceKill != nil {
-		buildForceKillDialog(c, p, st, host, lbl, ic)
-	}
-	if st.FullLogDrawerOpen {
-		buildFullLogModal(c, p, st, host, lbl, ic)
-	}
+	ui.Show(bridge.forceKillOpen, func() {
+		buildForceKillDialog(p, st, host, bridge, lbl, ic)
+	})
+	ui.Show(bridge.fullLogOpen, func() {
+		buildFullLogModal(p, st, host, bridge, lbl, ic)
+	})
 }
 
-func buildForceKillDialog(c *ui.Context, p theme.Palette, st *statediag.JobsPanelState, host TasksHost, lbl Labels, ic Icons) {
+func buildForceKillDialog(p theme.Palette, st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
 	confirm := st.ConfirmForceKill
 	if confirm == nil {
 		return
 	}
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
+	jobID := confirm.JobID
+	cmd := confirm.Command
+	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
 		BackdropKey:  "diag-kill-backdrop",
 		DialogKey:    "diag-kill-dialog",
 		Icon:         ic.Alert,
 		IconColor:    p.Danger,
 		Title:        lbl.KillConfirmTitle,
-		Detail:       confirm.Command,
+		Detail:       cmd,
 		CancelKey:    "diag-kill-cancel",
 		CancelLabel:  lbl.Cancel,
 		ConfirmKey:   "diag-kill-confirm",
@@ -51,39 +65,51 @@ func buildForceKillDialog(c *ui.Context, p theme.Palette, st *statediag.JobsPane
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.CancelForceKill()
+			bridge.syncFromState()
 		},
 		OnConfirm: func() {
-			jobID := confirm.JobID
 			st.CancelForceKill()
-			if host.OnStopJob == nil {
-				return
+			if host.OnStopJob != nil {
+				st.BusyJobID = jobID
+				st.ActionError = ""
+				err := host.OnStopJob(host.SessionID, jobID, true)
+				st.BusyJobID = ""
+				if err != nil {
+					st.ActionError = err.Error()
+				}
 			}
-			st.BusyJobID = jobID
-			st.ActionError = ""
-			err := host.OnStopJob(host.SessionID, jobID, true)
-			st.BusyJobID = ""
-			if err != nil {
-				st.ActionError = err.Error()
-			}
+			bridge.syncFromState()
 		},
 	})
 }
 
-func buildFullLogModal(c *ui.Context, p theme.Palette, st *statediag.JobsPanelState, host TasksHost, lbl Labels, ic Icons) {
-	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
+func buildFullLogModal(p theme.Palette, st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
+	closeModal := func() {
+		st.CloseFullLog()
+		bridge.syncFromState()
+	}
+
+	overlay.ModalDialog(p, overlay.ModalDialogSpec{
 		BackdropKey: "diag-fulllog-backdrop",
 		DialogKey:   "diag-fulllog-dialog",
 		Label:       lbl.FullLogTitle,
 		Width:       680,
-		OnClose:     st.CloseFullLog,
+		OnClose:     closeModal,
 		Body: func() {
-			ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(theme.Space16).Gap(theme.Space10).Children(func() {
-				ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					ui.Icon(c, ic.Terminal).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, lbl.FullLogTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).
-						TextColor(p.Ink).Grow(1).MinWidth(0)
-					if st.FullLogPath != "" || st.FullLogText != "" {
-						action.Button(c, p, action.ButtonSpec{
+			ui.Column().Style(
+				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space16), s.Gap(theme.Space10),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+					ui.Icon(ic.Terminal).Style(s.Width(15), s.Height(15), s.TextColor(p.InkMuted), s.NoShrink(true))
+					ui.Text(lbl.FullLogTitle).Style(
+						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
+						s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
+					)
+					ui.Show(func() bool {
+						_ = bridge.rev.Get()
+						return st.FullLogPath != "" || st.FullLogText != ""
+					}, func() {
+						action.Button(p, action.ButtonSpec{
 							Key:   "diag-fulllog-open-editor",
 							Label: "用编辑器打开",
 							Icon:  ic.OpenSystem,
@@ -91,70 +117,112 @@ func buildFullLogModal(c *ui.Context, p theme.Palette, st *statediag.JobsPanelSt
 							Size:  action.SizeSM,
 							OnClick: func() {
 								openFullLogInEditor(st, host)
+								bridge.syncFromState()
 							},
 						})
-					}
-					if st.FullLogText != "" {
-						action.Button(c, p, action.ButtonSpec{
+					})
+					ui.Show(func() bool {
+						_ = bridge.rev.Get()
+						return st.FullLogText != ""
+					}, func() {
+						action.Button(p, action.ButtonSpec{
 							Key:   "diag-fulllog-copy",
 							Label: lbl.Copy,
 							Icon:  ic.Copy,
 							Tone:  action.ToneOutline,
 							Size:  action.SizeSM,
 							OnClick: func() {
-								copyText(c, host.OnCopyText, st.FullLogText)
+								copyText(host.OnCopyText, st.FullLogText)
 							},
 						})
-					}
-					action.IconButton(c, p, action.IconSpec{
+					})
+					action.IconButton(p, action.IconSpec{
 						Key:      "diag-fulllog-close",
 						Icon:     ic.ForceKill,
 						Label:    lbl.CloseDetail,
 						Size:     theme.HeightSM,
 						IconSize: 13,
 						Radius:   p.RSM,
-						OnClick:  st.CloseFullLog,
+						OnClick:  closeModal,
 					})
 				})
 
-				if st.FullLogCommand != "" {
-					ui.Text(c, "$ "+st.FullLogCommand).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkFaint)
-				}
-				if st.FullLogTruncated {
-					feedback.Banner(c, p, feedback.BannerSpec{
+				ui.Show(func() bool {
+					_ = bridge.rev.Get()
+					return st.FullLogCommand != ""
+				}, func() {
+					ui.Text(func() string {
+						_ = bridge.rev.Get()
+						return "$ " + st.FullLogCommand
+					}).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+				})
+
+				ui.Show(func() bool {
+					_ = bridge.rev.Get()
+					return st.FullLogTruncated
+				}, func() {
+					feedback.Banner(p, feedback.BannerSpec{
 						Key:    "diag-fulllog-trunc-banner",
 						Tone:   feedback.BannerWarning,
 						Icon:   ic.Alert,
 						Detail: lbl.FullLogTruncated,
 					})
-				}
-				if st.FullLogError != "" {
-					feedback.Banner(c, p, feedback.BannerSpec{
-						Key:    "diag-fulllog-err-banner",
-						Tone:   feedback.BannerDanger,
-						Icon:   ic.Alert,
-						Detail: st.FullLogError,
-					})
-				}
+				})
 
-				box := ui.Box(c.Key("diag-fulllog-box")).FillWidth().Grow(1).MinHeight(240).MaxHeight(460).
-					Radius(p.RBtn).Background(p.CodeBg).Border(1, p.LineSoft).Padding(theme.Space10).Clip()
+				ui.Show(func() bool {
+					_ = bridge.rev.Get()
+					return st.FullLogError != ""
+				}, func() {
+					ui.Dynamic(func() {
+						_ = bridge.rev.Get()
+						if st.FullLogError != "" {
+							feedback.Banner(p, feedback.BannerSpec{
+								Key:    "diag-fulllog-err-banner",
+								Tone:   feedback.BannerDanger,
+								Icon:   ic.Alert,
+								Detail: st.FullLogError,
+							})
+						}
+					})
+				})
+
+				box := ui.Box().Key("diag-fulllog-box").Style(
+					s.Width(s.Fill), s.Grow(1), s.MinHeight(240), s.MaxHeight(460),
+					s.Radius(p.RBtn), s.Background(p.CodeBg),
+					s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Padding(theme.Space10), s.Overflow(s.Clip),
+				)
 				box.Children(func() {
-					layout.NativeScroll(c, p, "diag-fulllog-scroll", &st.FullLogScroll, layout.NativeScrollOptions{
+					layout.NativeScroll(p, "diag-fulllog-scroll", st.FullLogScrollState(), layout.NativeScrollOptions{
 						AlwaysShowBar: true,
 						Reduced:       host.Reduced || p.Reduced,
 						TopInset:      2,
 						BottomInset:   2,
 					}, func() {
-						switch {
-						case st.FullLogLoading:
-							ui.Text(c, lbl.Loading).FontSize(theme.FontCaption).TextColor(p.InkFaint)
-						case st.FullLogText != "":
-							ui.Text(c, st.FullLogText).Font("monospace").FontSize(theme.FontLabel).LineHeight(1.45).TextColor(p.CodeFg)
-						default:
-							ui.Text(c, lbl.NoOutput).FontSize(theme.FontCaption).TextColor(p.InkFaint)
-						}
-					}).Fill()
+						logState := ui.NewMemo(func() int {
+							_ = bridge.rev.Get()
+							switch {
+							case st.FullLogLoading:
+								return 1
+							case st.FullLogText != "":
+								return 2
+							default:
+								return 0
+							}
+						})
+						ui.DynamicOn(logState.Get, func(kind int) {
+							switch kind {
+							case 1:
+								ui.Text(lbl.Loading).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+							case 2:
+								ui.Text(func() string {
+									_ = bridge.rev.Get()
+									return st.FullLogText
+								}).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(p.CodeFg))
+							default:
+								ui.Text(lbl.NoOutput).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+							}
+						})
+					}).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			})
 		},

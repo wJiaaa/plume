@@ -14,123 +14,155 @@ import (
 )
 
 // BuildTraceOverlays 挂载调用轨迹面板当前打开的筛选浮层与导出菜单浮层。
-func BuildTraceOverlays(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, host TraceHost) {
+func BuildTraceOverlays(p theme.Palette, st *statediag.TracePanelState, host TraceHost) {
 	if st == nil {
 		return
 	}
 	lbl := host.Labels.Resolve()
-	all := st.SessionCache(host.SessionID).Entries
-	if len(all) == 0 && len(host.Entries) > 0 {
-		all = host.Entries
+	bridge, _ := acquireTraceBridge(st)
+	watchExternalRevision(host.Revision, bridge.syncFromState)
+
+	resolveEntries := func() []corediag.Entry {
+		all := st.SessionCache(host.SessionID).Entries
+		if len(all) == 0 {
+			all = host.currentEntries(st)
+		}
+		return all
 	}
 
-	if st.FilterMenuOpen {
-		buildTraceFilterPopover(c, p, st, all, lbl)
-	}
-	if st.Export.MenuOpen {
-		buildTraceExportPopover(c, p, st, host, all, lbl)
-	}
+	ui.Show(bridge.filterMenuOpen, func() {
+		buildTraceFilterPopover(p, st, bridge, resolveEntries, lbl)
+	})
+	ui.Show(bridge.exportMenuOpen, func() {
+		buildTraceExportPopover(p, st, host, bridge, resolveEntries, lbl)
+	})
 }
 
-func buildTraceFilterPopover(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, all []corediag.Entry, lbl Labels) {
-	counts := statediag.SourceCounts(all)
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "diag-trace-filter-popover",
-		AnchorHandle: st.FilterMenuAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        overlay.PopoverWidthDefault,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        lbl.Filter,
+func buildTraceFilterPopover(
+	p theme.Palette,
+	st *statediag.TracePanelState,
+	bridge *traceBridge,
+	resolveEntries func() []corediag.Entry,
+	lbl Labels,
+) {
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key:       "diag-trace-filter-popover",
+		Anchor:    st.FilterMenuAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     overlay.PopoverWidthDefault,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     lbl.Filter,
 		OnClose: func() {
 			st.FilterMenuOpen = false
+			bridge.filterMenuOpen.Set(false)
 		},
 		Body: func(ui.Element) {
-			overlay.MenuItem(c, p, overlay.MenuItemSpec{
-				Key:      "diag-filter-src-all",
-				Title:    lbl.FilterAll,
-				Selected: len(st.SelectedSources) == 0,
-				OnClick: func() {
-					st.ClearSources()
-				},
-			})
-			for _, rawSrc := range corediag.AllSources {
-				src := rawSrc
-				cnt := counts[src]
-				trailing := ""
-				if cnt > 0 {
-					trailing = strconv.Itoa(cnt)
+			ui.Dynamic(func() {
+				_ = bridge.rev.Get()
+				counts := statediag.SourceCounts(resolveEntries())
+				overlay.MenuItem(p, overlay.MenuItemSpec{
+					Key:      "diag-filter-src-all",
+					Title:    lbl.FilterAll,
+					Selected: len(st.SelectedSources) == 0,
+					OnClick: func() {
+						st.ClearSources()
+						bridge.bump()
+					},
+				})
+				for _, rawSrc := range corediag.AllSources {
+					src := rawSrc
+					cnt := counts[src]
+					trailing := ""
+					if cnt > 0 {
+						trailing = strconv.Itoa(cnt)
+					}
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key:          "diag-filter-src-" + string(src),
+						Title:        lbl.SourceText(src),
+						Label:        lbl.Filter + " · " + lbl.SourceText(src),
+						Selected:     st.SelectedSources[src],
+						TrailingText: trailing,
+						OnClick: func() {
+							st.ToggleSource(src)
+							bridge.bump()
+						},
+					})
 				}
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:          "diag-filter-src-" + string(src),
-					Title:        lbl.SourceText(src),
-					Label:        lbl.Filter + " · " + lbl.SourceText(src),
-					Selected:     st.SelectedSources[src],
-					TrailingText: trailing,
-					OnClick: func() {
-						st.ToggleSource(src)
-					},
-				})
-			}
 
-			overlay.MenuSeparator(c, p)
-			overlay.MenuSection(c, p, "diag-filter-status-head", lbl.StatusLabel, theme.Space4)
-			overlay.MenuItem(c, p, overlay.MenuItemSpec{
-				Key:      "diag-filter-st-all",
-				Title:    lbl.FilterAll,
-				Label:    lbl.StatusLabel + " · " + lbl.FilterAll,
-				Selected: st.SelectedStatus == "",
-				OnClick: func() {
-					st.SelectedStatus = ""
-				},
-			})
-			for _, rawSt := range statediag.AllStatuses {
-				status := rawSt
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:      "diag-filter-st-" + string(status),
-					Title:    lbl.StatusText(status),
-					Label:    lbl.StatusLabel + " · " + lbl.StatusText(status),
-					Selected: st.SelectedStatus == status,
+				overlay.MenuSeparator(p)
+				overlay.MenuSection(p, "diag-filter-status-head", lbl.StatusLabel, theme.Space4)
+				overlay.MenuItem(p, overlay.MenuItemSpec{
+					Key:      "diag-filter-st-all",
+					Title:    lbl.FilterAll,
+					Label:    lbl.StatusLabel + " · " + lbl.FilterAll,
+					Selected: st.SelectedStatus == "",
 					OnClick: func() {
-						st.SelectedStatus = status
+						st.SelectedStatus = ""
+						bridge.bump()
 					},
 				})
-			}
+				for _, rawSt := range statediag.AllStatuses {
+					status := rawSt
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key:      "diag-filter-st-" + string(status),
+						Title:    lbl.StatusText(status),
+						Label:    lbl.StatusLabel + " · " + lbl.StatusText(status),
+						Selected: st.SelectedStatus == status,
+						OnClick: func() {
+							st.SelectedStatus = status
+							bridge.bump()
+						},
+					})
+				}
+			})
 		},
 	})
 }
 
-func buildTraceExportPopover(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, host TraceHost, all []corediag.Entry, lbl Labels) {
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "diag-trace-export-popover",
-		AnchorHandle: st.Export.MenuAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        overlay.PopoverWidthCompact,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        lbl.Export,
+func buildTraceExportPopover(
+	p theme.Palette,
+	st *statediag.TracePanelState,
+	host TraceHost,
+	bridge *traceBridge,
+	resolveEntries func() []corediag.Entry,
+	lbl Labels,
+) {
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key:       "diag-trace-export-popover",
+		Anchor:    st.Export.MenuAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     overlay.PopoverWidthCompact,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     lbl.Export,
 		OnClose: func() {
 			st.Export.MenuOpen = false
+			bridge.exportMenuOpen.Set(false)
 		},
 		Body: func(ui.Element) {
-			overlay.MenuItem(c, p, overlay.MenuItemSpec{
+			overlay.MenuItem(p, overlay.MenuItemSpec{
 				Key:   "diag-export-json",
 				Title: lbl.ExportJSON,
 				OnClick: func() {
 					st.Export.MenuOpen = false
-					runTraceExport(c, st, host, all, "json")
+					bridge.exportMenuOpen.Set(false)
+					runTraceExport(st, host, resolveEntries(), "json")
+					bridge.bump()
 				},
 			})
-			overlay.MenuItem(c, p, overlay.MenuItemSpec{
+			overlay.MenuItem(p, overlay.MenuItemSpec{
 				Key:   "diag-export-md",
 				Title: lbl.ExportMD,
 				OnClick: func() {
 					st.Export.MenuOpen = false
-					runTraceExport(c, st, host, all, "md")
+					bridge.exportMenuOpen.Set(false)
+					runTraceExport(st, host, resolveEntries(), "md")
+					bridge.bump()
 				},
 			})
 		},
@@ -138,7 +170,7 @@ func buildTraceExportPopover(c *ui.Context, p theme.Palette, st *statediag.Trace
 }
 
 // runTraceExport 调用 diagnostics.ExportJSON / ExportMarkdown 导出脱敏轨迹（严格不含按需读取的原始请求体与工具表）。
-func runTraceExport(c *ui.Context, st *statediag.TracePanelState, host TraceHost, entries []corediag.Entry, format string) {
+func runTraceExport(st *statediag.TracePanelState, host TraceHost, entries []corediag.Entry, format string) {
 	var (
 		data     []byte
 		filename string
@@ -164,7 +196,7 @@ func runTraceExport(c *ui.Context, st *statediag.TracePanelState, host TraceHost
 		}
 	}
 	now := time.Now()
-	if c != nil {
+	if c := ui.Current(); c != nil {
 		now = c.Now()
 	}
 	st.Export.LastError = ""

@@ -4,8 +4,10 @@ package diagnostics
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -25,14 +27,20 @@ const (
 	timelineDragThresh float32 = 4
 )
 
+type traceRowKey struct {
+	isTurn  bool
+	turn    int
+	turnIdx int
+	entryID string
+}
+
 func timelineBounds(all []corediag.Entry) (calls []corediag.Entry, fromMs, toMs int64) {
 	for _, e := range all {
 		if e.Source != corediag.SourceRequest && e.Source != corediag.SourceToolCall {
 			continue
 		}
 		calls = append(calls, e)
-		start := entryStartMs(e)
-		end := entryEndMs(e)
+		start, end := entryStartMs(e), entryEndMs(e)
 		if fromMs == 0 || start < fromMs {
 			fromMs = start
 		}
@@ -57,248 +65,313 @@ func entryEndMs(e corediag.Entry) int64 {
 	if e.FinishedAt > 0 {
 		return e.FinishedAt
 	}
-	s := entryStartMs(e)
+	st := entryStartMs(e)
 	if e.DurationMs > 0 {
-		return s + e.DurationMs
+		return st + e.DurationMs
 	}
-	return s + 1
+	return st + 1
 }
 
 // buildTraceTimeline 渲染 40px 两行可框选时间线：上行 request、下行 tool-call，支持水平框选时间范围与单条点击定位。
-func buildTraceTimeline(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, all []corediag.Entry, lbl Labels) {
-	calls, fromMs, toMs := timelineBounds(all)
-	if len(calls) == 0 {
-		return
-	}
-	span := float64(max(int64(1), toMs-fromMs))
-
-	ui.Column(c.Key("diag-trace-tl-wrap")).FillWidth().Shrink(0).
-		Padding(theme.Space6, theme.Space12, theme.Space2, theme.Space12).Gap(theme.Space4).Children(func() {
-		track := ui.Box(c.Key("diag-trace-timeline")).FillWidth().Height(statediag.TimelineHeight).
-			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Label(lbl.TimelineLabel).Clip()
-		trackW := track.Bounds().W
-		posToMs := func(x float32) int64 {
-			if trackW <= 0 {
-				return fromMs
+func buildTraceTimeline(
+	p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, allEntries func() []corediag.Entry, lbl Labels,
+) {
+	hasCalls := ui.NewMemo(func() bool { calls, _, _ := timelineBounds(allEntries()); return len(calls) > 0 })
+	ui.Show(hasCalls, func() {
+		callIDs := ui.NewMemoFunc(func() []string {
+			calls, _, _ := timelineBounds(allEntries())
+			out := make([]string, len(calls))
+			for i, e := range calls {
+				out[i] = e.ID
 			}
-			frac := float64(min(float32(1), max(float32(0), x/trackW)))
-			return fromMs + int64(math.Round(frac*span))
-		}
+			return out
+		}, slices.Equal)
 
-		// 水平框选时间范围（同时完整处理取消与松手清态）。
-		track.HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				if ev.Button != 0 {
-					return false
-				}
+		ui.Column().Key("diag-trace-tl-wrap").Style(
+			s.Width(s.Fill), s.NoShrink(true),
+			s.Padding(theme.Space6, theme.Space12, theme.Space2, theme.Space12), s.Gap(theme.Space4),
+		).Children(func() {
+			track := ui.Box().Key("diag-trace-timeline").Style(
+				s.Width(s.Fill), s.Height(statediag.TimelineHeight),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+			).Label(lbl.TimelineLabel)
+			trackSize := track.Size()
+			bindTimelinePointer(track, st, bridge)
+
+			track.Children(func() {
+				ui.Show(func() bool { return trackSize.Get().Width > 0 }, func() {
+					ui.For(callIDs, func(id string) string { return id }, func(entID string) {
+						buildTimelineBar(p, bridge, entID, trackSize, allEntries)
+					})
+					buildTimelineRangeOverlay(p, st, bridge, trackSize, allEntries)
+				})
+			})
+
+			footMeta := s.Of(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true))
+			ui.Row().Key("diag-trace-tl-foot").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Text(func() string { _, fromMs, _ := timelineBounds(allEntries()); return FormatMillisClock(fromMs) }).Style(footMeta)
+				ui.Spacer()
+				ui.Show(func() bool { _ = bridge.rev.Get(); return st.TimeRange != nil }, func() {
+					action.Button(p, action.ButtonSpec{
+						Key: "diag-tl-clear-range", Label: lbl.ClearRange, Tone: action.ToneGhost, Size: action.SizeXS,
+						OnClick: func() { st.ClearTimeRange(); bridge.bump() },
+					})
+					ui.Spacer()
+				})
+				ui.Text(func() string { _, fromMs, toMs := timelineBounds(allEntries()); return FormatDurationMs(toMs - fromMs) }).Style(footMeta)
+			})
+		})
+	})
+}
+
+func bindTimelinePointer(track ui.Element, st *statediag.TracePanelState, bridge *traceBridge) {
+	posToMs := func(x float32) int64 {
+		_, fromMs, toMs := timelineBounds(bridge.entriesFn())
+		trackW := track.Bounds().W
+		if trackW <= 0 {
+			return fromMs
+		}
+		span := float64(max(int64(1), toMs-fromMs))
+		frac := float64(min(float32(1), max(float32(0), x/trackW)))
+		return fromMs + int64(math.Round(frac*span))
+	}
+	track.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
 				st.TimelineDragging = true
 				st.TimelineStartX = ev.X
 				st.TimelineStartMs = posToMs(ev.X)
-				return true
-			case ui.InputPointerMove:
-				if !st.TimelineDragging {
-					return false
-				}
+			}
+		case ui.PointerMove:
+			if st.TimelineDragging && abs32(ev.X-st.TimelineStartX) >= timelineDragThresh {
+				st.SetTimeRange(st.TimelineStartMs, posToMs(ev.X))
+				bridge.bump()
+			}
+		case ui.PointerRelease:
+			if st.TimelineDragging {
 				if abs32(ev.X-st.TimelineStartX) >= timelineDragThresh {
 					st.SetTimeRange(st.TimelineStartMs, posToMs(ev.X))
 				}
-				return true
-			case ui.InputPointerUp:
-				if !st.TimelineDragging {
-					return false
-				}
-				if !ev.Canceled && abs32(ev.X-st.TimelineStartX) >= timelineDragThresh {
-					st.SetTimeRange(st.TimelineStartMs, posToMs(ev.X))
-				}
 				st.TimelineDragging = false
-				return true
+				bridge.bump()
 			}
-			return false
-		})
-		if track.PressCanceled() {
+		case ui.PointerCancel:
 			st.TimelineDragging = false
 		}
-
-		track.Children(func() {
-			if trackW > 0 {
-				for _, raw := range calls {
-					ent := raw
-					startFrac := float32(float64(entryStartMs(ent)-fromMs) / span)
-					durFrac := float32(float64(max(int64(1), entryEndMs(ent)-entryStartMs(ent))) / span)
-					left := max(float32(0), startFrac*trackW)
-					w := max(timelineMinBarPx, durFrac*trackW)
-					if left+w > trackW {
-						w = max(timelineMinBarPx, trackW-left)
-					}
-					top := timelineReqTop
-					barCol := p.Accent
-					if ent.Source == corediag.SourceToolCall {
-						top = timelineToolTop
-						barCol = p.Ok
-					}
-					if ent.Status == corediag.StatusError {
-						barCol = p.Danger
-					}
-					selected := st.SelectedEntryID == ent.ID
-					bar := ui.ButtonBase(c.Key("diag-tl-bar-" + ent.ID)).Absolute().Left(left).Top(top).
-						Width(w).Height(timelineBarHeight).Radius(p.RXS).
-						Cursor(ui.CursorPointer).Label(ent.Summary).Tooltip(timelineTip(ent))
-					opacity := float32(0.68)
-					if selected || bar.Hovered() {
-						opacity = 1
-						bar.Border(1, p.InkMuted)
-					}
-					p.Hover(bar.Background(barCol).Opacity(opacity))
-					bar.OnClick(func() {
-						st.SelectEntry(ent)
-					})
-				}
-				if st.TimeRange != nil {
-					lFrac := float32(float64(st.TimeRange.From-fromMs) / span)
-					rFrac := float32(float64(st.TimeRange.To-fromMs) / span)
-					lPx := max(float32(0), min(trackW, lFrac*trackW))
-					rPx := max(lPx+2, min(trackW, rFrac*trackW))
-					ui.Box(c.Key("diag-tl-range")).Absolute().Left(lPx).Top(0).Bottom(0).Width(rPx-lPx).
-						Background(p.AccentDim).Border(1, p.Accent).IgnoreInput(true)
-				}
-			}
-		})
-
-		ui.Row(c.Key("diag-trace-tl-foot")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, FormatMillisClock(fromMs)).FontSize(theme.FontLabel).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
-			ui.Spacer(c)
-			if st.TimeRange != nil {
-				action.Button(c, p, action.ButtonSpec{
-					Key:     "diag-tl-clear-range",
-					Label:   lbl.ClearRange,
-					Tone:    action.ToneGhost,
-					Size:    action.SizeXS,
-					OnClick: st.ClearTimeRange,
-				})
-				ui.Spacer(c)
-			}
-			ui.Text(c, FormatDurationMs(toMs-fromMs)).FontSize(theme.FontLabel).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
-		})
 	})
 }
 
-func buildTraceList(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, filtered []corediag.Entry, lbl Labels, ic Icons) {
-	rows := st.BuildTraceRows(filtered)
-	// 跟随且未选详情时滚到底部；向上滚轮自动取消跟随最新。
-	if st.FollowLatest && st.SelectedEntryID == "" && st.ListScroll.MaxY > 0 {
-		st.ListScroll.Y = st.ListScroll.MaxY
+func buildTimelineBar(p theme.Palette, bridge *traceBridge, entID string, trackSize ui.Reader[ui.Size], allEntries func() []corediag.Entry) {
+	lookupCall := func() (corediag.Entry, int64, int64, bool) {
+		calls, fromMs, toMs := timelineBounds(allEntries())
+		ent, ok := findEntryByID(calls, entID)
+		return ent, fromMs, toMs, ok
 	}
-	layout.NativeScroll(c, p, "diag-trace-list-scroll", &st.ListScroll, layout.NativeScrollOptions{
-		TopInset:    4,
-		BottomInset: 4,
-		OnScrollEvent: func(ev ui.InputEvent) {
+	calcGeom := func() (left, width, top float32) {
+		ent, fromMs, toMs, ok := lookupCall()
+		trackW := trackSize.Get().Width
+		if !ok || trackW <= 0 {
+			return 0, timelineMinBarPx, timelineReqTop
+		}
+		span := float64(max(int64(1), toMs-fromMs))
+		left = max(float32(0), float32(float64(entryStartMs(ent)-fromMs)/span)*trackW)
+		width = max(timelineMinBarPx, float32(float64(max(int64(1), entryEndMs(ent)-entryStartMs(ent)))/span)*trackW)
+		if left+width > trackW {
+			width = max(timelineMinBarPx, trackW-left)
+		}
+		top = timelineReqTop
+		if ent.Source == corediag.SourceToolCall {
+			top = timelineToolTop
+		}
+		return left, width, top
+	}
+
+	initEnt, _ := findEntryByID(bridge.entriesFn(), entID)
+	activeBar := s.Of(s.Opacity(1), s.BorderWidth(1), s.BorderColor(p.InkMuted))
+	ui.ButtonBase().Key("diag-tl-bar-"+entID).Style(
+		s.Position(s.Absolute),
+		s.Left(func() s.Length { l, _, _ := calcGeom(); return s.Px(l) }),
+		s.Top(func() s.Length { _, _, t := calcGeom(); return s.Px(t) }),
+		s.Width(func() s.Length { _, w, _ := calcGeom(); return s.Px(w) }),
+		s.Height(timelineBarHeight), s.Radius(p.RXS), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			ent, _, _, _ := lookupCall()
+			if ent.Status == corediag.StatusError {
+				return p.Danger
+			}
+			if ent.Source == corediag.SourceToolCall {
+				return p.Ok
+			}
+			return p.Accent
+		}),
+		s.Opacity(0.68), s.Hover(activeBar),
+		s.When(func() bool { return bridge.selectedID.Get() == entID }, activeBar),
+		theme.HoverAttr(p.Animating),
+	).Label(func() string { ent, _, _, _ := lookupCall(); return ent.Summary }).
+		Tooltip(timelineTip(initEnt)).
+		OnClick(func() {
+			if ent, ok := findEntryByID(bridge.entriesFn(), entID); ok {
+				bridge.selectEntry(ent)
+			}
+		})
+}
+
+func buildTimelineRangeOverlay(p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, trackSize ui.Reader[ui.Size], allEntries func() []corediag.Entry) {
+	ui.Show(func() bool { _ = bridge.rev.Get(); return st.TimeRange != nil }, func() {
+		rangeGeom := func() (lPx, width float32) {
+			_ = bridge.rev.Get()
+			tr, trackW := st.TimeRange, trackSize.Get().Width
+			if tr == nil || trackW <= 0 {
+				return 0, 0
+			}
+			_, fromMs, toMs := timelineBounds(allEntries())
+			span := float64(max(int64(1), toMs-fromMs))
+			lPx = max(float32(0), min(trackW, float32(float64(tr.From-fromMs)/span)*trackW))
+			rPx := max(lPx+2, min(trackW, float32(float64(tr.To-fromMs)/span)*trackW))
+			return lPx, rPx - lPx
+		}
+		ui.Box().Key("diag-tl-range").Style(
+			s.Position(s.Absolute), s.Top(0), s.Bottom(0),
+			s.Left(func() s.Length { l, _ := rangeGeom(); return s.Px(l) }),
+			s.Width(func() s.Length { _, w := rangeGeom(); return s.Px(w) }),
+			s.Background(p.AccentDim), s.BorderWidth(1), s.BorderColor(p.Accent),
+		).IgnoreInput(true)
+	})
+}
+
+func buildTraceList(
+	p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, filteredEntries func() []corediag.Entry, lbl Labels, ic Icons,
+) {
+	listScroll := st.ListScrollState()
+	type followSnap struct {
+		follow bool
+		sel    string
+		maxY   float32
+	}
+	ui.Watch(func() followSnap {
+		return followSnap{follow: bridge.followLatest.Get(), sel: bridge.selectedID.Get(), maxY: listScroll.MaxY()}
+	}, func(cur, _ followSnap) {
+		if cur.follow && cur.sel == "" && cur.maxY > 0 {
+			listScroll.ScrollTo(0, cur.maxY)
+		}
+	})
+
+	rowKeys := ui.NewMemoFunc(func() []traceRowKey {
+		rows := st.BuildTraceRows(filteredEntries())
+		out := make([]traceRowKey, 0, len(rows))
+		for idx, r := range rows {
+			if r.Entry == nil {
+				out = append(out, traceRowKey{isTurn: true, turn: r.Turn, turnIdx: idx})
+			} else {
+				out = append(out, traceRowKey{entryID: r.Entry.ID})
+			}
+		}
+		return out
+	}, slices.Equal)
+
+	layout.NativeScroll(p, "diag-trace-list-scroll", listScroll, layout.NativeScrollOptions{
+		TopInset: 4, BottomInset: 4,
+		OnScrollEvent: func(ev ui.ScrollEvent) {
 			if ev.DY < 0 {
 				st.FollowLatest = false
+				bridge.followLatest.Set(false)
 			}
 		},
 	}, func() {
-		ui.Column(c.Key("diag-trace-rows")).FillWidth().Padding(theme.Space2, theme.Space6, theme.Space12, theme.Space6).
-			Gap(2).Children(func() {
-			for idx, row := range rows {
-				if row.Entry == nil {
-					buildTurnHeaderRow(c, p, st, row.Turn, idx, lbl, ic)
-					continue
+		ui.Column().Key("diag-trace-rows").Style(
+			s.Width(s.Fill), s.Padding(theme.Space2, theme.Space6, theme.Space12, theme.Space6), s.Gap(2),
+		).Children(func() {
+			ui.For(rowKeys, func(k traceRowKey) traceRowKey { return k }, func(k traceRowKey) {
+				if k.isTurn {
+					buildTurnHeaderRow(p, st, bridge, k.turn, k.turnIdx, lbl, ic)
+					return
 				}
-				buildTraceEntryRow(c, p, st, *row.Entry, lbl)
-			}
+				buildTraceEntryRow(p, st, bridge, k.entryID, filteredEntries, lbl)
+			})
 		})
-	}).MinWidth(0).FillHeight()
+	}).Style(s.MinWidth(0), s.Height(s.Fill))
 }
 
-func buildTurnHeaderRow(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, turn, idx int, lbl Labels, ic Icons) {
-	open := !st.CollapsedTurns[turn]
-	btn := ui.ButtonBase(c.Key(fmt.Sprintf("diag-turn-%d-%d", turn, idx))).FillWidth().Height(traceRowHeight).
-		Padding(0, theme.Space10).Radius(p.RSM).Cursor(ui.CursorPointer).
-		Label(lbl.TurnLabel(turn)).Expanded(open)
-	bg := p.Card
-	if btn.Hovered() {
-		bg = p.CardHover
-	}
-	p.Hover(btn.Background(bg))
-	btn.OnClick(func() {
+func buildTurnHeaderRow(p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, turn, idx int, lbl Labels, ic Icons) {
+	isOpen := func() bool { _ = bridge.rev.Get(); return !st.CollapsedTurns[turn] }
+	ui.ButtonBase().Key(fmt.Sprintf("diag-turn-%d-%d", turn, idx)).Style(
+		s.Width(s.Fill), s.Height(traceRowHeight), s.Padding(0, theme.Space10),
+		s.Radius(p.RSM), s.Cursor(s.CursorPointer),
+		s.Background(p.Card), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+	).Label(lbl.TurnLabel(turn)).Expanded(isOpen).OnClick(func() {
 		st.ToggleTurnCollapse(turn)
-	})
-	btn.Children(func() {
-		ui.Row(c).FillWidth().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-			rot := float32(0)
-			if open {
-				rot = 90
-			}
-			ui.Icon(c, ic.Chevron).Size(12, 12).TextColor(p.InkFaint).Rotate(rot).Shrink(0)
-			ui.Text(c, lbl.TurnLabel(turn)).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-				TextColor(p.InkFaint).SingleLine()
+		bridge.bump()
+	}).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+			ui.Icon(ic.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true),
+				s.Rotate(func() float32 {
+					if isOpen() {
+						return 90
+					}
+					return 0
+				}))
+			ui.Text(lbl.TurnLabel(turn)).Style(
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
 		})
 	})
 }
 
-func buildTraceEntryRow(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, ent corediag.Entry, lbl Labels) {
-	selected := st.SelectedEntryID == ent.ID
-	summary := ent.Summary
-	if summary == "" {
+func buildTraceEntryRow(
+	p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, entID string, filteredEntries func() []corediag.Entry, lbl Labels,
+) {
+	lookup := func() (corediag.Entry, bool) { return findEntryByID(filteredEntries(), entID) }
+	entrySummary := func(ent corediag.Entry) string {
+		if ent.Summary != "" {
+			return ent.Summary
+		}
 		if ent.Source == corediag.SourceLifecycle {
 			if ent.Status == corediag.StatusDone {
-				summary = lbl.EndedTurn
-			} else {
-				summary = lbl.StartedTurn
+				return lbl.EndedTurn
 			}
-		} else {
-			summary = lbl.SourceText(ent.Source)
+			return lbl.StartedTurn
 		}
+		return lbl.SourceText(ent.Source)
 	}
 
-	row := ui.ButtonBase(c.Key("diag-entry-"+ent.ID)).FillWidth().Height(traceRowHeight).
-		Padding(0, theme.Space10).Radius(p.RSM).Cursor(ui.CursorPointer).
-		Label(fmt.Sprintf("#%d %s %s", ent.Seq, lbl.SourceText(ent.Source), summary))
-	if st.TargetEntryID == ent.ID {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
-		st.TargetEntryID = ""
-	}
-	bg := ui.Transparent
-	if selected || row.Pressed() {
-		bg = p.CardHover
-	} else if row.Hovered() {
-		bg = p.CardHover.Alpha(0.65)
-	}
-	p.Hover(row.Background(bg))
+	row := ui.ButtonBase().Key("diag-entry-"+entID).Style(
+		s.Width(s.Fill), s.Height(traceRowHeight), s.Padding(0, theme.Space10),
+		s.Radius(p.RSM), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		s.Hover(s.Background(p.CardHover.Alpha(0.65))), s.Pressed(s.Background(p.CardHover)),
+		s.When(func() bool { return bridge.selectedID.Get() == entID }, s.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Label(func() string {
+		ent, _ := lookup()
+		return fmt.Sprintf("#%d %s %s", ent.Seq, lbl.SourceText(ent.Source), entrySummary(ent))
+	})
+
+	ui.Watch(bridge.targetEntryID.Get, func(target, _ string) {
+		if target == entID && row.Valid() {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			st.TargetEntryID = ""
+		}
+	})
 	row.OnClick(func() {
-		st.SelectEntry(ent)
+		if ent, ok := findEntryByID(bridge.entriesFn(), entID); ok {
+			bridge.selectEntry(ent)
+		}
 	})
 	row.Children(func() {
-		ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, strconv.FormatInt(ent.Seq, 10)).Width(28).TextAlign(ui.End).
-				FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine().Shrink(0)
-			feedback.StatusDot(c, 6, traceStatusColor(p, ent.Status), false)
-			ui.Text(c, lbl.SourceText(ent.Source)).Width(74).FontSize(theme.FontCaption).
-				TextColor(p.InkFaint).SingleLine().Ellipsis("…").Shrink(0)
-			ui.Text(c, summary).FontSize(theme.FontSmall).TextColor(p.InkMuted).
-				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if ent.DurationMs > 0 {
-				ui.Text(c, FormatDurationMs(ent.DurationMs)).FontSize(theme.FontCaption).
-					FontFeatures("tnum").TextColor(p.InkFaint).SingleLine().Shrink(0)
-			}
+		faintNum := s.Of(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { ent, _ := lookup(); return strconv.FormatInt(ent.Seq, 10) }).Style(s.Width(28), s.TextAlign(s.End), faintNum)
+			ui.DynamicOn(func() corediag.Status { ent, _ := lookup(); return ent.Status }, func(status corediag.Status) {
+				feedback.StatusDot(6, traceStatusColor(p, status), false)
+			})
+			ui.Text(func() string { ent, _ := lookup(); return lbl.SourceText(ent.Source) }).Style(
+				s.Width(74), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.NoShrink(true))
+			ui.Text(func() string { ent, _ := lookup(); return entrySummary(ent) }).Style(
+				s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Show(func() bool { ent, ok := lookup(); return ok && ent.DurationMs > 0 }, func() {
+				ui.Text(func() string { ent, _ := lookup(); return FormatDurationMs(ent.DurationMs) }).Style(faintNum)
+			})
 		})
 	})
-}
-
-func traceStatusColor(p theme.Palette, st corediag.Status) ui.Color {
-	switch st {
-	case corediag.StatusRunning:
-		return p.Accent
-	case corediag.StatusDone:
-		return p.Ok
-	case corediag.StatusError:
-		return p.Danger
-	case corediag.StatusCancelled, corediag.StatusInterrupted:
-		return p.Warning
-	default:
-		return p.InkFaint
-	}
 }
 
 func timelineTip(e corediag.Entry) string {
