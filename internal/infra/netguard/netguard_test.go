@@ -321,26 +321,43 @@ func TestValidateDialIP_AllowTunnelFakeIPScopedToHostnameOnly(t *testing.T) {
 	strictOpts := Options{AllowLoopback: false, AllowTunnelFakeIP: false}
 	fakeIPOpts := Options{AllowLoopback: false, AllowTunnelFakeIP: true}
 
+	// 1. 未检测到活跃 TUN Fake-IP 网卡时，即便 AllowTunnelFakeIP=true 也必须拒绝 198.18.0.0/15。
+	restoreOff := SetTUNFakeIPDetectorForTest(func() bool { return false })
+	if err := validateDialIP("wjiaaa.github.io", netip.MustParseAddr("198.18.0.153"), fakeIPOpts, true); err == nil {
+		restoreOff()
+		t.Fatal("AllowTunnelFakeIP=true must still reject 198.18.0.153 when no active TUN Fake-IP interface exists")
+	}
+	restoreOff()
+
+	// 2. 检测到活跃 TUN Fake-IP 网卡时，仅放行合法公网 FQDN 域名经 DNS 解析出的 198.18.0.0/15。
+	restoreOn := SetTUNFakeIPDetectorForTest(func() bool { return true })
+	defer restoreOn()
+
 	for _, fakeIP := range []string{"198.18.0.1", "198.18.1.104", "198.19.255.254", "::ffff:198.18.1.104"} {
 		addr := netip.MustParseAddr(fakeIP)
-		if err := validateDialIP(addr, strictOpts, true); err == nil {
+		if err := validateDialIP("wjiaaa.github.io", addr, strictOpts, true); err == nil {
 			t.Fatalf("AllowTunnelFakeIP=false must reject %s", fakeIP)
 		}
-		if err := validateDialIP(addr, fakeIPOpts, false); err == nil {
+		if err := validateDialIP(fakeIP, addr, fakeIPOpts, false); err == nil {
 			t.Fatalf("literal IP %s must still be rejected even with AllowTunnelFakeIP=true", fakeIP)
 		}
-		if err := validateDialIP(addr, fakeIPOpts, true); err != nil {
-			t.Fatalf("hostname-resolved TUN Fake-IP %s should be allowed when AllowTunnelFakeIP=true: %v", fakeIP, err)
+		if err := validateDialIP("wjiaaa.github.io", addr, fakeIPOpts, true); err != nil {
+			t.Fatalf("hostname-resolved TUN Fake-IP %s should be allowed when AllowTunnelFakeIP=true and TUN active: %v", fakeIP, err)
+		}
+		for _, nonPublicHost := range []string{"router.local", "metadata.google.internal", "localhost", "singlehost"} {
+			if err := validateDialIP(nonPublicHost, addr, fakeIPOpts, true); err == nil {
+				t.Fatalf("non-public host %q must never be allowed for Fake-IP %s", nonPublicHost, fakeIP)
+			}
 		}
 	}
 
-	// 即使开启 AllowTunnelFakeIP，非 Fake-IP 保留/私网/回环/云元数据与带 Zone 地址仍必须无条件拦截。
+	// 即使开启 AllowTunnelFakeIP 且存在活跃 TUN，非 Fake-IP 保留/私网/回环/云元数据与带 Zone 地址仍必须无条件拦截。
 	for _, blocked := range []string{
 		"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1",
 		"169.254.169.254", "100.100.100.200", "::1", "fc00::1", "fe80::1",
 		"::ffff:198.18.1.104%utun0",
 	} {
-		if err := validateDialIP(netip.MustParseAddr(blocked), fakeIPOpts, true); err == nil {
+		if err := validateDialIP("wjiaaa.github.io", netip.MustParseAddr(blocked), fakeIPOpts, true); err == nil {
 			t.Fatalf("AllowTunnelFakeIP=true must still block %s", blocked)
 		}
 	}

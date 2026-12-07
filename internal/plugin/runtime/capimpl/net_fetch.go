@@ -166,11 +166,12 @@ func (r *Router) buildFetchClient(timeout time.Duration, allowedDomains []string
 		}
 	}
 	client := netguard.NewClient(netguard.Options{
-		Timeout:       timeout,
-		MaxRedirects:  maxFetchRedirects,
-		AllowHTTP:     true,
-		AllowLoopback: false,
-		HostValidator: hostValidator,
+		Timeout:           timeout,
+		MaxRedirects:      maxFetchRedirects,
+		AllowHTTP:         true,
+		AllowLoopback:     false,
+		AllowTunnelFakeIP: true,
+		HostValidator:     hostValidator,
 	})
 	client.CheckRedirect = wrapRedirect(client.CheckRedirect)
 	return client, true

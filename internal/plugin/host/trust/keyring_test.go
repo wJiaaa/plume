@@ -25,6 +25,15 @@ func withInjectedReleaseKeys(t *testing.T, raw string) {
 	})
 }
 
+func withBuiltinReleaseEntries(t *testing.T, entries []KeyringEntry) {
+	t.Helper()
+	prev := releaseKeyringEntries
+	releaseKeyringEntries = append([]KeyringEntry(nil), entries...)
+	t.Cleanup(func() {
+		releaseKeyringEntries = prev
+	})
+}
+
 func withBuiltinRevocations(t *testing.T, ids []string, pubs [][]byte) {
 	t.Helper()
 	prevIDs := builtinRevokedKeyIDs
@@ -160,8 +169,65 @@ func TestReleasePolicyRejectsTestVectorKeysAndProtectsRevocations(t *testing.T) 
 	}
 }
 
+func TestReleasePolicyIncludesBuiltinOfficialMarketKey(t *testing.T) {
+	withInjectedReleaseKeys(t, "")
+	pol := ReleasePolicy()
+	if pol.AllowUnsignedDev {
+		t.Fatal("默认正式策略绝不可开启 AllowUnsignedDev")
+	}
+	if len(pol.Keys) != 1 {
+		t.Fatalf("期望内置 1 枚官方市场公钥，got=%+v", pol.Keys)
+	}
+	got := pol.Keys[0]
+	if got.KeyID != "plume-official-v2" || got.Revoked {
+		t.Fatalf("内置官方市场公钥元数据不符：%+v", got)
+	}
+	if base64.StdEncoding.EncodeToString(got.PublicKey) != "vfH9uw2as+YQH7GmZJGXyV7x8k3/iFO+0sJBfsdJS1w=" {
+		t.Fatalf("内置官方市场公钥内容不符")
+	}
+	if !got.allowsPluginID("com.plumeai.acp") || !got.allowsPluginID("com.plumeai.codex") || got.allowsPluginID("com.evil.plugin") {
+		t.Fatalf("内置官方市场公钥授权前缀边界异常：%+v", got.AllowedPrefixes)
+	}
+
+	// 与 CI 注入相同 KeyID 时去重为 1 条。
+	dupJSON, err := json.Marshal(KeyringFile{
+		Version: 1,
+		Keys: []KeyringEntry{{
+			KeyID:           "plume-official-v2",
+			PublicKeyBase64: "vfH9uw2as+YQH7GmZJGXyV7x8k3/iFO+0sJBfsdJS1w=",
+			AllowedPrefixes: []string{"com.plumeai"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withInjectedReleaseKeys(t, string(dupJSON))
+	if dupPol := ReleasePolicy(); len(dupPol.Keys) != 1 || dupPol.Keys[0].KeyID != "plume-official-v2" {
+		t.Fatalf("注入同 KeyID 公钥时应幂等去重，got=%+v", dupPol.Keys)
+	}
+
+	// CI 应急注入 Revoked=true 时必须可吊销内置公钥。
+	revJSON, err := json.Marshal(KeyringFile{
+		Version: 1,
+		Keys: []KeyringEntry{{
+			KeyID:           "plume-official-v2",
+			PublicKeyBase64: "vfH9uw2as+YQH7GmZJGXyV7x8k3/iFO+0sJBfsdJS1w=",
+			AllowedPrefixes: []string{"com.plumeai"},
+			Revoked:         true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withInjectedReleaseKeys(t, string(revJSON))
+	if revPol := ReleasePolicy(); len(revPol.Keys) != 0 {
+		t.Fatalf("CI 应急吊销内置公钥后必须返回空 Keyring，got=%+v", revPol.Keys)
+	}
+}
+
 func TestReleasePolicyInjectedValidKeysAndDefaultFailClosed(t *testing.T) {
-	// 非发版无注入时默认返回空 Keyring（严格 fail-closed）。
+	// 无内置条目且无注入时默认返回空 Keyring（严格 fail-closed）。
+	withBuiltinReleaseEntries(t, nil)
 	withInjectedReleaseKeys(t, "")
 	emptyPol := ReleasePolicy()
 	if len(emptyPol.Keys) != 0 || emptyPol.AllowUnsignedDev {
@@ -244,6 +310,7 @@ func TestReleasePolicyBadJSONFailClosed(t *testing.T) {
 }
 
 func TestReleasePolicyHardRejectsForbiddenTestKeysAndRevokedEntries(t *testing.T) {
+	withBuiltinReleaseEntries(t, nil)
 	pubGood, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -339,6 +406,7 @@ func TestReleasePolicyHardRejectsForbiddenTestKeysAndRevokedEntries(t *testing.T
 }
 
 func TestBuiltinRevokedKeysCannotBeResurrectedByInjectionOrMerge(t *testing.T) {
+	withBuiltinReleaseEntries(t, nil)
 	pubBuiltinRev, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

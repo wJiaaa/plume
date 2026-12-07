@@ -17,22 +17,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// CatalogCallbacks 聚合市场目录列表卡片触发的打开详情与一键安装回调。
+// CatalogCallbacks 聚合市场目录列表卡片触发的打开详情、一键安装回调以及本机插件来源/运行态快照。
 type CatalogCallbacks struct {
-	OnOpenDetail func(entry coremarket.Entry)
-	OnInstall    func(entry coremarket.Entry)
-	OnBrowseAll  func()
+	OnOpenDetail  func(entry coremarket.Entry)
+	OnInstall     func(entry coremarket.Entry)
+	OnBrowseAll   func()
+	PluginSources []coremarket.ResolvedPluginSource
+	PluginMeta    map[string]stateext.InstalledPluginMeta
 }
 
 // CountOutdatedEntries 统计目录快照中存在可用更新的已安装条目数量。
 func CountOutdatedEntries(snap coremarket.CatalogSnapshot) int {
-	n := 0
-	for _, e := range snap.Entries {
-		if snap.IsOutdated(e) {
-			n++
-		}
-	}
-	return n
+	return CountOutdatedEntriesForSources(snap, nil)
 }
 
 // BuildCatalogView 根据当前分类（插件按货架分节；技能/连接器平铺网格）渲染市场目录。
@@ -126,8 +122,7 @@ func BuildCatalogCard(
 	snap coremarket.CatalogSnapshot, logo *ui.Bitmap, busyID string, otherLabel string, cb CatalogCallbacks,
 ) {
 	item := entry
-	_, installed := snap.IsInstalled(item.ID)
-	outdated := snap.IsOutdated(item)
+	itemState := ResolveCatalogItemState(snap, item, cb.PluginSources, cb.PluginMeta)
 	busy := busyID == item.ID
 
 	card := ui.Row(c.Key("market-card-"+item.ID)).FillWidth().Height(124).
@@ -152,7 +147,7 @@ func BuildCatalogCard(
 					ui.Text(c, item.Name).FontSize(marketFontLabel).FontWeight(theme.WeightMedium).
 						TextColor(p.Ink).SingleLine().FillWidth()
 				})
-				buildCatalogCardAction(c, p, item, installed, outdated, busy, cb.OnInstall, cb.OnOpenDetail)
+				buildCatalogCardAction(c, p, item, itemState, busy, cb.OnInstall, cb.OnOpenDetail)
 			})
 
 			desc := strings.TrimSpace(item.Description)
@@ -178,10 +173,10 @@ func BuildCatalogCard(
 
 func buildCatalogCardAction(
 	c *ui.Context, p theme.Palette, item coremarket.Entry,
-	installed, outdated, busy bool,
+	st CatalogItemState, busy bool,
 	onInstall func(coremarket.Entry), onOpen func(coremarket.Entry),
 ) {
-	if !installed {
+	if !st.Installed {
 		if !item.CanDirectInstall() {
 			action.Button(c, p, action.ButtonSpec{
 				Key: "market-card-view-" + item.ID, Label: "查看", Tone: action.ToneOutline, Size: action.SizeSM,
@@ -220,7 +215,7 @@ func buildCatalogCardAction(
 		return
 	}
 
-	if outdated && item.CanDirectInstall() {
+	if st.CanUpdate {
 		lbl := "更新"
 		if busy {
 			lbl = "更新中…"
@@ -232,6 +227,35 @@ func buildCatalogCardAction(
 					onInstall(item)
 				}
 			},
+		})
+		return
+	}
+
+	if st.Failed {
+		ui.Row(c).AlignItems(ui.Center).Shrink(0).Height(theme.HeightSM).Children(func() {
+			ui.Text(c, "加载失败").FontSize(marketFontCaption).TextColor(p.Danger).SingleLine()
+		})
+		return
+	}
+	if st.PendingTrust {
+		ui.Row(c).AlignItems(ui.Center).Shrink(0).Height(theme.HeightSM).Children(func() {
+			ui.Text(c, "待授权").FontSize(marketFontCaption).TextColor(p.Warning).SingleLine()
+		})
+		return
+	}
+	if st.Disabled {
+		ui.Row(c).AlignItems(ui.Center).Shrink(0).Height(theme.HeightSM).Children(func() {
+			ui.Text(c, "已停用").FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine()
+		})
+		return
+	}
+	if originLbl := CatalogOriginLabel(st.Origin); originLbl != "" {
+		tone, outlined := display.BadgeInfo, false
+		if st.Origin == coremarket.OriginBuiltin {
+			tone, outlined = display.BadgeNeutral, true
+		}
+		ui.Row(c).AlignItems(ui.Center).Shrink(0).Height(theme.HeightSM).Children(func() {
+			display.Badge(c, p, display.BadgeSpec{Text: originLbl, Tone: tone, Outlined: outlined, FontSize: theme.FontCaption})
 		})
 		return
 	}

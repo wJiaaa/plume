@@ -46,12 +46,17 @@ func AllowedURLForBase(raw string, allowLoopback bool) (*url.URL, error) {
 	return u, nil
 }
 
+func safeHTTPClientOptions(allowLoopback bool) netguard.Options {
+	return netguard.Options{
+		AllowHTTP:         allowLoopback,
+		AllowLoopback:     allowLoopback,
+		AllowTunnelFakeIP: true, // 允许本机活跃 TUN 透明代理为公网域名分配的 198.18.0.0/15 Fake-IP，字面 IP 与私网/回环仍严格拦截
+	}
+}
+
 // newSafeHTTPClient 构造复用 netguard 的抗 SSRF / DNS Rebinding 安全 HTTP 客户端。
 func newSafeHTTPClient(allowLoopback bool) *http.Client {
-	client := netguard.NewClient(netguard.Options{
-		AllowHTTP:     allowLoopback,
-		AllowLoopback: allowLoopback,
-	})
+	client := netguard.NewClient(safeHTTPClientOptions(allowLoopback))
 	if allowLoopback {
 		baseCheck := client.CheckRedirect
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {

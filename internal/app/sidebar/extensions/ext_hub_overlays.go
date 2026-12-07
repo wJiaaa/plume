@@ -383,3 +383,10 @@ func mergeUniqueStrings(groups ...[]string) []string {
 	}
 	return out
 }
+
+func pluginSourceCardCallbacks(st *stateext.HubState, host HubHost) extmarket.PluginSourceCardCallbacks {
+	return extmarket.PluginSourceCardCallbacks{
+		OnOpenDetail:     func(id string) { openPluginDetail(st, host, id) },
+		OnUninstallLocal: host.OnUninstallLocalPlugin,
+	}
+}

@@ -81,12 +81,14 @@ type LocalPluginUploadState struct {
 	Preview    LocalPluginPreview
 }
 
-// InstalledPluginMeta 汇总已安装插件的运行时轨道、会话观察/代管权限与配置能力元数据。
+// InstalledPluginMeta 汇总已安装插件的运行时轨道、运行状态、会话观察/代管权限与配置能力元数据。
 type InstalledPluginMeta struct {
 	ID                string
 	Dir               string
 	Origin            string
 	Runtime           string
+	Status            string // "enabled" | "disabled" | "unavailable"
+	Reason            string
 	Observe           string
 	Manage            string
 	Capabilities      []string

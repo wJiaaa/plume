@@ -30,12 +30,19 @@ type KeyringFile struct {
 }
 
 // releaseKeysJSON 由正式发版 CI 通过
-// -ldflags "-X plume/internal/plugin/host/trust.releaseKeysJSON=..." 注入离线生成的 Ed25519 公钥 JSON。
-// 源码默认保持为空串（严格 fail-closed：非发版构建或无 Secret 构建零受信公钥）。
+// -ldflags "-X plume/internal/plugin/host/trust.releaseKeysJSON=..." 注入额外或轮换的 Ed25519 公钥 JSON
+// （也可用于发版期应急吊销内置公钥）；坏 JSON 一律 fail-closed 返回空表。
 var releaseKeysJSON string
 
-// releaseKeyringEntries 保留给包内静态内置条目扩展（源码默认空表，严禁写入测试向量公钥）。
-var releaseKeyringEntries []KeyringEntry
+// releaseKeyringEntries 内置 Plume 官方插件市场（wJiaaa/plume-plugins）的正式 Ed25519 验签公钥，
+// 使本地开发构建与正式发行版开箱即可校验官方市场签名包（严禁写入任何测试向量公钥或私钥）。
+var releaseKeyringEntries = []KeyringEntry{
+	{
+		KeyID:           "plume-official-v2",
+		PublicKeyBase64: "vfH9uw2as+YQH7GmZJGXyV7x8k3/iFO+0sJBfsdJS1w=",
+		AllowedPrefixes: []string{"com.plumeai"},
+	},
+}
 
 // builtinRevokedKeyIDs 与 builtinRevokedPubKeys 为编译进二进制的不可复活内置吊销黑名单。
 var (

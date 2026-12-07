@@ -288,7 +288,7 @@ func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState
 		ShowAddSkill:       tab == stateext.TabSkills && (host.OnWriteSkillWithAgent != nil || host.OnOpenPersonalSkillsDir != nil),
 		ShowAddConn:        tab == stateext.TabConnectors,
 		ShowNewPlugin:      tab == stateext.TabPlugins && (host.OnCreatePluginWithAI != nil || host.OnPickLocalPluginDir != nil),
-		OutdatedCount:      extmarket.CountOutdatedEntries(st.Market.Catalog),
+		OutdatedCount:      extmarket.CountOutdatedEntriesForSources(st.Market.Catalog, host.PluginSources),
 		OnRefresh: func() {
 			if host.OnRefresh != nil {
 				host.OnRefresh()
@@ -331,6 +331,7 @@ func detailCallbacksFor(st *stateext.HubState, host HubHost, entry coremarket.En
 		OnTryPrompt:           host.OnTryMarketPrompt,
 		OnOpenURL:             host.OnOpenURL,
 		PluginDir:             pluginDir,
+		ActiveOrigin:          src.Origin,
 		Runtime:               firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
 		ObserveScope:          firstNonEmpty(meta.Observe, info.Observe),
 		ManageScope:           firstNonEmpty(meta.Manage, info.Manage),
@@ -369,7 +370,9 @@ func catalogCallbacks(st *stateext.HubState, host HubHost) extmarket.CatalogCall
 				host.OnLoadMarketReadme(entry)
 			}
 		},
-		OnInstall: host.OnInstallMarketEntry,
+		OnInstall:     host.OnInstallMarketEntry,
+		PluginSources: host.PluginSources,
+		PluginMeta:    host.PluginMeta,
 		OnBrowseAll: func() {
 			st.Market.SetFilter(st.ActiveTab, stateext.FilterAll)
 		},
@@ -386,12 +389,5 @@ func openPluginDetail(st *stateext.HubState, host HubHost, pluginID string) {
 		if entry, ok := resolveDetailEntry(st, host, id); ok {
 			host.OnLoadMarketReadme(entry)
 		}
-	}
-}
-
-func pluginSourceCardCallbacks(st *stateext.HubState, host HubHost) extmarket.PluginSourceCardCallbacks {
-	return extmarket.PluginSourceCardCallbacks{
-		OnOpenDetail:     func(id string) { openPluginDetail(st, host, id) },
-		OnUninstallLocal: host.OnUninstallLocalPlugin,
 	}
 }

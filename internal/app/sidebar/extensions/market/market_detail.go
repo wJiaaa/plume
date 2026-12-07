@@ -5,7 +5,6 @@ package market
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -14,7 +13,6 @@ import (
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,6 +27,7 @@ type DetailCallbacks struct {
 	OnTryPrompt           func(prompt string)
 	OnOpenURL             func(rawURL string)
 	PluginDir             string
+	ActiveOrigin          coremarket.PluginOrigin
 	Runtime               string
 	ObserveScope          string
 	ManageScope           string
@@ -42,32 +41,6 @@ type DetailCallbacks struct {
 	BuildInlineSettings   func(c *ui.Context, p theme.Palette) bool
 }
 
-// SafeReadmeImageLoader 构造受控的本地插件 README 相对路径图片加载器：
-// 严格经 coremarket.ResolveSafeReadmeImage 校验路径边界、禁止软链、限制格式与 5MiB 上限后解码为原生图像。
-func SafeReadmeImageLoader(pluginDir string) func(rawURL string) (ui.ImageSource, error) {
-	dir := strings.TrimSpace(pluginDir)
-	if dir == "" {
-		return nil
-	}
-	return func(rawURL string) (ui.ImageSource, error) {
-		rel := strings.TrimSpace(rawURL)
-		if rel == "" || strings.Contains(rel, "://") || strings.HasPrefix(rel, "data:") {
-			return nil, os.ErrNotExist
-		}
-		if idx := strings.IndexAny(rel, "?#"); idx >= 0 {
-			rel = rel[:idx]
-		}
-		raw, mimeType, err := coremarket.ResolveSafeReadmeImage(dir, rel)
-		if err != nil {
-			return nil, err
-		}
-		if mimeType == "image/svg+xml" {
-			return ui.ParseSVG(raw)
-		}
-		return ui.DecodeBitmap(raw)
-	}
-}
-
 // BuildDetailView 渲染单个市场条目的居中 760px 详情视图。
 func BuildDetailView(
 	c *ui.Context, p theme.Palette, st *stateext.HubState,
@@ -76,13 +49,14 @@ func BuildDetailView(
 ) {
 	snap := st.Market.Catalog
 	installedItem, installed := snap.IsInstalled(entry.ID)
-	outdated := snap.IsOutdated(entry)
+	marketActive := cb.ActiveOrigin == "" || cb.ActiveOrigin == coremarket.OriginMarket
+	outdated := installed && marketActive && snap.IsOutdated(entry)
 	busy := st.Market.BusyEntryID == entry.ID
 	pluginDir := strings.TrimSpace(cb.PluginDir)
 	if pluginDir == "" {
 		pluginDir = strings.TrimSpace(installedItem.Dir)
 	}
-	effectivelyInstalled := installed || pluginDir != ""
+	effectivelyInstalled := installed || pluginDir != "" || cb.ActiveOrigin != ""
 
 	ui.Column(c.Key("market-detail-center")).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Column(c.Key("market-detail-body")).FillWidth().MaxWidth(760).
@@ -110,88 +84,11 @@ func BuildDetailView(
 			if entry.Kind == coremarket.KindPlugin && detailHasManageSessions(entry, cb.ManageScope) {
 				buildDetailStewardSection(c, p, st, entry, effectivelyInstalled, cb)
 			}
-			if installed && len(entry.Prompts) > 0 && cb.OnTryPrompt != nil {
+			if effectivelyInstalled && len(entry.Prompts) > 0 && cb.OnTryPrompt != nil {
 				buildDetailPromptsSection(c, p, entry, cb.OnTryPrompt)
 			}
 			buildDetailReadmeSection(c, p, entry, pluginDir, readme, loadingReadme, readmeErr, cb.OnOpenURL)
 		})
-	})
-}
-
-func buildDetailPromptsSection(c *ui.Context, p theme.Palette, entry coremarket.Entry, onTry func(string)) {
-	ui.Column(c.Key("market-detail-prompts")).FillWidth().Gap(theme.Space8).Children(func() {
-		ui.Text(c, "试试这样问").FontSize(marketFontDetail).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
-		for i, pr := range entry.Prompts {
-			promptText := strings.TrimSpace(pr)
-			if promptText == "" {
-				continue
-			}
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("market-detail-prompt-%s-%d", entry.ID, i))).
-				FillWidth().Padding(theme.Space10, theme.Space12+2).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(promptText)
-			bg := p.Card
-			if btn.Hovered() {
-				bg = p.CardHover
-			}
-			p.Hover(btn.Background(bg).Border(1, p.LineSoft))
-			btn.OnClick(func() { onTry(promptText) })
-			btn.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					ui.Icon(c, icons.Sparkles).Size(14, 14).TextColor(p.Accent).Shrink(0)
-					ui.Text(c, promptText).FontSize(marketFontLabel).TextColor(p.Ink).Grow(1).MinWidth(0)
-				})
-			})
-		}
-	})
-}
-
-func buildDetailReadmeSection(
-	c *ui.Context, p theme.Palette, entry coremarket.Entry, pluginDir string,
-	readme string, loadingReadme bool, readmeErr string, onOpenURL func(string),
-) {
-	ui.Box(c).FillWidth().Height(1).Background(p.LineSoft)
-	readmeCol := ui.Column(c.Key("market-detail-readme-" + entry.ID)).FillWidth().Gap(theme.Space8)
-	mdHolder := ui.Local(readmeCol, "market-md-opts", func() struct {
-		opts      markdown.Options
-		onOpen    func(string)
-		pluginDir string
-	} {
-		return struct {
-			opts      markdown.Options
-			onOpen    func(string)
-			pluginDir string
-		}{}
-	})
-	mdHolder.onOpen = onOpenURL
-	mdHolder.opts.ImageScope = entry.ID + "@" + entry.Version + "@" + pluginDir
-	if mdHolder.pluginDir != pluginDir || (pluginDir != "" && mdHolder.opts.LoadImage == nil) {
-		mdHolder.pluginDir = pluginDir
-		mdHolder.opts.LoadImage = SafeReadmeImageLoader(pluginDir)
-	}
-	if mdHolder.opts.OnLink == nil {
-		mdHolder.opts.OnLink = func(raw string) {
-			if mdHolder.onOpen != nil {
-				mdHolder.onOpen(raw)
-			}
-		}
-	}
-	readmeCol.Children(func() {
-		if loadingReadme && strings.TrimSpace(readme) == "" {
-			ui.Text(c, "正在加载详细介绍…").FontSize(marketFontDetail).TextColor(p.InkFaint)
-			return
-		}
-		if strings.TrimSpace(readmeErr) != "" && strings.TrimSpace(readme) == "" {
-			ui.Text(c, "读取 README 失败："+readmeErr).FontSize(marketFontDetail).TextColor(p.InkFaint)
-			return
-		}
-		body := strings.TrimSpace(readme)
-		if body == "" {
-			body = strings.TrimSpace(entry.Description)
-		}
-		if body == "" {
-			ui.Text(c, "该条目未提供更多介绍。").FontSize(marketFontDetail).TextColor(p.InkFaint)
-			return
-		}
-		markdown.View(c, body, &mdHolder.opts)
 	})
 }
 
@@ -200,9 +97,10 @@ func buildDetailActionRow(
 	installed, effectivelyInstalled, outdated, busy bool, cb DetailCallbacks,
 ) {
 	ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
-		if !installed {
+		nonMarketActive := cb.ActiveOrigin != "" && cb.ActiveOrigin != coremarket.OriginMarket
+		if !installed || nonMarketActive {
 			if effectivelyInstalled {
-				if cb.OnUninstallLocal != nil {
+				if cb.OnUninstallLocal != nil && (!nonMarketActive || cb.ActiveOrigin == coremarket.OriginLocal) {
 					action.Button(c, p, action.ButtonSpec{
 						Key: "market-detail-uninstall-local", Label: "卸载本地版", Icon: icons.Trash2,
 						Tone: action.ToneDangerOutline, Size: action.SizeXL, Disabled: busy,
@@ -350,10 +248,14 @@ func buildDetailInstalledBar(c *ui.Context, p theme.Palette, st *stateext.HubSta
 		targetTab, targetLabel = stateext.TabPlugins, "前往 插件 › 已安装 管理"
 	}
 	expanded := cb.HasSettings && cb.BuildInlineSettings != nil && st.InlineSettingsOpen[entry.ID]
+	statusIcon, statusColor := icons.CheckCircle, p.Ok
+	if cb.ActiveOrigin != "" && cb.ActiveOrigin != coremarket.OriginMarket {
+		statusColor = p.Accent
+	}
 	ui.Column(c.Key("market-detail-manage-bar")).FillWidth().Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).Children(func() {
 		ui.Row(c).FillWidth().Padding(theme.Space10, theme.Space12).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Icon(c, icons.CheckCircle).Size(14, 14).TextColor(p.Ok).Shrink(0)
-			ui.Text(c, "已安装到本地").FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			ui.Icon(c, statusIcon).Size(14, 14).TextColor(statusColor).Shrink(0)
+			ui.Text(c, DetailInstalledBannerText(cb.ActiveOrigin)).FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 			ui.Spacer(c)
 			if cb.HasSettings && cb.BuildInlineSettings != nil {
 				lbl := "展开配置"

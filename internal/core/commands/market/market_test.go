@@ -584,3 +584,19 @@ func TestFetchIconsValidatesPNGAndCaches(t *testing.T) {
 		t.Fatalf("图标二次读取应命中缓存，hits=%d len=%d", pngHits.Load(), len(got2))
 	}
 }
+
+func TestSafeHTTPClientAllowsTUNFakeIPForPublicDomainsAndBlocksLiteralFakeIP(t *testing.T) {
+	opts := safeHTTPClientOptions(false)
+	if !opts.AllowTunnelFakeIP || opts.AllowHTTP || opts.AllowLoopback {
+		t.Fatalf("公网市场客户端应启用 AllowTunnelFakeIP 且保持禁用 HTTP/Loopback，got=%+v", opts)
+	}
+	client := newSafeHTTPClient(false)
+	for _, blocked := range []string{
+		"https://198.18.0.153/plume-plugins/registry-v2.json",
+		"https://127.0.0.1/plume-plugins/registry-v2.json",
+	} {
+		if _, err := client.Get(blocked); err == nil || !strings.Contains(err.Error(), "SSRF") {
+			t.Fatalf("字面非公网地址 %q 必须继续被 SSRF 拦下，got=%v", blocked, err)
+		}
+	}
+}
