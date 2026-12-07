@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -186,6 +187,9 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.settle()
 	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || !h.app.SidebarOpen {
 		t.Fatalf("点击插件市场应保持侧栏常驻并进入扩展中心：ext=%v open=%v", h.app.AgentRuntime.SidebarNav.IsExtensions(), h.app.SidebarOpen)
+	}
+	if h.app.AgentRuntime.ExtensionsHub.ActiveTab != stateext.TabPlugins {
+		t.Fatalf("点击侧栏插件市场默认应选中插件页签，got=%q", h.app.AgentRuntime.ExtensionsHub.ActiveTab)
 	}
 	dumpShortcutShot(t, h, "07_light_extensions_active_pill")
 

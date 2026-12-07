@@ -89,12 +89,12 @@ func (m *HubMarketState) FilterFor(tab HubTab) string {
 	}
 	m.EnsureInit()
 	switch NormalizeHubTab(tab) {
+	case TabSkills:
+		return m.SkillsFilter
 	case TabConnectors:
 		return m.ConnectorsFilter
-	case TabPlugins:
-		return m.PluginsFilter
 	default:
-		return m.SkillsFilter
+		return m.PluginsFilter
 	}
 }
 
@@ -105,12 +105,12 @@ func (m *HubMarketState) SetFilter(tab HubTab, value string) {
 	}
 	m.EnsureInit()
 	switch NormalizeHubTab(tab) {
+	case TabSkills:
+		m.SkillsFilter = value
 	case TabConnectors:
 		m.ConnectorsFilter = value
-	case TabPlugins:
-		m.PluginsFilter = value
 	default:
-		m.SkillsFilter = value
+		m.PluginsFilter = value
 	}
 	m.FocusedEntryID = ""
 	m.OpenMenu = ""

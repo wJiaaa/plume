@@ -22,6 +22,13 @@ func TestSidebarNavAndIndependentHubSearchQueries(t *testing.T) {
 
 	var hub HubState
 	hub.EnsureInit()
+	if hub.ActiveTab != TabPlugins || NormalizeHubTab("") != TabPlugins {
+		t.Fatalf("扩展中心默认分类页签应为 TabPlugins，active=%q norm=%q", hub.ActiveTab, NormalizeHubTab(""))
+	}
+	var nilHub *HubState
+	if nilCrumbs := nilHub.Breadcrumbs("插件市场", "插件", ""); len(nilCrumbs) != 2 || nilCrumbs[1].TargetTab != TabPlugins {
+		t.Fatalf("空状态默认面包屑目标页签应为 TabPlugins，got=%+v", nilCrumbs)
+	}
 	nav.OpenExtensions(&hub, TabConnectors)
 	if !nav.IsExtensions() || hub.ActiveTab != TabConnectors {
 		t.Fatalf("应切换到扩展连接器页，page=%q tab=%q", nav.Page(), hub.ActiveTab)

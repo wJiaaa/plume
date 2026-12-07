@@ -24,15 +24,15 @@ const (
 	TabPlugins HubTab = "plugins"
 )
 
-// NormalizeHubTab 归一化分类页签，缺省返回 TabSkills。
+// NormalizeHubTab 归一化分类页签，缺省返回 TabPlugins。
 func NormalizeHubTab(tab HubTab) HubTab {
 	switch tab {
+	case TabSkills:
+		return TabSkills
 	case TabConnectors:
 		return TabConnectors
-	case TabPlugins:
-		return TabPlugins
 	default:
-		return TabSkills
+		return TabPlugins
 	}
 }
 
@@ -196,12 +196,12 @@ func (s *HubState) SetTab(tab HubTab) {
 // QueryPtr 返回指定分类页签对应的独立搜索字符串指针。
 func (s *HubState) QueryPtr(tab HubTab) *string {
 	switch NormalizeHubTab(tab) {
+	case TabSkills:
+		return &s.SkillsQuery
 	case TabConnectors:
 		return &s.ConnectorsQuery
-	case TabPlugins:
-		return &s.PluginsQuery
 	default:
-		return &s.SkillsQuery
+		return &s.PluginsQuery
 	}
 }
 
@@ -224,36 +224,36 @@ func (s *HubState) SetQuery(tab HubTab, query string) {
 // SearchHandleFor 返回指定分类页签对应的搜索输入框 ui.Handle。
 func (s *HubState) SearchHandleFor(tab HubTab) *ui.Handle {
 	switch NormalizeHubTab(tab) {
+	case TabSkills:
+		return &s.SkillsSearchHandle
 	case TabConnectors:
 		return &s.ConnectorsSearchHandle
-	case TabPlugins:
-		return &s.PluginsSearchHandle
 	default:
-		return &s.SkillsSearchHandle
+		return &s.PluginsSearchHandle
 	}
 }
 
 // FocusFieldPtr 返回指定分类页签对应的 FocusBind 字符串指针。
 func (s *HubState) FocusFieldPtr(tab HubTab) *string {
 	switch NormalizeHubTab(tab) {
+	case TabSkills:
+		return &s.SkillsFocusField
 	case TabConnectors:
 		return &s.ConnectorsFocusField
-	case TabPlugins:
-		return &s.PluginsFocusField
 	default:
-		return &s.SkillsFocusField
+		return &s.PluginsFocusField
 	}
 }
 
 // SearchFocusTag 返回指定分类页签搜索框在 FocusBind 中使用的稳定焦点标识。
 func SearchFocusTag(tab HubTab) string {
 	switch NormalizeHubTab(tab) {
+	case TabSkills:
+		return "hub-search-skills"
 	case TabConnectors:
 		return "hub-search-connectors"
-	case TabPlugins:
-		return "hub-search-plugins"
 	default:
-		return "hub-search-skills"
+		return "hub-search-plugins"
 	}
 }
 
@@ -269,7 +269,7 @@ func (s *HubState) BlurAllSearches() {
 
 // Breadcrumbs 生成扩展中心顶部面包屑路径（插件市场 › 分类 [› 详情/合集名称]）。
 func (s *HubState) Breadcrumbs(rootLabel, tabLabel, leafLabel string) []BreadcrumbItem {
-	tab := TabSkills
+	tab := TabPlugins
 	drill := ""
 	focused := ""
 	if s != nil {

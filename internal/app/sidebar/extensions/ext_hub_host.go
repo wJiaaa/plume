@@ -223,6 +223,13 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 					buildHubNotices(c, p, st, ic)
 
 					switch st.ActiveTab {
+					case stateext.TabSkills:
+						if st.Market.IsInstalledView(stateext.TabSkills) {
+							buildSkillsTab(c, p, st, host, cols, lbl, ic, reduced)
+						} else {
+							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindSkill)
+							extmarket.BuildCatalogView(c, p, st, stateext.TabSkills, cols, entries, st.SkillsQuery, "其他", catalogCallbacks(st, host))
+						}
 					case stateext.TabConnectors:
 						if st.Market.IsInstalledView(stateext.TabConnectors) {
 							buildConnectorsTab(c, p, st, host, cols, lbl, ic, reduced)
@@ -230,7 +237,7 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindConnector)
 							extmarket.BuildCatalogView(c, p, st, stateext.TabConnectors, cols, entries, st.ConnectorsQuery, "其他", catalogCallbacks(st, host))
 						}
-					case stateext.TabPlugins:
+					default:
 						if st.Market.IsInstalledView(stateext.TabPlugins) {
 							buildPluginsReserveTab(c, p, st, host, cols, lbl, ic)
 						} else {
@@ -241,13 +248,6 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 								extmarket.BuildCatalogView(c, p, st, stateext.TabPlugins, cols, entries, st.PluginsQuery, "其他", catalogCallbacks(st, host))
 							}
 						}
-					default:
-						if st.Market.IsInstalledView(stateext.TabSkills) {
-							buildSkillsTab(c, p, st, host, cols, lbl, ic, reduced)
-						} else {
-							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindSkill)
-							extmarket.BuildCatalogView(c, p, st, stateext.TabSkills, cols, entries, st.SkillsQuery, "其他", catalogCallbacks(st, host))
-						}
 					}
 				})
 			})
@@ -256,13 +256,13 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 }
 
 func buildMarketKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels) {
-	tab := st.ActiveTab
+	tab := stateext.NormalizeHubTab(st.ActiveTab)
 	installed := st.Market.IsInstalledView(tab)
-	placeholder := lbl.SearchSkills
-	if tab == stateext.TabConnectors {
+	placeholder := lbl.SearchPlugins
+	if tab == stateext.TabSkills {
+		placeholder = lbl.SearchSkills
+	} else if tab == stateext.TabConnectors {
 		placeholder = lbl.SearchConnector
-	} else if tab == stateext.TabPlugins {
-		placeholder = lbl.SearchPlugins
 	}
 
 	extmarket.BuildKindHeader(c, p, st, extmarket.KindHeaderSpec{

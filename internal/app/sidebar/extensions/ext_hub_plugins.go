@@ -157,13 +157,13 @@ func applyHubErr(st *stateext.HubState, err error) bool {
 }
 
 func hubTabLabel(tab stateext.HubTab, lbl Labels) string {
-	switch tab {
+	switch stateext.NormalizeHubTab(tab) {
+	case stateext.TabSkills:
+		return lbl.TabSkills
 	case stateext.TabConnectors:
 		return lbl.TabConnectors
-	case stateext.TabPlugins:
-		return lbl.TabPlugins
 	default:
-		return lbl.TabSkills
+		return lbl.TabPlugins
 	}
 }
 

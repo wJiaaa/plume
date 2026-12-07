@@ -21,11 +21,12 @@ func BuildTabFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState, in
 	if st == nil {
 		return
 	}
-	kind := coremarket.KindSkill
-	if st.ActiveTab == stateext.TabConnectors {
+	tab := stateext.NormalizeHubTab(st.ActiveTab)
+	kind := coremarket.KindPlugin
+	if tab == stateext.TabSkills {
+		kind = coremarket.KindSkill
+	} else if tab == stateext.TabConnectors {
 		kind = coremarket.KindConnector
-	} else if st.ActiveTab == stateext.TabPlugins {
-		kind = coremarket.KindPlugin
 	}
 	shelves := coremarket.Shelves(coremarket.EntriesByKind(st.Market.Catalog.Entries, kind))
 	names := make([]string, 0, len(shelves))
@@ -38,7 +39,7 @@ func BuildTabFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState, in
 	} else if st.Market.LastWidth > 0 && st.Market.LastWidth < 960 {
 		maxInline = 4
 	}
-	BuildFilterBar(c, p, st, st.ActiveTab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline)
+	BuildFilterBar(c, p, st, tab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline)
 }
 
 // BuildFilterBar 渲染单行筛选条：「已安装」（Blocks 图标）｜「全部分类」（LayoutGrid 图标）+ 货架签（超出收进「更多」）。

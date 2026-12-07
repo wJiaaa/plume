@@ -84,7 +84,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		skillsSearchFocused = hub.SkillsSearchHandle.Focused(c)
 	}, 960, 700)
 
-	// 1. 活动栏切到「插件市场」中心页。
+	// 1. 活动栏切到「插件市场」中心页，默认应落在「插件」页签。
 	tester.Frame()
 	if _, ok := tester.Find("对话工作台视图"); !ok {
 		t.Fatal("初始应停留在对话页")
@@ -96,8 +96,18 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	if !nav.IsExtensions() || len(switchedPages) != 1 || switchedPages[0] != stateext.PageExtensions {
 		t.Fatalf("点击插件市场按钮应切换到插件市场中心页：page=%q switched=%v", nav.Page(), switchedPages)
 	}
+	if hub.ActiveTab != stateext.TabPlugins {
+		t.Fatalf("点击插件市场按钮默认应选中插件页签，got=%q", hub.ActiveTab)
+	}
+	if _, ok := tester.Find("v2 插件运行时（Node / Native 双轨）"); !ok {
+		t.Fatalf("默认进入插件市场应渲染插件页内容，texts=%v", tester.Texts())
+	}
 
-	// 2. 技能页搜索框经 FocusBind 聚焦输入 "alpha"，按 Esc 真正失焦清空 FocusField。
+	// 2. 切到技能页，搜索框经 FocusBind 聚焦输入 "alpha"，按 Esc 真正失焦清空 FocusField。
+	if err := tester.Click("技能"); err != nil {
+		t.Fatalf("切换到技能标签失败：%v", err)
+	}
+	tester.Frame()
 	hub.SkillsFocusField = stateext.SearchFocusTag(stateext.TabSkills)
 	tester.Frame()
 	if !skillsSearchFocused {
