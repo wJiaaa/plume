@@ -59,6 +59,37 @@ func lifeCtxOrBg(s *state.App) context.Context {
 	return context.Background()
 }
 
+// CollectInstalledPluginMeta 从宿主外部插件目录快照与内置注册表汇总元数据，避免重复读盘 manifest.json。
+func CollectInstalledPluginMeta(s *state.App, base map[string]stateext.InstalledPluginMeta, sources []coremarket.ResolvedPluginSource) map[string]stateext.InstalledPluginMeta {
+	out := map[string]stateext.InstalledPluginMeta{}
+	for id, meta := range base {
+		out[id] = meta
+	}
+	for _, src := range sources {
+		meta := out[src.ID]
+		meta.ID = src.ID
+		if meta.Dir == "" {
+			meta.Dir = src.Dir
+		}
+		if meta.Origin == "" {
+			meta.Origin = string(src.Origin)
+		}
+		out[src.ID] = meta
+	}
+	if s != nil && s.RT != nil && s.RT.Plugins != nil {
+		for id, meta := range out {
+			if s.RT.Plugins.SettingsContributorFor(id) != nil {
+				meta.HasSettings, meta.HasInlineSettings = true, true
+				out[id] = meta
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func spawnBG(s *state.App, fn func()) {
 	if s != nil && s.RT != nil {
 		s.RT.Spawn(fn)

@@ -13,6 +13,8 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -377,3 +379,21 @@ func (a *view) initEnvGitRepo(cwd string) {
 		})
 	}()
 }
+
+type commitGenTier string
+
+const (
+	commitGenTierDirect      commitGenTier = "direct"
+	commitGenTierOneshot     commitGenTier = "oneshot"
+	commitGenTierUnavailable commitGenTier = "unavailable"
+)
+
+type commitGenPlan struct {
+	tier        commitGenTier
+	modelCfg    state.ComposerModel
+	directModel agent.Model
+	pricing     *llm.ModelPricing
+	reason      string
+}
+
+func (p commitGenPlan) canGenerate() bool { return p.tier != commitGenTierUnavailable && p.tier != "" }

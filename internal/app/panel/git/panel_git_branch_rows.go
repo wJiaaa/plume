@@ -363,3 +363,35 @@ func (a *view) triggerSilentGitFetch(st *state.GitPanelState, root string) {
 		})
 	})
 }
+
+func (a *view) buildGitCommitGenButton(tabID int, st *state.GitPanelState, initGenCap commitGenPlan, genDisabled func() bool, p theme.Palette) {
+	genLabel := "AI 生成"
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ui.Current().Locale())), "en") {
+		genLabel = "Generate"
+	}
+	genBtn := ui.ButtonBase().Key(fmt.Sprintf("git-cm-gen-%d", tabID)).Style(
+		s.Height(24), s.Padding(0, 8), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			if genDisabled() {
+				return p.Shell
+			}
+			return p.Card
+		}),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+	).Disabled(genDisabled).Label(genLabel)
+	if !initGenCap.canGenerate() {
+		genBtn.Tooltip(initGenCap.reason)
+	}
+	genBtn.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+			ui.Icon(icons.Sparkles).Style(s.Width(11.5), s.Height(11.5), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Text(genLabel).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+				if genDisabled() {
+					return p.InkFaint
+				}
+				return p.InkMuted
+			}), s.SingleLine(true))
+		})
+	})
+	genBtn.OnClick(func() { a.generateCommitMessageIntoDialog(st) })
+}

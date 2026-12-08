@@ -2,8 +2,10 @@
 package scheduled
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/session"
 	domain "plume/internal/plugin/builtin/scheduled"
 )
@@ -307,17 +310,79 @@ func resolveTaskWorkspace(a *state.App, projectID, cwd string) (string, string) 
 	return pid, dir
 }
 
-func resolveScheduledModel(a *state.App) (state.ComposerModel, bool) {
-	if a == nil {
+var errBoundEngineMissing = errors.New("scheduled: bound engine/model unavailable; refusing silent fallback")
+
+func scheduledModelHarnessID(m state.ComposerModel) string {
+	if !enginecaps.IsExternalEngine(m) {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
+}
+
+func findScheduledBoundModel(a *state.App, wantModel, wantHarness string) (state.ComposerModel, bool) {
+	wantModel, wantHarness = strings.TrimSpace(wantModel), strings.TrimSpace(wantHarness)
+	if a == nil || len(a.Models) == 0 {
 		return state.ComposerModel{}, false
 	}
-	if m, ok := a.ActiveModel(); ok {
-		return m, true
+	if wantHarness != "" {
+		for _, m := range a.Models {
+			if scheduledModelHarnessID(m) == wantHarness && (wantModel == "" || m.Id == wantModel || m.ModelID == wantModel) {
+				return m, true
+			}
+		}
+		if wantModel == "" {
+			for _, m := range a.Models {
+				if scheduledModelHarnessID(m) == wantHarness {
+					return m, true
+				}
+			}
+		}
+		return state.ComposerModel{}, false
 	}
-	if len(a.Models) > 0 {
-		return a.Models[0], true
+	if wantModel == "" {
+		return state.ComposerModel{}, false
+	}
+	if idx := a.ModelIndexByID(wantModel); idx >= 0 {
+		return a.Models[idx], true
+	}
+	for _, m := range a.Models {
+		if m.ModelID == wantModel {
+			return m, true
+		}
 	}
 	return state.ComposerModel{}, false
+}
+
+// resolveScheduledModelForTask 严格校验定时任务所绑定的外部引擎/模型；一旦插件卸载或停用导致缺失，明确报错拒绝静默回退到其他收费模型。
+func resolveScheduledModelForTask(a *state.App, lastSum session.Summary, hasLastSum bool) (state.ComposerModel, error) {
+	if a == nil {
+		return state.ComposerModel{}, errors.New("no available model configured")
+	}
+	if hasLastSum && strings.TrimSpace(lastSum.HarnessID) != "" {
+		if m, ok := findScheduledBoundModel(a, lastSum.Model, lastSum.HarnessID); ok {
+			return m, nil
+		}
+		return state.ComposerModel{}, fmt.Errorf("%w: harness=%q model=%q", errBoundEngineMissing, lastSum.HarnessID, lastSum.Model)
+	}
+	if prefModel := strings.TrimSpace(a.Prefs.Model); prefModel != "" {
+		if m, ok := findScheduledBoundModel(a, prefModel, ""); ok {
+			return m, nil
+		}
+		return state.ComposerModel{}, fmt.Errorf("%w: model=%q", errBoundEngineMissing, prefModel)
+	}
+	if hasLastSum && strings.TrimSpace(lastSum.Model) != "" {
+		if m, ok := findScheduledBoundModel(a, lastSum.Model, ""); ok {
+			return m, nil
+		}
+		return state.ComposerModel{}, fmt.Errorf("%w: model=%q", errBoundEngineMissing, lastSum.Model)
+	}
+	if m, ok := a.ActiveModel(); ok {
+		return m, nil
+	}
+	if len(a.Models) > 0 {
+		return a.Models[0], nil
+	}
+	return state.ComposerModel{}, errors.New("no available model configured")
 }
 
 func upsertSessionSummary(a *state.App, sum session.Summary) {

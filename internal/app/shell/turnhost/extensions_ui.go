@@ -350,6 +350,8 @@ func OpenHookRunsModal(s *state.App, sessionID string) {
 	notifyDomains(s, kit.DomainOverlays)
 }
 
+const maxMemoryPreviewBytes = marketops.MaxMemoryPreviewBytes
+
 // OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间）。
 func OpenMemoryFilePreview(s *state.App, path, title string) {
 	if s == nil || strings.TrimSpace(path) == "" {
@@ -366,7 +368,7 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 			}
 		}
 	}
-	content, _, err := readBoundedMemoryPreview(path, maxMemoryPreviewBytes)
+	content, _, err := marketops.ReadBoundedMemoryPreview(path, marketops.MaxMemoryPreviewBytes)
 	if err != nil {
 		s.AgentRuntime.MemoryPreview.ShowError(ref, title, err.Error())
 	} else {

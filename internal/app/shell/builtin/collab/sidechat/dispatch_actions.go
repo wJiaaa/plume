@@ -206,9 +206,16 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 	st.BusyDest = "new"
 	defer func() { st.BusyDest = "" }()
 	parent, _ := p.lookupSessionUI(payload.ParentID)
-	chosenModel := strings.TrimSpace(st.ModelID)
-	if chosenModel == "" {
-		chosenModel = p.resolvedDefaultModelFor(parent)
+	chosenModel, chosenHarness, modelErr := p.resolveModelForDispatch(st.ModelID, parent)
+	if modelErr != nil {
+		st.Destination = "new"
+		st.mp.Close()
+		st.EffortMenuOpen = false
+		st.LaunchError = modelErr.Error()
+		st.bump()
+		p.notifyErrorToast(modelErr.Error())
+		p.notifyDomains(kit.DomainChat, kit.DomainPanel)
+		return
 	}
 	chosenEffort := strings.TrimSpace(st.ThinkingEffort)
 	if chosenEffort == "" {
@@ -232,6 +239,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 			SpawnedFrom:                spawn,
 			Title:                      payload.Title,
 			Model:                      chosenModel,
+			HarnessID:                  chosenHarness,
 			ThinkingEffort:             chosenEffort,
 			AllowReportWithoutToolCall: payload.CallID == "",
 		})
@@ -260,6 +268,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 				ReportBack: st.ReportBack,
 			},
 			Model:          chosenModel,
+			HarnessID:      chosenHarness,
 			ThinkingEffort: chosenEffort,
 			CreatedAt:      now,
 			UpdatedAt:      now,
@@ -288,6 +297,13 @@ func (p *Plugin) dispatchDoHere(payload sidechatdomain.DispatchCardPayload, st *
 	st.BusyDest = "here"
 	defer func() { st.BusyDest = "" }()
 	if payload.ChildID != "" {
+		if err := p.validateSessionModelForSend(payload.ChildID); err != nil {
+			st.LaunchError = err.Error()
+			st.bump()
+			p.notifyErrorToast(err.Error())
+			p.notifyDomains(kit.DomainChat, kit.DomainPanel)
+			return
+		}
 		p.sendToSessionView(payload.ChildID, payload.Instruction, nil, nil)
 	}
 	st.Destination = "here"

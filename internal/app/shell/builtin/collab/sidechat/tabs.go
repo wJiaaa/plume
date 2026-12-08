@@ -233,7 +233,11 @@ func (p *Plugin) ToggleSideChatPanel(activeSessionID string) {
 	}
 	m := msgFor(locales.Messages{})
 	tab, _, err := p.activateSidePanelTab(pid, true, true, m)
-	if err == nil && tab != nil {
+	if err != nil {
+		p.notifyErrorToast(err.Error())
+		return
+	}
+	if tab != nil {
 		p.childPane.FocusComposer(sideChatPaneID(tab.Id))
 	}
 }

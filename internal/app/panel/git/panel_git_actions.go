@@ -13,8 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
-	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -285,16 +283,8 @@ func (a *view) draftGitPrompt(prompt string) {
 }
 
 func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
-	var turnModel agent.Model
-	var pricing *llm.ModelPricing
-	var providerID, modelID string
-	if modelCfg, ok := a.ActiveModel(); ok && a.RT != nil && a.RT.Agent != nil && a.host.CreateTurnModel != nil {
-		turnModel = a.host.CreateTurnModel(modelCfg)
-		if a.host.ResolveComposerModelPricing != nil {
-			pricing = a.host.ResolveComposerModelPricing(modelCfg)
-		}
-		providerID, modelID = modelCfg.ProviderID, modelCfg.ModelID
-	}
+	genPlan := a.resolveCommitGenPlan(true)
+	runOneshot := a.host.RunOneshotText
 	sessionID := a.CurrentID
 	locale := i18n.Locale()
 	ag := a.RT.Agent
@@ -304,7 +294,7 @@ func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
 
 	go func() {
 		ctx := context.Background()
-		fallbackDialog := func() {
+		fallbackDialog := func(reason string) {
 			fresh, freshErr := gitutil.Inspect(ctx, cwd)
 			update(func() {
 				a.Overlays.EnvCard.GitWork.ProgressLabel = ""
@@ -319,7 +309,7 @@ func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
 					}
 				}
 				a.syncAfterEnvOrPanelGitMutation(cwd)
-				a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Type: "error"})
+				a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: reason, Type: "error"})
 				a.openEnvCommitDialog(cwd)
 			})
 		}
@@ -357,8 +347,8 @@ func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
 			failToast(locales.GitCommit(), err)
 			return
 		}
-		if turnModel == nil || ag == nil {
-			fallbackDialog()
+		if !genPlan.canGenerate() {
+			fallbackDialog(genPlan.reason)
 			return
 		}
 		setProgress := func(label string) {
@@ -368,9 +358,13 @@ func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
 			})
 		}
 		setProgress(locales.EnvGitGeneratingMsg())
-		msg, err := generateCommitMessageWithSpend(ctx, ag, turnModel, sessionID, patch.Patch, string(patch.Source), locale, providerID, modelID, pricing)
+		msg, err := generateCommitMessageThreeTier(ctx, ag, genPlan, runOneshot, sessionID, st.Root, patch.Patch, string(patch.Source), locale)
 		if err != nil || strings.TrimSpace(msg) == "" {
-			fallbackDialog()
+			desc := ""
+			if err != nil {
+				desc = err.Error()
+			}
+			fallbackDialog(desc)
 			return
 		}
 		setProgress(locales.EnvGitCommitting())

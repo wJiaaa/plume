@@ -12,6 +12,7 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarext "plume/internal/app/sidebar/extensions"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -340,4 +341,55 @@ func ExecuteRevertWithFiles(
 		return
 	}
 	rt.Spawn(func() { run(true) })
+}
+
+func currentUILocale() (loc string) {
+	defer func() { _ = recover() }()
+	if cur := ui.Current(); cur != nil {
+		return cur.Locale()
+	}
+	return ""
+}
+
+func writeCurrentClipboard(text string) (ok bool) {
+	defer func() { _ = recover() }()
+	if cur := ui.Current(); cur != nil {
+		cur.WriteClipboard(text)
+		return true
+	}
+	return false
+}
+
+func syncExtensionsHub(s *state.App) {
+	if s == nil {
+		return
+	}
+	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
+	s.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
+}
+
+func cancelSessionElicitation(s *state.App, sessionID string) {
+	if s == nil {
+		return
+	}
+	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
+	s.Signals.Notify(kit.DomainComposer)
+}
+
+func latestSubmitPlanCallID(ctx context.Context, store *session.Store, sessionID string) string {
+	recs, err := store.Records(ctx, sessionID)
+	if err != nil {
+		return ""
+	}
+	for i := len(recs) - 1; i >= 0; i-- {
+		for j := len(recs[i].Message.Content) - 1; j >= 0; j-- {
+			if p := recs[i].Message.Content[j]; p.Type == "tool_use" && p.Name == "submit_plan" {
+				if id := strings.TrimSpace(p.ID); id != "" {
+					return id
+				}
+			}
+		}
+	}
+	return ""
 }

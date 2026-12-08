@@ -2,16 +2,20 @@
 package git
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -359,4 +363,36 @@ func (a *view) buildGitChangeSection(tabID int, st *state.GitPanelState, scopeKe
 		it := item
 		a.buildGitDiffFileItem(tabID, st, it, isOpen(it.Path), 10, true, canSplit, true, func() { onToggle(it) }, func() { actionsFor(it) }, p)
 	}
+}
+
+func (a *view) generateCommitMessageIntoDialog(st *state.GitPanelState) {
+	if st == nil || st.Busy || st.CommitAction != "" || !st.Status.IsRepo || st.Status.Root == "" {
+		return
+	}
+	genPlan := a.resolveCommitGenPlan(true)
+	if !genPlan.canGenerate() {
+		a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: genPlan.reason, Type: "error"})
+		return
+	}
+	st.Busy, st.CommitAction = true, "generating"
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	root, sessionID, locale, runOneshot, rt := st.Status.Root, a.CurrentID, cmp.Or(st.CommitLang, i18n.Locale()), a.host.RunOneshotText, a.RT
+	var ag *agent.Kernel
+	if rt != nil {
+		ag = rt.Agent
+	}
+	exec := func() (string, error) {
+		ctx := context.Background()
+		patch, ok, err := gitutil.CollectCommitPatch(ctx, root)
+		if err != nil || !ok {
+			return "", cmp.Or(err, errors.New(locales.EnvGitCleanReason()))
+		}
+		return generateCommitMessageThreeTier(ctx, ag, genPlan, runOneshot, sessionID, root, patch.Patch, string(patch.Source), locale)
+	}
+	if rt == nil || !rt.HasDispatch() {
+		msg, err := exec()
+		a.finishCommitGenIntoDialog(st, msg, err)
+		return
+	}
+	rt.Spawn(func() { msg, err := exec(); rt.Dispatch(func() { a.finishCommitGenIntoDialog(st, msg, err) }) })
 }

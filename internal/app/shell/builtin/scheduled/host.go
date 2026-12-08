@@ -56,17 +56,33 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 		ctx = context.Background()
 	}
 
-	// 1. 在 UI 线程读取项目路径与可用模型（避免跨 goroutine 竞态读取 App 字段）。
+	// 1. 若任务曾绑定过上一轮外部引擎会话，先读取其摘要用于严格校验，防止插件卸载后静默偷换收费模型。
+	var (
+		lastSum    session.Summary
+		hasLastSum bool
+	)
+	if sid := strings.TrimSpace(task.LastSessionID); sid != "" {
+		if got, err := a.RT.Store.Get(ctx, sid); err == nil {
+			lastSum, hasLastSum = got, true
+		}
+	}
+
+	// 2. 在 UI 线程读取项目路径与可用模型（避免跨 goroutine 竞态读取 App 字段）。
 	var (
 		projectID string
 		cwd       string
 		model     state.ComposerModel
-		hasModel  bool
+		modelErr  error
 		hasTurnFn bool
 	)
 	if !a.RT.CallUI(ctx, func() {
 		projectID, cwd = resolveTaskWorkspace(a, task.ProjectID, task.CWD)
-		model, hasModel = resolveScheduledModel(a)
+		if !hasLastSum && strings.TrimSpace(task.LastSessionID) != "" {
+			if got, ok := a.FindSession(task.LastSessionID); ok {
+				lastSum, hasLastSum = got, true
+			}
+		}
+		model, modelErr = resolveScheduledModelForTask(a, lastSum, hasLastSum)
 		hasTurnFn = h.p.shellHost.StartTurn != nil
 	}) {
 		if err := ctx.Err(); err != nil {
@@ -74,17 +90,18 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 		}
 		return "", domain.ErrHostUnavailable
 	}
-	if hasTurnFn && !hasModel {
-		return "", errors.New("no available model configured")
+	if modelErr != nil && (hasTurnFn || errors.Is(modelErr, errBoundEngineMissing)) {
+		return "", modelErr
 	}
 
-	// 2. 通过 Store.CreateWithOptions 在绑定项目/目录下创建全新顶层会话。
+	// 3. 通过 Store.CreateWithOptions 在绑定项目/目录下创建全新顶层会话并持久化外部引擎 HarnessID。
 	sum, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID:   projectID,
 		CWD:         cwd,
 		Title:       task.Name,
 		TitleEdited: true,
 		Model:       model.Id,
+		HarnessID:   scheduledModelHarnessID(model),
 	})
 	if err != nil {
 		return "", fmt.Errorf("create scheduled session: %w", err)

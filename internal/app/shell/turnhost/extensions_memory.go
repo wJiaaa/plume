@@ -2,14 +2,13 @@
 package turnhost
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
-	"io"
-	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
@@ -18,6 +17,7 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	coremarket "plume/internal/core/commands/market"
@@ -43,6 +43,8 @@ type Host struct {
 	ModelMenu                     *chatmodelmenu.Host
 	ApplyCompactionProgress       func(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun)
 	CreateTurnModel               func(m state.ComposerModel) agent.Model
+	RunOneshotText                func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
+	ResolveComposerModelPricing   func(m state.ComposerModel) *llm.ModelPricing
 	InvalidateAutocompleteCaches  func()
 	OpenMemoryDocumentPreview     func(sessionID, docID, name string, raw []byte) error
 	OpenPlanPanel                 func(sid, reqID, title, filePath, md string)
@@ -72,11 +74,7 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
-const maxMemoryPreviewBytes int64 = 512 * 1024
-
-type storeSessionSource struct {
-	rt *state.Runtime
-}
+type storeSessionSource struct{ rt *state.Runtime }
 
 func newStoreSessionSource(rt *state.Runtime) memory.SessionSource {
 	if rt == nil {
@@ -98,24 +96,17 @@ func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.
 		if sum.ID == "" || sum.Archived {
 			continue
 		}
-		running := false
-		if src.rt.Agent != nil {
-			running = string(src.rt.Agent.DeliveryBus().State(sum.ID)) == "running"
-		}
+		running := src.rt.Agent != nil && string(src.rt.Agent.DeliveryBus().State(sum.ID)) == "running"
 		cwd := strings.TrimSpace(sum.CWD)
 		if cwd == "" && src.rt.ExtBundle != nil {
 			cwd = src.rt.ExtBundle.SessionCWD(sum.ID)
 		}
 		entry := memory.EndedSession{
-			ID:           sum.ID,
-			CWD:          cwd,
-			IsSubsession: sum.IsSubsession(),
-			IsRunning:    running,
-			EndedAt:      time.UnixMilli(sum.UpdatedAt),
+			ID: sum.ID, CWD: cwd, IsSubsession: sum.IsSubsession(),
+			IsRunning: running, EndedAt: time.UnixMilli(sum.UpdatedAt),
 		}
 		if !running {
-			msgs, mErr := src.rt.Store.Messages(ctx, sum.ID)
-			if mErr == nil && len(msgs) > 0 {
+			if msgs, mErr := src.rt.Store.Messages(ctx, sum.ID); mErr == nil && len(msgs) > 0 {
 				entry.Messages = convertToTranscriptMessages(msgs)
 			}
 		}
@@ -132,16 +123,9 @@ func convertToTranscriptMessages(msgs []llm.Message) []memory.TranscriptMessage 
 		}
 		blocks := make([]memory.TranscriptBlock, 0, len(m.Content))
 		for _, blk := range m.Content {
-			blocks = append(blocks, memory.TranscriptBlock{
-				Type: blk.Type,
-				Text: blk.Text,
-			})
+			blocks = append(blocks, memory.TranscriptBlock{Type: blk.Type, Text: blk.Text})
 		}
-		out = append(out, memory.TranscriptMessage{
-			Role:      string(m.Role),
-			Synthetic: m.Synthetic,
-			Blocks:    blocks,
-		})
+		out = append(out, memory.TranscriptMessage{Role: string(m.Role), Synthetic: m.Synthetic, Blocks: blocks})
 	}
 	return out
 }
@@ -158,39 +142,57 @@ func newAppMemorySummarizer(s *state.App, h *Host) memory.Summarizer {
 	return &appMemorySummarizer{s: s, h: h}
 }
 
+type memorySummarizeTarget struct {
+	cap         stateext.MemorySummarizeCapability
+	cfg         state.ComposerModel
+	directModel agent.Model
+	pricing     *llm.ModelPricing
+	sessionID   string
+}
+
+// ResolveMemorySummarizeCapability 在主线程按三级能力链路计算当前 MEMORY.md 整理的可用性并同步到 MemoryPreview 状态。
+func ResolveMemorySummarizeCapability(s *state.App, h *Host, preferredID string) stateext.MemorySummarizeCapability {
+	target := resolveMemorySummarizeTargetOnUI(s, h, preferredID)
+	if s != nil {
+		s.AgentRuntime.MemoryPreview.SyncSummarizeCapability(target.cap)
+	}
+	return target.cap
+}
+
 func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.SummarizeRequest) (memory.SummarizeResult, error) {
 	if sum == nil || sum.s == nil {
 		return memory.SummarizeResult{Incomplete: true}, nil
 	}
-	model := resolveMemorySummarizeModel(sum.s, sum.h, ctx, req.Model)
-	if model == nil {
-		// 单测或尚未配置可用模型时安全返回 Incomplete，不报错且不覆盖已有 MEMORY.md。
+	target := resolveMemorySummarizeTarget(sum.s, sum.h, ctx, req.Model)
+	if !target.cap.CanSummarize() {
+		// 第三级（无直连模型且当前外部引擎不支持 oneshot）安全返回 Incomplete，绝不误调外部引擎或冲毁 MEMORY.md。
 		return memory.SummarizeResult{Incomplete: true}, nil
 	}
-
 	reqCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-
-	promptText := buildMemorySummarizePrompt(req)
-	history := []llm.Message{{
-		Role:      llm.RoleUser,
-		Content:   []llm.Content{{Type: "text", Text: promptText}},
-		Timestamp: time.Now().UnixMilli(),
-	}}
-
+	sysPrompt, userPrompt := marketops.BuildMemorySummarizePrompts(req.ExistingMemory, req.LearnedMemory, req.Transcripts)
+	spendSID := resolveMemorySpendSessionID(req.SessionIDs, target.sessionID)
+	var ag *agent.Kernel
+	if sum.s.RT != nil {
+		ag = sum.s.RT.Agent
+	}
+	if target.cap.Tier == stateext.MemorySummarizeTierOneshot {
+		return sum.summarizeViaOneshot(reqCtx, ag, target, spendSID, req.CanonicalProject, sysPrompt, userPrompt)
+	}
+	history := []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: userPrompt}}, Timestamp: time.Now().UnixMilli()}}
 	var (
 		reply llm.Message
 		err   error
 	)
-	if rich, ok := model.(agent.RichModel); ok {
+	if rich, ok := target.directModel.(agent.RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
-		reply, err = rich.StreamWithOptions(reqCtx, history, llm.StreamOptions{
-			Thinking:  llm.ThinkingOff,
-			MaxTokens: 2048,
-			Retry:     &noRetry,
-		}, llm.StreamCallbacks{})
+		reply, err = rich.StreamWithOptions(reqCtx, history, llm.StreamOptions{System: sysPrompt, Thinking: llm.ThinkingOff, MaxTokens: 2048, Retry: &noRetry, SessionID: spendSID}, llm.StreamCallbacks{})
 	} else {
-		reply, err = model.Stream(reqCtx, history, func(string) {})
+		history[0].Content[0].Text = sysPrompt + "\n\n" + userPrompt
+		reply, err = target.directModel.Stream(reqCtx, history, func(string) {})
+	}
+	if ag != nil && reply.Usage != nil && spendSID != "" {
+		_ = ag.RecordSpend(reqCtx, agent.SpendRecordFromReply(spendSID, target.cfg.ProviderID, target.cfg.ModelID, target.pricing, reply))
 	}
 	if err != nil {
 		return memory.SummarizeResult{Incomplete: true}, err
@@ -203,135 +205,145 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 	}, nil
 }
 
-func resolveMemorySummarizeModel(s *state.App, h *Host, ctx context.Context, preferredID string) agent.Model {
-	if s == nil {
-		return nil
+func (sum *appMemorySummarizer) summarizeViaOneshot(ctx context.Context, ag *agent.Kernel, target memorySummarizeTarget, spendSID, cwd, sysPrompt, userPrompt string) (memory.SummarizeResult, error) {
+	runOneshot := sum.h.orEmpty().RunOneshotText
+	if runOneshot == nil || !enginecaps.SupportsOneshotText(target.cfg) {
+		return memory.SummarizeResult{Incomplete: true}, nil
 	}
-	createTurnModel := h.orEmpty().CreateTurnModel
-	pick := func() agent.Model {
-		if createTurnModel == nil || len(s.Models) == 0 {
-			return nil
+	startedAt := time.Now().UnixMilli()
+	text, usage, err := runOneshot(ctx, target.cfg, spendSID, cwd, sysPrompt, userPrompt)
+	recordOneshotSpend(ctx, ag, spendSID, target.cfg, target.pricing, usage, startedAt)
+	if sum.s.RT != nil {
+		var errText string
+		if err != nil {
+			errText = err.Error()
 		}
-		findModel := func(want string) (state.ComposerModel, bool) {
-			w := strings.TrimSpace(want)
-			if w == "" {
-				return state.ComposerModel{}, false
-			}
+		sum.s.RT.PostUI(func() { sum.s.AgentRuntime.MemoryPreview.FinishSummarize(usage, errText) })
+	}
+	if err != nil {
+		return memory.SummarizeResult{Incomplete: true}, err
+	}
+	if trimmed := strings.TrimSpace(text); trimmed != "" {
+		return memory.SummarizeResult{Content: trimmed}, nil
+	}
+	return memory.SummarizeResult{Incomplete: true}, nil
+}
+
+func recordOneshotSpend(ctx context.Context, ag *agent.Kernel, sessionID string, cfg state.ComposerModel, pricing *llm.ModelPricing, usage pluginapi.EngineTurnUsage, startedAt int64) {
+	if ag == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens <= 0 {
+		return
+	}
+	nowMs, turns := time.Now().UnixMilli(), 1
+	_ = ag.RecordSpend(ctx, agent.SpendRecord{
+		SessionID: sessionID, Timestamp: nowMs, StartedAt: startedAt, FinishedAt: nowMs,
+		Provider: cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.ProviderID)), Model: cfg.ModelID, Pricing: pricing,
+		Input: max(0, usage.InputTokens), Output: max(0, usage.OutputTokens),
+		CacheRead: max(0, usage.CacheReadTokens), CacheWrite: max(0, usage.CacheWriteTokens), Turns: &turns,
+	})
+}
+
+func resolveMemorySpendSessionID(sessionIDs []string, fallback string) string {
+	for i := len(sessionIDs) - 1; i >= 0; i-- {
+		if sid := strings.TrimSpace(sessionIDs[i]); sid != "" {
+			return sid
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func resolveMemorySummarizeTarget(s *state.App, h *Host, ctx context.Context, preferredID string) memorySummarizeTarget {
+	if s == nil {
+		return memorySummarizeTarget{cap: stateext.ResolveMemorySummarizeCapability(false, "", false, "", "", pluginapi.EngineCapabilities{}, false)}
+	}
+	var target memorySummarizeTarget
+	pick := func() {
+		target = resolveMemorySummarizeTargetOnUI(s, h, preferredID)
+		s.AgentRuntime.MemoryPreview.SyncSummarizeCapability(target.cap)
+	}
+	if s.RT == nil {
+		pick()
+		return target
+	}
+	if !s.RT.CallUI(ctx, pick) {
+		return memorySummarizeTarget{cap: stateext.ResolveMemorySummarizeCapability(false, "", false, "", "", pluginapi.EngineCapabilities{}, false)}
+	}
+	return target
+}
+
+func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string) memorySummarizeTarget {
+	host := h.orEmpty()
+	hasOneshot := host.RunOneshotText != nil
+	if s == nil {
+		return memorySummarizeTarget{cap: stateext.ResolveMemorySummarizeCapability(false, "", false, "", "", pluginapi.EngineCapabilities{}, hasOneshot)}
+	}
+	findModel := func(want string) (state.ComposerModel, bool) {
+		if w := strings.TrimSpace(want); w != "" {
 			for _, m := range s.Models {
 				if m.Id == w || m.ModelID == w {
 					return m, true
 				}
 			}
-			return state.ComposerModel{}, false
 		}
-		if m, ok := findModel(preferredID); ok {
-			return createTurnModel(m)
-		}
-		if m, ok := findModel(s.Prefs.TitleModel); ok {
-			return createTurnModel(m)
-		}
-		if m, ok := s.ActiveModel(); ok {
-			return createTurnModel(m)
-		}
-		return nil
+		return state.ComposerModel{}, false
 	}
-	var picked agent.Model
-	if !s.RT.CallUI(ctx, func() {
-		picked = pick()
-	}) {
-		return nil
+	pricingOf := func(m state.ComposerModel) *llm.ModelPricing {
+		if host.ResolveComposerModelPricing == nil {
+			return nil
+		}
+		return host.ResolveComposerModelPricing(m)
 	}
-	return picked
+	// 第一级：按 preferred -> TitleModel -> Active -> Prefs.Model -> 其余候选 查找可用直连 host_models 模型。
+	candidates := make([]state.ComposerModel, 0, len(s.Models)+4)
+	for _, id := range []string{preferredID, s.Prefs.TitleModel} {
+		if m, ok := findModel(id); ok {
+			candidates = append(candidates, m)
+		}
+	}
+	if active, ok := s.ActiveModel(); ok {
+		candidates = append(candidates, active)
+	}
+	if m, ok := findModel(s.Prefs.Model); ok {
+		candidates = append(candidates, m)
+	}
+	candidates = append(candidates, s.Models...)
+	for _, m := range candidates {
+		if host.CreateTurnModel == nil || !enginecaps.CanDirectAPI(m) {
+			continue
+		}
+		if tm := host.CreateTurnModel(m); tm != nil {
+			capInfo := stateext.ResolveMemorySummarizeCapability(true, cmp.Or(m.Id, m.ModelID), false, "", "", pluginapi.EngineCapabilities{}, hasOneshot)
+			return memorySummarizeTarget{cap: capInfo, cfg: m, directModel: tm, pricing: pricingOf(m), sessionID: s.CurrentID}
+		}
+	}
+	// 第二级 / 第三级：无可用直连模型时，仅考察显式指定或当前选中的外部引擎是否声明 OneshotText。
+	extCfg, hasExt := state.ComposerModel{}, false
+	if m, ok := findModel(preferredID); ok && enginecaps.IsExternalEngine(m) {
+		extCfg, hasExt = m, true
+	} else if active, ok := s.ActiveModel(); ok && enginecaps.IsExternalEngine(active) {
+		extCfg, hasExt = active, true
+	}
+	agentID := cmp.Or(strings.TrimSpace(extCfg.AgentID), strings.TrimSpace(extCfg.PluginID), strings.TrimSpace(extCfg.ProviderID))
+	capInfo := stateext.ResolveMemorySummarizeCapability(false, "", hasExt, cmp.Or(extCfg.Id, extCfg.ModelID), agentID, extCfg.EngineCaps, hasOneshot)
+	return memorySummarizeTarget{cap: capInfo, cfg: extCfg, pricing: pricingOf(extCfg), sessionID: s.CurrentID}
 }
 
-func buildMemorySummarizePrompt(req memory.SummarizeRequest) string {
-	var b strings.Builder
-	b.WriteString("你是项目长期记忆整理助手。请根据近期会话对话材料，增量更新项目的 MEMORY.md。\n")
-	b.WriteString("要求：\n")
-	b.WriteString("1. 只保留稳定、可复用的项目架构约定、关键命令、依赖偏好与踩坑结论；\n")
-	b.WriteString("2. 不要重复已记录在 learned.md 中的条目；\n")
-	b.WriteString("3. 严禁输出任何密钥、Token、密码或本机绝对路径；\n")
-	b.WriteString("4. 直接输出整理后的 Markdown 正文，不要包裹代码块围栏。\n")
-	if strings.TrimSpace(req.ExistingMemory) != "" {
-		b.WriteString("\n<existing_memory>\n")
-		b.WriteString(req.ExistingMemory)
-		b.WriteString("\n</existing_memory>\n")
-	}
-	if strings.TrimSpace(req.LearnedMemory) != "" {
-		b.WriteString("\n<learned_memory>\n")
-		b.WriteString(req.LearnedMemory)
-		b.WriteString("\n</learned_memory>\n")
-	}
-	b.WriteString("\n<recent_transcripts>\n")
-	b.WriteString(req.Transcripts)
-	b.WriteString("\n</recent_transcripts>\n")
-	return b.String()
-}
-
-// readBoundedMemoryPreview 以 maxBytes 上限只读加载记忆预览文本，超限时按 UTF-8 字符边界截断并附加提示。
-func readBoundedMemoryPreview(path string, maxBytes int64) (string, bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = f.Close() }()
-	if maxBytes <= 0 {
-		maxBytes = maxMemoryPreviewBytes
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return "", false, err
-	}
-	if int64(len(raw)) <= maxBytes {
-		return string(raw), false, nil
-	}
-	cut := raw[:maxBytes]
-	for len(cut) > 0 && !utf8.Valid(cut) {
-		cut = cut[:len(cut)-1]
-	}
-	notice := fmt.Sprintf("\n\n[… 文件超过 %d KiB，预览已截断；请使用「在系统中打开」查看完整内容 …]", maxBytes/1024)
-	return string(cut) + notice, true, nil
-}
-
-// collectInstalledPluginMeta 直接从宿主外部插件目录快照与内置注册表汇总元数据，不再重复手读磁盘 manifest.json。
+// collectInstalledPluginMeta 直接从宿主外部插件目录快照与内置注册表汇总元数据。
 func collectInstalledPluginMeta(s *state.App, th *Host, sources []coremarket.ResolvedPluginSource) map[string]stateext.InstalledPluginMeta {
-	out := map[string]stateext.InstalledPluginMeta{}
+	var base map[string]stateext.InstalledPluginMeta
 	if th != nil && th.InstalledPluginMeta != nil {
-		for id, meta := range th.InstalledPluginMeta() {
-			out[id] = meta
-		}
+		base = th.InstalledPluginMeta()
 	}
-	for _, src := range sources {
-		meta := out[src.ID]
-		meta.ID = src.ID
-		if meta.Dir == "" {
-			meta.Dir = src.Dir
-		}
-		if meta.Origin == "" {
-			meta.Origin = string(src.Origin)
-		}
-		out[src.ID] = meta
-	}
-	if s != nil && s.RT != nil && s.RT.Plugins != nil {
-		for id, meta := range out {
-			if s.RT.Plugins.SettingsContributorFor(id) != nil {
-				meta.HasSettings = true
-				meta.HasInlineSettings = true
-				out[id] = meta
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return marketops.CollectInstalledPluginMeta(s, base, sources)
 }
 
 func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDeps marketops.Deps, notify func()) {
 	h.OnPickLocalPluginDir = func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb) }
 	h.OnInspectLocalDir = func(dir string) { marketops.InspectLocalDirAsync(s, mktDeps, dir) }
-	h.OnConfirmLocalUpload = func(approval sidebarext.LocalUploadApproval) error {
-		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(approval))
+	h.OnConfirmLocalUpload = func(a sidebarext.LocalUploadApproval) error {
+		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
 	}
 	h.OnInstallLocalPlugin = func(dir string) error {
 		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval{Dir: dir})
@@ -344,11 +356,11 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 		if th == nil || th.ClaimSteward == nil {
 			return errors.New("当前宿主尚未接入插件代管运行时")
 		}
-		err := th.ClaimSteward(pluginID)
-		if err == nil {
-			notify()
+		if err := th.ClaimSteward(pluginID); err != nil {
+			return err
 		}
-		return err
+		notify()
+		return nil
 	}
 	h.OnStopSteward = func() {
 		if th != nil && th.StopSteward != nil {
@@ -362,8 +374,7 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 			th.OpenPluginSettings(pluginID)
 			return
 		}
-		s.Settings.SettingsSection = state.SecPlugins
-		s.Settings.SettingsOpen = true
+		s.Settings.SettingsSection, s.Settings.SettingsOpen = state.SecPlugins, true
 		notifyDomains(s, kit.DomainSettings, kit.DomainOverlays)
 		notify()
 	}
@@ -371,12 +382,11 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 		if s.RT == nil || s.RT.Plugins == nil {
 			return false
 		}
-		sc := s.RT.Plugins.SettingsContributorFor(pluginID)
-		if sc == nil {
-			return false
+		if sc := s.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
+			sc.BuildSettingsBody(pal, locales.In(currentUILocale()))
+			return true
 		}
-		sc.BuildSettingsBody(pal, locales.In(currentUILocale()))
-		return true
+		return false
 	}
 	h.StewardActiveFunc = func() string {
 		if s.AgentRuntime.Steward.Active {

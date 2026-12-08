@@ -2,9 +2,12 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -31,6 +34,7 @@ type Host struct {
 	PlumeEditorTheme                   func(p theme.Palette, bg s.Color) *editor.Theme
 	RefreshGitStatusFor                func(cwd string, force bool)
 	ResolveComposerModelPricing        func(model state.ComposerModel) *llm.ModelPricing
+	RunOneshotText                     func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
 	SendDiffCommentsToAgent            func(sessionID, prompt string, fromPopout bool)
 	SwitchGitBranch                    func(cwd, target string)
 	SyncCurrentSessionPanelPersistence func()

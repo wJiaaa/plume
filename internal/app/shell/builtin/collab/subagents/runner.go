@@ -3,13 +3,16 @@
 package subagents
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -18,9 +21,7 @@ import (
 	"plume/internal/ui/atoms/display"
 )
 
-type appRunner struct {
-	plugin *Plugin
-}
+type appRunner struct{ plugin *Plugin }
 
 var _ domain.Runner = (*appRunner)(nil)
 
@@ -29,40 +30,41 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 	if a == nil {
 		return "", errors.New("subagents: app state unavailable")
 	}
-	projectID, cwd := "", strings.TrimSpace(req.CWD)
+	projectID, cwd, parentHarness := "", strings.TrimSpace(req.CWD), ""
 	if a.RT != nil && a.RT.Store != nil {
 		if parent, err := a.RT.Store.Get(ctx, req.ParentID); err == nil {
-			projectID = parent.ProjectID
-			if cwd == "" {
-				cwd = parent.CWD
-			}
+			projectID, cwd, parentHarness = parent.ProjectID, cmp.Or(cwd, parent.CWD), strings.TrimSpace(parent.HarnessID)
 		}
-	} else if !a.RT.HasDispatch() {
+	} else if a.RT == nil || !a.RT.HasDispatch() {
 		if parent, ok := a.FindSession(req.ParentID); ok {
-			projectID = parent.ProjectID
-			if cwd == "" {
-				cwd = parent.CWD
-			}
+			projectID, cwd, parentHarness = parent.ProjectID, cmp.Or(cwd, parent.CWD), strings.TrimSpace(parent.HarnessID)
 		}
+	}
+	// 严格校验固定外部引擎/模型绑定：外部插件已卸载或缺失时立刻报错，严禁创建子会话或静默回退到其他收费模型。
+	var resolvedModel state.ComposerModel
+	var modelErr error
+	checkModel := func() { resolvedModel, modelErr = r.resolveChildModel(req.Model, req.ParentID, parentHarness) }
+	if a.RT != nil && a.RT.HasDispatch() {
+		a.RT.CallUI(ctx, checkModel)
+	} else {
+		checkModel()
+	}
+	if modelErr != nil && (strings.TrimSpace(req.Model) != "" || parentHarness != "") {
+		return "", modelErr
 	}
 	if a.RT == nil || a.RT.Store == nil {
 		return "", nil
 	}
 	summary, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID: projectID, CWD: cwd, ParentID: req.ParentID, Owner: domain.PluginID,
-		Title: req.Title, TitleEdited: true, Model: req.Model, ThinkingEffort: req.Thinking,
-		PinModel: true,
+		Title: req.Title, TitleEdited: true, Model: cmp.Or(resolvedModel.Id, req.Model),
+		HarnessID: childModelHarnessID(resolvedModel), ThinkingEffort: req.Thinking, PinModel: true,
 	})
 	if err != nil {
 		return "", err
 	}
 	r.plugin.dispatchUI(func() {
-		if a.Views == nil {
-			a.Views = map[string]*state.SessionView{}
-		}
-		if a.Views[summary.ID] == nil {
-			a.Views[summary.ID] = &state.SessionView{Id: summary.ID}
-		}
+		r.ensureChildView(summary.ID)
 		a.Sessions = append(a.Sessions, summary)
 	})
 	return summary.ID, nil
@@ -76,9 +78,8 @@ func (r *appRunner) StartChildTurn(_ context.Context, req domain.StartChildTurnR
 	async := a.RT != nil && a.RT.HasDispatch()
 	var syncErr error
 	r.plugin.dispatchUI(func() {
-		model, ok := r.resolveChildModel(req.Model, req.ParentID)
-		if !ok {
-			err := errors.New("subagents: no model configured to run subagent")
+		model, err := r.resolveChildModel(req.Model, req.ParentID, "")
+		if err != nil {
 			if async {
 				if reg := r.plugin.Registry(); reg != nil {
 					reg.OnChildTurnFinished(req.SessionID, "failed", err.Error())
@@ -88,14 +89,7 @@ func (r *appRunner) StartChildTurn(_ context.Context, req domain.StartChildTurnR
 			}
 			return
 		}
-		if a.Views == nil {
-			a.Views = map[string]*state.SessionView{}
-		}
-		view := a.Views[req.SessionID]
-		if view == nil {
-			view = &state.SessionView{Id: req.SessionID}
-			a.Views[req.SessionID] = view
-		}
+		view := r.ensureChildView(req.SessionID)
 		r.plugin.shellHost.StartTurn(view, req.Prompt, nil, req.IsContinue && strings.TrimSpace(req.Prompt) == "", model)
 	})
 	return syncErr
@@ -109,6 +103,17 @@ func (r *appRunner) StopChildSession(sessionID string) {
 	r.plugin.dispatchUI(func() { r.plugin.shellHost.StopSession(sessionID) })
 }
 
+func (r *appRunner) ensureChildView(sid string) *state.SessionView {
+	a := r.plugin.app
+	if a.Views == nil {
+		a.Views = map[string]*state.SessionView{}
+	}
+	if a.Views[sid] == nil {
+		a.Views[sid] = &state.SessionView{Id: sid}
+	}
+	return a.Views[sid]
+}
+
 func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgress) {
 	a := r.plugin.app
 	if a == nil || strings.TrimSpace(sessionID) == "" {
@@ -116,27 +121,19 @@ func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgr
 	}
 	var msgs []llm.Message
 	if a.RT.Store != nil {
-		if stored, err := a.RT.Store.Messages(context.Background(), sessionID); err == nil {
-			msgs = stored
-		}
+		msgs, _ = a.RT.Store.Messages(context.Background(), sessionID)
 	}
 	var replyText string
-	for i := len(msgs) - 1; i >= 0; i-- {
+	for i := len(msgs) - 1; i >= 0 && replyText == ""; i-- {
 		if msgs[i].Role == llm.RoleAssistant {
-			if txt := strings.TrimSpace(msgs[i].Text()); txt != "" {
-				replyText = txt
-				break
-			}
+			replyText = strings.TrimSpace(msgs[i].Text())
 		}
 	}
 	if replyText == "" && a.RT.Store == nil {
 		if v := a.Views[sessionID]; v != nil {
-			for i := len(v.Messages) - 1; i >= 0; i-- {
+			for i := len(v.Messages) - 1; i >= 0 && replyText == ""; i-- {
 				if v.Messages[i] != nil && !v.Messages[i].Mine {
-					if txt := strings.TrimSpace(v.Messages[i].Text); txt != "" {
-						replyText = txt
-						break
-					}
+					replyText = strings.TrimSpace(v.Messages[i].Text)
 				}
 			}
 		}
@@ -151,22 +148,52 @@ func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgr
 	return replyText, prog
 }
 
-func (r *appRunner) resolveChildModel(pinnedID, parentID string) (state.ComposerModel, bool) {
+func childModelHarnessID(m state.ComposerModel) string {
+	if !enginecaps.IsExternalEngine(m) {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
+}
+
+func (r *appRunner) resolveChildModel(pinnedID, parentID, parentHarness string) (state.ComposerModel, error) {
 	a := r.plugin.app
 	if a == nil {
-		return state.ComposerModel{}, false
+		return state.ComposerModel{}, errors.New("subagents: no model configured to run subagent")
 	}
 	if id := strings.TrimSpace(pinnedID); id != "" {
 		if idx := a.ModelIndexByID(id); idx >= 0 {
-			return a.Models[idx], true
+			return a.Models[idx], nil
 		}
+		for _, m := range a.Models {
+			if m.ModelID == id {
+				return m, nil
+			}
+		}
+		return state.ComposerModel{}, fmt.Errorf("subagents: bound model/engine %q is unavailable; refusing silent fallback", id)
+	}
+	wantHarness := strings.TrimSpace(parentHarness)
+	if wantHarness == "" && parentID != "" {
+		if parent, ok := a.FindSession(parentID); ok {
+			wantHarness = strings.TrimSpace(parent.HarnessID)
+		}
+	}
+	if wantHarness != "" {
+		for _, m := range a.Models {
+			if childModelHarnessID(m) == wantHarness {
+				return m, nil
+			}
+		}
+		return state.ComposerModel{}, fmt.Errorf("subagents: parent external engine %q is unavailable; refusing silent fallback", wantHarness)
 	}
 	if r.plugin.shellHost.ModelForSession != nil && parentID != "" {
 		if m, ok := r.plugin.shellHost.ModelForSession(parentID); ok {
-			return m, true
+			return m, nil
 		}
 	}
-	return a.ActiveModel()
+	if m, ok := a.ActiveModel(); ok {
+		return m, nil
+	}
+	return state.ComposerModel{}, errors.New("subagents: no model configured to run subagent")
 }
 
 // OpenPanelForTask 选中目标任务并打开/聚焦右侧「子 Agent」面板标签页。
@@ -186,17 +213,17 @@ func (p *Plugin) openPanelForTask(sessionID, taskID string, deferNotify bool) {
 	if a == nil {
 		return
 	}
-	notify := func() {
+	defer func() {
 		if deferNotify {
 			if c := currentUIContext(); c != nil {
 				c.Post(func() { p.bumpUI(kit.DomainPanel, kit.DomainPlugins) })
-				return
+			} else {
+				p.notifyMounts(false)
 			}
-			p.notifyMounts(false)
 			return
 		}
 		p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
-	}
+	}()
 	kind := state.PanelTabKind(domain.PanelKind)
 	if existing := a.FindPanelTabByKind(kind); existing != nil {
 		a.DropActiveStartTab()
@@ -204,19 +231,15 @@ func (p *Plugin) openPanelForTask(sessionID, taskID string, deferNotify bool) {
 		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 			p.shellHost.SyncCurrentSessionPanelPersistence()
 		}
-		notify()
 		return
 	}
 	if p.shellHost.TogglePanelKindShortcut != nil {
 		p.shellHost.TogglePanelKindShortcut(kind)
-		notify()
 		return
 	}
 	a.Panels.NextPanelTabID++
-	tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: kind}
 	a.Panels.PanelOpen = true
-	a.InsertPanelTab(tab)
-	notify()
+	a.InsertPanelTab(&state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: kind})
 }
 
 // TogglePanel 开关右侧「子 Agent」面板（供 ⌥⌘U 与 Cmd+K 调用）。
@@ -244,10 +267,7 @@ func (p *Plugin) DraftInParentComposer(parentID, text, toast string) {
 		return
 	}
 	a := p.app
-	targetID := strings.TrimSpace(parentID)
-	if targetID == "" {
-		targetID = a.ActiveSessionID()
-	}
+	targetID := cmp.Or(strings.TrimSpace(parentID), a.ActiveSessionID())
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
@@ -282,20 +302,13 @@ func (p *Plugin) hookStoreTruncation() {
 	p.truncHooked = true
 	store := p.app.RT.Store
 	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
-		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" {
-			return
-		}
 		reg := p.Registry()
-		if reg == nil {
+		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" || reg == nil {
 			return
 		}
-		keptCount := 0
-		var cutoffMs int64
-		if recs, err := store.Records(context.Background(), sessionID); err == nil {
-			keptCount = len(recs)
-			if keptCount > 0 {
-				cutoffMs = recs[keptCount-1].Message.Timestamp
-			}
+		keptCount, cutoffMs := 0, int64(0)
+		if recs, err := store.Records(context.Background(), sessionID); err == nil && len(recs) > 0 {
+			keptCount, cutoffMs = len(recs), recs[len(recs)-1].Message.Timestamp
 		}
 		if stopped := reg.StopTruncatedTasks(sessionID, removedToolCallIDs, keptCount, cutoffMs); len(stopped) > 0 {
 			p.requestRepaint()
@@ -304,37 +317,28 @@ func (p *Plugin) hookStoreTruncation() {
 }
 
 func (p *Plugin) lookupTaskForCard(parentID, callID, taskID string) (domain.TaskRecord, bool) {
+	return p.lookupTaskByRef(parentID, "", callID, taskID)
+}
+
+func (p *Plugin) lookupTaskForDelivery(req stateplugins.DeliveryRowReq, taskID string) (domain.TaskRecord, bool) {
+	return p.lookupTaskByRef(req.SessionID, req.SourceSession, req.ToolCallID, taskID)
+}
+
+func (p *Plugin) lookupTaskByRef(parentID, sourceSess, callID, taskID string) (domain.TaskRecord, bool) {
 	st := p.Registry().Store()
 	if taskID != "" {
 		if t, ok := st.GetTask(taskID); ok {
+			return t, true
+		}
+	}
+	if sourceSess != "" {
+		if t, ok := st.FindBySession(sourceSess); ok {
 			return t, true
 		}
 	}
 	if callID != "" {
 		for _, t := range st.ListTasks(parentID) {
 			if t.ToolCallID == callID {
-				return t, true
-			}
-		}
-	}
-	return domain.TaskRecord{}, false
-}
-
-func (p *Plugin) lookupTaskForDelivery(req stateplugins.DeliveryRowReq, taskID string) (domain.TaskRecord, bool) {
-	st := p.Registry().Store()
-	if taskID != "" {
-		if t, ok := st.GetTask(taskID); ok {
-			return t, true
-		}
-	}
-	if req.SourceSession != "" {
-		if t, ok := st.FindBySession(req.SourceSession); ok {
-			return t, true
-		}
-	}
-	if req.ToolCallID != "" {
-		for _, t := range st.ListTasks(req.SessionID) {
-			if t.ToolCallID == req.ToolCallID {
 				return t, true
 			}
 		}
@@ -369,22 +373,19 @@ func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domai
 	return []domain.SubagentDeliveryEntry{{SessionID: req.SourceSession, Agent: "general", Description: strings.TrimSpace(req.Summary), Status: req.Status}}
 }
 
+var taskMoodByState = map[domain.TaskState]display.AvatarMood{
+	domain.TaskRunning: display.AvatarMoodWorking, domain.TaskDone: display.AvatarMoodDone,
+	domain.TaskFailed: display.AvatarMoodFailed, domain.TaskStopped: display.AvatarMoodStopped,
+}
+
 func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
 	if waiting || st == domain.TaskQueued {
 		return display.AvatarMoodWaiting
 	}
-	switch st {
-	case domain.TaskRunning:
-		return display.AvatarMoodWorking
-	case domain.TaskDone:
-		return display.AvatarMoodDone
-	case domain.TaskFailed:
-		return display.AvatarMoodFailed
-	case domain.TaskStopped:
-		return display.AvatarMoodStopped
-	default:
-		return display.AvatarMoodIdle
+	if mood, ok := taskMoodByState[st]; ok {
+		return mood
 	}
+	return display.AvatarMoodIdle
 }
 
 func (p *Plugin) taskAvatar(parentID, taskID, agent string, avatars map[string]display.Avatar) display.Avatar {

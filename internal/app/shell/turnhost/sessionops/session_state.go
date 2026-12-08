@@ -58,16 +58,15 @@ func ClearSessionPermissionOverride(a *state.App, sessionID string) {
 	}
 }
 
-// ResolveSessionBasePermission 计算目标会话的基础权限档位：默认取全局偏好；若本会话经计划批准升至 auto 且全局仍为 ask，则仅对本会话生效。
+// ResolveSessionBasePermission 计算目标会话的基础权限档位：存在会话级权限覆写（含计划批准或交接继承）时优先采用，否则取全局偏好。
 func ResolveSessionBasePermission(a *state.App, sessionID string) agent.PermissionMode {
 	if a == nil {
 		return agent.PermissionAuto
 	}
-	globalPerm := a.Prefs.ResolvedPermissionMode()
-	if override, ok := SessionPermissionOverride(a, sessionID); ok && globalPerm == agent.PermissionAsk && override == agent.PermissionAuto {
-		return agent.PermissionAuto
+	if override, ok := SessionPermissionOverride(a, sessionID); ok {
+		return agent.NormalizePermissionMode(override)
 	}
-	return globalPerm
+	return a.Prefs.ResolvedPermissionMode()
 }
 
 // SessionHasDraftAttachments 判断指定会话自身草稿上下文是否包含待发送附件或引用，不串读其他会话的输入框草稿。

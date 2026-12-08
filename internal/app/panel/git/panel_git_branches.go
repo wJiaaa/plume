@@ -2,15 +2,23 @@
 package git
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
+	"plume/internal/core/agent"
+	llmops "plume/internal/core/llm/ops"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -318,4 +326,75 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState, p them
 			a.buildGitBranchRow(tabID, st, br, false, true, current, p, m)
 		}
 	}
+}
+
+func generateCommitMessageThreeTier(
+	ctx context.Context,
+	ag *agent.Kernel,
+	plan commitGenPlan,
+	runOneshot func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error),
+	sessionID, root, patch, source, locale string,
+) (string, error) {
+	switch plan.tier {
+	case commitGenTierDirect:
+		msg, reply, err := llmops.GenerateCommitMessage(ctx, plan.directModel, sessionID, patch, source, locale)
+		if ag != nil && strings.TrimSpace(sessionID) != "" {
+			_ = ag.RecordSpend(ctx, agent.SpendRecordFromReply(sessionID, plan.modelCfg.ProviderID, plan.modelCfg.ModelID, plan.pricing, reply))
+		}
+		return msg, err
+	case commitGenTierOneshot:
+		if runOneshot == nil || !enginecaps.SupportsOneshotText(plan.modelCfg) {
+			return "", errors.New(plan.reason)
+		}
+		if strings.TrimSpace(patch) == "" {
+			return "", errors.New("commit patch is empty")
+		}
+		sysPrompt, userPrompt := llmops.BuildCommitPrompt(patch, source, locale)
+		startedAt := time.Now().UnixMilli()
+		raw, usage, err := runOneshot(ctx, plan.modelCfg, sessionID, root, sysPrompt, userPrompt)
+		recordCommitOneshotSpend(ctx, ag, sessionID, plan.modelCfg, plan.pricing, usage, startedAt)
+		if err != nil {
+			return "", err
+		}
+		if cleaned := llmops.CleanCommitMessage(raw); cleaned != "" {
+			return cleaned, nil
+		}
+		return "", errors.New("external engine returned empty commit message")
+	default:
+		return "", errors.New(cmp.Or(plan.reason, locales.EnvGitGenerateFailed()))
+	}
+}
+
+func (a *view) directCommitModelCandidates() []state.ComposerModel {
+	out := make([]state.ComposerModel, 0, len(a.Models)+3)
+	addByID := func(want string) {
+		if w := strings.TrimSpace(want); w != "" {
+			for _, m := range a.Models {
+				if m.Id == w || m.ModelID == w {
+					out = append(out, m)
+					return
+				}
+			}
+		}
+	}
+	if active, ok := a.ActiveModel(); ok {
+		out = append(out, active)
+	}
+	addByID(a.Prefs.TitleModel)
+	addByID(a.Prefs.Model)
+	return append(out, a.Models...)
+}
+
+func (a *view) finishCommitGenIntoDialog(st *state.GitPanelState, msg string, err error) {
+	st.Busy, st.CommitAction = false, ""
+	if err != nil || strings.TrimSpace(msg) == "" {
+		desc := ""
+		if err != nil {
+			desc = err.Error()
+		}
+		a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: desc, Type: "error"})
+	} else {
+		st.CommitMsg = strings.TrimSpace(msg)
+	}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
 }

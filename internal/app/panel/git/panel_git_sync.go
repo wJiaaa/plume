@@ -2,17 +2,21 @@
 package git
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -354,4 +358,37 @@ func (a *view) resolveGitTabOwnerSessionID(tab *state.PanelTab) (sessionID strin
 		}
 	}
 	return a.CurrentID, false
+}
+
+func (a *view) resolveCommitGenPlan(instantiate bool) commitGenPlan {
+	pricingOf := func(m state.ComposerModel) *llm.ModelPricing {
+		if a.host.ResolveComposerModelPricing == nil {
+			return nil
+		}
+		return a.host.ResolveComposerModelPricing(m)
+	}
+	if a.host.CreateTurnModel != nil {
+		for _, m := range a.directCommitModelCandidates() {
+			if !enginecaps.CanDirectAPI(m) {
+				continue
+			}
+			if !instantiate {
+				return commitGenPlan{tier: commitGenTierDirect, modelCfg: m, pricing: pricingOf(m)}
+			}
+			if tm := a.host.CreateTurnModel(m); tm != nil {
+				return commitGenPlan{tier: commitGenTierDirect, modelCfg: m, directModel: tm, pricing: pricingOf(m)}
+			}
+		}
+	}
+	if active, ok := a.ActiveModel(); ok && enginecaps.IsExternalEngine(active) {
+		if enginecaps.SupportsOneshotText(active) && a.host.RunOneshotText != nil {
+			return commitGenPlan{tier: commitGenTierOneshot, modelCfg: active, pricing: pricingOf(active)}
+		}
+		if !enginecaps.SupportsOneshotText(active) {
+			name := cmp.Or(strings.TrimSpace(active.AgentID), strings.TrimSpace(active.Name), strings.TrimSpace(active.ModelID))
+			return commitGenPlan{tier: commitGenTierUnavailable, reason: commitGenUnavailableReason(i18n.Locale(), "no_oneshot", name)}
+		}
+		return commitGenPlan{tier: commitGenTierUnavailable, reason: commitGenUnavailableReason(i18n.Locale(), "no_bridge", "")}
+	}
+	return commitGenPlan{tier: commitGenTierUnavailable, reason: commitGenUnavailableReason(i18n.Locale(), "no_model", "")}
 }

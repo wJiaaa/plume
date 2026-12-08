@@ -5,11 +5,15 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -253,5 +257,143 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 	}
 	if _, err := store.Get(ctx, r2.id); err != nil {
 		t.Fatalf("已启动的移交会话绝不得被后台取消方误删：%v", err)
+	}
+}
+
+func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	origin, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ProjectID:      "proj-ext",
+		CWD:            t.TempDir(),
+		Title:          "External Engine Plan Origin",
+		Model:          "codex/gpt-5.4",
+		HarnessID:      "codex",
+		ThinkingEffort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Store:    store,
+		Dispatch: func(fn func()) { fn() },
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT:        rt,
+		CurrentID: origin.ID,
+		Prefs:     state.Preferences{PermissionMode: string(agent.PermissionAsk)},
+		Models: []state.ComposerModel{
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+			{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
+		},
+		ModelIdx: 0, // 全局默认选中直连模型，但原会话绑定 codex 外部引擎。
+		Sessions: []session.Summary{origin},
+		Views:    map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+	}
+
+	// 通过 ResolvePlanApproval(Handoff=true, EnableAuto=true) 审批，验证原会话升档后交接给新执行会话。
+	respCh := make(chan workflow.HumanResponse, 1)
+	a.Overlays.Approvals = []*state.PendingApproval{{
+		Kind:        statewf.RequestKindPlan,
+		Req:         agent.ApprovalRequest{ID: "plan-req-1", SessionID: origin.ID},
+		HumanRespCh: respCh,
+	}}
+	ResolvePlanApproval(a, "plan-req-1", statewf.PlanReply{Accept: true, Handoff: true, EnableAuto: true})
+	<-respCh
+
+	var gotModel state.ComposerModel
+	var gotPerm agent.PermissionMode
+	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) {
+		gotModel = model
+		gotPerm = sessionops.ResolveSessionBasePermission(a, view.Id)
+	})
+	newID, err := launcher(ctx, workflow.PlanHandoffRequest{
+		SourceSessionID: origin.ID,
+		Title:           "执行外部引擎计划",
+		Prompt:          "<approved-plan>run</approved-plan>",
+	})
+	if err != nil {
+		t.Fatalf("external engine plan handoff failed: %v", err)
+	}
+	created, err := store.Get(ctx, newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.HarnessID != "codex" || created.Model != "codex/gpt-5.4" {
+		t.Fatalf("handoff session must inherit external HarnessID & Model, got %+v", created)
+	}
+	if gotModel.AgentID != "codex" || gotModel.Id != "codex/gpt-5.4" {
+		t.Fatalf("startTurn must receive inherited external engine model, got %+v", gotModel)
+	}
+	if gotPerm != agent.PermissionAuto {
+		t.Fatalf("handoff session must inherit auto approval tier, got %q", gotPerm)
+	}
+	if a.Prefs.PermissionMode != string(agent.PermissionAsk) {
+		t.Fatalf("handoff approval must not mutate global pref, got %q", a.Prefs.PermissionMode)
+	}
+}
+
+func TestPlanHandoffRefusesSilentFallbackWhenExternalEngineUninstalled(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	origin, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		CWD:       t.TempDir(),
+		Title:     "Uninstalled Codex Origin",
+		Model:     "codex/gpt-5.4",
+		HarnessID: "codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Store:    store,
+		Dispatch: func(fn func()) { fn() },
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	// codex 插件已卸载，候选列表仅剩收费直连模型 openai/gpt-5。
+	a := &state.App{
+		RT:        rt,
+		CurrentID: origin.ID,
+		Models: []state.ComposerModel{
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
+		},
+		ModelIdx: 0,
+		Sessions: []session.Summary{origin},
+		Views:    map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+	}
+
+	var started atomic.Int32
+	launcher := BuildPlanSessionLauncher(a, nil, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+		started.Add(1)
+	})
+	newID, err := launcher(ctx, workflow.PlanHandoffRequest{
+		SourceSessionID: origin.ID,
+		Title:           "不应静默偷换",
+		Prompt:          "<approved-plan>run</approved-plan>",
+	})
+	if err == nil || newID != "" {
+		t.Fatalf("expected explicit error when bound external engine uninstalled, got id=%q err=%v", newID, err)
+	}
+	if !strings.Contains(err.Error(), "codex") {
+		t.Fatalf("expected error to mention missing harness codex, got %v", err)
+	}
+	if started.Load() != 0 {
+		t.Fatalf("must never invoke startTurn with fallback paid model, started=%d", started.Load())
+	}
+	if all, _ := store.List(ctx); len(all) != 1 {
+		t.Fatalf("failed handoff must clean up created session, remaining=%d", len(all))
 	}
 }

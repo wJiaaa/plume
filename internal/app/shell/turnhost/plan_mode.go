@@ -2,6 +2,7 @@
 package turnhost
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"hash/fnv"
@@ -14,9 +15,10 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
-	sidebarext "plume/internal/app/sidebar/extensions"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -158,9 +160,11 @@ func BuildPlanSessionLauncher(
 			return "", err
 		}
 		title := strings.TrimSpace(req.Title)
-		chosenModelID := strings.TrimSpace(req.ModelID)
-		if chosenModelID == "" {
-			chosenModelID = src.Model
+		reqModelID := strings.TrimSpace(req.ModelID)
+		chosenModelID := cmp.Or(reqModelID, strings.TrimSpace(src.Model))
+		wantHarnessID := ""
+		if reqModelID == "" || reqModelID == strings.TrimSpace(src.Model) {
+			wantHarnessID = strings.TrimSpace(src.HarnessID)
 		}
 		toolCallID := strings.TrimSpace(req.ToolCallID)
 		if toolCallID == "" {
@@ -172,6 +176,7 @@ func BuildPlanSessionLauncher(
 			Title:                      title,
 			TitleEdited:                title != "",
 			Model:                      chosenModelID,
+			HarnessID:                  wantHarnessID,
 			ThinkingEffort:             src.ThinkingEffort,
 			SpawnedFrom:                &session.SpawnedFromInfo{SessionID: src.ID, ToolCallID: toolCallID, ReportBack: true},
 			AllowReportWithoutToolCall: toolCallID == "",
@@ -189,18 +194,14 @@ func BuildPlanSessionLauncher(
 				}
 				return
 			}
-			model, ok := resolveHandoffModel(a, chosenModelID)
-			if ok && model.Id != "" && created.Model != model.Id {
-				created.Model = model.Id
-				store, sid, mid, eff := a.RT.Store, created.ID, model.Id, src.ThinkingEffort
-				doneTurn := a.RT.TrackTurn()
-				go func() {
-					defer doneTurn()
-					_, _ = store.SetModelAndThinking(context.Background(), sid, mid, eff)
-				}()
+			model, ok := resolveHandoffModel(a, chosenModelID, wantHarnessID)
+			if !ok && (wantHarnessID != "" || chosenModelID != "") {
+				doneCh <- fmt.Errorf("plan handoff bound engine/model unavailable (harness=%q model=%q); refusing silent fallback", wantHarnessID, chosenModelID)
+				return
 			}
-			// 先预建并注册视图，再入列 Sessions 并切窗，避免 showSession 误发后台读盘与 startTurn 并发产生重复气泡。
-			view := &state.SessionView{Id: created.ID, GroupExpanded: map[string]bool{}, QnavHovered: -1}
+			// 继承原会话审批档位，确保外部引擎与权限模式完整带入新执行会话。
+			inheritedPerm := sessionops.ResolveSessionBasePermission(a, src.ID)
+			view := &state.SessionView{Id: created.ID, PermOverride: inheritedPerm, GroupExpanded: map[string]bool{}, QnavHovered: -1}
 			a.Views[created.ID] = view
 			a.Sessions = append([]session.Summary{created}, a.Sessions...)
 			if !ok {
@@ -216,6 +217,35 @@ func BuildPlanSessionLauncher(
 				}
 				doneCh <- fmt.Errorf("no available model for handoff session")
 				return
+			}
+			resolvedHarness := composerModelHarnessID(model)
+			if resolvedHarness == "" && wantHarnessID != "" {
+				resolvedHarness = wantHarnessID
+			}
+			needModelSync := model.Id != "" && created.Model != model.Id
+			needHarnessSync := resolvedHarness != "" && created.HarnessID != resolvedHarness
+			if needModelSync || needHarnessSync {
+				if needModelSync {
+					created.Model = model.Id
+				}
+				if needHarnessSync {
+					created.HarnessID = resolvedHarness
+				}
+				if len(a.Sessions) > 0 && a.Sessions[0].ID == created.ID {
+					a.Sessions[0].Model = created.Model
+					a.Sessions[0].HarnessID = created.HarnessID
+				}
+				store, sid, mid, hid, eff := a.RT.Store, created.ID, created.Model, created.HarnessID, src.ThinkingEffort
+				doneTurn := a.RT.TrackTurn()
+				go func() {
+					defer doneTurn()
+					if needModelSync {
+						_, _ = store.SetModelAndThinking(context.Background(), sid, mid, eff)
+					}
+					if needHarnessSync {
+						_, _ = store.SetHarnessID(context.Background(), sid, hid)
+					}
+				}()
 			}
 			// 优先经标准 OpenSession 切换会话（保存旧草稿/面板、更新导航历史、清浮层）。
 			if h != nil && h.OpenSession != nil {
@@ -248,33 +278,41 @@ func BuildPlanSessionLauncher(
 	}
 }
 
-func latestSubmitPlanCallID(ctx context.Context, store *session.Store, sessionID string) string {
-	recs, err := store.Records(ctx, sessionID)
-	if err != nil {
+func composerModelHarnessID(m state.ComposerModel) string {
+	if !enginecaps.IsExternalEngine(m) {
 		return ""
 	}
-	for i := len(recs) - 1; i >= 0; i-- {
-		for j := len(recs[i].Message.Content) - 1; j >= 0; j-- {
-			if p := recs[i].Message.Content[j]; p.Type == "tool_use" && p.Name == "submit_plan" {
-				if id := strings.TrimSpace(p.ID); id != "" {
-					return id
+	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
+}
+
+func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (state.ComposerModel, bool) {
+	wantModel, wantHarness = strings.TrimSpace(wantModel), strings.TrimSpace(wantHarness)
+	if a == nil || len(a.Models) == 0 {
+		return state.ComposerModel{}, false
+	}
+	if wantHarness != "" {
+		for _, mdl := range a.Models {
+			if composerModelHarnessID(mdl) == wantHarness && (wantModel == "" || mdl.Id == wantModel || mdl.ModelID == wantModel) {
+				return mdl, true
+			}
+		}
+		if wantModel == "" {
+			for _, mdl := range a.Models {
+				if composerModelHarnessID(mdl) == wantHarness {
+					return mdl, true
 				}
 			}
 		}
-	}
-	return ""
-}
-
-func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) {
-	want = strings.TrimSpace(want)
-	if a == nil || want == "" || len(a.Models) == 0 {
 		return state.ComposerModel{}, false
 	}
-	if idx := a.ModelIndexByID(want); idx >= 0 {
+	if wantModel == "" {
+		return state.ComposerModel{}, false
+	}
+	if idx := a.ModelIndexByID(wantModel); idx >= 0 {
 		return a.Models[idx], true
 	}
 	for _, mdl := range a.Models {
-		if mdl.ModelID == want {
+		if mdl.ModelID == wantModel {
 			return mdl, true
 		}
 	}
@@ -306,40 +344,6 @@ func notifyDomains(a *state.App, domains ...kit.UIDomain) {
 	if a != nil {
 		a.Signals.Notify(domains...)
 	}
-}
-
-func currentUILocale() (loc string) {
-	defer func() { _ = recover() }()
-	if cur := ui.Current(); cur != nil {
-		return cur.Locale()
-	}
-	return ""
-}
-
-func writeCurrentClipboard(text string) (ok bool) {
-	defer func() { _ = recover() }()
-	if cur := ui.Current(); cur != nil {
-		cur.WriteClipboard(text)
-		return true
-	}
-	return false
-}
-
-func syncExtensionsHub(s *state.App) {
-	if s == nil {
-		return
-	}
-	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
-	s.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
-}
-
-func cancelSessionElicitation(s *state.App, sessionID string) {
-	if s == nil {
-		return
-	}
-	s.AgentRuntime.Elicitation.CancelSession(sessionID)
-	sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
-	s.Signals.Notify(kit.DomainComposer)
 }
 
 const (

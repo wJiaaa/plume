@@ -357,16 +357,17 @@ func resolveModelAndThinking(app *state.App, def domain.RoleSpec, ch domain.Agen
 		return nil
 	}
 	res := modelThinkingState{definedModel: findModel(def.Model), selectedModel: findModel(ch.Model), inheritedModel: findModel(def.Model)}
-	if res.inheritedModel == nil && app != nil {
+	if res.inheritedModel == nil && strings.TrimSpace(def.Model) == "" && app != nil {
 		if res.inheritedModel = findModel(app.Prefs.Model); res.inheritedModel == nil {
 			if active, ok := app.ActiveModel(); ok {
-				cp := active
-				res.inheritedModel = &cp
+				res.inheritedModel = &active
 			}
 		}
 	}
 	if ch.Model != "" {
 		res.effectiveModel, res.invalidModel = res.selectedModel, res.selectedModel == nil
+	} else if strings.TrimSpace(def.Model) != "" {
+		res.effectiveModel, res.invalidModel = res.definedModel, res.definedModel == nil
 	} else {
 		res.effectiveModel = res.inheritedModel
 	}

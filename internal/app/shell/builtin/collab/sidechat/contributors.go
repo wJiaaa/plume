@@ -49,7 +49,12 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Keywords: []string{"side", "side chat", "new tab", "侧边聊天", "新建标签"},
 			Icon:     icons.Plus,
 			Run: func() {
-				if tab, _, err := p.openNewSidePanelTab(sessionID, tr); err == nil && tab != nil {
+				tab, _, err := p.openNewSidePanelTab(sessionID, tr)
+				if err != nil {
+					p.notifyErrorToast(err.Error())
+					return
+				}
+				if tab != nil {
 					p.childPane.FocusComposer(sideChatPaneID(tab.Id))
 				}
 			},
@@ -107,11 +112,17 @@ func (p *Plugin) ExecuteSlashCommand(sessionID, name, args string) bool {
 	tr := msgFromLocale(locales.Messages{})
 	question := strings.TrimSpace(args)
 	if question == "" {
-		_, _, _ = p.activateSidePanelTab(pid, true, true, tr)
+		if _, _, err := p.activateSidePanelTab(pid, true, true, tr); err != nil {
+			p.notifyErrorToast(err.Error())
+		}
 		return true
 	}
 	_, sideID, err := p.openNewSidePanelTab(pid, tr)
-	if err != nil || sideID == "" {
+	if err != nil {
+		p.notifyErrorToast(err.Error())
+		return true
+	}
+	if sideID == "" {
 		return true
 	}
 	p.sendToSessionView(sideID, question, nil, nil)

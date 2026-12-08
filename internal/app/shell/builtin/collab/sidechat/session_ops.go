@@ -161,22 +161,6 @@ func (p *Plugin) resolveTopParentID(rawID string) string {
 	return sid
 }
 
-func (p *Plugin) resolvedDefaultModelFor(parent session.Summary) string {
-	prefModel := strings.TrimSpace(p.prefs.DefaultModelID)
-	if prefModel != "" {
-		return prefModel
-	}
-	if strings.TrimSpace(parent.Model) != "" {
-		return parent.Model
-	}
-	if p.app != nil {
-		if m, ok := p.app.ActiveModel(); ok {
-			return m.Id
-		}
-	}
-	return ""
-}
-
 // createSideChatSession 为指定顶层主会话立即创建真子会话（Owner == "plume.side-chat"），同步入库与内存视图。
 func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error) {
 	pid := strings.TrimSpace(parentID)
@@ -184,7 +168,10 @@ func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error)
 		return session.Summary{}, errors.New("sidechat: parent session required")
 	}
 	parent, _ := p.lookupSessionUI(pid)
-	modelID := p.resolvedDefaultModelFor(parent)
+	modelID, harnessID, err := p.resolveModelForNewSideChat(parent)
+	if err != nil {
+		return session.Summary{}, err
+	}
 
 	var created session.Summary
 	if p.app != nil && p.app.RT.Store != nil {
@@ -194,6 +181,7 @@ func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error)
 			ParentID:       pid,
 			Owner:          sidechatdomain.OwnerID,
 			Model:          modelID,
+			HarnessID:      harnessID,
 			ThinkingEffort: parent.ThinkingEffort,
 		})
 		if err != nil {
@@ -209,6 +197,7 @@ func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error)
 			ParentSessionID: pid,
 			Owner:           sidechatdomain.OwnerID,
 			Model:           modelID,
+			HarnessID:       harnessID,
 			ThinkingEffort:  parent.ThinkingEffort,
 			CreatedAt:       now,
 			UpdatedAt:       now,
@@ -304,6 +293,10 @@ func (p *Plugin) openSession(sessionID string) {
 func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
 	a := p.app
 	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if err := p.validateSessionModelForSend(sessionID); err != nil {
+		p.notifyErrorToast(err.Error())
 		return
 	}
 	v := p.ensureSessionView(sessionID)

@@ -2,15 +2,21 @@
 package git
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -355,4 +361,38 @@ func drawGitCommitThroughGraph(painter *ui.Painter, r ui.Rect, row gitutil.Graph
 		x := r.X + float32(lane)*GitGraphLaneWidth + GitGraphLaneWidth*0.5
 		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, gitGraphLaneColor(colour, p).Alpha(gitGraphOpacity))
 	}
+}
+
+func commitGenUnavailableReason(locale, kind, engineName string) string {
+	isEn := strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "en")
+	switch kind {
+	case "no_oneshot":
+		if isEn {
+			return fmt.Sprintf("External engine %q does not support oneshot text generation and no direct API model is configured.", engineName)
+		}
+		return fmt.Sprintf("当前外部引擎 %q 不支持纯文本提交说明生成，且未配置直连模型，请手动填写。", engineName)
+	case "no_bridge":
+		if isEn {
+			return "Oneshot text bridge is unavailable and no direct API model is configured."
+		}
+		return "外部引擎纯文本生成通道未就绪，且未配置直连模型，请手动填写。"
+	default:
+		if isEn {
+			return "No direct API model or oneshot-capable external engine is available. Enter a commit message manually."
+		}
+		return "未配置可用直连模型，且当前未选中支持纯文本生成的外部引擎，请手动填写。"
+	}
+}
+
+func recordCommitOneshotSpend(ctx context.Context, ag *agent.Kernel, sessionID string, cfg state.ComposerModel, pricing *llm.ModelPricing, usage pluginapi.EngineTurnUsage, startedAt int64) {
+	if ag == nil || strings.TrimSpace(sessionID) == "" || usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens <= 0 {
+		return
+	}
+	nowMs, turns := time.Now().UnixMilli(), 1
+	_ = ag.RecordSpend(ctx, agent.SpendRecord{
+		SessionID: sessionID, Timestamp: nowMs, StartedAt: startedAt, FinishedAt: nowMs,
+		Provider: cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.ProviderID)), Model: cfg.ModelID, Pricing: pricing,
+		Input: max(0, usage.InputTokens), Output: max(0, usage.OutputTokens),
+		CacheRead: max(0, usage.CacheReadTokens), CacheWrite: max(0, usage.CacheWriteTokens), Turns: &turns,
+	})
 }

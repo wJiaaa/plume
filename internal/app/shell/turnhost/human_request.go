@@ -157,11 +157,34 @@ func ResolvePlanApproval(a *state.App, id string, reply statewf.PlanReply) {
 		// Steward 代管期间禁止通过计划审批永久切换为全自动执行模式。
 		reply.EnableAuto = false
 	}
+	if a != nil && reply.Accept && reply.Handoff && reply.EnableAuto {
+		applyHandoffEnableAutoOverride(a, id)
+	}
 	if a != nil && a.AgentRuntime.Workflow.PlanReviews != nil {
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
 	}
 	raw, _ := json.Marshal(reply)
 	settleHumanRequest(a, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
+}
+
+func applyHandoffEnableAutoOverride(a *state.App, reqID string) {
+	var sid string
+	for _, pa := range a.Overlays.Approvals {
+		if pa != nil && pa.Req.ID == reqID {
+			sid = strings.TrimSpace(pa.Req.SessionID)
+			break
+		}
+	}
+	if sid == "" {
+		return
+	}
+	cwd := a.SessionCWD(sid)
+	if entry := a.WorkspaceCacheEntryFor(cwd); entry.HasCfg && strings.EqualFold(strings.TrimSpace(entry.ProjectCfg.PermissionMode), string(agent.PermissionAsk)) {
+		return
+	}
+	if sessionops.ResolveSessionBasePermission(a, sid) == agent.PermissionAsk {
+		sessionops.SetSessionPermissionOverride(a, sid, agent.PermissionAuto)
+	}
 }
 
 func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
