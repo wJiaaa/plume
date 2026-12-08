@@ -1,4 +1,4 @@
-// engines_cwd_commands_test.go 验证 EngineHub.CommandsForCWD 按工作目录异步缓存、特性门控、负缓存退避与并发失效隔离。
+// engines_cwd_commands_test.go 验证 AgentRegistry.CommandsForCWD 按工作目录异步缓存、特性门控、负缓存退避与并发失效隔离。
 package extproviders
 
 import (
@@ -28,7 +28,7 @@ func (f *featureFakeInvoker) PluginHasFeature(pluginID, feature string) (bool, b
 	return f.features[pluginID][feature], true
 }
 
-func TestEngineHubCommandsForCWDAndInvalidation(t *testing.T) {
+func TestAgentRegistryCommandsForCWDAndInvalidation(t *testing.T) {
 	var (
 		mu      sync.Mutex
 		reqCWDs []string
@@ -49,7 +49,7 @@ func TestEngineHubCommandsForCWDAndInvalidation(t *testing.T) {
 		}, nil
 	}
 
-	hub := NewEngineHub(nil, inv)
+	hub := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
 	hub.SetBaseContext(t.Context())
 	hub.OnCWDCommandsChanged(func(pid string) {
 		select {
@@ -63,7 +63,7 @@ func TestEngineHubCommandsForCWDAndInvalidation(t *testing.T) {
 	}
 	_ = hub.AllEngineModels()
 
-	provID := EngineProviderID("com.plumeai.codex", "codex")
+	provID := AgentID("com.plumeai.codex", "codex")
 	initial := hub.SlashCommands(provID, "/ws/proj-a")
 	if len(initial) != 1 || initial[0].Name != "global-cmd" {
 		t.Fatalf("expected non-blocking global fallback on first miss, got %+v", initial)
@@ -101,7 +101,7 @@ func TestEngineHubCommandsForCWDAndInvalidation(t *testing.T) {
 	}
 }
 
-func TestEngineHubCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T) {
+func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T) {
 	// 1. 旧版插件握手已知不支持 engine.ext.v1：零 CWD RPC。
 	var legacyCWDCalls atomic.Int32
 	base := newFakeEngineInvoker()
@@ -119,10 +119,10 @@ func TestEngineHubCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T)
 		features:          map[string]map[string]bool{"legacy.plug": {}},
 		known:             map[string]bool{"legacy.plug": true},
 	}
-	hub := NewEngineHub(nil, fInv)
+	hub := NewAgentRegistry(AgentRegistryConfig{Invoker: fInv})
 	_, _ = hub.SyncPluginEngines("legacy.plug", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
 	_ = hub.AllEngineModels()
-	provID := EngineProviderID("legacy.plug", "codex")
+	provID := AgentID("legacy.plug", "codex")
 	for range 5 {
 		got := hub.CommandsForCWD(provID, "legacy.plug", "/ws/p1")
 		if len(got) != 1 || got[0].Name != "global" {
@@ -151,10 +151,10 @@ func TestEngineHubCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T)
 			Commands: []pluginapi.EngineSlashCommand{{EngineID: "codex", Name: "global"}},
 		}, nil
 	}
-	hub2 := NewEngineHub(nil, inv2)
+	hub2 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv2})
 	_, _ = hub2.SyncPluginEngines("old.plug", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
 	_ = hub2.AllEngineModels()
-	prov2 := EngineProviderID("old.plug", "codex")
+	prov2 := AgentID("old.plug", "codex")
 	_ = hub2.CommandsForCWD(prov2, "old.plug", "/ws/p2")
 	<-invDone
 	// 等待 goroutine 落入负缓存。
@@ -199,11 +199,11 @@ func TestEngineHubCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T)
 			Commands: []pluginapi.EngineSlashCommand{{EngineID: "codex", Name: "fresh"}},
 		}, nil
 	}
-	hub3 := NewEngineHub(nil, inv3)
+	hub3 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv3})
 	_, _ = hub3.SyncPluginEngines("plug.a", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "A"}})
 	_, _ = hub3.SyncPluginEngines("plug.b", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "B"}})
-	provA := EngineProviderID("plug.a", "codex")
-	provB := EngineProviderID("plug.b", "codex")
+	provA := AgentID("plug.a", "codex")
+	provB := AgentID("plug.b", "codex")
 	bReady := make(chan struct{}, 2)
 	hub3.OnCWDCommandsChanged(func(pid string) {
 		if pid == "plug.b" {

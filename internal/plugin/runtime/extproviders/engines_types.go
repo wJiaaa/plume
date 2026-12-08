@@ -109,9 +109,6 @@ type AgentRegistryConfig struct {
 	BaseCtx     context.Context
 }
 
-// EngineHub 是 AgentRegistry 的过渡类型别名，供 W3.A 改写 runtime 装配前保持零报错编译。
-type EngineHub = AgentRegistry
-
 // AgentID 为指定插件及其声明引擎生成全局唯一且满足 ^[a-z0-9][a-z0-9-]*$ 的规范 Agent 标识；
 // 内置默认代理 plume.default-harness 固定返回 DefaultHarnessID。
 func AgentID(pluginID, engineID string) string {
@@ -121,11 +118,6 @@ func AgentID(pluginID, engineID string) string {
 		return DefaultHarnessID
 	}
 	return "eng-" + slugifyEnginePart(pid, "plugin") + "-" + slugifyEnginePart(eid, "engine")
-}
-
-// EngineProviderID 保留旧名称转发至 AgentID，供既有调用点与测试在 W3 迁净前平滑衔接。
-func EngineProviderID(pluginID, engineID string) string {
-	return AgentID(pluginID, engineID)
 }
 
 type engineTarget struct {

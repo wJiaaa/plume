@@ -352,6 +352,7 @@ func (a *view) buildGitCommitDialogBody(tabID int, st *state.GitPanelState, stag
 				disabled := isDisabled()
 				hasChanges := hasChangesFn()
 				generating := st.CommitAction == "generating"
+				commitDisabled := disabled || (hasChanges && !a.resolveCommitGenPlan(false).canGenerate() && strings.TrimSpace(msgSig.Get()) == "")
 				ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
 					overlay.DialogActionButton(p, fmt.Sprintf("git-cm-cancel-%d", tabID), m.CommonCancel(), overlay.DialogToneSecondary, disabled, func() {
@@ -365,7 +366,6 @@ func (a *view) buildGitCommitDialogBody(tabID int, st *state.GitPanelState, stag
 						if generating {
 							commitLabel = m.GitP8CommitGeneratingShort()
 						}
-						commitDisabled := disabled || (strings.TrimSpace(msgSig.Get()) == "" && !a.resolveCommitGenPlan(false).canGenerate())
 						if plan.CanPush {
 							overlay.DialogActionButton(p, fmt.Sprintf("git-cm-push-%d", tabID), m.GitCommitAndPush(), overlay.DialogToneSecondary, commitDisabled, func() {
 								a.submitGitCommitDialog(st, true)

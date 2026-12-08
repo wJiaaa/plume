@@ -125,8 +125,8 @@ func TestAgentIDNormalizationAndBuiltinDefault(t *testing.T) {
 		{"   ", "___", "eng-plugin-engine"},
 	}
 	for _, tc := range cases {
-		got := EngineProviderID(tc.pluginID, tc.engineID)
-		if got != tc.want || AgentID(tc.pluginID, tc.engineID) != tc.want {
+		got := AgentID(tc.pluginID, tc.engineID)
+		if got != tc.want {
 			t.Fatalf("AgentID(%q, %q) = %q, want %q", tc.pluginID, tc.engineID, got, tc.want)
 		}
 		if !validPattern.MatchString(got) {
@@ -183,8 +183,6 @@ func TestAgentRegistryBuiltinExternalLifecycleAndNoFakeProviderInjection(t *test
 	}
 
 	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: engInv})
-	// 过渡 BindRegistry 绝不可向 providers.Registry 注入任何假供应商。
-	ar.BindRegistry(reg)
 
 	// 初始列表必须包含内置一号插件 plume.default-harness。
 	initAgents := ar.ListAgents()

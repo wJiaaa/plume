@@ -13,7 +13,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers"
 )
 
 // AgentRegistry 是一等公民智能体引擎注册表：统一纳管内置 plume.default-harness 与全部外部引擎插件，
@@ -67,11 +66,6 @@ func NewAgentRegistry(cfg AgentRegistryConfig) *AgentRegistry {
 	}
 }
 
-// NewEngineHub 是兼容现有 runtime 装配的过渡构造器；不再向 providers.Registry 注入任何假供应商。
-func NewEngineHub(_ *providers.Registry, invoker EngineInvoker) *AgentRegistry {
-	return NewAgentRegistry(AgentRegistryConfig{Invoker: invoker})
-}
-
 // SetDataDir 配置或更新磁盘目录缓存根目录（缓存路径固定为 <DataDir>/plugin-data/_engine-catalog-cache.json）。
 func (r *AgentRegistry) SetDataDir(dataDir string) {
 	if r != nil && r.diskStore != nil {
@@ -87,9 +81,6 @@ func (r *AgentRegistry) SetListTimeout(d time.Duration) {
 		r.mu.Unlock()
 	}
 }
-
-// BindRegistry 为过渡空操作壳（供 W3.A 改写 services_wire.go 前保持零报错编译）；绝不向 providers.Registry 注入假供应商。
-func (r *AgentRegistry) BindRegistry(_ *providers.Registry) {}
 
 // SyncPluginEngines 同步单个已启用插件声明的引擎列表（不携带缓存指纹元数据时使用空元数据）。
 func (r *AgentRegistry) SyncPluginEngines(pluginID string, decls []pluginapi.EngineDecl) (bool, error) {

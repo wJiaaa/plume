@@ -20,7 +20,6 @@ import (
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
-	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	setdialog "plume/internal/app/settings/dialog"
@@ -139,14 +138,12 @@ func (a *app) wireChatHosts() {
 		BuildThinkingBlock: func(sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
 			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, sv, m, live, p)
 		},
-		EffectivePermission:    bind0R3(s, sidebarproj.EffectivePermission),
-		EffectivePermissionFor: a.turns.EffectivePermissionFor,
-		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
-		HasModalBackdropOpen:   hasModalBackdrop,
-		OpenFilePreview:        openFilePreview,
-		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-			panelplan.OpenPlanPanel(s, &a.panels.plan, sid, reqID, title, filePath, md)
-		},
+		EffectivePermission:     bind0R3(s, sidebarproj.EffectivePermission),
+		EffectivePermissionFor:  a.turns.EffectivePermissionFor,
+		HasAnyOverlayOpen:       a.hasAnyOverlayOpen,
+		HasModalBackdropOpen:    hasModalBackdrop,
+		OpenFilePreview:         openFilePreview,
+		OpenPlanPanel:           a.openPlanPanel,
 		OpenSession:             a.sessions.OpenSession,
 		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, id) },
 		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(s) },
@@ -168,7 +165,7 @@ func (a *app) wireChatHosts() {
 		Cards:                     &a.chat.cards,
 		BuildSetupStatusBar:       bind1(s, setdialog.BuildSetupStatusBar),
 		BuildComposerExtWidgets:   func(p theme.Palette) { turnhost.BuildComposerExtWidgets(s, &a.turnHost, p) },
-		BuildComposerWorkspaceBar: bindOverlay2(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
+		BuildComposerWorkspaceBar: bind1H(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
 		EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
 			eff, _, _ := a.turns.EffectivePermissionFor(cwd)
 			return chattools.PermissionModeLabelFor(m, eff)

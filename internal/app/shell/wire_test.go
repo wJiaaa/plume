@@ -11,6 +11,7 @@ import (
 	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -114,6 +115,7 @@ type fakePluginEngineBackend struct {
 	boundMCP         bool
 	unboundMCP       bool
 	emitEvents       []pluginapi.EngineTurnEvent
+	turnRes          *pluginapi.EngineTurnResult
 }
 
 func (f *fakePluginEngineBackend) ResolveEngineProvider(p, m string) (string, string, bool) {
@@ -128,6 +130,9 @@ func (f *fakePluginEngineBackend) RunEngineTurn(_ context.Context, pid string, i
 		if onEv != nil {
 			onEv(ev)
 		}
+	}
+	if f.turnRes != nil {
+		return *f.turnRes, nil
 	}
 	return pluginapi.EngineTurnResult{StopReason: "done", Text: "forwarded"}, nil
 }
@@ -228,5 +233,70 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	})
 	if len(mapped) != 1 || mapped[0].Name != "review" || mapped[0].Description != "Code review" || mapped[0].ArgumentHint != "<path>" {
 		t.Fatalf("mapEngineSlashCommands 字段映射异常: %+v", mapped)
+	}
+}
+
+func TestRunOneshotTextAndPricingHostWiring(t *testing.T) {
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+
+	backend := &fakePluginEngineBackend{
+		turnRes: &pluginapi.EngineTurnResult{
+			StopReason:      "done",
+			Text:            "feat(shell): wire oneshot",
+			InputTokens:     120,
+			OutputTokens:    45,
+			CacheReadTokens: 10,
+		},
+	}
+	a.turns.EngineRunner = turnengine.NewRuntimeRunnerFromBackend(backend)
+
+	extModel := state.ComposerModel{
+		Id:              "ext-agent/m1",
+		AgentID:         "ext-agent",
+		PluginID:        "com.example.ext",
+		ProviderID:      "ext-agent",
+		ModelID:         "m1",
+		EngineModelMode: pluginapi.EngineModelModeOwnModels,
+		EngineCaps:      pluginapi.EngineCapabilities{OneshotText: true},
+	}
+
+	out, usage, err := a.panels.git.RunOneshotText(context.Background(), extModel, "sess-git", "/repo", "git-sys", "git-diff")
+	if err != nil || out != "feat(shell): wire oneshot" {
+		t.Fatalf("panelgit.Host.RunOneshotText 失败: out=%q err=%v", out, err)
+	}
+	if usage.InputTokens != 120 || usage.OutputTokens != 45 || usage.CacheReadTokens != 10 {
+		t.Fatalf("panelgit.Host.RunOneshotText 未透传真实用量: %+v", usage)
+	}
+	if backend.lastInput.Action != "oneshot" || !backend.lastInput.ReadOnly ||
+		backend.lastInput.SystemPromptAppend != "git-sys" || backend.lastInput.Text != "git-diff" || backend.lastInput.CWD != "/repo" {
+		t.Fatalf("panelgit oneshot 请求参数未完整透传: %+v", backend.lastInput)
+	}
+
+	out, usage, err = a.turnHost.RunOneshotText(context.Background(), extModel, "sess-mem", "/ws", "mem-sys", "mem-transcript")
+	if err != nil || out != "feat(shell): wire oneshot" || usage.InputTokens != 120 {
+		t.Fatalf("turnhost.Host.RunOneshotText 失败: out=%q usage=%+v err=%v", out, usage, err)
+	}
+	if backend.lastInput.Action != "oneshot" || !backend.lastInput.ReadOnly ||
+		backend.lastInput.SystemPromptAppend != "mem-sys" || backend.lastInput.Text != "mem-transcript" || backend.lastInput.CWD != "/ws" {
+		t.Fatalf("turnhost oneshot 请求参数未完整透传: %+v", backend.lastInput)
+	}
+
+	a.Providers = []llm.ProviderConfig{{
+		ID:      "demo",
+		Name:    "Demo",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://api.example.com/v1",
+		Enabled: true,
+		Models: []llm.ProviderModel{{
+			ModelID: "demo-1",
+			Pricing: &llm.ModelPricing{Input: 3, Output: 15, Source: llm.PricingSourceManual},
+		}},
+	}}
+	directModel := state.ComposerModel{Id: "demo/demo-1", ProviderID: "demo", ModelID: "demo-1"}
+	gotTurnPricing := a.turnHost.ResolveComposerModelPricing(directModel)
+	gotGitPricing := a.panels.git.ResolveComposerModelPricing(directModel)
+	if gotTurnPricing == nil || gotGitPricing == nil || gotTurnPricing.Input != 3 || gotTurnPricing.Output != 15 || gotGitPricing.Output != 15 {
+		t.Fatalf("ResolveComposerModelPricing 接线异常: turn=%+v git=%+v", gotTurnPricing, gotGitPricing)
 	}
 }

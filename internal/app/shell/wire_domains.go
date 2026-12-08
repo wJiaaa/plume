@@ -3,6 +3,8 @@ package shell
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -37,6 +39,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -44,7 +47,6 @@ import (
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -56,6 +58,11 @@ func (a *app) wireSettingsHosts() {
 		NotifyPopoutWindows:               bind0(s, deskwin.NotifyPopoutWindows),
 		SetGateway:                        a.setGateway,
 		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
+		ExternalEngines: &setproviders.ExternalEngineSource{
+			CatalogVersion: func() uint64 { return 0 },
+			Snapshot:       func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
+			WarmupAll:      func() {},
+		},
 	}
 	a.settings.models = setmodels.Host{
 		ToggleModelStar: bind1(s, chatmodelmenu.ToggleModelStar),
@@ -113,15 +120,13 @@ func (a *app) wireSettingsHosts() {
 		UpdateProgressRatio:               bind0R(s, deskupdater.UpdateProgressRatio),
 	}
 	a.settings.dialog = setdialog.Host{
-		Appearance:          &a.settings.appearance,
-		Models:              &a.settings.models,
-		Providers:           &a.settings.providers,
-		Storage:             &a.settings.storage,
-		ChangeLocale:        bind1(s, deskbridge.ChangeLocale),
-		CurrentChosenLocale: bind0R(s, deskbridge.CurrentChosenLocale),
-		HasBlockingNavModal: func(allowS, allowK bool) bool {
-			return deskbridge.HasBlockingNavModal(s, &a.desktop.bridge, allowS, allowK)
-		},
+		Appearance:                   &a.settings.appearance,
+		Models:                       &a.settings.models,
+		Providers:                    &a.settings.providers,
+		Storage:                      &a.settings.storage,
+		ChangeLocale:                 bind1(s, deskbridge.ChangeLocale),
+		CurrentChosenLocale:          bind0R(s, deskbridge.CurrentChosenLocale),
+		HasBlockingNavModal:          bind2HR(s, &a.desktop.bridge, deskbridge.HasBlockingNavModal),
 		HasSkinStudioDialog:          bind0R(s, panelskinstudio.HasSkinStudioDialog),
 		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
@@ -151,15 +156,11 @@ func (a *app) wirePanelHosts() {
 	s := &a.App
 	syncPanelPersist, notifyPopout := bind0(s, deskwin.SyncCurrentSessionPanelPersistence), bind0(s, deskwin.NotifyPopoutWindows)
 	editorTheme, replyMdTheme := bind2R(s, chatmd.PlumeEditorTheme), bind1R(s, chatmd.ReplyMarkdownTheme)
-	closePanelWin := func(pw *state.PanelPopoutWindow, cleanup bool) {
-		deskwin.ClosePanelWindow(s, &a.desktop.windows, pw, cleanup)
-	}
+	closePanelWin := bind2H(s, &a.desktop.windows, deskwin.ClosePanelWindow)
 	forceCloseTab := func(id int) { panelframe.ForceClosePanelTab(s, &a.panels.frame, id) }
 	openPreview := func(path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, path) }
 	openPreviewLine := func(path string, line int) { panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, path, line) }
-	docMdOpts := func(opts *markdown.Options, p theme.Palette, docDir, docText string) {
-		chatmd.ConfigureDocumentMarkdownOptions(s, &a.chat.markdown, opts, p, docDir, docText)
-	}
+	docMdOpts := bind4H(s, &a.chat.markdown, chatmd.ConfigureDocumentMarkdownOptions)
 
 	a.panels.files = panelfiles.Host{
 		ClosePanelWindow:                   closePanelWin,
@@ -177,14 +178,12 @@ func (a *app) wirePanelHosts() {
 		BuildPreviewFileTree: func(kp string, st *state.FilesPanelState, openPath string, onPick func(string), p theme.Palette) {
 			panelfiles.BuildPreviewFileTree(s, &a.panels.files, kp, st, openPath, onPick, p)
 		},
-		ConfigureDocumentMarkdownOptions: docMdOpts,
-		NotifyPopoutWindows:              notifyPopout,
-		OpenFilesPanel:                   func() { panelfiles.OpenFilesPanel(s, &a.panels.files) },
-		OpenURL:                          a.openURL,
-		PlumeEditorTheme:                 editorTheme,
-		PreparePreviewFileTree: func(st *state.FilesPanelState, cwd string, extra []string, openPath string) {
-			panelfiles.PreparePreviewFileTree(s, &a.panels.files, st, cwd, extra, openPath)
-		},
+		ConfigureDocumentMarkdownOptions:   docMdOpts,
+		NotifyPopoutWindows:                notifyPopout,
+		OpenFilesPanel:                     func() { panelfiles.OpenFilesPanel(s, &a.panels.files) },
+		OpenURL:                            a.openURL,
+		PlumeEditorTheme:                   editorTheme,
+		PreparePreviewFileTree:             bind4H(s, &a.panels.files, panelfiles.PreparePreviewFileTree),
 		ReplyMarkdownTheme:                 replyMdTheme,
 		RequestDeliveryUndo:                func(sid, cwd, tk, sp string, ids []string) { turnhost.RequestDeliveryUndo(s, sid, cwd, tk, sp, ids) },
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
@@ -194,18 +193,15 @@ func (a *app) wirePanelHosts() {
 			a.notifyBranchWorkspaceMutated(cwd)
 			sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target)
 		},
-		CreateTurnModel:     bind1R(s, setproviders.CreateTurnModel),
-		LoadBranchesFor:     func(cwd string) { sidebarproj.LoadBranchesFor(s, &a.sidebar.projects, cwd) },
-		NotifyPopoutWindows: notifyPopout,
-		OpenFilePreview:     openPreview,
-		PlumeEditorTheme:    editorTheme,
-		RefreshGitStatusFor: bind2(s, sidebarproj.RefreshGitStatusFor),
-		ResolveComposerModelPricing: func(m state.ComposerModel) *llm.ModelPricing {
-			return sidebarsess.ResolveComposerModelPricing(s, &a.sidebar.sessions, m)
-		},
-		SendDiffCommentsToAgent: func(sid, prompt string, fromPopout bool) {
-			shellbuiltin.SendDiffCommentsToAgent(s, sid, prompt, fromPopout)
-		},
+		CreateTurnModel:             bind1R(s, setproviders.CreateTurnModel),
+		LoadBranchesFor:             func(cwd string) { sidebarproj.LoadBranchesFor(s, &a.sidebar.projects, cwd) },
+		NotifyPopoutWindows:         notifyPopout,
+		OpenFilePreview:             openPreview,
+		PlumeEditorTheme:            editorTheme,
+		RefreshGitStatusFor:         bind2(s, sidebarproj.RefreshGitStatusFor),
+		ResolveComposerModelPricing: a.resolveComposerModelPricing,
+		RunOneshotText:              a.runOneshotText,
+		SendDiffCommentsToAgent:     bind3(s, shellbuiltin.SendDiffCommentsToAgent),
 		SwitchGitBranch: func(cwd, target string) {
 			a.notifyBranchWorkspaceMutated(cwd)
 			sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target)
@@ -220,12 +216,10 @@ func (a *app) wirePanelHosts() {
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 	}
 	a.panels.terminal = panelterminal.Host{
-		ClosePanelWindow:   closePanelWin,
-		FocusPreviewPanel:  func() { panelpreview.FocusPreviewPanel(s, &a.panels.preview) },
-		ForceClosePanelTab: forceCloseTab,
-		HasBlockingNavModal: func(allowS, allowK bool) bool {
-			return deskbridge.HasBlockingNavModal(s, &a.desktop.bridge, allowS, allowK)
-		},
+		ClosePanelWindow:                   closePanelWin,
+		FocusPreviewPanel:                  func() { panelpreview.FocusPreviewPanel(s, &a.panels.preview) },
+		ForceClosePanelTab:                 forceCloseTab,
+		HasBlockingNavModal:                bind2HR(s, &a.desktop.bridge, deskbridge.HasBlockingNavModal),
 		NewTerminalTab:                     func() *state.PanelTab { return panelframe.NewTerminalTab(s, &a.panels.frame) },
 		NotifyPopoutWindows:                notifyPopout,
 		OpenFilePreviewAtLine:              openPreviewLine,
@@ -244,22 +238,18 @@ func (a *app) wirePanelHosts() {
 		Files: &a.panels.files, Git: &a.panels.git, Plan: &a.panels.plan, Preview: &a.panels.preview, Terminal: &a.panels.terminal,
 		ClosePanelWindow: closePanelWin, PopoutPanelTab: func(id int) { deskwin.PopoutPanelTab(s, &a.desktop.windows, id) },
 		SessionTitleByID: a.sessions.SessionTitleByID, StopSession: a.turns.StopSession, SyncCurrentSessionPanelPersistence: syncPanelPersist,
-		OpenBrowserOmnibox: func(sid, cwd, raw string) { shellbuiltin.OpenBrowserOmnibox(s, sid, cwd, raw) },
-		OpenURL:            a.openURL,
-		OpenFilePreview:    openPreview,
-		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-			panelplan.OpenPlanPanel(s, &a.panels.plan, sid, reqID, title, filePath, md)
-		},
-		OpenImagesLightbox: func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
-		OpenPluginMarket:   func() { s.OpenPluginMarket(); s.Signals.Notify(kit.DomainLayout, kit.DomainSidebar) },
-		OpenRailPage:       func(pageID string) { shellbuiltin.OpenRailPage(s, pageID) },
-		CollectStartPanePlugins: func(sid, cwd string, m locales.Messages) state.StartPanePluginSnapshot {
-			return shellbuiltin.CollectStartPanePlugins(s, sid, cwd, m)
-		},
-		OpenPullRequest:     func(prKey string) { shellbuiltin.OpenPullRequest(s, prKey) },
-		OpenSubagentTask:    func(sid, taskID string) { shellbuiltin.OpenSubagentTask(s, sid, taskID) },
-		OpenSideChatSession: func(pid, sideID string) { shellbuiltin.OpenSideChatSession(s, pid, sideID) },
-		OpenPreviewArtifact: func(sid, snapID string) { shellbuiltin.OpenPreviewArtifact(s, sid, snapID) },
+		OpenBrowserOmnibox:      func(sid, cwd, raw string) { shellbuiltin.OpenBrowserOmnibox(s, sid, cwd, raw) },
+		OpenURL:                 a.openURL,
+		OpenFilePreview:         openPreview,
+		OpenPlanPanel:           a.openPlanPanel,
+		OpenImagesLightbox:      func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
+		OpenPluginMarket:        func() { s.OpenPluginMarket(); s.Signals.Notify(kit.DomainLayout, kit.DomainSidebar) },
+		OpenRailPage:            func(pageID string) { shellbuiltin.OpenRailPage(s, pageID) },
+		CollectStartPanePlugins: bind3R(s, shellbuiltin.CollectStartPanePlugins),
+		OpenPullRequest:         func(prKey string) { shellbuiltin.OpenPullRequest(s, prKey) },
+		OpenSubagentTask:        func(sid, taskID string) { shellbuiltin.OpenSubagentTask(s, sid, taskID) },
+		OpenSideChatSession:     func(pid, sideID string) { shellbuiltin.OpenSideChatSession(s, pid, sideID) },
+		OpenPreviewArtifact:     func(sid, snapID string) { shellbuiltin.OpenPreviewArtifact(s, sid, snapID) },
 	}
 }
 
@@ -332,12 +322,28 @@ func (a *app) wireSidebarHosts() {
 	a.wireSessionSyncBarrier()
 }
 
-func bindOverlay2[H any](s *state.App, h *H, fn func(*state.App, *H, theme.Palette)) func(theme.Palette) {
-	return func(p theme.Palette) { fn(s, h, p) }
-}
-
-func bindOverlay3[H any](s *state.App, h *H, fn func(*state.App, *H, theme.Palette, float32)) func(theme.Palette, float32) {
-	return func(p theme.Palette, v float32) { fn(s, h, p, v) }
+func (a *app) runOneshotText(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error) {
+	if a == nil || a.turns == nil {
+		return "", pluginapi.EngineTurnUsage{}, errors.New("turn controller unavailable")
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	var store *session.Store
+	var turnAgent *agent.Kernel
+	if a.RT != nil {
+		store, turnAgent = a.RT.Store, a.RT.Agent
+	}
+	var turnModel agent.Model
+	var pricing *llm.ModelPricing
+	if !enginecaps.IsExternalEngine(model) {
+		if !a.RT.CallUI(ctx, func() {
+			turnModel = setproviders.CreateTurnModel(&a.App, model)
+			pricing = a.resolveComposerModelPricing(model)
+		}) {
+			return "", pluginapi.EngineTurnUsage{}, cmp.Or(ctx.Err(), errors.New("ui thread unavailable"))
+		}
+	}
+	eng := a.turns.TurnEngineFor(model, store, turnAgent, turnModel, pricing, nil)
+	return eng.RunOneshotText(ctx, sessionID, cwd, model.ModelID, systemPrompt, userPrompt)
 }
 
 func (a *app) engineSlashCommands(sessionID, providerID, managedBy string) []commands.Entry {
@@ -348,17 +354,6 @@ func (a *app) engineSlashCommands(sessionID, providerID, managedBy string) []com
 		return mapEngineSlashCommands(rt.EngineSlashCommandsForCWD(providerID, managedBy, a.App.SessionCWD(cmp.Or(sessionID, a.App.CurrentID))))
 	}
 	return nil
-}
-
-func mapEngineSlashCommands(raw []pluginapi.EngineSlashCommand) []commands.Entry {
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]commands.Entry, len(raw))
-	for i, c := range raw {
-		out[i] = commands.Entry{Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint}
-	}
-	return out
 }
 
 func (a *app) bindExternalEngineModels(pluginRT *pluginruntime.Runtime) {

@@ -33,9 +33,6 @@ const (
 // ProviderRouteChatGPTPlan 标记通过 ChatGPT 订阅 OAuth 通道访问 OpenAI Responses API 的托管供应商。
 const ProviderRouteChatGPTPlan = "chatgpt-plan"
 
-// ProviderRoutePluginEngine 标记由外部插件执行引擎（v2.1 engines）托管的对话路由。
-const ProviderRoutePluginEngine = "plugin-engine"
-
 // PricingSourceManual / PricingSourceCatalog 标记价格来自手填还是模型目录。
 const (
 	PricingSourceManual  = "manual"
@@ -227,20 +224,11 @@ func ValidateProvider(p ProviderConfig) (ProviderConfig, error) {
 	}
 	p.Route = strings.TrimSpace(p.Route)
 	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
-	if p.Route == ProviderRoutePluginEngine {
-		if strings.TrimSpace(p.ManagedBy) == "" {
-			return ProviderConfig{}, errors.New("plugin-engine route requires a managed provider source")
-		}
-		if p.API != "" && !IsValidAPIFormat(p.API) {
-			return ProviderConfig{}, fmt.Errorf("unsupported api format %q", p.API)
-		}
-	} else {
-		if !IsValidAPIFormat(p.API) {
-			return ProviderConfig{}, fmt.Errorf("unsupported api format %q", p.API)
-		}
-		if !IsValidHTTPURL(p.BaseURL) {
-			return ProviderConfig{}, errors.New("baseUrl must start with http:// or https://")
-		}
+	if !IsValidAPIFormat(p.API) {
+		return ProviderConfig{}, fmt.Errorf("unsupported api format %q", p.API)
+	}
+	if !IsValidHTTPURL(p.BaseURL) {
+		return ProviderConfig{}, errors.New("baseUrl must start with http:// or https://")
 	}
 	p.APIKey = strings.TrimSpace(p.APIKey)
 
@@ -259,7 +247,7 @@ func ValidateProvider(p ProviderConfig) (ProviderConfig, error) {
 		if m.Name == "" {
 			m.Name = m.ModelID
 		}
-		if m.ContextWindow <= 0 && p.Route != ProviderRoutePluginEngine {
+		if m.ContextWindow <= 0 {
 			m.ContextWindow = DefaultContextWindow
 		}
 		if m.MaxOutputTokens <= 0 {
