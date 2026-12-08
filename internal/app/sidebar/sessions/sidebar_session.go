@@ -107,18 +107,10 @@ func (a *view) toggleSectionCollapsed(key string) {
 	a.Signals.Notify(kit.DomainSidebar)
 }
 
-// IsHiddenSubsession 判断会话是否为应从侧栏隐藏的真子会话（subagent / sidechat / 具名子会话），
-// 同时保留顶层 SpawnedFrom 派生会话（Kind 为 "" 或 "top"）在同分组内嵌套展示。
+// IsHiddenSubsession 判断会话是否为应从主侧栏隐藏的插件归属会话（真子会话或独立插件会话），
+// 同时保留顶层会话（含顶层 SpawnedFrom / ForkedFrom）在侧栏正常展示。
 func IsHiddenSubsession(s session.Summary) bool {
-	kind := strings.ToLower(strings.TrimSpace(s.Kind))
-	if kind == "subagent" || kind == "sidechat" {
-		return true
-	}
-	if !s.IsSubsession() {
-		return false
-	}
-	// 兼容 M2 会话模型收敛前：若 IsSubsession 仅由顶层 SpawnedFrom 触发，保留为顶层派生会话。
-	return strings.TrimSpace(s.SpawnedFrom) == ""
+	return s.SessionKind() != session.SessionKindTop
 }
 
 func (a *view) hasPendingApproval(id string) bool {
@@ -282,7 +274,7 @@ func SidebarSessionReq(a *state.App, s session.Summary, inTitleBar bool) statepl
 		Archived:   s.Archived,
 		Pinned:     s.Pinned,
 		Running:    a != nil && a.IsRunning(s.ID),
-		IsChild:    parentID != "" || s.Kind == "subagent" || s.Kind == "sidechat",
+		IsChild:    parentID != "" || s.SessionKind() != session.SessionKindTop,
 		InTitleBar: inTitleBar,
 	}
 }

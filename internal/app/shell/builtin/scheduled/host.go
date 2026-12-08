@@ -188,7 +188,7 @@ func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
 		}
 	}
 	for _, s := range a.Sessions {
-		if s.ParentSessionID == cleanID && isSubagentSession(s.Owner, s.Kind) {
+		if s.ParentSessionID == cleanID && strings.TrimSpace(s.Owner) == "plume.subagents" {
 			if a.IsRunning(s.ID) || p.isSessionTrackedRunning(s.ID) {
 				return true
 			}
@@ -243,14 +243,9 @@ func (p *Plugin) sessionHasPendingApproval(sessionID string) bool {
 		return true
 	}
 	for _, s := range a.Sessions {
-		if s.ParentSessionID == sid && isSubagentSession(s.Owner, s.Kind) && matches(s.ID) {
+		if s.ParentSessionID == sid && strings.TrimSpace(s.Owner) == "plume.subagents" && matches(s.ID) {
 			return true
 		}
 	}
 	return false
-}
-
-func isSubagentSession(owner, kind string) bool {
-	return strings.EqualFold(strings.TrimSpace(owner), "plume.subagents") ||
-		strings.EqualFold(strings.TrimSpace(kind), "subagent")
 }

@@ -190,16 +190,9 @@ func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, env
 	return ctx
 }
 
-// isHiddenSubsessionSummary 判断会话是否为隐藏真子会话（兼容 M2 会话模型收敛前后），供环境卡与通知归并共用。
+// isHiddenSubsessionSummary 判断会话是否为插件归属的隐藏子会话或独立会话，供环境卡与通知归并共用。
 func isHiddenSubsessionSummary(s session.Summary) bool {
-	kind := strings.ToLower(strings.TrimSpace(s.Kind))
-	if kind == "subagent" || kind == "sidechat" {
-		return true
-	}
-	if !s.IsSubsession() {
-		return false
-	}
-	return strings.TrimSpace(s.SpawnedFrom) == ""
+	return s.SessionKind() != session.SessionKindTop
 }
 
 // resolveNotificationTarget 将隐藏子会话通知自动归并至其未归档的父顶层会话，绝不把隐藏子会话打开到主聊天舞台。

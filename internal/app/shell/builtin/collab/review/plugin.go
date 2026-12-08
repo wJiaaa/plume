@@ -273,13 +273,7 @@ func (p *Plugin) isTopLevelSession(sessionID string) bool {
 	if !ok {
 		return true
 	}
-	if s.IsChild() || strings.TrimSpace(s.ParentSessionID) != "" {
-		return false
-	}
-	if s.Kind == session.SessionKindChild || s.Kind == session.SessionKindStandalone {
-		return false
-	}
-	return true
+	return s.SessionKind() == session.SessionKindTop && strings.TrimSpace(s.ParentSessionID) == ""
 }
 
 func (p *Plugin) notifyToast(text string, isError bool) {

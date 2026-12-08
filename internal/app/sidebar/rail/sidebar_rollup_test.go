@@ -30,11 +30,11 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 			{ID: "s-run", Title: "正在运行会话", MessageCount: 2, CreatedAt: now - 40_000, UpdatedAt: now - 10_000},
 			{ID: "s-parent", Title: "派生父会话", MessageCount: 2, CreatedAt: now - 30_000, UpdatedAt: now - 20_000},
 			// 顶层 SpawnedFrom 派生会话（非隐藏子会话），按 CreatedAt 升序嵌套在 s-parent 下。
-			{ID: "s-spawn-2", Title: "较晚派生会话", SpawnedFrom: "s-parent", Kind: "top", MessageCount: 1, CreatedAt: now - 10_000, UpdatedAt: now - 5_000},
-			{ID: "s-spawn-1", Title: "较早派生会话", SpawnedFrom: "s-parent", Kind: "", MessageCount: 1, CreatedAt: now - 20_000, UpdatedAt: now - 15_000},
+			{ID: "s-spawn-2", Title: "较晚派生会话", SpawnedFrom: "s-parent", MessageCount: 1, CreatedAt: now - 10_000, UpdatedAt: now - 5_000},
+			{ID: "s-spawn-1", Title: "较早派生会话", SpawnedFrom: "s-parent", MessageCount: 1, CreatedAt: now - 20_000, UpdatedAt: now - 15_000},
 			// 隐藏子会话（subagent / sidechat）：严禁单独出现在侧栏，但状态必须冒泡至父会话 s-parent。
-			{ID: "sub-active", Title: "隐藏子智能体", SpawnedFrom: "s-parent", Kind: "subagent", MessageCount: 3, CreatedAt: now - 12_000, UpdatedAt: now - 3_000},
-			{ID: "sub-side", Title: "隐藏侧边聊", SpawnedFrom: "s-parent", Kind: "sidechat", MessageCount: 2, CreatedAt: now - 11_000, UpdatedAt: now - 2_000},
+			{ID: "sub-active", Title: "隐藏子智能体", ParentSessionID: "s-parent", Owner: "plume.subagents", MessageCount: 3, CreatedAt: now - 12_000, UpdatedAt: now - 3_000},
+			{ID: "sub-side", Title: "隐藏侧边聊", ParentSessionID: "s-parent", Owner: "plume.side-chat", MessageCount: 2, CreatedAt: now - 11_000, UpdatedAt: now - 2_000},
 		},
 		SessionList: sidebarsess.NewSessionListState(),
 		Overlays: state.OverlayUIState{

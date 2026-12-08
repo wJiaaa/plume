@@ -178,16 +178,9 @@ func MarkTurnFinishedCause(rt *state.Runtime, sessionID string) {
 	rt.TurnCauses.FinishTurn(strings.TrimSpace(sessionID))
 }
 
-// IsHiddenSubsession 判断会话是否为不应在侧栏和主舞台单独打开的隐藏真子会话（sidechat / subagent）。
+// IsHiddenSubsession 判断会话是否为不应在侧栏和主舞台单独打开的插件归属会话（真子会话或独立插件会话）。
 func IsHiddenSubsession(s session.Summary) bool {
-	kind := strings.ToLower(strings.TrimSpace(s.Kind))
-	if kind == "subagent" || kind == "sidechat" {
-		return true
-	}
-	if !s.IsSubsession() {
-		return false
-	}
-	return strings.TrimSpace(s.SpawnedFrom) == ""
+	return s.SessionKind() != session.SessionKindTop
 }
 
 // resolveTopLevelAncestor 沿 ParentID 向上解析隐藏子会话归属的最近顶层会话（带环保护）。

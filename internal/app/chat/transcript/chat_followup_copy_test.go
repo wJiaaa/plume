@@ -65,7 +65,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "top-1",
 		Sessions: []session.Summary{
-			{ID: "top-1", Kind: session.SessionKindTop},
+			{ID: "top-1"},
 			{ID: "child-1", ParentSessionID: "top-1", Owner: "plume.subagents"},
 		},
 		Views: map[string]*state.SessionView{"top-1": sessView},
@@ -168,7 +168,7 @@ func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) 
 	app := &state.App{
 		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "top-sparse",
-		Sessions:  []session.Summary{{ID: "top-sparse", Kind: session.SessionKindTop}},
+		Sessions:  []session.Summary{{ID: "top-sparse"}},
 		Views:     map[string]*state.SessionView{"top-sparse": sv},
 	}
 	v := newView(app, nil)

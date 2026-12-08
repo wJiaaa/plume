@@ -38,7 +38,6 @@ func TestAllowToolForSessionNoRaceWithAppSessionsMutation(t *testing.T) {
 
 	assistSum, err := st.CreateWithOptions(ctx, session.CreateOptions{
 		Owner: domain.AssistantOwnerID,
-		Kind:  "sidechat",
 		Title: "SSH Ops Assistant",
 	})
 	if err != nil {

@@ -52,7 +52,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 		Prefs:     state.Preferences{PanelWidth: 760},
 		Sessions: []session.Summary{
 			{ID: "sess-1", Title: "主会话", CWD: "/repo"},
-			{ID: "side-1", Title: "确认布局细节", ParentSessionID: "sess-1", Kind: "sidechat"},
+			{ID: "side-1", Title: "确认布局细节", ParentSessionID: "sess-1", Owner: "plume.side-chat"},
 		},
 		Views: map[string]*state.SessionView{
 			"sess-1": {

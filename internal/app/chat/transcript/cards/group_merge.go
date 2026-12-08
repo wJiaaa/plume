@@ -380,9 +380,7 @@ func HasBlockingBackgroundWork(a *state.App, sid string) bool {
 }
 
 func isSubagentSummary(s session.Summary) bool {
-	owner := strings.ToLower(strings.TrimSpace(s.Owner))
-	kind := strings.ToLower(strings.TrimSpace(s.Kind))
-	return owner == "plume.subagents" || owner == "subagents" || kind == "subagent"
+	return strings.TrimSpace(s.Owner) == "plume.subagents"
 }
 
 // CountIncompleteTodos 返回会话最新待办清单中尚未完成（非 completed）的条目数。

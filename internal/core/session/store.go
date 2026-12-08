@@ -19,7 +19,7 @@ import (
 
 // mygo 的 sqlite 建表与 PRAGMA user_version 校验定义在 schema.go。
 
-// 会话结构分类常量（与旧式 Kind 字段解耦，由 ParentSessionID 与 Owner 正交决定）。
+// 会话结构分类常量（由 ParentSessionID 与 Owner 正交决定）。
 const (
 	SessionKindTop        = "top"
 	SessionKindChild      = "child"
@@ -75,7 +75,7 @@ type Summary struct {
 	Unread          bool             `json:"unread,omitempty"`
 	Model           string           `json:"model,omitempty"`
 	ThinkingEffort  string           `json:"thinkingEffort,omitempty"`
-	Kind            string           `json:"kind,omitempty"` // 兼容历史字段：""|"top"|"subagent"|"sidechat"
+	HarnessID       string           `json:"harnessId,omitempty"`
 	Stop            *TurnStop        `json:"stop,omitempty"`
 	MessageCount    int              `json:"messageCount,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
@@ -123,26 +123,14 @@ func (s Summary) ParentID() string {
 	return strings.TrimSpace(s.ForkedFrom)
 }
 
-// IsSubsession 仅对真子会话（IsChild() 或历史 Kind=="subagent"|"sidechat"）返回 true，
-// 不再把顶层 SpawnedFrom 派生会话误判为子会话。
+// IsSubsession 仅对真子会话（IsChild()）返回 true，不再把顶层 SpawnedFrom 派生会话误判为子会话。
 func (s Summary) IsSubsession() bool {
-	if s.IsChild() {
-		return true
-	}
-	kind := strings.ToLower(strings.TrimSpace(s.Kind))
-	return kind == "subagent" || kind == "sidechat"
+	return s.IsChild()
 }
 
 // storedParentID 计算落入 SQLite sessions.parent_id 列的真父会话 ID（顶层 SpawnedFrom 与 ForkedFrom 均为空）。
 func storedParentID(s Summary) string {
-	if pid := strings.TrimSpace(s.ParentSessionID); pid != "" {
-		return pid
-	}
-	kind := strings.ToLower(strings.TrimSpace(s.Kind))
-	if kind == "subagent" || kind == "sidechat" {
-		return s.SpawnOriginID()
-	}
-	return ""
+	return strings.TrimSpace(s.ParentSessionID)
 }
 
 // RecordDeliveryMeta 预留单条消息记录的后台投递/汇报关联元数据。
@@ -188,9 +176,9 @@ type CreateOptions struct {
 	TitleEdited                bool
 	Model                      string
 	ThinkingEffort             string
+	HarnessID                  string
 	PinModel                   bool
 	Steward                    string
-	Kind                       string
 	AllowReportWithoutToolCall bool
 }
 
@@ -247,10 +235,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	parentID, owner, kind := strings.TrimSpace(opts.ParentID), strings.TrimSpace(opts.Owner), strings.TrimSpace(opts.Kind)
-	if kl := strings.ToLower(kind); (kl == "subagent" || kl == "sidechat") && ((parentID == "" && owner == "") || opts.SpawnedFrom != nil) {
-		return Summary{}, errors.New("session: subagent/sidechat kind requires parentId or owner without spawnedFrom")
-	}
+	parentID, owner := strings.TrimSpace(opts.ParentID), strings.TrimSpace(opts.Owner)
 	if parentID != "" {
 		if owner == "" {
 			return Summary{}, errors.New("session: child session requires non-empty owner")
@@ -262,7 +247,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 		if err != nil {
 			return Summary{}, err
 		}
-		if parentSum.IsChild() || parentSum.IsSubsession() {
+		if parentSum.IsChild() {
 			return Summary{}, fmt.Errorf("%w: parent %s is already a child session", ErrNestedChild, parentID)
 		}
 		if parentSum.Archived {
@@ -289,7 +274,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 		if err != nil {
 			return Summary{}, err
 		}
-		if originSum.IsChild() || originSum.IsSubsession() {
+		if originSum.IsChild() {
 			return Summary{}, fmt.Errorf("%w: origin %s is a child session", ErrNestedChild, originID)
 		}
 		if originSum.Archived {
@@ -332,7 +317,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 		PinModel:        opts.PinModel,
 		Model:           strings.TrimSpace(opts.Model),
 		ThinkingEffort:  strings.TrimSpace(opts.ThinkingEffort),
-		Kind:            strings.TrimSpace(opts.Kind),
+		HarnessID:       strings.TrimSpace(opts.HarnessID),
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}

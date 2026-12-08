@@ -87,8 +87,8 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 		},
 		Sessions: []session.Summary{
 			{ID: "parent-1", Title: "主任务会话", CWD: wsDir, UpdatedAt: 100},
-			{ID: "child-run", Title: "@explore · 梳理调用链", ParentSessionID: "parent-1", Owner: domain.PluginID, CWD: wsDir, Kind: "subagent"},
-			{ID: "child-stop", Title: "@review · 审阅并发锁", ParentSessionID: "parent-1", Owner: domain.PluginID, CWD: wsDir, Kind: "subagent"},
+			{ID: "child-run", Title: "@explore · 梳理调用链", ParentSessionID: "parent-1", Owner: domain.PluginID, CWD: wsDir},
+			{ID: "child-stop", Title: "@review · 审阅并发锁", ParentSessionID: "parent-1", Owner: domain.PluginID, CWD: wsDir},
 		},
 		Views: map[string]*state.SessionView{
 			"parent-1": {Id: "parent-1"},

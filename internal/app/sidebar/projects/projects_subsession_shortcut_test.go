@@ -41,7 +41,7 @@ func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 		},
 		Sessions: []session.Summary{
 			{ID: "parent-1", Title: "主会话", ProjectID: "p1", CWD: "/tmp/p1", CreatedAt: now - 2000, UpdatedAt: now - 2000},
-			{ID: "sub-run", Title: "隐藏子智能体", ParentSessionID: "parent-1", Owner: "plume.subagents", Kind: "subagent", CreatedAt: now - 1000, UpdatedAt: now - 1000},
+			{ID: "sub-run", Title: "隐藏子智能体", ParentSessionID: "parent-1", Owner: "plume.subagents", CreatedAt: now - 1000, UpdatedAt: now - 1000},
 		},
 	}
 

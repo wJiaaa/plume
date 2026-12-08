@@ -35,7 +35,7 @@ func TestBatchDeleteCascadesChildrenAndFiresOnDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childArch, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parentArch.ID, Owner: "plume.side-chat", Kind: "sidechat"})
+	childArch, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parentArch.ID, Owner: "plume.side-chat"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestBatchDeleteCascadesChildrenAndFiresOnDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childOld, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parentOld.ID, Owner: "plume.subagents", Kind: "subagent"})
+	childOld, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parentOld.ID, Owner: "plume.subagents"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,14 +87,14 @@ func TestCreateWithOptionsRejectsLineageBypassAndUpdateRecordPreservesCollabMeta
 	}
 	defer func() { _ = st.Close() }()
 
-	if _, err := st.CreateWithOptions(ctx, CreateOptions{Kind: "subagent"}); err == nil {
-		t.Fatal("expected error creating kind=subagent without parentId")
-	}
 	parent, err := st.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parent.ID, Owner: "plume.side-chat", Kind: "sidechat"})
+	if _, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parent.ID}); err == nil {
+		t.Fatal("expected error creating child session without owner")
+	}
+	child, err := st.CreateWithOptions(ctx, CreateOptions{ParentID: parent.ID, Owner: "plume.side-chat"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,5 +124,86 @@ func TestCreateWithOptionsRejectsLineageBypassAndUpdateRecordPreservesCollabMeta
 	}
 	if recs[0].Origin != "child" || recs[0].FromPlugin != "plume.side-chat" || recs[0].Delivery == nil || recs[0].Delivery.Kind != "report" {
 		t.Fatalf("UpdateRecord wiped collaboration metadata: %+v", recs[0])
+	}
+}
+
+func TestHarnessIDPersistenceAndForkInheritance(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if ver, err := st.SchemaVersion(ctx); err != nil || ver != 5 {
+		t.Fatalf("expected SQLite schema version 5, got %d err=%v", ver, err)
+	}
+
+	created, err := st.CreateWithOptions(ctx, CreateOptions{
+		ProjectID:      "proj-1",
+		CWD:            "/tmp/repo",
+		Title:          "Codex 会话",
+		TitleEdited:    true,
+		Model:          "o3",
+		ThinkingEffort: "high",
+		HarnessID:      "  plume.codex  ",
+	})
+	if err != nil {
+		t.Fatalf("CreateWithOptions failed: %v", err)
+	}
+	if created.HarnessID != "plume.codex" {
+		t.Fatalf("expected trimmed HarnessID plume.codex, got %q", created.HarnessID)
+	}
+
+	got, err := st.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+	if got.HarnessID != "plume.codex" {
+		t.Fatalf("expected persisted HarnessID plume.codex, got %q", got.HarnessID)
+	}
+
+	if _, err := st.AppendReturningSeq(ctx, created.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "hello"}},
+	}); err != nil {
+		t.Fatalf("AppendReturningSeq failed: %v", err)
+	}
+	forked, err := st.Fork(ctx, created.ID, 0)
+	if err != nil {
+		t.Fatalf("Fork failed: %v", err)
+	}
+	if forked.HarnessID != "plume.codex" {
+		t.Fatalf("Fork did not inherit HarnessID: got %q", forked.HarnessID)
+	}
+	forkReloaded, err := st.Get(ctx, forked.ID)
+	if err != nil {
+		t.Fatalf("Get forked failed: %v", err)
+	}
+	if forkReloaded.HarnessID != "plume.codex" {
+		t.Fatalf("Fork persisted HarnessID mismatch: got %q", forkReloaded.HarnessID)
+	}
+
+	updated, err := st.SetHarnessID(ctx, created.ID, " plume.agy ")
+	if err != nil {
+		t.Fatalf("SetHarnessID failed: %v", err)
+	}
+	if updated.HarnessID != "plume.agy" {
+		t.Fatalf("SetHarnessID mismatch: got %q", updated.HarnessID)
+	}
+	reloaded, err := st.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("Get after SetHarnessID failed: %v", err)
+	}
+	if reloaded.HarnessID != "plume.agy" {
+		t.Fatalf("reloaded HarnessID mismatch: got %q", reloaded.HarnessID)
+	}
+
+	forked2, err := st.Fork(ctx, created.ID, 0)
+	if err != nil {
+		t.Fatalf("second Fork failed: %v", err)
+	}
+	if forked2.HarnessID != "plume.agy" {
+		t.Fatalf("second Fork did not inherit updated HarnessID: got %q", forked2.HarnessID)
 	}
 }

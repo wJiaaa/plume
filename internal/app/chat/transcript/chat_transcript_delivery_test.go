@@ -147,7 +147,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	}
 
 	// 存在未返回子 Agent 时：最末轮暂缓挂出（整会话为 0 张）。
-	a.Sessions = []session.Summary{{ID: "sub-1", ParentSessionID: "s1", Kind: "subagent"}}
+	a.Sessions = []session.Summary{{ID: "sub-1", ParentSessionID: "s1", Owner: "plume.subagents"}}
 	a.Views["sub-1"] = &state.SessionView{Id: "sub-1", Cancel: func() {}}
 	if !cards.HasBlockingBackgroundWork(a, "s1") {
 		t.Fatalf("运行中子 Agent 应判定为阻塞性后台工作")
@@ -441,7 +441,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 
 	// 存在运行中子 Agent 时隐藏「继续」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonMaxTurns}
-	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Kind: "subagent"}}
+	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}}
 	a.Views["sub-2"] = &state.SessionView{Id: "sub-2", Cancel: func() {}}
 	ttBlocked := ui.NewTester(func() {
 		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true, p)

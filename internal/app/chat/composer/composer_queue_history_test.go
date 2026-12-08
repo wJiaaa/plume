@@ -229,8 +229,8 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 	a := &state.App{
 		Sessions: []session.Summary{
 			{ID: "main-1"},
-			{ID: "side-1", ParentSessionID: "main-1", Owner: "plume.side-chat", Kind: "sidechat"},
-			{ID: "sub-1", ParentSessionID: "main-1", Kind: "subagent"},
+			{ID: "side-1", ParentSessionID: "main-1", Owner: "plume.side-chat"},
+			{ID: "sub-1", ParentSessionID: "main-1", Owner: "plume.subagents"},
 		},
 	}
 	v := newView(a, nil)

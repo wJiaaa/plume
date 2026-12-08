@@ -29,8 +29,8 @@ func newChildChatTestApp() *state.App {
 func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	a := newChildChatTestApp()
 	a.Sessions = []session.Summary{
-		{ID: "child-s1", Title: "代码评审子会话", CWD: "/tmp/proj", Kind: "subagent"},
-		{ID: "child-empty", Title: "空白子会话", CWD: "/tmp/proj", Kind: "sidechat"},
+		{ID: "child-s1", Title: "代码评审子会话", CWD: "/tmp/proj", Owner: "plume.subagents"},
+		{ID: "child-empty", Title: "空白子会话", CWD: "/tmp/proj", Owner: "plume.side-chat"},
 	}
 	a.Views["child-s1"] = &state.SessionView{
 		Id: "child-s1",

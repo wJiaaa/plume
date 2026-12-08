@@ -51,7 +51,7 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 	summary, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID: projectID, CWD: cwd, ParentID: req.ParentID, Owner: domain.PluginID,
 		Title: req.Title, TitleEdited: true, Model: req.Model, ThinkingEffort: req.Thinking,
-		PinModel: true, Kind: "subagent",
+		PinModel: true,
 	})
 	if err != nil {
 		return "", err

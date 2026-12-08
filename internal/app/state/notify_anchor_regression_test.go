@@ -12,9 +12,9 @@ func TestResolveDesktopNotifySessionIDAndAnchorCleanup(t *testing.T) {
 	a := &App{
 		Sessions: []session.Summary{
 			{ID: "top-1", Title: "Main"},
-			{ID: "sub-1", ParentSessionID: "top-1", Owner: "plume.side-chat", Kind: "sidechat"},
+			{ID: "sub-1", ParentSessionID: "top-1", Owner: "plume.side-chat"},
 			{ID: "top-arch", Title: "Old", Archived: true},
-			{ID: "sub-arch", ParentSessionID: "top-arch", Owner: "plume.subagents", Kind: "subagent"},
+			{ID: "sub-arch", ParentSessionID: "top-arch", Owner: "plume.subagents"},
 			{ID: "owned-top", Owner: "plume.internal"},
 		},
 	}

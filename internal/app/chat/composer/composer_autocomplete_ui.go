@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -387,7 +388,7 @@ func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 func (a *view) composerSessionRole(pc paneComposer) (isSubsession, isSidechat bool) {
 	if sid := pc.sid(); sid != "" {
 		if sum, ok := a.FindSession(sid); ok {
-			return sum.IsSubsession() || (pc.cp != nil && pc.cp.IsChild()), sum.Owner == "plume.side-chat" || strings.EqualFold(strings.TrimSpace(sum.Kind), "sidechat")
+			return sum.SessionKind() != session.SessionKindTop || (pc.cp != nil && pc.cp.IsChild()), strings.TrimSpace(sum.Owner) == "plume.side-chat"
 		}
 	}
 	if pc.cp != nil && pc.cp.IsChild() {

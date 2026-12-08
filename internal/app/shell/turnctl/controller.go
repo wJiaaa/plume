@@ -170,7 +170,7 @@ func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel st
 		return nil, "", "", nil, false
 	}
 	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok && (s.Kind == "subagent" || s.Kind == "sidechat") {
+		if s, ok := a.FindSession(sessionID); ok && s.SessionKind() != session.SessionKindTop {
 			return nil, "", "", nil, false
 		}
 	}

@@ -17,18 +17,18 @@ import (
 	"plume/internal/core/llm"
 )
 
-func TestSummaryOrthogonalSemanticsAndLegacyCompat(t *testing.T) {
+func TestSummaryOrthogonalSemantics(t *testing.T) {
 	top := Summary{ID: "top-1"}
 	if top.IsChild() || top.IsSubsession() || top.SessionKind() != SessionKindTop || top.ParentID() != "" || top.SpawnOriginID() != "" {
 		t.Fatalf("顶层会话语义异常：%+v", top)
 	}
 
-	child := Summary{ID: "child-1", ParentSessionID: "top-1", Owner: "subagents"}
+	child := Summary{ID: "child-1", ParentSessionID: "top-1", Owner: "plume.subagents"}
 	if !child.IsChild() || !child.IsSubsession() || child.SessionKind() != SessionKindChild || child.ParentID() != "top-1" {
 		t.Fatalf("真子会话语义异常：%+v", child)
 	}
 
-	standalone := Summary{ID: "stand-1", Owner: "cron"}
+	standalone := Summary{ID: "stand-1", Owner: "plume.ssh"}
 	if standalone.IsChild() || standalone.IsSubsession() || standalone.SessionKind() != SessionKindStandalone {
 		t.Fatalf("独立插件会话语义异常：%+v", standalone)
 	}
@@ -55,16 +55,6 @@ func TestSummaryOrthogonalSemanticsAndLegacyCompat(t *testing.T) {
 	spawnedLegacy := Summary{ID: "spawn-legacy", SpawnedFrom: "top-1"}
 	if spawnedLegacy.IsChild() || spawnedLegacy.IsSubsession() || spawnedLegacy.SessionKind() != SessionKindTop || spawnedLegacy.SpawnOriginID() != "top-1" || spawnedLegacy.ParentID() != "top-1" {
 		t.Fatalf("旧版顶层 SpawnedFrom 字符串兼容异常：%+v", spawnedLegacy)
-	}
-
-	legacySubagent := Summary{ID: "legacy-sub", Kind: "subagent", SpawnedFrom: "top-1"}
-	if legacySubagent.IsChild() || !legacySubagent.IsSubsession() || legacySubagent.ParentID() != "top-1" {
-		t.Fatalf("旧式 Kind=subagent 兼容异常：%+v", legacySubagent)
-	}
-
-	legacySidechat := Summary{ID: "legacy-side", Kind: "sidechat", SpawnedFrom: "top-1"}
-	if legacySidechat.IsChild() || !legacySidechat.IsSubsession() {
-		t.Fatalf("旧式 Kind=sidechat 兼容异常：%+v", legacySidechat)
 	}
 
 	forked := Summary{ID: "fork-1", ForkedFrom: "top-1"}
@@ -104,8 +94,7 @@ func TestSchemaV3ToV4MigrationBackupAndBackfill(t *testing.T) {
 		`CREATE TABLE drafts (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
 		`CREATE TABLE draft_chunks (session_id TEXT NOT NULL REFERENCES drafts(session_id) ON DELETE CASCADE, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session_id, n))`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('root-1', 1000, '{"id":"root-1","title":"根会话","createdAt":1000,"updatedAt":1000}')`,
-		`INSERT INTO sessions (id, updated_at, summary) VALUES ('child-1', 1100, '{"id":"child-1","title":"子会话","parentId":"root-1","owner":"subagents","createdAt":1100,"updatedAt":1100}')`,
-		`INSERT INTO sessions (id, updated_at, summary) VALUES ('legacy-sub', 1150, '{"id":"legacy-sub","title":"旧子代理","kind":"subagent","spawnedFrom":"root-1","createdAt":1150,"updatedAt":1150}')`,
+		`INSERT INTO sessions (id, updated_at, summary) VALUES ('child-1', 1100, '{"id":"child-1","title":"子会话","parentId":"root-1","owner":"plume.subagents","createdAt":1100,"updatedAt":1100}')`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('spawn-top', 1200, '{"id":"spawn-top","title":"顶层派生","spawnedFrom":"root-1","createdAt":1200,"updatedAt":1200}')`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('fork-top', 1300, '{"id":"fork-top","title":"普通分叉","forkedFrom":"root-1","createdAt":1300,"updatedAt":1300}')`,
 		"PRAGMA user_version = 3",
@@ -148,8 +137,8 @@ func TestSchemaV3ToV4MigrationBackupAndBackfill(t *testing.T) {
 		childIDs[i] = c.ID
 	}
 	slices.Sort(childIDs)
-	if !slices.Equal(childIDs, []string{"child-1", "legacy-sub"}) {
-		t.Fatalf("仅真子会话与旧式 subagent 应回填 parent_id，顶层派生/分叉不得混入：got=%v", childIDs)
+	if !slices.Equal(childIDs, []string{"child-1"}) {
+		t.Fatalf("仅真子会话应回填 parent_id，顶层派生/分叉不得混入：got=%v", childIDs)
 	}
 
 	rootOfChild, err := store.RootSessionID(ctx, "child-1")

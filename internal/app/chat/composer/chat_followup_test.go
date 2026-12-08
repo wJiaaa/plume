@@ -46,7 +46,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-top",
 		Sessions: []session.Summary{
-			{ID: "s-top", Kind: session.SessionKindTop},
+			{ID: "s-top"},
 			{ID: "s-sub", ParentSessionID: "s-top", Owner: "plume.subagents"},
 		},
 		Views: map[string]*state.SessionView{

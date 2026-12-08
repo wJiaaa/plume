@@ -133,7 +133,7 @@ func (p *Plugin) sessionRoleFor(sessionID string) reviewdomain.SessionRole {
 	if !s.IsChild() && strings.TrimSpace(s.ParentSessionID) == "" {
 		return reviewdomain.SessionRoleMain
 	}
-	if s.Owner == "plume.side-chat" || strings.EqualFold(strings.TrimSpace(s.Kind), "sidechat") {
+	if strings.TrimSpace(s.Owner) == "plume.side-chat" {
 		return reviewdomain.SessionRoleSideChat
 	}
 	return reviewdomain.SessionRoleSubagent

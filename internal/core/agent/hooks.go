@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -241,7 +242,7 @@ func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
 	}
 	if k != nil && k.store != nil && strings.TrimSpace(req.SessionID) != "" {
 		if sum, err := k.store.Get(ctx, req.SessionID); err == nil {
-			if sum.IsSubsession() || strings.EqualFold(strings.TrimSpace(sum.Kind), "sidechat") {
+			if sum.SessionKind() != session.SessionKindTop {
 				return false
 			}
 		}

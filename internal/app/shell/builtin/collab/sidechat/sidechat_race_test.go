@@ -71,7 +71,6 @@ func TestSideChatBackgroundControllerAndTruncateRaceFree(t *testing.T) {
 	child, err := store.CreateWithOptions(context.Background(), session.CreateOptions{
 		ParentID: parent.ID,
 		Owner:    sidechatdomain.OwnerID,
-		Kind:     "sidechat",
 	})
 	if err != nil {
 		t.Fatal(err)

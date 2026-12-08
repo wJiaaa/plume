@@ -51,7 +51,7 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 		ID: "task-1", ParentID: "sess-1", ChildID: "child-1", Title: "审阅 Diff", Status: delivery.ChildTaskRunning,
 	})
 	a.Sessions = []session.Summary{
-		{ID: "child-hist", ParentSessionID: "sess-1", Kind: "subagent", Title: "历史子任务", CreatedAt: 1000, UpdatedAt: 2000},
+		{ID: "child-hist", ParentSessionID: "sess-1", Owner: "plume.subagents", Title: "历史子任务", CreatedAt: 1000, UpdatedAt: 2000},
 	}
 
 	reg := stateplugins.NewRegistry()

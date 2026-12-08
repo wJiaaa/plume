@@ -74,7 +74,6 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 		Title:    "子任务",
 		ParentID: parent.ID,
 		Owner:    "plume.subagents",
-		Kind:     "subagent",
 	})
 	if err != nil {
 		t.Fatalf("create subagent child: %v", err)
@@ -94,7 +93,6 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 		Title:    "侧边讨论",
 		ParentID: parent.ID,
 		Owner:    "plume.side-chat",
-		Kind:     "sidechat",
 	})
 	if err != nil {
 		t.Fatalf("create sidechat child: %v", err)
@@ -191,7 +189,7 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 		},
 		Sessions: []session.Summary{
 			{ID: "parent-1", Title: "主会话", MessageCount: 2, CreatedAt: now - 2000, UpdatedAt: now - 2000},
-			{ID: "sub-side", Title: "侧边子会话", ParentSessionID: "parent-1", Owner: "plume.side-chat", Kind: "sidechat", CreatedAt: now - 1000, UpdatedAt: now - 1000},
+			{ID: "sub-side", Title: "侧边子会话", ParentSessionID: "parent-1", Owner: "plume.side-chat", CreatedAt: now - 1000, UpdatedAt: now - 1000},
 			{ID: "parent-2", Title: "带子任务主会话", MessageCount: 2, CreatedAt: now - 2000, UpdatedAt: now - 2000},
 		},
 		SessionList: NewSessionListState(),

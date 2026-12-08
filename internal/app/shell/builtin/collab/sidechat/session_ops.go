@@ -195,7 +195,6 @@ func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error)
 			Owner:          sidechatdomain.OwnerID,
 			Model:          modelID,
 			ThinkingEffort: parent.ThinkingEffort,
-			Kind:           "sidechat",
 		})
 		if err != nil {
 			return session.Summary{}, err
@@ -211,7 +210,6 @@ func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error)
 			Owner:           sidechatdomain.OwnerID,
 			Model:           modelID,
 			ThinkingEffort:  parent.ThinkingEffort,
-			Kind:            "sidechat",
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}

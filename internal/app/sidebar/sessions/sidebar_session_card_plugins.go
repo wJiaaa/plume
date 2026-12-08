@@ -56,17 +56,7 @@ func getHoverPluginParts(hc *state.SidebarHoverCardState, sid string) ([]session
 }
 
 func subsessionOwnerPlugin(s session.Summary) string {
-	if owner := strings.TrimSpace(s.Owner); owner != "" {
-		return owner
-	}
-	switch strings.ToLower(strings.TrimSpace(s.Kind)) {
-	case "subagent":
-		return "plume.subagents"
-	case "sidechat":
-		return "plume.side-chat"
-	default:
-		return ""
-	}
+	return strings.TrimSpace(s.Owner)
 }
 
 func sortedPluginUsageParts(byOwner map[string]int) []sessionPluginUsagePart {

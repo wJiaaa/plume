@@ -34,7 +34,7 @@ func sidebarGroupsSignature(sessions []session.Summary, projects []project.Proje
 	h = kit.FnvMixUint64(h, uint64(len(sessions)))
 	for i := range sessions {
 		item := &sessions[i]
-		for _, v := range []string{item.ID, item.Title, item.ProjectID, item.ForkedFrom, item.SpawnedFrom, item.SpawnOriginID(), item.ParentSessionID, item.Kind} {
+		for _, v := range []string{item.ID, item.Title, item.ProjectID, item.ForkedFrom, item.SpawnedFrom, item.SpawnOriginID(), item.ParentSessionID, item.Owner} {
 			h = kit.FnvMixString(h, v)
 		}
 		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, item.Pinned), item.Archived), item.Unread)

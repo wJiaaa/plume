@@ -153,7 +153,7 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 		Sessions: []session.Summary{
 			{ID: "s1", Title: "Main Session"},
 			{ID: "s-child", ParentSessionID: "s1", Owner: "plume.subagents", Title: "Review Worker"},
-			{ID: "s-side", ParentSessionID: "s1", Owner: "plume.side-chat", Kind: "sidechat", Title: "Side Chat"},
+			{ID: "s-side", ParentSessionID: "s1", Owner: "plume.side-chat", Title: "Side Chat"},
 		},
 		Views: map[string]*state.SessionView{
 			"s1":     {Id: "s1"},

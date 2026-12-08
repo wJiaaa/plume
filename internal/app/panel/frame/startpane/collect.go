@@ -103,7 +103,7 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 	}
 	if a != nil && sid != "" {
 		for _, s := range a.Sessions {
-			if s.Archived || s.ParentID() != sid || !strings.EqualFold(strings.TrimSpace(s.Kind), "subagent") {
+			if s.Archived || s.ParentID() != sid || strings.TrimSpace(s.Owner) != "plume.subagents" {
 				continue
 			}
 			if _, dup := seen[s.ID]; dup {
@@ -153,7 +153,7 @@ func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) 
 	running := false
 	for _, raw := range a.Sessions {
 		s := raw
-		if s.Archived || s.ParentID() != sid || !strings.EqualFold(strings.TrimSpace(s.Kind), "sidechat") {
+		if s.Archived || s.ParentID() != sid || strings.TrimSpace(s.Owner) != "plume.side-chat" {
 			continue
 		}
 		title := strings.TrimSpace(s.Title)

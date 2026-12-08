@@ -36,7 +36,6 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	side, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID:    parent.ID,
 		Owner:       sidechatdomain.OwnerID,
-		Kind:        "sidechat",
 		Title:       "侧边小问",
 		TitleEdited: true,
 	})
@@ -45,7 +44,6 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	}
 	orphanSide, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		Owner:       sidechatdomain.OwnerID,
-		Kind:        "sidechat",
 		Title:       "无父侧边聊",
 		TitleEdited: true,
 	})

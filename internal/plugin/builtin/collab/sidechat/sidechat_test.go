@@ -209,7 +209,6 @@ func TestSideChatChangesNotifyOnceAndReAlertAfterSideTruncate(t *testing.T) {
 	side, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parent.ID,
 		Owner:    OwnerID,
-		Kind:     "sidechat",
 	})
 	if err != nil {
 		t.Fatalf("create side child: %v", err)
@@ -380,7 +379,6 @@ func TestToolsBoundariesControlDispatchSendAndPromptHook(t *testing.T) {
 	side, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parent.ID,
 		Owner:    OwnerID,
-		Kind:     "sidechat",
 		CWD:      repoDir,
 	})
 	if err != nil {
@@ -389,7 +387,6 @@ func TestToolsBoundariesControlDispatchSendAndPromptHook(t *testing.T) {
 	otherPluginChild, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parent.ID,
 		Owner:    "plume.subagents",
-		Kind:     "subagent",
 	})
 	if err != nil {
 		t.Fatal(err)

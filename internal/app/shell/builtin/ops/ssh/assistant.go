@@ -102,7 +102,7 @@ func (p *Plugin) isAssistantSession(sessionID string) bool {
 	return false
 }
 
-// EnsureAssistantSession 惰性创建或复用本插件专属的独立 AI 运维助手会话（Kind="sidechat" + Owner="plume.ssh"，绝不进主侧栏列表）。
+// EnsureAssistantSession 惰性创建或复用本插件专属的独立 AI 运维助手会话（Owner="plume.ssh"，SessionKindStandalone，绝不进主侧栏列表）。
 func (p *Plugin) EnsureAssistantSession() string {
 	if cur := p.loadAssistantID(); cur != "" {
 		return cur
@@ -127,7 +127,6 @@ func (p *Plugin) EnsureAssistantSession() string {
 	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
 		sum, err := p.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 			Owner: domain.AssistantOwnerID,
-			Kind:  "sidechat", // 复用 sidebar IsHiddenSubsession 机制，严格不进入主侧栏列表
 			Model: modelID,
 			Title: "SSH Ops Assistant",
 		})
@@ -140,7 +139,6 @@ func (p *Plugin) EnsureAssistantSession() string {
 		created = session.Summary{
 			ID:        fmt.Sprintf("ssh-ops-%d", now),
 			Owner:     domain.AssistantOwnerID,
-			Kind:      "sidechat",
 			Model:     modelID,
 			Title:     "SSH Ops Assistant",
 			CreatedAt: now,

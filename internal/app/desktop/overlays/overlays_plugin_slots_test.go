@@ -349,9 +349,9 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 			{ID: "sess-other", Title: "当前无关会话", MessageCount: 1},
 			{ID: "parent-top", Title: "父顶层会话", MessageCount: 2},
 			// 隐藏子会话待审批：必须自动归并到 parent-top，绝不以 sub-child 打开主聊天舞台。
-			{ID: "sub-child", Title: "隐藏子智能体", SpawnedFrom: "parent-top", Kind: "subagent", MessageCount: 1},
+			{ID: "sub-child", Title: "隐藏子智能体", ParentSessionID: "parent-top", Owner: "plume.subagents", MessageCount: 1},
 			// 无父孤儿隐藏子会话：忽略，绝不打开到主舞台。
-			{ID: "sub-orphan", Title: "孤儿子会话", Kind: "subagent", MessageCount: 1},
+			{ID: "sub-orphan", Title: "孤儿子会话", Owner: "plume.subagents", MessageCount: 1},
 		},
 		SessionList: state.SessionListState{
 			Activity: map[string]state.SessionActivity{

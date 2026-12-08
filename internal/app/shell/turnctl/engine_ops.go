@@ -180,7 +180,7 @@ func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainMode
 		return false
 	}
 	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok && (s.Kind == "subagent" || s.Kind == "sidechat") {
+		if s, ok := a.FindSession(sessionID); ok && s.SessionKind() != session.SessionKindTop {
 			return false
 		}
 	}

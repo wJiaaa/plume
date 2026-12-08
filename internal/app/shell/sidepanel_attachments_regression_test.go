@@ -188,7 +188,6 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	childSess, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
 		ParentID: mainSess.ID,
 		Owner:    subagentsdomain.PluginID,
-		Kind:     "subagent",
 		CWD:      workDir,
 		Title:    "@explore · 检查路由",
 	})

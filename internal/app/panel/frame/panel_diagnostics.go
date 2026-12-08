@@ -121,7 +121,7 @@ func (a *view) collectSubagentItems(parentID string) []diagpanel.SubagentItem {
 	}
 	var hist []diagpanel.SubagentSessionSnapshot
 	for _, s := range a.Sessions {
-		if s.ID == "" || (s.ParentSessionID != sid && s.ParentID() != sid) || (s.Kind != "subagent" && s.Owner != "plume.subagents") {
+		if s.ID == "" || (s.ParentSessionID != sid && s.ParentID() != sid) || strings.TrimSpace(s.Owner) != "plume.subagents" {
 			continue
 		}
 		v := a.Views[s.ID]

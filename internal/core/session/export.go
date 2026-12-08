@@ -115,6 +115,13 @@ func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effor
 	})
 }
 
+// SetHarnessID 持久化会话绑定的执行引擎插件 ID（不改变 updatedAt）。
+func (s *Store) SetHarnessID(ctx context.Context, sessionID, harnessID string) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.HarnessID = strings.TrimSpace(harnessID)
+	})
+}
+
 // Delete 永久删除单个会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	s.mu.Lock()
