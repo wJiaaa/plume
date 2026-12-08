@@ -1,0 +1,308 @@
+// sync_barrier_budget_test.go 验证 4 动作 SessionSyncBarrier 与异步超时 BudgetWatcher 防自锁行为。
+package engine
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace"
+	"plume/internal/plugin/runtime/extproviders"
+)
+
+func TestSessionSyncBarrierFourActions(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("on_session_deleted_clears_store_notifies_engine_and_deletes_mcp", func(t *testing.T) {
+		runner := newTestRunner()
+		resets := &ResetTracker{}
+		resets.Mark("sess-del-1")
+		var engDeleted []string
+		barrier := NewSessionSyncBarrier(SyncBarrierDeps{
+			RunnerFn: func() Runner { return runner },
+			Resets:   resets,
+			EngineFor: func(agentID, pluginID, engineID string) TurnEngine {
+				return NewPluginTurnEngine(PluginEngineConfig{Runner: runner, AgentID: agentID, PluginID: pluginID, EngineID: engineID, Resets: resets})
+			},
+		})
+		// 注入带 AgentRegistry 的包装运行器以覆盖 TurnEngine.OnSessionDeleted 派发路径。
+		reg := extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{})
+		_, _ = reg.SyncPlugin("plug.a", extproviders.EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "coder-a", DisplayName: "Coder A"}})
+		regRunner := &runnerWithRegistry{testRunner: runner, reg: reg}
+		barrier.deps.RunnerFn = func() Runner { return regRunner }
+		barrier.deps.EngineFor = func(agentID, _, _ string) TurnEngine {
+			return &recordingLifecycleEngine{onDeleted: func(sid string) { engDeleted = append(engDeleted, agentID+":"+sid) }}
+		}
+
+		barrier.OnSessionDeleted(ctx, "sess-del-1")
+		if !slices.Equal(runner.clearedAll, []string{"sess-del-1"}) {
+			t.Fatalf("expected ClearPluginSessionStore called, got %v", runner.clearedAll)
+		}
+		if len(engDeleted) != 1 || !strings.HasSuffix(engDeleted[0], ":sess-del-1") {
+			t.Fatalf("expected TurnEngine.OnSessionDeleted called, got %v", engDeleted)
+		}
+		if !slices.Equal(runner.deletedMCPIDs, []string{"sess-del-1"}) {
+			t.Fatalf("expected DeleteSessionMCPBridge called, got %v", runner.deletedMCPIDs)
+		}
+		if resets.Take("sess-del-1") {
+			t.Fatal("deleted session reset flag must be cleared")
+		}
+	})
+
+	t.Run("on_workspace_mutated_emits_notice_and_consumes_only_when_accepted", func(t *testing.T) {
+		st := openTestStore(t)
+		ws := t.TempDir()
+		sum, err := st.CreateInProject(ctx, "p1", ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &state.App{}
+		runner := newTestRunner()
+		resets := &ResetTracker{}
+		barrier := NewSessionSyncBarrier(SyncBarrierDeps{
+			App:      app,
+			Store:    st,
+			RunnerFn: func() Runner { return runner },
+			Resets:   resets,
+		})
+		barrier.OnWorkspaceMutated(ws, "a.go", "b.go")
+		if !app.AgentRuntime.Workflow.WorkspaceDirty.HasDirty(ws) {
+			t.Fatal("expected WorkspaceDirtyTracker marked dirty on UI thread")
+		}
+
+		eng := NewPluginTurnEngine(PluginEngineConfig{
+			Runner: runner, Store: st, Resets: resets, Barrier: barrier,
+			Model: state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
+		})
+
+		// 第一次尝试在受理前直接失败：绝不能消标！
+		var firstSys string
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			firstSys = req.SystemPromptAppend
+			return pluginapi.EngineTurnResult{}, errors.New("dial failed before start")
+		}
+		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{SessionID: sum.ID, Text: "try 1", Scope: workspace.Scope{CWD: ws}}, agent.TurnCallbacks{}); err == nil {
+			t.Fatal("expected pre-start failure")
+		}
+		if !strings.Contains(firstSys, "<workspace_reverted_notice>") || !strings.Contains(firstSys, "a.go") {
+			t.Fatalf("expected <workspace_reverted_notice> on first turn, got %q", firstSys)
+		}
+		if !app.AgentRuntime.Workflow.WorkspaceDirty.HasDirty(ws) {
+			t.Fatal("unaccepted turn must NOT consume dirty workspace markers")
+		}
+
+		// 第二次尝试成功受理，并在回合执行期间并发追加新脏路径 c.go：仅消标 a.go/b.go，保留 c.go！
+		var secondSys string
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			secondSys = req.SystemPromptAppend
+			barrier.OnWorkspaceMutated(ws, "c.go")
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "accepted"})
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "accepted"}, nil
+		}
+		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{SessionID: sum.ID, Text: "try 2", Scope: workspace.Scope{CWD: ws}}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("second turn failed: %v", err)
+		}
+		if !strings.Contains(secondSys, "<workspace_reverted_notice>") || !strings.Contains(secondSys, "b.go") {
+			t.Fatalf("expected notice resent on retry, got %q", secondSys)
+		}
+		rem := app.AgentRuntime.Workflow.WorkspaceDirty.PeekDirty(ws)
+		if !slices.Equal(rem, []string{"c.go"}) {
+			t.Fatalf("expected a.go/b.go consumed and concurrent c.go preserved, got %v", rem)
+		}
+	})
+
+	t.Run("on_session_truncated_single_vs_mixed_and_no_revert_cap", func(t *testing.T) {
+		st := openTestStore(t)
+		runner := newTestRunner()
+		resets := &ResetTracker{}
+		capsByAgent := map[string]pluginapi.EngineCapabilities{
+			"eng-a": {Revert: true, Fork: true},
+			"eng-b": {Revert: false, Fork: false},
+		}
+		barrier := NewSessionSyncBarrier(SyncBarrierDeps{
+			Store:        st,
+			RunnerFn:     func() Runner { return runner },
+			Resets:       resets,
+			CapsLookupFn: func(aid string) (pluginapi.EngineCapabilities, bool) { c, ok := capsByAgent[aid]; return c, ok },
+		})
+
+		// 1. 单连续外部 AgentID 且支持 Revert -> 发原生 action="revert"。
+		s1, _ := st.Create(ctx)
+		_, _ = st.AppendRecord(ctx, s1.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "u1"}}}})
+		_, _ = st.AppendRecord(ctx, s1.ID, session.Record{FromPlugin: "eng-a", Message: llm.Message{Role: llm.RoleAssistant, Provider: "eng-a", Content: []llm.Content{{Type: "text", Text: "a1"}}}})
+		barrier.OnSessionTruncated(ctx, s1.ID)
+		if len(runner.runCalls) != 1 || runner.runCalls[0].Action != "revert" || runner.runCalls[0].KeepTurns != 1 {
+			t.Fatalf("expected native revert action, got %+v", runner.runCalls)
+		}
+		if resets.Take(s1.ID) || len(runner.clearedByPlugin) != 0 {
+			t.Fatalf("successful native revert must not reset session or clear store")
+		}
+
+		// 2. 混合 A -> B -> A 历史（即使 A 支持 Revert！）-> 仅清目标插件 plug.a 的 session_store 并置 ResetSession=true。
+		s2, _ := st.Create(ctx)
+		for _, pair := range [][2]string{{"u1", "eng-a"}, {"u2", "eng-b"}, {"u3", "eng-a"}} {
+			_, _ = st.AppendRecord(ctx, s2.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: pair[0]}}}})
+			_, _ = st.AppendRecord(ctx, s2.ID, session.Record{FromPlugin: pair[1], Message: llm.Message{Role: llm.RoleAssistant, Provider: pair[1], Content: []llm.Content{{Type: "text", Text: "ok"}}}})
+		}
+		beforeCalls := len(runner.runCalls)
+		barrier.OnSessionTruncated(ctx, s2.ID)
+		if len(runner.runCalls) != beforeCalls {
+			t.Fatalf("mixed A->B->A history must NOT call native revert, got %+v", runner.runCalls[beforeCalls:])
+		}
+		if !resets.Take(s2.ID) {
+			t.Fatal("mixed A->B->A truncate must set ResetSession=true")
+		}
+		if !slices.Equal(runner.clearedByPlugin, []string{"plug.a:" + s2.ID}) || len(runner.clearedAll) != 0 {
+			t.Fatalf("mixed history truncate must clear ONLY target plugin store, got byPlugin=%v all=%v", runner.clearedByPlugin, runner.clearedAll)
+		}
+
+		// 3. 单连续引擎但不支持 Capabilities.Revert -> 仅清目标插件 plug.b 并置 ResetSession=true。
+		s3, _ := st.Create(ctx)
+		_, _ = st.AppendRecord(ctx, s3.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "u1"}}}})
+		_, _ = st.AppendRecord(ctx, s3.ID, session.Record{FromPlugin: "eng-b", Message: llm.Message{Role: llm.RoleAssistant, Provider: "eng-b", Content: []llm.Content{{Type: "text", Text: "b1"}}}})
+		barrier.OnSessionTruncated(ctx, s3.ID)
+		if !resets.Take(s3.ID) || runner.clearedByPlugin[len(runner.clearedByPlugin)-1] != "plug.b:"+s3.ID {
+			t.Fatalf("engine without Revert cap must target-clear plug.b and set ResetSession, cleared=%v", runner.clearedByPlugin)
+		}
+	})
+
+	t.Run("on_session_forked_native_vs_briefing", func(t *testing.T) {
+		st := openTestStore(t)
+		runner := newTestRunner()
+		capsByAgent := map[string]pluginapi.EngineCapabilities{
+			"eng-a": {Fork: true},
+			"eng-b": {Fork: false},
+		}
+		barrier := NewSessionSyncBarrier(SyncBarrierDeps{
+			Store:        st,
+			RunnerFn:     func() Runner { return runner },
+			Resets:       &ResetTracker{},
+			CapsLookupFn: func(aid string) (pluginapi.EngineCapabilities, bool) { c, ok := capsByAgent[aid]; return c, ok },
+		})
+
+		src, _ := st.Create(ctx)
+		_, _ = st.AppendRecord(ctx, src.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "u1"}}}})
+		_, _ = st.AppendRecord(ctx, src.ID, session.Record{FromPlugin: "eng-a", Message: llm.Message{Role: llm.RoleAssistant, Provider: "eng-a", Content: []llm.Content{{Type: "text", Text: "a1"}}}})
+		dst, err := st.Fork(ctx, src.ID, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		barrier.OnSessionForked(ctx, src.ID, dst.ID)
+		if len(runner.runCalls) != 1 || runner.runCalls[0].Action != "fork" || runner.runCalls[0].SourceSessionID != src.ID || runner.runCalls[0].KeepTurns != 1 {
+			t.Fatalf("expected native fork action for eng-a, got %+v", runner.runCalls)
+		}
+
+		// 不支持 Fork 能力时静默留待首轮 Briefing 交接，不发 action="fork"。
+		srcB, _ := st.Create(ctx)
+		_, _ = st.AppendRecord(ctx, srcB.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "u1"}}}})
+		_, _ = st.AppendRecord(ctx, srcB.ID, session.Record{FromPlugin: "eng-b", Message: llm.Message{Role: llm.RoleAssistant, Provider: "eng-b", Content: []llm.Content{{Type: "text", Text: "b1"}}}})
+		dstB, _ := st.Fork(ctx, srcB.ID, 1)
+		barrier.OnSessionForked(ctx, srcB.ID, dstB.ID)
+		if len(runner.runCalls) != 1 {
+			t.Fatalf("engine without Fork cap must fall back to briefing without sending fork RPC, got %+v", runner.runCalls)
+		}
+	})
+}
+
+func TestBudgetWatcherAsyncNonDeadlockingSteerWithTimeout(t *testing.T) {
+	// 模拟 stdio 事件读取循环持锁同步调用 ObserveEvent；SteerTurn 反向等待同一锁释放，
+	// 若 BudgetWatcher 同步调用 SteerTurn 必然死锁；异步独立 goroutine 必须零阻塞返回并成功执行。
+	var pumpMu sync.Mutex
+	var steerCalls atomic.Int32
+	steerDone := make(chan bool, 1)
+
+	w := NewBudgetWatcher(BudgetWatcherConfig{
+		ParentCtx:    context.Background(),
+		SoftLimit:    2,
+		SteerTimeout: 200 * time.Millisecond,
+		SteerFn: func(ctx context.Context, prompt string) error {
+			steerCalls.Add(1)
+			// 必须在独立 goroutine 中运行，等事件循环释放 pumpMu 后才能获取成功。
+			pumpMu.Lock()
+			pumpMu.Unlock()
+			_, hasDeadline := ctx.Deadline()
+			steerDone <- hasDeadline && strings.Contains(prompt, "budget")
+			return nil
+		},
+	})
+	defer w.Close()
+
+	pumpMu.Lock()
+	w.ObserveEvent(pluginapi.EngineTurnEvent{Kind: "tool_start"})
+	if w.Triggered() {
+		pumpMu.Unlock()
+		t.Fatal("must not trigger before reaching soft limit")
+	}
+	// 第二步触发软上限：如果此处同步调 SteerFn，会在 pumpMu.Lock() 处直接自锁。
+	w.ObserveEvent(pluginapi.EngineTurnEvent{Kind: "step_start"})
+	// 第三步不得重复触发。
+	w.ObserveEvent(pluginapi.EngineTurnEvent{Kind: "tool_start"})
+	pumpMu.Unlock()
+
+	select {
+	case ok := <-steerDone:
+		if !ok {
+			t.Fatal("expected timeout-bounded ctx and budget prompt")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async budget steer")
+	}
+	w.Wait()
+	if steerCalls.Load() != 1 {
+		t.Fatalf("budget steer must fire exactly once, got %d", steerCalls.Load())
+	}
+
+	// 验证 SteerTimeout 生效：卡死的 SteerTurn 会按时收到 ctx.Done()。
+	timedOut := make(chan error, 1)
+	w2 := NewBudgetWatcher(BudgetWatcherConfig{
+		ParentCtx:    context.Background(),
+		SoftLimit:    1,
+		SteerTimeout: 40 * time.Millisecond,
+		SteerFn: func(ctx context.Context, _ string) error {
+			<-ctx.Done()
+			timedOut <- ctx.Err()
+			return ctx.Err()
+		},
+	})
+	defer w2.Close()
+	w2.ObserveStep()
+	select {
+	case err := <-timedOut:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected DeadlineExceeded from bounded steer timeout, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for bounded steer timeout")
+	}
+	w2.Wait()
+}
+
+type runnerWithRegistry struct {
+	*testRunner
+	reg *extproviders.AgentRegistry
+}
+
+func (r *runnerWithRegistry) AgentRegistry() *extproviders.AgentRegistry { return r.reg }
+
+type recordingLifecycleEngine struct {
+	DefaultHarnessEngine
+	onDeleted func(sid string)
+}
+
+func (e *recordingLifecycleEngine) OnSessionDeleted(_ context.Context, sid string) error {
+	if e.onDeleted != nil {
+		e.onDeleted(sid)
+	}
+	return nil
+}

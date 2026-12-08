@@ -1,5 +1,5 @@
-// engines_wire.go 负责将 procstdio.Manager 能力路由、实例关闭子进程联动回收与外部执行引擎中心 EngineHub
-// 总装进 Runtime，并向桌面壳层暴露不泄漏 pkg/pluginapi 类型的纯 Go 标量引擎执行门面。
+// engines_wire.go 负责将 procstdio.Manager 代际路由、实例停止子进程精确回收与一等公民 AgentRegistry
+// 总装进 Runtime，并直接基于 pkg/pluginapi 零依赖值类型暴露外部引擎回合执行门面。
 package pluginruntime
 
 import (
@@ -19,11 +19,11 @@ import (
 func (rt *Runtime) initEngineAndProcSubsystems() {
 	rt.procMgr = procstdio.New(procstdio.Config{
 		DataDir: rt.dataDir,
-		OnEvent: func(pluginID string, ev pluginapi.ProcessStdioEvent) {
+		OnInstanceEvent: func(pluginID string, instanceGen uint64, ev pluginapi.ProcessStdioEvent) {
 			if rt.host == nil {
 				return
 			}
-			if err := rt.host.SendProcessStdioEvent(pluginID, ev); err != nil {
+			if err := rt.host.SendProcessStdioEventToGeneration(pluginID, instanceGen, ev); err != nil {
 				var perr *pluginapi.Error
 				if !errors.As(err, &perr) || (perr.Code != pluginapi.CodeNotFound && perr.Code != pluginapi.CodeProcessExited) {
 					rt.reportError("process.stdio:"+pluginID, err)
@@ -41,13 +41,18 @@ func (rt *Runtime) wireEngineHostCallbacks() {
 	if rt.host == nil {
 		return
 	}
-	rt.engineHub = extproviders.NewEngineHub(nil, rt.host)
-	rt.engineHub.SetBaseContext(rt.workerBaseCtx())
-	rt.engineHub.OnCWDCommandsChanged(rt.notifyEngineCommandsChanged)
-	rt.host.SetInstanceClosedCallback(func(pluginID, instanceGen string) {
+	rt.agentReg = extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{
+		Invoker: rt.host,
+		DataDir: rt.dataDir,
+		BaseCtx: rt.workerBaseCtx(),
+	})
+	rt.agentReg.OnCWDCommandsChanged(rt.notifyEngineCommandsChanged)
+	rt.host.SetInstanceStoppedCallback(func(pluginID string, instanceGen uint64) {
 		if rt.procMgr != nil {
-			rt.procMgr.ClosePlugin(pluginID)
+			rt.procMgr.CloseInstance(pluginID, instanceGen)
 		}
+	})
+	rt.host.SetInstanceClosedCallback(func(pluginID, instanceGen string) {
 		rt.notifyInstanceClosed(pluginID, instanceGen)
 	})
 }
@@ -59,18 +64,18 @@ func (rt *Runtime) closeEngineAndProcSubsystems() {
 	}
 }
 
-func (rt *Runtime) syncPluginEngine(pluginID string, active bool, runtimeKind pluginapi.RuntimeKind, engines []pluginapi.EngineDecl) {
+func (rt *Runtime) syncPluginEngine(pluginID string, active bool, runtimeKind pluginapi.RuntimeKind, meta extproviders.EnginePluginMeta, engines []pluginapi.EngineDecl) {
 	if !active && rt.procMgr != nil {
 		rt.procMgr.ClosePlugin(pluginID)
 	}
-	if rt.engineHub == nil {
+	if rt.agentReg == nil {
 		return
 	}
 	if active && len(engines) > 0 {
 		if runtimeKind == pluginapi.RuntimeNode {
 			rt.maybePrewarmManagedNode()
 		}
-		changed, err := rt.engineHub.SyncPluginEngines(pluginID, engines)
+		changed, err := rt.agentReg.SyncPlugin(pluginID, meta, engines)
 		if err != nil {
 			rt.reportError("engine register", err)
 		} else if changed {
@@ -82,7 +87,7 @@ func (rt *Runtime) syncPluginEngine(pluginID string, active bool, runtimeKind pl
 }
 
 // maybePrewarmManagedNode 在首次启用托管 Node 引擎插件且本地尚无锁定运行时时，以应用生命周期上下文后台单飞预热下载，
-// 避免首次下载被 5s/10s 短 RPC 超时反复掐断，并在落位后自动刷新 EngineHub 使模型立即出现在会话页。
+// 避免首次下载被 5s/10s 短 RPC 超时反复掐断，并在落位后自动刷新 AgentRegistry 使模型立即出现在会话页。
 func (rt *Runtime) maybePrewarmManagedNode() {
 	if rt == nil || !rt.managedNodeActive || rt.nodeRT == nil {
 		return
@@ -102,10 +107,10 @@ func (rt *Runtime) maybePrewarmManagedNode() {
 			}
 			return
 		}
-		if rt.engineHub == nil || ctx.Err() != nil {
+		if rt.agentReg == nil || ctx.Err() != nil {
 			return
 		}
-		for _, pid := range rt.engineHub.RefreshAll() {
+		for _, pid := range rt.agentReg.RefreshAll() {
 			rt.notifyProvidersChanged(pid)
 		}
 	}()
@@ -119,10 +124,10 @@ func (rt *Runtime) prunePluginEngine(pluginID string) {
 }
 
 func (rt *Runtime) removePluginEngine(pluginID string) {
-	if rt.engineHub == nil {
+	if rt.agentReg == nil {
 		return
 	}
-	changed, err := rt.engineHub.RemovePlugin(pluginID)
+	changed, err := rt.agentReg.RemovePlugin(pluginID)
 	if err != nil {
 		rt.reportError("engine unregister", err)
 	} else if changed {
@@ -130,12 +135,24 @@ func (rt *Runtime) removePluginEngine(pluginID string) {
 	}
 }
 
-// EngineHub 返回外部执行引擎聚合中心。
-func (rt *Runtime) EngineHub() *extproviders.EngineHub {
+// AgentRegistry 返回一等公民智能体引擎注册表。
+func (rt *Runtime) AgentRegistry() *extproviders.AgentRegistry {
 	if rt == nil {
 		return nil
 	}
-	return rt.engineHub
+	return rt.agentReg
+}
+
+// InstanceGen 返回指定插件当前活跃实例的单调代际号（未运行或不存在时返回 0）。
+func (rt *Runtime) InstanceGen(pluginID string) uint64 {
+	if rt == nil || rt.host == nil {
+		return 0
+	}
+	gen, ok := rt.host.InstanceGen(strings.TrimSpace(pluginID))
+	if !ok {
+		return 0
+	}
+	return gen
 }
 
 // ProcStdio 返回受控子进程管道管理器。
@@ -146,88 +163,64 @@ func (rt *Runtime) ProcStdio() *procstdio.Manager {
 	return rt.procMgr
 }
 
-// ResolveEngineProvider 根据供应商 ID 与托管标记解析对应的外部引擎插件与引擎标识。
+// ResolveEngineProvider 根据外部引擎 AgentID 与托管标记解析对应的外部引擎插件与引擎标识。
 func (rt *Runtime) ResolveEngineProvider(providerID, managedBy string) (pluginID, engineID string, ok bool) {
-	if rt == nil || rt.engineHub == nil {
+	if rt == nil || rt.agentReg == nil {
 		return "", "", false
 	}
-	return rt.engineHub.ResolveProvider(providerID, managedBy)
+	return rt.agentReg.ResolveProvider(providerID, managedBy)
 }
 
-// RunEngineTurn 发起一次外部执行引擎流式回合，并将上行流事件转换为纯 Go 标量结构投递给 onEvent。
-func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, in EngineTurnInput, onEvent func(EngineTurnEvent)) (EngineTurnOutput, error) {
-	if rt == nil || rt.engineHub == nil {
-		return EngineTurnOutput{}, pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
+// RunEngineTurn 直接使用 pkg/pluginapi 值类型发起外部执行引擎流式回合，零中间镜像拷贝。
+func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+	if rt == nil || rt.agentReg == nil {
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
 	}
-	req := pluginapi.EngineTurnRequest{
-		TurnID:             strings.TrimSpace(in.TurnID),
-		SessionID:          strings.TrimSpace(in.SessionID),
-		EngineID:           strings.TrimSpace(in.EngineID),
-		ModelID:            strings.TrimSpace(in.ModelID),
-		Text:               in.Text,
-		DisplayText:        in.DisplayText,
-		CWD:                in.CWD,
-		ExtraRoots:         sanitizeEngineExtraRoots(in.ExtraRoots),
-		PermissionMode:     in.PermissionMode,
-		ThinkingEffort:     in.ThinkingEffort,
-		ReadOnly:           in.ReadOnly,
-		Continue:           in.Continue,
-		Action:             strings.TrimSpace(in.Action),
-		ResetSession:       in.ResetSession,
-		KeepTurns:          in.KeepTurns,
-		SourceSessionID:    strings.TrimSpace(in.SourceSessionID),
-		SystemPromptAppend: in.SystemPromptAppend,
-		Briefing:           in.Briefing,
-	}
-	if len(in.Attachments) > 0 {
-		atts := make([]pluginapi.MediaRef, 0, len(in.Attachments))
-		for _, a := range in.Attachments {
-			uri := strings.TrimSpace(a.Ref)
+	req.TurnID = strings.TrimSpace(req.TurnID)
+	req.SessionID = strings.TrimSpace(req.SessionID)
+	req.EngineID = strings.TrimSpace(req.EngineID)
+	req.ModelID = strings.TrimSpace(req.ModelID)
+	req.Action = strings.TrimSpace(req.Action)
+	req.SourceSessionID = strings.TrimSpace(req.SourceSessionID)
+	req.ExtraRoots = sanitizeEngineExtraRoots(req.ExtraRoots)
+	if len(req.Attachments) > 0 {
+		atts := make([]pluginapi.MediaRef, 0, len(req.Attachments))
+		for _, a := range req.Attachments {
+			uri := strings.TrimSpace(a.URI)
 			if uri == "" {
 				continue
 			}
 			atts = append(atts, pluginapi.MediaRef{
 				URI:      uri,
 				MediaURI: strings.TrimSpace(a.MediaURI),
-				MimeType: strings.TrimSpace(a.MIME),
-				Alt:      strings.TrimSpace(a.Filename),
+				MimeType: strings.TrimSpace(a.MimeType),
+				Alt:      strings.TrimSpace(a.Alt),
 			})
 		}
 		req.Attachments = atts
 	}
-	if len(in.MCPServers) > 0 {
-		srvs := make([]pluginapi.EngineMCPServer, 0, len(in.MCPServers))
-		for _, s := range in.MCPServers {
+	if len(req.MCPServers) > 0 {
+		srvs := make([]pluginapi.EngineMCPServer, 0, len(req.MCPServers))
+		for _, s := range req.MCPServers {
 			var hdrs map[string]string
 			if len(s.Headers) > 0 {
 				hdrs = maps.Clone(s.Headers)
 			}
-			srvs = append(srvs, pluginapi.EngineMCPServer{Name: strings.TrimSpace(s.Name), URL: strings.TrimSpace(s.URL), Headers: hdrs})
+			srvs = append(srvs, pluginapi.EngineMCPServer{
+				Name:    strings.TrimSpace(s.Name),
+				URL:     strings.TrimSpace(s.URL),
+				Headers: hdrs,
+			})
 		}
 		req.MCPServers = srvs
 	}
 	var wireEvent func(pluginapi.EngineTurnEvent)
 	if onEvent != nil {
 		wireEvent = func(ev pluginapi.EngineTurnEvent) {
-			onEvent(EngineTurnEvent{
-				TurnID:       ev.TurnID,
-				SessionID:    ev.SessionID,
-				Kind:         ev.Kind,
-				Text:         ev.Text,
-				ToolCallID:   ev.ToolCallID,
-				ToolName:     ev.ToolName,
-				ToolInput:    bytes.Clone(ev.ToolInput),
-				ToolOutput:   ev.ToolOutput,
-				DiffPath:     ev.DiffPath,
-				DiffOld:      ev.DiffOld,
-				DiffNew:      ev.DiffNew,
-				IsError:      ev.IsError,
-				Attempt:      ev.Attempt,
-				MaxAttempts:  ev.MaxAttempts,
-				RetryAfterMs: ev.RetryAfterMs,
-				UsedTokens:   ev.UsedTokens,
-				WindowTokens: ev.WindowTokens,
-			})
+			if len(ev.ToolInput) > 0 {
+				ev.ToolInput = bytes.Clone(ev.ToolInput)
+			}
+			onEvent(ev)
 		}
 	}
 	extKnown := false
@@ -236,44 +229,32 @@ func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, in Engine
 		extKnown = known
 		if known && !supported {
 			if req.Action == "revert" || req.Action == "fork" {
-				return EngineTurnOutput{}, pluginapi.NewError(pluginapi.CodeUnsupported, "engine plugin does not advertise engine.ext.v1")
+				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "engine plugin does not advertise engine.ext.v1")
 			}
 			req.ExtraRoots = nil
 		}
 	}
-	res, err := rt.engineHub.RunTurn(ctx, pluginID, req, wireEvent)
+	res, err := rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
 	if err != nil && !extKnown && len(req.ExtraRoots) > 0 && isUnknownExtraRootsErr(err) {
 		req.ExtraRoots = nil
-		res, err = rt.engineHub.RunTurn(ctx, pluginID, req, wireEvent)
+		res, err = rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
 	}
 	if err != nil {
-		return EngineTurnOutput{}, normalizeEngineTurnErr(ctx, err)
+		return pluginapi.EngineTurnResult{}, normalizeEngineTurnErr(ctx, err)
 	}
-	return EngineTurnOutput{
-		StopReason:       res.StopReason,
-		ErrorMessage:     res.ErrorMessage,
-		Text:             res.Text,
-		Thinking:         res.Thinking,
-		InputTokens:      res.InputTokens,
-		OutputTokens:     res.OutputTokens,
-		CacheReadTokens:  res.CacheReadTokens,
-		CacheWriteTokens: res.CacheWriteTokens,
-	}, nil
+	return res, nil
 }
 
 // SteerEngineTurn 向运行中的外部引擎回合追加指令并返回插件受理状态。
-func (rt *Runtime) SteerEngineTurn(ctx context.Context, pluginID string, in EngineTurnSteerInput) (accepted bool, message string, err error) {
-	if rt == nil || rt.engineHub == nil {
+func (rt *Runtime) SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (accepted bool, message string, err error) {
+	if rt == nil || rt.agentReg == nil {
 		return false, "", pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
 	}
-	resp, err := rt.engineHub.SteerTurn(ctx, pluginID, pluginapi.EngineTurnSteerRequest{
-		TurnID:         strings.TrimSpace(in.TurnID),
-		SessionID:      strings.TrimSpace(in.SessionID),
-		EngineID:       strings.TrimSpace(in.EngineID),
-		Text:           in.Text,
-		PermissionMode: strings.TrimSpace(in.PermissionMode),
-		ReadOnly:       in.ReadOnly,
-	})
+	req.TurnID = strings.TrimSpace(req.TurnID)
+	req.SessionID = strings.TrimSpace(req.SessionID)
+	req.EngineID = strings.TrimSpace(req.EngineID)
+	req.PermissionMode = strings.TrimSpace(req.PermissionMode)
+	resp, err := rt.agentReg.SteerTurn(ctx, pluginID, req)
 	if err != nil {
 		return false, "", err
 	}
@@ -282,10 +263,10 @@ func (rt *Runtime) SteerEngineTurn(ctx context.Context, pluginID string, in Engi
 
 // CancelEngineTurn 请求取消正在运行的外部引擎回合。
 func (rt *Runtime) CancelEngineTurn(pluginID, turnID, sessionID, reason string) error {
-	if rt == nil || rt.engineHub == nil {
+	if rt == nil || rt.agentReg == nil {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
 	}
-	return rt.engineHub.CancelTurn(pluginID, pluginapi.EngineTurnCancelBody{
+	return rt.agentReg.CancelTurn(pluginID, pluginapi.EngineTurnCancelBody{
 		TurnID:    strings.TrimSpace(turnID),
 		SessionID: strings.TrimSpace(sessionID),
 		Reason:    strings.TrimSpace(reason),

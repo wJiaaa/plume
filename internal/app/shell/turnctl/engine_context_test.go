@@ -2,6 +2,8 @@ package turnctl
 
 import (
 	"context"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"slices"
 	"strings"
 	"testing"
@@ -44,7 +46,7 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 	ag := agent.NewKernel(nil, reg)
 
 	// 1. 顶层 Plan 模式：包含自定义指令、非默认语气、静态/动态钩子段与 Plan 规划指引。
-	topOut := buildEngineSystemPromptAppend(ag, agent.TurnRequest{
+	topOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
 		SessionID: "sess-top",
 		Scope:     workspace.Scope{CWD: "/ws/app", ExtraRoots: []string{"/ws/shared"}},
 		Prompt: agent.PromptConfig{
@@ -71,7 +73,7 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 	}
 
 	// 2. 子会话 + 默认语气：不重复拼接默认 friendly 语气，也不注入顶层 Plan 规划段。
-	childOut := buildEngineSystemPromptAppend(ag, agent.TurnRequest{
+	childOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
 		SessionID: "sess-child",
 		Scope:     workspace.Scope{CWD: "/ws/app"},
 		Prompt: agent.PromptConfig{
@@ -93,7 +95,7 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 }
 
 func TestBuildEngineBriefingForkAndPerf200Messages(t *testing.T) {
-	if got := buildEngineBriefing(nil, maxEngineBriefingBytes); got != "" {
+	if got := turnengine.BuildBriefing(nil, turnengine.MaxBriefingBytes); got != "" {
 		t.Fatalf("empty history must yield empty briefing, got %q", got)
 	}
 
@@ -123,16 +125,16 @@ func TestBuildEngineBriefingForkAndPerf200Messages(t *testing.T) {
 	var out string
 	for i := 0; i < 9; i++ {
 		start := time.Now()
-		out = buildEngineBriefing(msgs, maxEngineBriefingBytes)
+		out = turnengine.BuildBriefing(msgs, turnengine.MaxBriefingBytes)
 		samples = append(samples, time.Since(start))
 	}
 	slices.Sort(samples)
 	p95 := samples[len(samples)-1]
-	t.Logf("buildEngineBriefing(200 msgs ~1MiB): p95=%v bytes=%d", p95, len(out))
+	t.Logf("turnengine.BuildBriefing(200 msgs ~1MiB): p95=%v bytes=%d", p95, len(out))
 	if p95 >= 15*time.Millisecond {
-		t.Fatalf("buildEngineBriefing P95 exceeded 15ms budget: %v", p95)
+		t.Fatalf("turnengine.BuildBriefing P95 exceeded 15ms budget: %v", p95)
 	}
-	if len(out) > maxEngineBriefingBytes {
+	if len(out) > turnengine.MaxBriefingBytes {
 		t.Fatalf("briefing exceeded 64 KiB budget: %d", len(out))
 	}
 	if !utf8.ValidString(out) {
@@ -145,10 +147,10 @@ func TestBuildEngineBriefingForkAndPerf200Messages(t *testing.T) {
 
 func TestRunPluginEngineTurnPopulatesSystemPromptAndForkBriefing(t *testing.T) {
 	runner := newMockEngineRunner()
-	var gotReq EngineTurnRequest
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	var gotReq pluginapi.EngineTurnRequest
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		gotReq = req
-		return EngineTurnResult{StopReason: "done", Text: "ok"}, nil
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -201,13 +203,13 @@ type mockEngineRunnerWithMCP struct {
 	lastBoundRO bool
 }
 
-func (m *mockEngineRunnerWithMCP) BindTurnMCPBridge(sessionID, turnID string, _ bool, readOnly bool, _ *agent.ToolContext) (EngineMCPServer, bool, error) {
+func (m *mockEngineRunnerWithMCP) BindTurnMCPBridge(sessionID, turnID, _ string, _ uint64, _ bool, readOnly, _ bool, _ []string, _ *agent.ToolContext) (pluginapi.EngineMCPServer, bool, error) {
 	m.bindCalls++
 	m.lastBoundRO = readOnly
 	if !m.hasTools {
-		return EngineMCPServer{}, false, nil
+		return pluginapi.EngineMCPServer{}, false, nil
 	}
-	return EngineMCPServer{
+	return pluginapi.EngineMCPServer{
 		Name:    "plume",
 		URL:     "http://127.0.0.1:45678/mcp/" + sessionID,
 		Headers: map[string]string{"Authorization": "Bearer tok-" + turnID},
@@ -218,13 +220,15 @@ func (m *mockEngineRunnerWithMCP) UnbindTurnMCPBridge(_, _ string) {
 	m.unbindCalls++
 }
 
+func (m *mockEngineRunnerWithMCP) DeleteSessionMCPBridge(string) {}
+
 func TestRunPluginEngineTurnBindsAndUnbindsMCPBridge(t *testing.T) {
 	base := newMockEngineRunner()
 	runner := &mockEngineRunnerWithMCP{mockEngineRunner: base, hasTools: true}
-	var gotReq EngineTurnRequest
-	base.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	var gotReq pluginapi.EngineTurnRequest
+	base.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		gotReq = req
-		return EngineTurnResult{StopReason: "done", Text: "ok"}, nil
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
 	sum, err := st.Create(context.Background())
@@ -277,7 +281,7 @@ func TestEngineContextReviewRegressions(t *testing.T) {
 	ag := agent.NewKernel(nil, reg)
 
 	// 1. Hook.SystemPrompt 必须收集且排在 PromptHook.StaticPromptSections 之前（修复 B4）。
-	sysOut := buildEngineSystemPromptAppend(ag, agent.TurnRequest{
+	sysOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
 		SessionID: "sess-1",
 		Scope:     workspace.Scope{CWD: "/ws/demo"},
 	}, false)
@@ -288,15 +292,15 @@ func TestEngineContextReviewRegressions(t *testing.T) {
 	}
 
 	// 2. resolveEffectiveTurnReadOnly 必须识别只读子智能体钩子（修复 B3a）。
-	if !resolveEffectiveTurnReadOnly(context.Background(), nil, ag, "sess-ro-sub", false) {
+	if !turnengine.ResolveEffectiveTurnReadOnly(context.Background(), nil, ag, "sess-ro-sub", false) {
 		t.Fatal("expected read-only subagent session to resolve effReadOnly=true even when planMode=false")
 	}
-	if resolveEffectiveTurnReadOnly(context.Background(), nil, ag, "sess-rw", false) {
+	if turnengine.ResolveEffectiveTurnReadOnly(context.Background(), nil, ag, "sess-rw", false) {
 		t.Fatal("expected normal session to stay read-write")
 	}
 
-	// 3. buildEngineToolContext 必须经 NewExternalToolContext 绑定 Registry，使 BeforeToolApprove 钩子生效（修复 B3b）。
-	tc := buildEngineToolContext(context.Background(), "turn-ctx-1", nil, ag, nil, agent.TurnRequest{
+	// 3. BuildToolContext 必须经 NewExternalToolContext 绑定 Registry，使 BeforeToolApprove 钩子生效（修复 B3b）。
+	tc := turnengine.BuildToolContext(context.Background(), "turn-ctx-1", nil, ag, nil, agent.TurnRequest{
 		SessionID:  "sess-1",
 		Permission: agent.PermissionAsk,
 		Scope:      workspace.Scope{CWD: "/ws/demo"},
@@ -312,8 +316,8 @@ func TestEngineContextReviewRegressions(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "收到截图"}}},
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "继续分析"}}},
 	}
-	trimmed := trimContinueDuplicateUserMsg(prior, agent.TurnRequest{Continue: true, Text: "继续分析"})
-	briefing := buildEngineBriefing(trimmed, maxEngineBriefingBytes)
+	trimmed := turnengine.TrimContinueDuplicateUserMsg(prior, agent.TurnRequest{Continue: true, Text: "继续分析"})
+	briefing := turnengine.BuildBriefing(trimmed, turnengine.MaxBriefingBytes)
 	if !strings.Contains(briefing, "[User] [Image]") {
 		t.Fatalf("expected image-only prior message placeholder in briefing, got:\n%s", briefing)
 	}

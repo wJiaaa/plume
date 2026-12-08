@@ -297,12 +297,10 @@ func (a *app) wireDesktopHosts() {
 		ContextUsageForSession: func(sid string) (state.ContextUsageInfo, bool) {
 			return chatcomposer.ContextUsageForSession(s, &a.chat.composer, sid)
 		},
-		CurrentContextUsage:       func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
-		DeleteAllArchivedSessions: func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },
-		ExecuteDeliveryUndo:       func() { turnhost.ExecuteDeliveryUndo(s, &a.turnHost) },
-		ExecuteRevertWithFiles: func(undoFiles bool) {
-			turnhost.ExecuteRevertWithFiles(s, &a.turnHost, undoFiles, a.turns.StartTurn)
-		},
+		CurrentContextUsage:          func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
+		DeleteAllArchivedSessions:    func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },
+		ExecuteDeliveryUndo:          a.executeDeliveryUndoWithBarrier,
+		ExecuteRevertWithFiles:       a.executeRevertWithFilesWithBarrier,
 		HasActiveStudioSkin:          func() bool { _, ok := panelskinstudio.ActiveStudioSkin(s); return ok },
 		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
 		IsSessionVisible:             bind1R(s, deskwin.IsSessionVisible),

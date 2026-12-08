@@ -6,6 +6,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/core/agent"
 	"plume/internal/plugin/runtime/mcpbridge"
 )
@@ -40,10 +42,18 @@ func (rt *Runtime) BindMCPBridgeAgent(ag *agent.Kernel) {
 
 // BindTurnMCPBridge 为外部引擎活跃回合分配或复用按会话鉴权的回环 HTTP MCP 端点。
 // 若经会话过滤器与只读门控裁剪后可用工具数为 0，返回 ok=false 且不启动监听。
-func (rt *Runtime) BindTurnMCPBridge(sessionID, turnID string, isTopLevel, readOnly bool, tc *agent.ToolContext) (EngineMCPServer, bool, error) {
+// 注：pluginID/instanceGen/planMode/nativeTools 参数预留给 W3.B 扩展的 mcpbridge.TurnBinding 接线，合流后直接透传。
+func (rt *Runtime) BindTurnMCPBridge(
+	sessionID, turnID, pluginID string,
+	instanceGen uint64,
+	isTopLevel, readOnly, planMode bool,
+	nativeTools []string,
+	tc *agent.ToolContext,
+) (pluginapi.EngineMCPServer, bool, error) {
 	if rt == nil || rt.mcpBridge == nil {
-		return EngineMCPServer{}, false, nil
+		return pluginapi.EngineMCPServer{}, false, nil
 	}
+	_, _, _, _ = pluginID, instanceGen, planMode, nativeTools
 	ep, ok, err := rt.mcpBridge.BindTurn(mcpbridge.TurnBinding{
 		SessionID:  sessionID,
 		TurnID:     turnID,
@@ -52,9 +62,9 @@ func (rt *Runtime) BindTurnMCPBridge(sessionID, turnID string, isTopLevel, readO
 		ToolCtx:    tc,
 	})
 	if err != nil || !ok {
-		return EngineMCPServer{}, false, err
+		return pluginapi.EngineMCPServer{}, false, err
 	}
-	return EngineMCPServer{
+	return pluginapi.EngineMCPServer{
 		Name:    ep.Name,
 		URL:     ep.URL,
 		Headers: ep.Headers,

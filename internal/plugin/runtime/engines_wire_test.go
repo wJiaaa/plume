@@ -28,6 +28,8 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/providers"
 	pluginhost "plume/internal/plugin/host"
+	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/plugin/runtime/procstdio"
 )
@@ -336,13 +338,20 @@ func TestEngineWiringProcStdioRoutingAndInstanceCloseCleanup(t *testing.T) {
 	helperPath := makeEngineWiringHelperBin(t, helperName)
 	rt, launcher, reg := setupEngineWireRuntime(t, pluginID, helperName)
 
-	// 1. 验证 HostAPI 升级为 v2.1 且 EngineHub 同步至 providers.Registry。
-	provID := extproviders.EngineProviderID(pluginID, "coder")
+	// 1. 验证外部引擎注册至一等公民 AgentRegistry 且不再向 providers.Registry 注入假供应商。
+	provID := extproviders.AgentID(pluginID, "coder")
 	if gotPID, gotEID, ok := rt.ResolveEngineProvider(provID, ""); !ok || gotPID != pluginID || gotEID != "coder" {
 		t.Fatalf("ResolveEngineProvider(%q) = (%q, %q, %v)", provID, gotPID, gotEID, ok)
 	}
-	if len(reg.Providers()) != 1 || reg.Providers()[0].ID != provID {
-		t.Fatalf("expected engine provider synced in Registry, got %+v", reg.Providers())
+	if len(reg.Providers()) != 0 {
+		t.Fatalf("AgentRegistry must not inject fake engine providers into providers.Registry, got %+v", reg.Providers())
+	}
+	info, ok := rt.AgentRegistry().FindAgent(provID)
+	if !ok || info.PluginID != pluginID || info.EngineID != "coder" {
+		t.Fatalf("expected agent %q in AgentRegistry, got ok=%v info=%+v", provID, ok, info)
+	}
+	if models := rt.AgentRegistry().ModelsForAgent(provID); len(models) != 1 || models[0].Model.ModelID != "coder-1" {
+		t.Fatalf("expected engine model fetched via AgentRegistry, got %+v", models)
 	}
 	launcher.mu.Lock()
 	sel := launcher.selectedAPI[pluginID]
@@ -463,18 +472,18 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 
 	var (
 		evMu   sync.Mutex
-		events []EngineTurnEvent
+		events []pluginapi.EngineTurnEvent
 	)
 	type turnOutcome struct {
-		out EngineTurnOutput
+		out pluginapi.EngineTurnResult
 		err error
 	}
 	doneCh := make(chan turnOutcome, 1)
 	go func() {
-		out, err := rt.RunEngineTurn(context.Background(), pluginID, EngineTurnInput{
+		out, err := rt.RunEngineTurn(context.Background(), pluginID, pluginapi.EngineTurnRequest{
 			TurnID: "turn-wire-1", SessionID: "sess-turn-1", EngineID: "coder", ModelID: "coder-1", Text: "ship feature",
-			Attachments: []EngineMediaRef{{Ref: "media://att-1", MIME: "image/png", Filename: "screen.png", Bytes: 128}},
-		}, func(ev EngineTurnEvent) {
+			Attachments: []pluginapi.MediaRef{{URI: "media://att-1", MimeType: "image/png", Alt: "screen.png"}},
+		}, func(ev pluginapi.EngineTurnEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -490,7 +499,7 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 		t.Fatal("timed out waiting for turn capabilities")
 	}
 
-	accepted, msg, err := rt.SteerEngineTurn(context.Background(), pluginID, EngineTurnSteerInput{
+	accepted, msg, err := rt.SteerEngineTurn(context.Background(), pluginID, pluginapi.EngineTurnSteerRequest{
 		TurnID: "turn-wire-1", SessionID: "sess-turn-1", EngineID: "coder", Text: "add docs",
 	})
 	e2eMust(t, err, "SteerEngineTurn")
@@ -513,13 +522,13 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 	if outcome.out.StopReason != "done" || outcome.out.Text != "final answer" ||
 		outcome.out.InputTokens != 100 || outcome.out.OutputTokens != 50 ||
 		outcome.out.CacheReadTokens != 20 || outcome.out.CacheWriteTokens != 5 {
-		t.Fatalf("unexpected EngineTurnOutput: %+v", outcome.out)
+		t.Fatalf("unexpected EngineTurnResult: %+v", outcome.out)
 	}
 	if approvedPlugin != pluginID || askedQuestion != "Proceed with migration?" {
 		t.Fatalf("unexpected tool context dispatch: approvedPlugin=%q askedQuestion=%q", approvedPlugin, askedQuestion)
 	}
 	evMu.Lock()
-	gotEvents := append([]EngineTurnEvent(nil), events...)
+	gotEvents := append([]pluginapi.EngineTurnEvent(nil), events...)
 	evMu.Unlock()
 	if len(gotEvents) != 1 || gotEvents[0].Kind != "thinking" || gotEvents[0].Text != "plan..." {
 		t.Fatalf("unexpected streamed EngineTurnEvents: %+v", gotEvents)
@@ -560,8 +569,10 @@ func TestEngineWiringDisableAndRuntimeCloseReapProcStdio(t *testing.T) {
 	_, err = rt.InvokeCapability(ctx, pluginID, pluginapi.CapProcessStdio, "spawn", "", spawnPayload)
 	e2eMust(t, err, "spawn before disable")
 	e2eMust(t, rt.SetPluginEnabled(ctx, pluginID, false), "disable engine plugin")
-	if rt.ProcStdio().ActiveCount(pluginID) != 0 || len(reg.Providers()) != 0 {
-		t.Fatalf("expected cleanup on disable: active=%d providers=%+v", rt.ProcStdio().ActiveCount(pluginID), reg.Providers())
+	provID := extproviders.AgentID(pluginID, "coder")
+	_, stillRegistered := rt.AgentRegistry().FindAgent(provID)
+	if rt.ProcStdio().ActiveCount(pluginID) != 0 || stillRegistered || len(reg.Providers()) != 0 {
+		t.Fatalf("expected cleanup on disable: active=%d registered=%v providers=%+v", rt.ProcStdio().ActiveCount(pluginID), stillRegistered, reg.Providers())
 	}
 	select {
 	case id := <-changedCh:
@@ -588,4 +599,66 @@ func TestEngineWiringDisableAndRuntimeCloseReapProcStdio(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected procstdio.Manager closed after Runtime.Close")
 	}
+}
+
+func TestEngineWiringCapExtAgentsInjectionAndPerPluginSessionStoreClear(t *testing.T) {
+	const pluginID, otherPluginID, helperName = "vendor.engine-capext", "vendor.other-plug", "mock-engine-cli"
+	rt, _, _ := setupEngineWireRuntime(t, pluginID, helperName)
+
+	// 1. BindExtendedCapabilities 未显式填 deps.Agents 时自动注入 rt.AgentRegistry()，使 engine.list 立即生效。
+	rt.BindExtendedCapabilities(capext.Deps{})
+	var listed []capext.EngineListItem
+	for _, a := range rt.AgentRegistry().ListAgents() {
+		listed = append(listed, capext.EngineListItem{ID: a.ID, PluginID: a.PluginID})
+	}
+	if len(listed) != 2 || listed[0].ID != extproviders.DefaultHarnessID || listed[1].PluginID != pluginID {
+		t.Fatalf("expected builtin + external agent in AgentRegistry, got %+v", listed)
+	}
+	raw, err := rt.CapRouter().Invoke(context.Background(), capgate.Request{
+		Caller:     capgate.CallerIdentity{PluginID: pluginID, Capabilities: []pluginapi.CapabilityGrant{{Name: capext.CapEngineList}}},
+		Capability: capext.CapEngineList,
+		Action:     "list",
+	})
+	e2eMust(t, err, "capext engine.list")
+	var listResp struct {
+		Agents []capext.EngineListItem `json:"agents"`
+	}
+	e2eMust(t, json.Unmarshal(raw, &listResp), "unmarshal engine.list")
+	if len(listResp.Agents) != 2 || listResp.Agents[0].ID != extproviders.DefaultHarnessID || listResp.Agents[1].PluginID != pluginID {
+		t.Fatalf("unexpected engine.list result: %+v", listResp.Agents)
+	}
+
+	// 2. ClearPluginSessionStoreForPlugin 仅删除目标插件的 session-store 文件并仅通知该插件，不误删同会话其他插件数据。
+	_ = rt.AgentRegistry().ModelsForAgent(extproviders.AgentID(pluginID, "coder"))
+	sid := "sess-scoped-clear-1"
+	p1File := filepath.Join(rt.dataDir, "plugin-data", pluginID, "session-store", sid+".json")
+	p2File := filepath.Join(rt.dataDir, "plugin-data", otherPluginID, "session-store", sid+".json")
+	e2eMust(t, os.MkdirAll(filepath.Dir(p1File), 0o700), "mkdir p1")
+	e2eMust(t, os.MkdirAll(filepath.Dir(p2File), 0o700), "mkdir p2")
+	e2eMust(t, os.WriteFile(p1File, []byte(`{"remote":"r1"}`), 0o600), "write p1")
+	e2eMust(t, os.WriteFile(p2File, []byte(`{"remote":"r2"}`), 0o600), "write p2")
+
+	var synced []string
+	var syncMu sync.Mutex
+	rt.mu.Lock()
+	rt.stateSyncFn = func(_ context.Context, pid string, body pluginapi.StateSyncBody) error {
+		syncMu.Lock()
+		synced = append(synced, pid+":"+body.Scope+":"+body.SessionID)
+		syncMu.Unlock()
+		return nil
+	}
+	rt.mu.Unlock()
+
+	e2eMust(t, rt.ClearPluginSessionStoreForPlugin(context.Background(), pluginID, sid), "ClearPluginSessionStoreForPlugin")
+	if _, err := os.Stat(p1File); !os.IsNotExist(err) {
+		t.Fatalf("target plugin session store file must be removed, err=%v", err)
+	}
+	if _, err := os.Stat(p2File); err != nil {
+		t.Fatalf("other plugin session store file must remain intact, err=%v", err)
+	}
+	e2eWaitUntil(t, 2*time.Second, "state.sync fired only for target plugin", func() bool {
+		syncMu.Lock()
+		defer syncMu.Unlock()
+		return len(synced) == 1 && synced[0] == pluginID+":sessionStore:"+sid
+	})
 }

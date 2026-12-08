@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -237,37 +239,27 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 
 const engineSteerTimeout = 5 * time.Second
 
-type activeEngineRun struct {
-	turnID         string
-	pluginID       string
-	engineID       string
-	sessionID      string
-	permissionMode string
-	readOnly       bool
-	acc            *engineTurnAcc
-}
-
-func (t *Controller) registerActiveEngine(run activeEngineRun) {
-	if t != nil && run.sessionID != "" {
-		t.activeEngines.Store(run.sessionID, run)
+func (t *Controller) registerActiveEngine(run turnengine.ActiveRun) {
+	if t != nil && run.SessionID != "" {
+		t.activeEngines.Store(run.SessionID, run)
 	}
 }
 
-func (t *Controller) unregisterActiveEngine(run activeEngineRun) {
-	if t != nil && run.sessionID != "" {
-		t.activeEngines.CompareAndDelete(run.sessionID, run)
+func (t *Controller) unregisterActiveEngine(run turnengine.ActiveRun) {
+	if t != nil && run.SessionID != "" {
+		t.activeEngines.CompareAndDelete(run.SessionID, run)
 	}
 }
 
-func (t *Controller) lookupActiveEngine(sessionID string) (activeEngineRun, bool) {
+func (t *Controller) lookupActiveEngine(sessionID string) (turnengine.ActiveRun, bool) {
 	if t == nil || sessionID == "" {
-		return activeEngineRun{}, false
+		return turnengine.ActiveRun{}, false
 	}
 	v, ok := t.activeEngines.Load(sessionID)
 	if !ok {
-		return activeEngineRun{}, false
+		return turnengine.ActiveRun{}, false
 	}
-	run, ok := v.(activeEngineRun)
+	run, ok := v.(turnengine.ActiveRun)
 	return run, ok
 }
 
@@ -308,10 +300,10 @@ func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item sess
 	rt.Spawn(func() {
 		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 		defer cancel()
-		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.pluginID, EngineTurnSteerRequest{
-			TurnID:         run.turnID,
-			SessionID:      run.sessionID,
-			EngineID:       run.engineID,
+		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
+			TurnID:         run.TurnID,
+			SessionID:      run.SessionID,
+			EngineID:       run.EngineID,
 			Text:           steerText,
 			PermissionMode: permMode,
 			ReadOnly:       &readOnly,
@@ -324,16 +316,16 @@ func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item sess
 	return true
 }
 
-func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *state.SessionView, run activeEngineRun, item session.QueueItem) {
+func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *state.SessionView, run turnengine.ActiveRun, item session.QueueItem) {
 	rt := t.App.RT
-	sessionops.MarkHumanSteer(rt, run.sessionID)
-	if run.acc != nil {
-		if handled, userSeq, postFn := run.acc.acceptSteer(parentCtx, rt.Store, run.sessionID, item); handled {
-			if rt.Agent != nil && run.sessionID != "" && item.ID != "" {
-				rt.Agent.DeliveryBus().RemoveSteered(run.sessionID, item.ID)
+	sessionops.MarkHumanSteer(rt, run.SessionID)
+	if run.Acc != nil {
+		if handled, userSeq, postFn := run.Acc.AcceptSteer(parentCtx, rt.Store, run.SessionID, item); handled {
+			if rt.Agent != nil && run.SessionID != "" && item.ID != "" {
+				rt.Agent.DeliveryBus().RemoveSteered(run.SessionID, item.ID)
 			}
-			if run.sessionID != "" && item.ID != "" {
-				t.RemoveQueueItemDB(run.sessionID, item.ID)
+			if run.SessionID != "" && item.ID != "" {
+				t.RemoveQueueItemDB(run.SessionID, item.ID)
 			}
 			if postFn != nil {
 				postFn()
@@ -345,7 +337,7 @@ func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *s
 			return
 		}
 	}
-	userSeq := persistSteeredEngineUserMessage(parentCtx, rt.Store, run.sessionID, item)
+	userSeq := turnengine.PersistSteeredUserMessage(parentCtx, rt.Store, run.SessionID, item)
 	t.dispatchSteeredBubbleToView(view, item, userSeq)
 }
 

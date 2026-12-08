@@ -4,6 +4,7 @@ package turnctl
 import (
 	"context"
 	"encoding/json"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,7 @@ func TestPluginEngineNonGitPreWriteSnapshotAndUndo(t *testing.T) {
 	}
 
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		inputRaw, _ := json.Marshal(map[string]any{
 			"path": "existing.txt",
 			"changes": []map[string]any{
@@ -40,34 +41,34 @@ func TestPluginEngineNonGitPreWriteSnapshotAndUndo(t *testing.T) {
 				{"path": ".env", "kind": "update"},
 			},
 		})
-		emit(EngineTurnEvent{
+		emit(pluginapi.EngineTurnEvent{
 			Kind:       "tool_start",
 			ToolCallID: "fc-codex-1",
 			ToolName:   "edit",
 			ToolInput:  inputRaw,
 		})
 		if err := os.WriteFile(existingPath, []byte("new-content\n"), 0o644); err != nil {
-			return EngineTurnResult{}, err
+			return pluginapi.EngineTurnResult{}, err
 		}
 		if err := os.WriteFile(createdPath, []byte("brand-new\n"), 0o644); err != nil {
-			return EngineTurnResult{}, err
+			return pluginapi.EngineTurnResult{}, err
 		}
 		if err := os.Remove(deletedPath); err != nil {
-			return EngineTurnResult{}, err
+			return pluginapi.EngineTurnResult{}, err
 		}
 		if err := os.WriteFile(secretPath, []byte("API_KEY=new\n"), 0o600); err != nil {
-			return EngineTurnResult{}, err
+			return pluginapi.EngineTurnResult{}, err
 		}
 		// 模拟真实 Codex 行为：tool_done 仅带 DiffPath，DiffOld 与 DiffNew 均为空。
-		emit(EngineTurnEvent{
+		emit(pluginapi.EngineTurnEvent{
 			Kind:       "tool_done",
 			ToolCallID: "fc-codex-1",
 			ToolName:   "edit",
 			ToolOutput: "applied patch",
 			DiffPath:   "existing.txt",
 		})
-		emit(EngineTurnEvent{Kind: "text", Text: "修改完成。"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "修改完成。"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -121,16 +122,16 @@ func TestPluginEngineNonGitPreWriteSnapshotAndUndo(t *testing.T) {
 	if err := os.WriteFile(fileB, []byte("b1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		inRaw, _ := json.Marshal(map[string]any{
 			"changes": []map[string]any{{"path": "multi_a.txt"}, {"path": "multi_b.txt"}},
 		})
-		emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "fc-m", ToolName: "edit", ToolInput: inRaw})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "fc-m", ToolName: "edit", ToolInput: inRaw})
 		_ = os.WriteFile(fileA, []byte("a2\n"), 0o644)
 		_ = os.WriteFile(fileB, []byte("b2\n"), 0o644)
-		emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "fc-m", ToolName: "edit", DiffPath: "multi_a.txt", DiffOld: "a1\n", DiffNew: "a2\n"})
-		emit(EngineTurnEvent{Kind: "text", Text: "done"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "fc-m", ToolName: "edit", DiffPath: "multi_a.txt", DiffOld: "a1\n", DiffNew: "a2\n"})
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "done"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 	tc.StartTurn(view, "多文件单 DiffPath", nil, false, engModel)
 	waitCond(t, updates, "第二轮完成", func() bool {

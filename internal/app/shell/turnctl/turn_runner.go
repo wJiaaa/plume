@@ -16,12 +16,14 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -111,9 +113,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 	var titleModel agent.Model
 	var titleProv, titleModID string
 	var titlePricing *llm.ModelPricing
-	wantAutoTitle := false
-	wantEngineAutoTitle := false
-	titleText := text
+	wantAutoTitle, wantEngineAutoTitle, titleText := false, false, text
 	if displayText != "" {
 		titleText = displayText
 	}
@@ -282,7 +282,8 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 				sessionops.RemoveQueueItemMemory(view, itemID)
 			},
 		}
-		effReadOnly := resolveEffectiveTurnReadOnly(ctx, store, turnAgent, sessionID, planModeSnap)
+		effReadOnly := turnengine.ResolveEffectiveTurnReadOnly(ctx, store, turnAgent, sessionID, planModeSnap)
+		recomputePerm := t.buildTurnPermRecomputer(rt, sessionID, promptParentID, modelSnap.Name, globalProjectSnap, basePermSnap, defaultPermSnap)
 		res, err := t.executeTurn(ctx, store, turnAgent, turnModel, modelSnap, agent.TurnRequest{
 			SessionID:           sessionID,
 			Text:                text,
@@ -321,7 +322,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 			RemoveQueueItem: func(itemID string) {
 				t.RemoveQueueItemDB(sessionID, itemID)
 			},
-		}, turnhost.BuildTurnCallbacks(deps))
+		}, turnhost.BuildTurnCallbacks(deps), recomputePerm)
 		// 先于主线程 FinishReply 归还总线世代，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
 		finishBusTurn()
 		persistedChatCWD := finalizeTurnChatWorkspace(store, sessionID, scopeSnap, chatWSSnap)
@@ -379,7 +380,7 @@ func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
 		return
 	}
 	mdl, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
-	if !ok || mdl.Route == llm.ProviderRoutePluginEngine {
+	if !ok || !enginecaps.SupportsIdleCompaction(mdl) {
 		return
 	}
 	used := 0

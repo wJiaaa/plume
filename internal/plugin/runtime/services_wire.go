@@ -69,8 +69,8 @@ func (rt *Runtime) wireHostCallbacks() {
 		if ph != nil {
 			ph.OnProviderChanged(pluginID, body)
 		}
-		if rt.engineHub != nil {
-			rt.engineHub.OnProviderChanged(pluginID)
+		if rt.agentReg != nil {
+			rt.agentReg.OnProviderChanged(pluginID)
 		}
 		if rt.baseCtx == nil || rt.baseCtx.Err() == nil {
 			rt.notifyProvidersChanged(pluginID)
@@ -113,9 +113,6 @@ func (rt *Runtime) BindProviderRegistry(reg *providers.Registry) {
 	rt.mu.Lock()
 	rt.providerHub = ph
 	rt.mu.Unlock()
-	if rt.engineHub != nil {
-		rt.engineHub.BindRegistry(reg)
-	}
 	rt.syncSubsystems()
 }
 
@@ -130,6 +127,9 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	}
 	if deps.ResourceBridge == nil && rt.host != nil {
 		deps.ResourceBridge = hostResourceBridge{host: rt.host}
+	}
+	if deps.Agents == nil && rt.agentReg != nil {
+		deps.Agents = rt.agentReg
 	}
 	rt.manifestResMu.Lock()
 	capext.RegisterAll(rt.capRouter, deps)

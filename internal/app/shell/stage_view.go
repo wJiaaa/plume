@@ -2,9 +2,11 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"runtime"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,12 +14,12 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/turnctl"
+	turnengine "plume/internal/app/shell/turnctl/engine"
+	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
@@ -319,82 +321,76 @@ func (a *app) makeStagePaneRenderer(p theme.Palette, rightPad float32) func(stat
 	}
 }
 
-type pluginEngineBackend interface {
-	ResolveEngineProvider(providerID, managedBy string) (string, string, bool)
-	BindTurnToolContext(turnID string, tc *agent.ToolContext)
-	UnbindTurnToolContext(turnID string)
-	RunEngineTurn(ctx context.Context, pluginID string, in pluginruntime.EngineTurnInput, onEvent func(pluginruntime.EngineTurnEvent)) (pluginruntime.EngineTurnOutput, error)
-	SteerEngineTurn(ctx context.Context, pluginID string, in pluginruntime.EngineTurnSteerInput) (bool, string, error)
-	CancelEngineTurn(pluginID, turnID, sessionID, reason string) error
-	BindTurnMCPBridge(sessionID, turnID string, isTopLevel, readOnly bool, tc *agent.ToolContext) (pluginruntime.EngineMCPServer, bool, error)
-	UnbindTurnMCPBridge(sessionID, turnID string)
-	ClearPluginSessionStore(ctx context.Context, sessionID string) error
+func newPluginEngineRunner(rt *pluginruntime.Runtime) turnengine.Runner {
+	return turnengine.NewRuntimeRunner(rt)
 }
 
-var (
-	_ pluginEngineBackend           = (*pluginruntime.Runtime)(nil)
-	_ turnctl.EngineRunner          = (*pluginEngineRunner)(nil)
-	_ turnctl.EngineMCPBridge       = (*pluginEngineRunner)(nil)
-	_ turnctl.EngineActionRunner    = (*pluginEngineRunner)(nil)
-	_ turnctl.EngineSessionResetter = (*pluginEngineRunner)(nil)
-)
+func (a *app) wireSessionSyncBarrier() {
+	s := &a.App
+	if s.RT == nil || a.turns == nil {
+		return
+	}
+	lifeCtx := cmp.Or(s.RT.LifeCtx, context.Background())
+	barrier := a.turns.SyncBarrier()
+	s.RT.OnSessionTruncated = func(sid string) { barrier.OnSessionTruncated(lifeCtx, sid) }
+	s.RT.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
+	if s.RT.Store != nil {
+		s.RT.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) })
+	}
+}
 
-type pluginEngineRunner struct{ rt pluginEngineBackend }
+func (a *app) makeSyncOpenPanelsWithBarrier() func(bool) {
+	s := &a.App
+	lastBranch := map[string]string{}
+	return func(force bool) {
+		panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force)
+		cwd := s.CurrentSessionCWD()
+		if cur := s.Workspace.BranchCache[cwd].Current; cwd != "" && cur != "" {
+			if prev, seen := lastBranch[cwd]; seen && prev != cur {
+				a.notifyBranchWorkspaceMutated(cwd)
+			}
+			lastBranch[cwd] = cur
+		}
+		turnhost.OnWorkspaceOrSessionChanged(s, s.CurrentID, cwd)
+	}
+}
 
-func newPluginEngineRunner(rt *pluginruntime.Runtime) turnctl.EngineRunner {
-	if rt == nil {
-		return nil
+func (a *app) executeDeliveryUndoWithBarrier() {
+	s := &a.App
+	if req := s.AgentRuntime.Workflow.UndoConfirm; req != nil && strings.TrimSpace(req.CWD) != "" && a.turns != nil {
+		var paths []string
+		if p := strings.TrimSpace(req.Single); p != "" {
+			paths = []string{p}
+		} else if mgr := s.AgentRuntime.Workflow.FileChanges; mgr != nil && mgr.Store != nil {
+			for _, id := range req.ChangeIDs {
+				if rec, err := mgr.Store.Load(req.SessionID, id); err == nil && rec.Path != "" {
+					paths = append(paths, rec.Path)
+				}
+			}
+		}
+		a.turns.SyncBarrier().OnWorkspaceMutated(req.CWD, paths...)
 	}
-	return &pluginEngineRunner{rt: rt}
+	turnhost.ExecuteDeliveryUndo(s, &a.turnHost)
 }
-func (r *pluginEngineRunner) ResolveEngine(p, m string) (string, string, bool) {
-	return r.rt.ResolveEngineProvider(p, m)
-}
-func (r *pluginEngineRunner) BindTurnToolContext(id string, tc *agent.ToolContext) {
-	r.rt.BindTurnToolContext(id, tc)
-}
-func (r *pluginEngineRunner) UnbindTurnToolContext(id string) { r.rt.UnbindTurnToolContext(id) }
-func (r *pluginEngineRunner) ClearPluginSessionStore(ctx context.Context, sid string) error {
-	return r.rt.ClearPluginSessionStore(ctx, sid)
-}
-func (r *pluginEngineRunner) SteerEngineTurn(ctx context.Context, pid string, req turnctl.EngineTurnSteerRequest) (bool, string, error) {
-	return r.rt.SteerEngineTurn(ctx, pid, pluginruntime.EngineTurnSteerInput(req))
-}
-func (r *pluginEngineRunner) CancelEngineTurn(pid, tid, sid, reason string) error {
-	return r.rt.CancelEngineTurn(pid, tid, sid, reason)
-}
-func (r *pluginEngineRunner) BindTurnMCPBridge(sid, tid string, top, ro bool, tc *agent.ToolContext) (turnctl.EngineMCPServer, bool, error) {
-	srv, ok, err := r.rt.BindTurnMCPBridge(sid, tid, top, ro, tc)
-	return turnctl.EngineMCPServer(srv), ok, err
-}
-func (r *pluginEngineRunner) UnbindTurnMCPBridge(sid, tid string) { r.rt.UnbindTurnMCPBridge(sid, tid) }
-func (r *pluginEngineRunner) RunEngineActionTurn(ctx context.Context, pid string, req turnctl.EngineTurnRequest, action string, resetSession bool, onEv func(turnctl.EngineTurnEvent)) (turnctl.EngineTurnResult, error) {
-	req.Action, req.ResetSession = action, resetSession
-	return r.RunEngineTurn(ctx, pid, req, onEv)
-}
-func (r *pluginEngineRunner) RunEngineTurn(ctx context.Context, pid string, req turnctl.EngineTurnRequest, onEv func(turnctl.EngineTurnEvent)) (turnctl.EngineTurnResult, error) {
-	atts, mcps := make([]pluginruntime.EngineMediaRef, len(req.Attachments)), make([]pluginruntime.EngineMCPServer, len(req.MCPServers))
-	for i, a := range req.Attachments {
-		atts[i] = pluginruntime.EngineMediaRef(a)
-	}
-	for i, m := range req.MCPServers {
-		mcps[i] = pluginruntime.EngineMCPServer(m)
-	}
-	var emit func(pluginruntime.EngineTurnEvent)
-	if onEv != nil {
-		emit = func(ev pluginruntime.EngineTurnEvent) {
-			onEv(turnctl.EngineTurnEvent{
-				TurnID: ev.TurnID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text, ToolCallID: ev.ToolCallID, ToolName: ev.ToolName,
-				ToolInput: ev.ToolInput, ToolOutput: ev.ToolOutput, DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError,
-				Attempt: ev.Attempt, MaxAttempts: ev.MaxAttempts, RetryAfterMs: ev.RetryAfterMs, UsedTokens: ev.UsedTokens, WindowTokens: ev.WindowTokens,
-			})
+
+func (a *app) executeRevertWithFilesWithBarrier(undoFiles bool) {
+	s := &a.App
+	if undoFiles && a.turns != nil {
+		if st := s.AgentRuntime.Workflow.RevertModal; st != nil && !st.Checking && !st.Submitting && strings.TrimSpace(st.CWD) != "" {
+			var paths []string
+			for _, f := range st.Plan.Files {
+				if p := strings.TrimSpace(f.Path); p != "" {
+					paths = append(paths, p)
+				}
+			}
+			a.turns.SyncBarrier().OnWorkspaceMutated(st.CWD, paths...)
 		}
 	}
-	res, err := r.rt.RunEngineTurn(ctx, pid, pluginruntime.EngineTurnInput{
-		TurnID: req.TurnID, SessionID: req.SessionID, EngineID: req.EngineID, ModelID: req.ModelID, Text: req.Text, DisplayText: req.DisplayText,
-		CWD: req.CWD, ExtraRoots: req.ExtraRoots, PermissionMode: req.PermissionMode, ThinkingEffort: req.ThinkingEffort, ReadOnly: req.ReadOnly,
-		Continue: req.Continue, Action: req.Action, ResetSession: req.ResetSession, KeepTurns: req.KeepTurns, SourceSessionID: req.SourceSessionID,
-		Attachments: atts, SystemPromptAppend: req.SystemPromptAppend, Briefing: req.Briefing, MCPServers: mcps,
-	}, emit)
-	return turnctl.EngineTurnResult(res), err
+	turnhost.ExecuteRevertWithFiles(s, &a.turnHost, undoFiles, a.turns.StartTurn)
+}
+
+func (a *app) notifyBranchWorkspaceMutated(cwd string) {
+	if a != nil && a.turns != nil && strings.TrimSpace(cwd) != "" {
+		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, ".git/HEAD")
+	}
 }

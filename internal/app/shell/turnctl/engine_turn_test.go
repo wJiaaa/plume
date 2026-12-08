@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"os"
 	"path/filepath"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,11 +38,11 @@ type mockEngineRunner struct {
 	engineID     string
 	bound        map[string]*agent.ToolContext
 	unbound      map[string]bool
-	runCalls     []EngineTurnRequest
-	steerCalls   []EngineTurnSteerRequest
+	runCalls     []pluginapi.EngineTurnRequest
+	steerCalls   []pluginapi.EngineTurnSteerRequest
 	cancelCalls  []string
-	onRun        func(ctx context.Context, pluginID string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error)
-	onSteer      func(ctx context.Context, pluginID string, req EngineTurnSteerRequest) (bool, string, error)
+	onRun        func(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
+	onSteer      func(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (bool, string, error)
 	onCancel     func(pluginID, turnID, sessionID, reason string) error
 	cancelSignal chan string
 }
@@ -83,7 +85,7 @@ func (m *mockEngineRunner) wasUnbound(turnID string) bool {
 	return m.unbound[turnID] && m.bound[turnID] == nil
 }
 
-func (m *mockEngineRunner) RunEngineTurn(ctx context.Context, pluginID string, req EngineTurnRequest, onEvent func(EngineTurnEvent)) (EngineTurnResult, error) {
+func (m *mockEngineRunner) RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 	m.mu.Lock()
 	m.runCalls = append(m.runCalls, req)
 	fn := m.onRun
@@ -91,10 +93,10 @@ func (m *mockEngineRunner) RunEngineTurn(ctx context.Context, pluginID string, r
 	if fn != nil {
 		return fn(ctx, pluginID, req, onEvent)
 	}
-	return EngineTurnResult{StopReason: "done"}, nil
+	return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 }
 
-func (m *mockEngineRunner) SteerEngineTurn(ctx context.Context, pluginID string, req EngineTurnSteerRequest) (bool, string, error) {
+func (m *mockEngineRunner) SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 	m.mu.Lock()
 	m.steerCalls = append(m.steerCalls, req)
 	fn := m.onSteer
@@ -120,7 +122,7 @@ func (m *mockEngineRunner) CancelEngineTurn(pluginID, turnID, sessionID, reason 
 	return nil
 }
 
-func newEngineTestHarness(t *testing.T, runner EngineRunner) (*Controller, *sessionctl.Controller, *state.App, *session.Store, chan func(), state.ComposerModel) {
+func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, *sessionctl.Controller, *state.App, *session.Store, chan func(), state.ComposerModel) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := session.Open(context.Background(), filepath.Join(dir, "sessions.db"))
@@ -142,7 +144,9 @@ func newEngineTestHarness(t *testing.T, runner EngineRunner) (*Controller, *sess
 	engModel := state.ComposerModel{
 		Id: "eng-prov/coder-v1", ProviderID: "eng-prov", ModelID: "coder-v1", Name: "Coder Engine",
 		Provider: "External Engine", ContextTokens: 128000, SupportsThinking: true, SupportsTools: true,
-		Route: llm.ProviderRoutePluginEngine, ManagedBy: "demo.engine.plugin",
+		AgentID: "eng-prov", PluginID: "demo.engine.plugin", ManagedBy: "demo.engine.plugin",
+		EngineModelMode: pluginapi.EngineModelModeOwnModels,
+		EngineCaps:      pluginapi.EngineCapabilities{Compact: true, AutoTitle: true, OneshotText: true, Revert: true, Fork: true, Steer: true, CWDCommands: true, MCPBridge: true, ContextEstimate: true},
 	}
 	a := &state.App{
 		RT: rt, DataDir: dir, NewModel: func(magpie.Gateway, string) agent.Model { return stubTitleModel{} },
@@ -184,22 +188,22 @@ func drainUpdates(updates chan func()) {
 
 func TestPluginEngineFullStreamingAndSQLiteReplay(t *testing.T) {
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, pluginID string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, pluginID string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		if pluginID != "demo.engine.plugin" || req.EngineID != "runner-main" || req.ModelID != "coder-v1" {
 			t.Errorf("引擎路由参数不匹配: plugin=%q engine=%q model=%q", pluginID, req.EngineID, req.ModelID)
 		}
-		emit(EngineTurnEvent{Kind: "thinking", Text: "先分析"})
-		emit(EngineTurnEvent{Kind: "thinking", Text: "依赖关系"})
-		emit(EngineTurnEvent{Kind: "tool_use_start", ToolCallID: "call-1", ToolName: "read"})
-		emit(EngineTurnEvent{Kind: "tool_use_delta", ToolCallID: "call-1", Text: `{"path":"main.go"}`})
-		emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-1", ToolName: "read", ToolInput: json.RawMessage(`{"path":"main.go"}`)})
-		emit(EngineTurnEvent{Kind: "tool_output_delta", ToolCallID: "call-1", ToolOutput: "package main\n"})
-		emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-1", ToolName: "read", ToolOutput: "package main\nfunc main(){}", IsError: false})
-		emit(EngineTurnEvent{Kind: "retry", Attempt: 1, MaxAttempts: 3, RetryAfterMs: 1200, Text: "temporary busy"})
-		emit(EngineTurnEvent{Kind: "context_estimate", UsedTokens: 12345, WindowTokens: 128000})
-		emit(EngineTurnEvent{Kind: "text", Text: "已完成分析，"})
-		emit(EngineTurnEvent{Kind: "text", Text: "一切正常。"})
-		return EngineTurnResult{
+		emit(pluginapi.EngineTurnEvent{Kind: "thinking", Text: "先分析"})
+		emit(pluginapi.EngineTurnEvent{Kind: "thinking", Text: "依赖关系"})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_use_start", ToolCallID: "call-1", ToolName: "read"})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_use_delta", ToolCallID: "call-1", Text: `{"path":"main.go"}`})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-1", ToolName: "read", ToolInput: json.RawMessage(`{"path":"main.go"}`)})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_output_delta", ToolCallID: "call-1", ToolOutput: "package main\n"})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-1", ToolName: "read", ToolOutput: "package main\nfunc main(){}", IsError: false})
+		emit(pluginapi.EngineTurnEvent{Kind: "retry", Attempt: 1, MaxAttempts: 3, RetryAfterMs: 1200, Text: "temporary busy"})
+		emit(pluginapi.EngineTurnEvent{Kind: "context_estimate", UsedTokens: 12345, WindowTokens: 128000})
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已完成分析，"})
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "一切正常。"})
+		return pluginapi.EngineTurnResult{
 			StopReason: "done", InputTokens: 1000, OutputTokens: 250, CacheReadTokens: 400, CacheWriteTokens: 50,
 		}, nil
 	}
@@ -270,7 +274,7 @@ func TestPluginEngineToolContextApprovalAndHumanBinding(t *testing.T) {
 		gotHumanReq     workflow.HumanRequest
 		gotHumanPayload string
 	)
-	runner.onRun = func(ctx context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(ctx context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		capturedTurnID = req.TurnID
 		bound := runner.boundContext(req.TurnID)
 		if bound == nil {
@@ -301,7 +305,7 @@ func TestPluginEngineToolContextApprovalAndHumanBinding(t *testing.T) {
 			t.Fatalf("AskHuman 返回错误: %v", err)
 		}
 		gotHumanPayload = string(hResp.Payload)
-		return EngineTurnResult{StopReason: "done", Text: "审批与提问已完成"}, nil
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "审批与提问已完成"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -346,15 +350,15 @@ func TestPluginEngineLiveSteerAcceptedAndFallback(t *testing.T) {
 		runner := newMockEngineRunner()
 		started := make(chan struct{})
 		release := make(chan struct{})
-		steerCalled := make(chan EngineTurnSteerRequest, 1)
+		steerCalled := make(chan pluginapi.EngineTurnSteerRequest, 1)
 		var runCount atomic.Int32
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			runCount.Add(1)
 			close(started)
 			<-release
-			return EngineTurnResult{StopReason: "done", Text: "已融合插话完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "已融合插话完成"}, nil
 		}
-		runner.onSteer = func(_ context.Context, _ string, req EngineTurnSteerRequest) (bool, string, error) {
+		runner.onSteer = func(_ context.Context, _ string, req pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 			steerCalled <- req
 			return true, "accepted", nil
 		}
@@ -405,7 +409,7 @@ func TestPluginEngineLiveSteerAcceptedAndFallback(t *testing.T) {
 			runTexts []string
 			runCount atomic.Int32
 		)
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			n := runCount.Add(1)
 			mu.Lock()
 			runTexts = append(runTexts, req.Text)
@@ -413,12 +417,12 @@ func TestPluginEngineLiveSteerAcceptedAndFallback(t *testing.T) {
 			if n == 1 {
 				close(firstStarted)
 				<-releaseFirst
-				return EngineTurnResult{StopReason: "done", Text: "第一轮完成"}, nil
+				return pluginapi.EngineTurnResult{StopReason: "done", Text: "第一轮完成"}, nil
 			}
-			return EngineTurnResult{StopReason: "done", Text: "续发完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "续发完成"}, nil
 		}
 		var steerAttempts atomic.Int32
-		runner.onSteer = func(_ context.Context, _ string, _ EngineTurnSteerRequest) (bool, string, error) {
+		runner.onSteer = func(_ context.Context, _ string, _ pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 			defer func() { steerDone <- struct{}{} }()
 			if steerAttempts.Add(1) == 1 {
 				return false, "not supported", nil
@@ -474,10 +478,10 @@ func TestPluginEngineLiveSteerAcceptedAndFallback(t *testing.T) {
 func TestPluginEngineCancelBeforeFirstTokenSkipsEmptyAssistant(t *testing.T) {
 	runner := newMockEngineRunner()
 	started := make(chan struct{})
-	runner.onRun = func(ctx context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(ctx context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		close(started)
 		<-ctx.Done()
-		return EngineTurnResult{StopReason: "aborted"}, ctx.Err()
+		return pluginapi.EngineTurnResult{StopReason: "aborted"}, ctx.Err()
 	}
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -522,8 +526,8 @@ func TestPluginEngineCancelBeforeFirstTokenSkipsEmptyAssistant(t *testing.T) {
 
 func TestPluginEngineErrorStopReasonPersistsFailure(t *testing.T) {
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
-		return EngineTurnResult{StopReason: "error", ErrorMessage: "upstream engine crashed"}, nil
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		return pluginapi.EngineTurnResult{StopReason: "error", ErrorMessage: "upstream engine crashed"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -596,15 +600,15 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 	runner := newMockEngineRunner()
 	var (
-		gotReq        EngineTurnRequest
+		gotReq        pluginapi.EngineTurnRequest
 		boundReadOnly bool
 	)
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		gotReq = req
 		if bound := runner.boundContext(req.TurnID); bound != nil {
 			boundReadOnly = bound.EffectiveReadOnly
 		}
-		return EngineTurnResult{StopReason: "done", Text: "checked"}, nil
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "checked"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -640,13 +644,13 @@ func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 	if len(gotReq.Attachments) != 3 {
 		t.Fatalf("附件数量不符: %+v", gotReq.Attachments)
 	}
-	if gotReq.Attachments[0].Ref != filepath.Join(mediaDir, "clip123.png") || gotReq.Attachments[0].MediaURI != "media://_session/clip123.png" {
+	if gotReq.Attachments[0].URI != filepath.Join(mediaDir, "clip123.png") || gotReq.Attachments[0].MediaURI != "media://_session/clip123.png" {
 		t.Fatalf("剪贴板相对路径未正确解析: %+v", gotReq.Attachments[0])
 	}
-	if gotReq.Attachments[1].Ref != filepath.Join(mediaDir, "local456.jpg") || gotReq.Attachments[1].MediaURI != "media://_session/local456.jpg" {
+	if gotReq.Attachments[1].URI != filepath.Join(mediaDir, "local456.jpg") || gotReq.Attachments[1].MediaURI != "media://_session/local456.jpg" {
 		t.Fatalf("session-media 绝对路径未补齐 MediaURI: %+v", gotReq.Attachments[1])
 	}
-	if gotReq.Attachments[2].Ref != "/workspace/README.md" || gotReq.Attachments[2].MediaURI != "" {
+	if gotReq.Attachments[2].URI != "/workspace/README.md" || gotReq.Attachments[2].MediaURI != "" {
 		t.Fatalf("普通工作区文件附件不应带 _session MediaURI: %+v", gotReq.Attachments[2])
 	}
 }
@@ -659,12 +663,12 @@ func TestPluginEngineToolDoneDiffPreviewAndNonGitSnapshot(t *testing.T) {
 	}
 
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-		emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-diff", ToolName: "edit", ToolInput: json.RawMessage(`{"path":"notes.txt"}`)})
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-diff", ToolName: "edit", ToolInput: json.RawMessage(`{"path":"notes.txt"}`)})
 		if err := os.WriteFile(filepath.Join(req.CWD, "notes.txt"), []byte("after\n"), 0o644); err != nil {
-			return EngineTurnResult{}, err
+			return pluginapi.EngineTurnResult{}, err
 		}
-		emit(EngineTurnEvent{
+		emit(pluginapi.EngineTurnEvent{
 			Kind:       "tool_done",
 			ToolCallID: "call-diff",
 			ToolName:   "edit",
@@ -673,8 +677,8 @@ func TestPluginEngineToolDoneDiffPreviewAndNonGitSnapshot(t *testing.T) {
 			DiffOld:    "before\n",
 			DiffNew:    "after\n",
 		})
-		emit(EngineTurnEvent{Kind: "text", Text: "已更新 notes.txt"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已更新 notes.txt"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -728,12 +732,12 @@ func TestPluginEngineToolDoneDiffPreviewAndNonGitSnapshot(t *testing.T) {
 
 func TestPluginEngineContextEstimateWindowTokensAndPersistence(t *testing.T) {
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-		emit(EngineTurnEvent{Kind: "context_estimate", UsedTokens: 4096})
-		emit(EngineTurnEvent{Kind: "context_estimate", WindowTokens: 1048576})
-		emit(EngineTurnEvent{Kind: "context_estimate", UsedTokens: 8192})
-		emit(EngineTurnEvent{Kind: "text", Text: "1M 窗口估算已回报"})
-		return EngineTurnResult{StopReason: "done"}, nil
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		emit(pluginapi.EngineTurnEvent{Kind: "context_estimate", UsedTokens: 4096})
+		emit(pluginapi.EngineTurnEvent{Kind: "context_estimate", WindowTokens: 1048576})
+		emit(pluginapi.EngineTurnEvent{Kind: "context_estimate", UsedTokens: 8192})
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "1M 窗口估算已回报"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -774,10 +778,10 @@ func TestPluginEngineContextEstimateWindowTokensAndPersistence(t *testing.T) {
 func TestPluginEngineStreamedSessionTitleRespectsTitleEdited(t *testing.T) {
 	t.Run("updates_title_when_not_manually_edited", func(t *testing.T) {
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "session_title", Text: "  修复外部引擎Diff预览  "})
-			emit(EngineTurnEvent{Kind: "text", Text: "已完成"})
-			return EngineTurnResult{StopReason: "done"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "session_title", Text: "  修复外部引擎Diff预览  "})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已完成"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -803,10 +807,10 @@ func TestPluginEngineStreamedSessionTitleRespectsTitleEdited(t *testing.T) {
 
 	t.Run("does_not_overwrite_when_title_edited", func(t *testing.T) {
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "session_title", Text: "外部引擎推送的新标题"})
-			emit(EngineTurnEvent{Kind: "text", Text: "已完成"})
-			return EngineTurnResult{StopReason: "done"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "session_title", Text: "外部引擎推送的新标题"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已完成"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -842,13 +846,13 @@ func TestPluginEngineMarkSessionResetConsumedOnceAndPreservedOnImmediateFailure(
 	runner := newMockActionResetEngineRunner()
 	var seenResets []bool
 	attempt := 0
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		attempt++
 		seenResets = append(seenResets, req.ResetSession)
 		if attempt == 1 {
-			return EngineTurnResult{}, errors.New("rpc transport unavailable")
+			return pluginapi.EngineTurnResult{}, errors.New("rpc transport unavailable")
 		}
-		return EngineTurnResult{StopReason: "done", Text: "ok"}, nil
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)

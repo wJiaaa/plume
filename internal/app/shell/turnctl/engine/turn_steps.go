@@ -1,5 +1,5 @@
-// engine_turn_steps.go 实现外部插件引擎的步边界状态机、并发未结清步队列与按步 SQLite 持久化。
-package turnctl
+// turn_steps.go 实现外部引擎步边界状态机、未结清步保序、中断 tool_use 合成 interrupted tool_result 与配对原子落盘。
+package engine
 
 import (
 	"cmp"
@@ -9,6 +9,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/state"
@@ -52,11 +54,11 @@ func (s *engineStepSnap) allToolsDone() bool {
 	return true
 }
 
-func (acc *engineTurnAcc) hasContentLocked() bool {
+func (acc *TurnAcc) hasContentLocked() bool {
 	return acc.thinking.Len() > 0 || acc.text.Len() > 0 || len(acc.toolOrder) > 0
 }
 
-func (acc *engineTurnAcc) takeStepSnapLocked() *engineStepSnap {
+func (acc *TurnAcc) takeStepSnapLocked() *engineStepSnap {
 	snap := &engineStepSnap{
 		stepIdx:     acc.stepIdx,
 		startedAt:   acc.startedAt,
@@ -73,10 +75,7 @@ func (acc *engineTurnAcc) takeStepSnapLocked() *engineStepSnap {
 	return snap
 }
 
-// advanceStepLocked 将当前非空步收口并推进到下一步：
-// 前序无未结清步且本步工具均已完成时立即落盘并回调 OnStepSaved + OnStepStart；
-// 否则先入 FIFO 队列保序并立即发 OnStepStart，确保并发工具场景下正文仍落在工具下方。
-func (acc *engineTurnAcc) advanceStepLocked(ctx context.Context) func() {
+func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 	if !acc.hasContentLocked() {
 		return nil
 	}
@@ -100,7 +99,7 @@ func (acc *engineTurnAcc) advanceStepLocked(ctx context.Context) func() {
 	}
 }
 
-func (acc *engineTurnAcc) findPendingToolLocked(id string) *engineToolAcc {
+func (acc *TurnAcc) findPendingToolLocked(id string) *engineToolAcc {
 	if id == "" {
 		return nil
 	}
@@ -117,7 +116,7 @@ type savedStepSeq struct {
 	seq     int
 }
 
-func (acc *engineTurnAcc) makeStepSavedPostFn(saved []savedStepSeq) func() {
+func (acc *TurnAcc) makeStepSavedPostFn(saved []savedStepSeq) func() {
 	if len(saved) == 0 || acc.cb.OnStepSaved == nil {
 		return nil
 	}
@@ -129,7 +128,7 @@ func (acc *engineTurnAcc) makeStepSavedPostFn(saved []savedStepSeq) func() {
 	}
 }
 
-func (acc *engineTurnAcc) flushCompletedPendingStepsLocked(ctx context.Context) func() {
+func (acc *TurnAcc) flushCompletedPendingStepsLocked(ctx context.Context) func() {
 	var saved []savedStepSeq
 	for len(acc.pendingSteps) > 0 && acc.pendingSteps[0].allToolsDone() {
 		snap := acc.pendingSteps[0]
@@ -141,7 +140,7 @@ func (acc *engineTurnAcc) flushCompletedPendingStepsLocked(ctx context.Context) 
 	return acc.makeStepSavedPostFn(saved)
 }
 
-func (acc *engineTurnAcc) flushAllPendingStepsLocked(ctx context.Context) (func(), error) {
+func (acc *TurnAcc) flushAllPendingStepsLocked(ctx context.Context) (func(), error) {
 	var (
 		firstErr error
 		saved    []savedStepSeq
@@ -159,17 +158,14 @@ func (acc *engineTurnAcc) flushAllPendingStepsLocked(ctx context.Context) (func(
 	return acc.makeStepSavedPostFn(saved), firstErr
 }
 
-// applyCompactionEventLocked 处理外部引擎回合中途发出的自动压缩事件：更新上下文估算、持久化 CompactionRun 并回传回调闭包。
-func (acc *engineTurnAcc) applyCompactionEventLocked(ctx context.Context, ev EngineTurnEvent) func() {
+func (acc *TurnAcc) applyCompactionEventLocked(ctx context.Context, ev pluginapi.EngineTurnEvent) func() {
 	nowMs := time.Now().UnixMilli()
-	status := "done"
-	errText := ""
+	status, errText := "done", ""
 	if ev.IsError {
-		status = "failed"
-		errText = strings.TrimSpace(ev.Text)
+		status, errText = "failed", strings.TrimSpace(ev.Text)
 	}
 	run := session.CompactionRun{
-		ID:       fmt.Sprintf("cmp-engine-%d-%d", nowMs, engineTurnSeq.Add(1)),
+		ID:       fmt.Sprintf("cmp-engine-%d-%d", nowMs, turnSeq.Add(1)),
 		At:       nowMs,
 		AfterSeq: acc.lastReplySeq,
 		Manual:   false,
@@ -179,7 +175,7 @@ func (acc *engineTurnAcc) applyCompactionEventLocked(ctx context.Context, ev Eng
 	}
 	var estPtr *session.ContextEstimate
 	if ev.UsedTokens > 0 || ev.WindowTokens > 0 {
-		est := mergeEngineContextEstimate(acc.lastEstimate, ev.UsedTokens, ev.WindowTokens)
+		est := MergeContextEstimate(acc.lastEstimate, ev.UsedTokens, ev.WindowTokens)
 		est.At = nowMs
 		est.Compacted = !ev.IsError
 		acc.lastEstimate = &est
@@ -211,7 +207,13 @@ func (acc *engineTurnAcc) applyCompactionEventLocked(ctx context.Context, ev Eng
 	}
 }
 
-func (acc *engineTurnAcc) persistStepSnapLocked(
+type batchRecordAppender interface {
+	AppendRecords(ctx context.Context, sessionID string, recs []session.Record) (int, error)
+}
+
+// persistStepSnapLocked 对任意中断未完成的 tool_use 自动补齐合成 interrupted tool_result，
+// 并将 Assistant(tool_use) + User(tool_result) + 执行 AgentID 原子配对落盘（优先单事务批量接口，回落时出错即截断回滚）。
+func (acc *TurnAcc) persistStepSnapLocked(
 	ctx context.Context,
 	snap *engineStepSnap,
 	stopReason, errMsg string,
@@ -235,10 +237,21 @@ func (acc *engineTurnAcc) persistStepSnapLocked(
 		content = append(content, tc.callBlock())
 		if tc.result != nil {
 			toolResults = append(toolResults, *tc.result)
+			continue
 		}
+		// 中断未完成的 tool_use 自动补齐合成 interrupted tool_result，保证历史 1:1 配对不断裂。
+		toolResults = append(toolResults, llm.Content{
+			Type:      "tool_result",
+			ToolUseID: tc.id,
+			Name:      tc.name,
+			Result:    "Tool execution was interrupted.",
+			IsError:   true,
+			Status:    "stopped",
+			Summary:   "interrupted",
+		})
 	}
 	msg := llm.Message{
-		Role: llm.RoleAssistant, Content: content, Provider: acc.model.ProviderID, Model: acc.model.ModelID,
+		Role: llm.RoleAssistant, Content: content, Provider: acc.agentID, Model: acc.model.ModelID,
 		Usage: usage, StopReason: stopReason, ErrorMessage: errMsg,
 		StartedAt: snap.startedAt, FirstWordAt: snap.firstWordAt, FinishedAt: nowMs, Timestamp: nowMs,
 		FileChanges: fileChanges,
@@ -247,16 +260,37 @@ func (acc *engineTurnAcc) persistStepSnapLocked(
 		return msg, -1, nil
 	}
 	saveCtx := context.WithoutCancel(ctx)
-	seq, err := acc.store.AppendReturningSeq(saveCtx, acc.sessionID, msg)
+	assistantRec := session.Record{Message: msg, FromPlugin: acc.agentID}
+	if len(toolResults) == 0 {
+		seq, err := acc.store.AppendRecord(saveCtx, acc.sessionID, assistantRec)
+		if err != nil {
+			return msg, -1, err
+		}
+		acc.lastReplySeq = seq
+		return msg, seq, nil
+	}
+	toolRec := session.Record{
+		Message:    llm.Message{Role: llm.RoleUser, Content: toolResults, Timestamp: nowMs},
+		FromPlugin: acc.agentID,
+	}
+	if batch, ok := any(acc.store).(batchRecordAppender); ok && batch != nil {
+		seq, err := batch.AppendRecords(saveCtx, acc.sessionID, []session.Record{assistantRec, toolRec})
+		if err != nil {
+			return msg, -1, err
+		}
+		acc.lastReplySeq = seq
+		return msg, seq, nil
+	}
+	seq, err := acc.store.AppendRecord(saveCtx, acc.sessionID, assistantRec)
 	if err != nil {
 		return msg, -1, err
 	}
-	acc.lastReplySeq = seq
-	if len(toolResults) > 0 {
-		if _, tErr := acc.store.AppendReturningSeq(saveCtx, acc.sessionID, llm.Message{Role: llm.RoleUser, Content: toolResults, Timestamp: nowMs}); tErr != nil {
-			return msg, seq, tErr
-		}
+	if _, tErr := acc.store.AppendRecord(saveCtx, acc.sessionID, toolRec); tErr != nil {
+		// 第二条写失败时立即截断回滚第一条 Assistant(tool_use)，杜绝半成品孤儿 tool_use 残留。
+		_, _ = acc.store.TruncateFrom(saveCtx, acc.sessionID, seq)
+		return msg, -1, tErr
 	}
+	acc.lastReplySeq = seq
 	return msg, seq, nil
 }
 
@@ -273,10 +307,8 @@ func combinePostFns(first, second func()) func() {
 	}
 }
 
-// acceptSteer 在持有 acc.sem 期间顺序落盘已受理的外部引擎插话消息：
-// 若当前步已有输出且存在 OnSteered 回调，先收口旧步再落盘插话并返回回调闭包（OnStepSaved -> OnSteered -> OnStepStart）；
-// 否则仅按序落盘用户消息，交由调用方插在流式占位气泡之前。
-func (acc *engineTurnAcc) acceptSteer(ctx context.Context, store *session.Store, sessionID string, item session.QueueItem) (handled bool, userSeq int, postFn func()) {
+// AcceptSteer 在持有 acc.sem 期间顺序落盘已受理的外部引擎插话消息，返回是否已拆分步、新消息序号与 UI 回调闭包。
+func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessionID string, item session.QueueItem) (handled bool, userSeq int, postFn func()) {
 	acc.sem <- struct{}{}
 	if !acc.finished && acc.hasContentLocked() && acc.cb.OnSteered != nil {
 		snap := acc.takeStepSnapLocked()
@@ -289,7 +321,7 @@ func (acc *engineTurnAcc) acceptSteer(ctx context.Context, store *session.Store,
 		} else {
 			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}
-		userSeq = persistSteeredEngineUserMessage(ctx, store, sessionID, item)
+		userSeq = PersistSteeredUserMessage(ctx, store, sessionID, item)
 		<-acc.sem
 		onStepSaved, onSteered, onStepStart := acc.cb.OnStepSaved, acc.cb.OnSteered, acc.cb.OnStepStart
 		return true, userSeq, func() {
@@ -300,88 +332,39 @@ func (acc *engineTurnAcc) acceptSteer(ctx context.Context, store *session.Store,
 			callIf2(onStepStart, nextStep, -1)
 		}
 	}
-	userSeq = persistSteeredEngineUserMessage(ctx, store, sessionID, item)
+	userSeq = PersistSteeredUserMessage(ctx, store, sessionID, item)
 	<-acc.sem
 	return false, userSeq, nil
 }
 
-func persistSteeredEngineUserMessage(ctx context.Context, store *session.Store, sessionID string, item session.QueueItem) int {
-	if store == nil || sessionID == "" {
-		return -1
-	}
-	msg := llm.Message{
-		Role:        llm.RoleUser,
-		Content:     []llm.Content{{Type: "text", Text: item.Text}},
-		DisplayText: item.DisplayText,
-		Timestamp:   time.Now().UnixMilli(),
-		Steered:     true,
-	}
-	seq, err := store.AppendReturningSeq(context.WithoutCancel(ctx), sessionID, msg)
-	if err != nil {
-		log.Printf("plume: persist steered engine message for %q failed: %v", sessionID, err)
-		return -1
-	}
-	return seq
-}
-
-const engineLifecycleActionTimeout = 5 * time.Second
-
-// HandleEngineSessionTruncated 在会话截断后优先调用外部引擎原生 revert 保留前序上下文，失败或归零时退回 MarkEngineSessionReset。
-func (t *Controller) HandleEngineSessionTruncated(ctx context.Context, sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if t == nil || sid == "" {
-		return
-	}
-	if !t.tryEngineLifecycleAction(cmp.Or(ctx, context.Background()), sid, "", "revert") {
-		t.MarkEngineSessionReset(ctx, sid)
-	}
-}
-
-// HandleEngineSessionForked 在会话分叉后尽力通知外部引擎执行原生 fork，失败时静默留待首轮 Briefing 交接。
-func (t *Controller) HandleEngineSessionForked(ctx context.Context, sourceSessionID, forkedSessionID string) {
-	srcID, dstID := strings.TrimSpace(sourceSessionID), strings.TrimSpace(forkedSessionID)
-	if t == nil || srcID == "" || dstID == "" {
-		return
-	}
-	t.tryEngineLifecycleAction(cmp.Or(ctx, context.Background()), dstID, srcID, "fork")
-}
-
-func (t *Controller) tryEngineLifecycleAction(ctx context.Context, targetSessionID, sourceSessionID, action string) bool {
-	if t.EngineRunner == nil || t.App == nil || t.App.RT == nil || t.App.RT.Store == nil {
-		return false
-	}
-	store := t.App.RT.Store
-	sum, err := store.Get(ctx, targetSessionID)
-	if err != nil {
-		return false
-	}
-	msgs, err := store.Messages(ctx, targetSessionID)
-	if err != nil {
-		return false
-	}
-	pluginID, engineID, keepTurns, ok := resolveEngineLifecycleTarget(t.EngineRunner, msgs)
-	if !ok || keepTurns <= 0 {
-		return false
-	}
-	timeout := engineLifecycleActionTimeout
-	if action == "fork" {
-		timeout = 2 * time.Second
-	}
-	actCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req := EngineTurnRequest{
-		TurnID:    fmt.Sprintf("eng-%s-%s-%d", action, targetSessionID, engineTurnSeq.Add(1)),
-		SessionID: targetSessionID, EngineID: engineID, CWD: strings.TrimSpace(sum.CWD),
-		Action: action, KeepTurns: keepTurns, SourceSessionID: sourceSessionID,
-	}
-	res, runErr := runEngineActionTurn(actCtx, t.EngineRunner, pluginID, req, action, false, nil)
-	if runErr != nil || res.StopReason != "done" {
-		if runErr != nil {
-			log.Printf("plume: engine %s action for %q fell back: %v", action, targetSessionID, runErr)
+// AcceptMidTurnDelivery 在持有 acc.sem 期间顺序落盘已受理的协作回报消息。
+func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.Store, sessionID, text string, meta *session.RecordDeliveryMeta) (bool, int, func()) {
+	acc.sem <- struct{}{}
+	if !acc.finished && acc.hasContentLocked() && meta != nil && acc.cb.OnDelivery != nil {
+		snap := acc.takeStepSnapLocked()
+		acc.stepIdx++
+		acc.startedAt = time.Now().UnixMilli()
+		nextStep := acc.stepIdx
+		savedSeq := -1
+		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
+			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		} else {
+			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}
-		return false
+		delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
+		<-acc.sem
+		onStepSaved, onDelivery, onStepStart := acc.cb.OnStepSaved, acc.cb.OnDelivery, acc.cb.OnStepStart
+		return true, delivSeq, func() {
+			if savedSeq >= 0 {
+				callIf2(onStepSaved, snap.stepIdx, savedSeq)
+			}
+			onDelivery(text, meta, delivSeq)
+			callIf2(onStepStart, nextStep, -1)
+		}
 	}
-	return true
+	delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
+	<-acc.sem
+	return false, delivSeq, nil
 }
 
 func engineSubagentPostFn(rt *state.Runtime, sessionID, turnID, kind, callID, name string, input json.RawMessage, out string, isErr bool) func() {

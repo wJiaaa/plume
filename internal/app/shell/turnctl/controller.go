@@ -1,15 +1,12 @@
 // Package turnctl 负责单轮对话执行、草稿转正与回复收尾、排队与插话调度以及基于 Runtime.DBWriter 的队列写盘。
-// controller.go 定义轮次控制器入口与项目权限/模型配置解析、压缩与消息构造辅助函数。
+// controller.go 定义轮次控制器入口、项目权限/模型配置解析、压缩与消息构造辅助函数。
 package turnctl
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"log"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -18,11 +15,13 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/sessionctl"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
@@ -30,7 +29,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
-	"plume/internal/plugin/harness"
 )
 
 // DefaultApprovalTimeout 是审批卡默认超时自动拒绝时长。
@@ -48,9 +46,12 @@ type Controller struct {
 	RestoreSessionWorktreeIfNeeded   func(sessionID string) (string, error)
 	WakeCollabSession                func(sessionID string)
 	ApprovalTimeout                  time.Duration
-	EngineRunner                     EngineRunner
+	EngineRunner                     turnengine.Runner
 	activeEngines                    sync.Map
-	pendingEngineResets              sync.Map
+
+	engineOnce sync.Once
+	resets     *turnengine.ResetTracker
+	barrier    *turnengine.SessionSyncBarrier
 }
 
 // New 构造轮次控制器。
@@ -183,7 +184,7 @@ func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel st
 		}
 		target = a.Models[idx]
 	}
-	if target.Route == llm.ProviderRoutePluginEngine {
+	if !enginecaps.CanDirectAPI(target) {
 		return nil, "", "", nil, false
 	}
 	return setproviders.CreateTurnModel(a, target), target.ProviderID, target.ModelID, sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, target), true
@@ -238,32 +239,23 @@ func (t *Controller) RetryLastTurnFor(sessionID string) {
 	sessionops.RetryLastTurnFor(t.App, t.ChatModelMenu, sessionID, t.TruncateAndRunTurn)
 }
 
-func watchEngineCancel(ctx context.Context, runner EngineRunner, pluginID, turnID, sessionID string) func() {
-	done := make(chan struct{})
-	var sent atomic.Bool
-	send := func() {
-		if sent.CompareAndSwap(false, true) {
-			// 取消通知属于尽力中止信号；传输错误不覆盖主流程返回。
-			_ = runner.CancelEngineTurn(pluginID, turnID, sessionID, "cancelled")
+func (t *Controller) buildTurnPermRecomputer(
+	rt *state.Runtime,
+	sessionID, parentID, modelName string,
+	globalSnap project.GlobalSnapshot,
+	basePerm, defaultPerm agent.PermissionMode,
+) func(cwd string) (agent.PermissionMode, bool) {
+	return func(cwd string) (agent.PermissionMode, bool) {
+		rePerm, reTight, _, _ := ResolveTurnProjectConfigWithTightened(rt, sessionID, parentID, cwd, modelName, globalSnap, basePerm)
+		if rePerm == "" {
+			rePerm = defaultPerm
 		}
-	}
-	go func() {
-		select {
-		case <-ctx.Done():
-			send()
-		case <-done:
-		}
-	}()
-	return func() {
-		close(done)
-		if ctx.Err() != nil {
-			send()
-		}
+		return rePerm, reTight || rePerm != basePerm
 	}
 }
 
 func (t *Controller) createTurnModelIfNeeded(model state.ComposerModel) agent.Model {
-	if model.Route == llm.ProviderRoutePluginEngine {
+	if !enginecaps.CanDirectAPI(model) {
 		return nil
 	}
 	return setproviders.CreateTurnModel(t.App, model)
@@ -281,118 +273,4 @@ func generateAutoTitle(ctx context.Context, fallbackStore *session.Store, k *age
 		}
 	}
 	return workflow.GenerateTitleWithMeta(ctx, store, model, sid, firstText, providerID, modelID, pricing, recordSpend)
-}
-
-func (t *Controller) executeTurn(
-	ctx context.Context,
-	store *session.Store,
-	turnAgent *agent.Kernel,
-	turnModel agent.Model,
-	model state.ComposerModel,
-	req agent.TurnRequest,
-	cb agent.TurnCallbacks,
-) (agent.TurnResult, error) {
-	if model.Route == llm.ProviderRoutePluginEngine {
-		return t.runPluginEngineTurn(ctx, store, turnAgent, req, model, cb)
-	}
-	return harness.NewDefaultHarness(turnAgent).RunTurn(ctx, turnModel, req, cb)
-}
-
-func appendEngineUserMessage(ctx context.Context, store *session.Store, req agent.TurnRequest) (int, error) {
-	content := append([]llm.Content(nil), req.Attachments...)
-	if req.Text != "" || len(content) == 0 {
-		content = append(content, llm.Content{Type: "text", Text: req.Text})
-	}
-	user := llm.Message{
-		Role:        llm.RoleUser,
-		Content:     content,
-		DisplayText: req.DisplayText,
-		Synthetic:   req.Delivery != nil,
-		Timestamp:   time.Now().UnixMilli(),
-		Attachments: append([]llm.FileAttachment(nil), req.FileRefs...),
-	}
-	return store.AppendRecord(ctx, req.SessionID, session.Record{Message: user, Delivery: req.Delivery})
-}
-
-func buildEngineToolContext(ctx context.Context, turnID string, store *session.Store, turnAgent *agent.Kernel, app *state.App, req agent.TurnRequest, effReadOnly bool) *agent.ToolContext {
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	req.TurnID = turnID
-	if turnAgent != nil {
-		tc := turnAgent.NewExternalToolContext(ctx, req, effReadOnly, isTopLevel)
-		tc.CallID = turnID
-		if tc.Store == nil {
-			tc.Store = store
-		}
-		if tc.Scratch == nil && app != nil && app.RT != nil {
-			tc.Scratch = app.RT.ScratchMgr
-		}
-		return tc
-	}
-	tc := &agent.ToolContext{
-		SessionID: req.SessionID, TurnID: turnID, CallID: turnID, IsTopLevel: isTopLevel,
-		Scope: req.Scope, Permission: agent.NormalizePermissionMode(req.Permission), EffectiveReadOnly: effReadOnly,
-		Store: store, HumanRequester: req.HumanRequester, LaunchPlanSession: req.LaunchPlanSession, OnPlanApproved: req.OnPlanApproved,
-	}
-	if app != nil && app.RT != nil {
-		tc.Scratch = app.RT.ScratchMgr
-	}
-	tc.SetApprover(req.Approver)
-	return tc
-}
-
-func resolveEngineStopOutcome(ctx context.Context, res EngineTurnResult, runErr error) (string, session.TurnStopReason, string, error) {
-	switch {
-	case ctx.Err() != nil && (runErr == nil || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded)):
-		return llm.StopAborted, session.StopReasonAborted, "", nil
-	case runErr != nil:
-		return llm.StopError, session.StopReasonError, runErr.Error(), runErr
-	case res.StopReason == "aborted":
-		return llm.StopAborted, session.StopReasonAborted, "", nil
-	case res.StopReason == "error":
-		msg := cmp.Or(strings.TrimSpace(res.ErrorMessage), "plugin engine turn failed")
-		return llm.StopError, session.StopReasonError, msg, errors.New(msg)
-	case res.StopReason == "max_turns":
-		return llm.StopLength, session.StopReasonMaxTurns, strings.TrimSpace(res.ErrorMessage), nil
-	case res.StopReason == "stalled":
-		return llm.StopDone, session.StopReasonStalled, strings.TrimSpace(res.ErrorMessage), nil
-	default:
-		return llm.StopDone, session.StopReasonDone, "", nil
-	}
-}
-
-func buildEngineUsage(res EngineTurnResult) *llm.Usage {
-	inTok, outTok := max(0, res.InputTokens), max(0, res.OutputTokens)
-	cacheR, cacheW := max(0, res.CacheReadTokens), max(0, res.CacheWriteTokens)
-	total := inTok + outTok + cacheR + cacheW
-	if total == 0 {
-		return nil
-	}
-	return &llm.Usage{Input: inTok, Output: outTok, CacheRead: cacheR, CacheWrite: cacheW, Total: total}
-}
-
-func persistEngineTurnStop(ctx context.Context, store *session.Store, sessionID string, reason session.TurnStopReason, errMsg string) session.TurnStop {
-	st := session.TurnStop{Reason: reason, Error: errMsg}
-	if store != nil && sessionID != "" {
-		// 停机标记落盘失败仍通过 TurnResult 返回给内存视图。
-		_ = store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
-	}
-	return st
-}
-
-func callIf[T any](fn func(T), v T) {
-	if fn != nil {
-		fn(v)
-	}
-}
-
-func callIfText(fn func(string), s string) {
-	if fn != nil && s != "" {
-		fn(s)
-	}
-}
-
-func callIf2[A, B any](fn func(A, B), a A, b B) {
-	if fn != nil {
-		fn(a, b)
-	}
 }

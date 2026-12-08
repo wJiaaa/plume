@@ -124,7 +124,8 @@ func (rt *Runtime) syncPluginSubsystems(
 			rt.obsHub.Unsubscribe(p.ID)
 		}
 	}
-	rt.syncPluginEngine(p.ID, active, p.Runtime, p.Engines)
+	meta := extproviders.EnginePluginMetaFromCapabilities(p.Version, p.Generation, p.Capabilities)
+	rt.syncPluginEngine(p.ID, active, p.Runtime, meta, p.Engines)
 	rt.syncToolLineRules(p.ID, active, p.UISlots)
 	rt.syncSkinManifests(p.ID, active, p.UISlots)
 	rt.syncReplyTransformRules(p.ID, active, p.UISlots)

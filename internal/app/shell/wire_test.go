@@ -6,10 +6,12 @@ import (
 	"reflect"
 	"testing"
 
-	"plume/internal/app/shell/turnctl"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
-	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/extproviders"
 )
 
 func assertAllHostFieldsWired(t *testing.T, label string, v reflect.Value, seen map[uintptr]bool) {
@@ -104,12 +106,14 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 }
 
 type fakePluginEngineBackend struct {
-	lastPluginID string
-	lastInput    pluginruntime.EngineTurnInput
-	clearedIDs   []string
-	boundMCP     bool
-	unboundMCP   bool
-	emitEvents   []pluginruntime.EngineTurnEvent
+	lastPluginID     string
+	lastInput        pluginapi.EngineTurnRequest
+	clearedIDs       []string
+	clearedPluginIDs []string
+	deletedMCPIDs    []string
+	boundMCP         bool
+	unboundMCP       bool
+	emitEvents       []pluginapi.EngineTurnEvent
 }
 
 func (f *fakePluginEngineBackend) ResolveEngineProvider(p, m string) (string, string, bool) {
@@ -117,7 +121,7 @@ func (f *fakePluginEngineBackend) ResolveEngineProvider(p, m string) (string, st
 }
 func (f *fakePluginEngineBackend) BindTurnToolContext(string, *agent.ToolContext) {}
 func (f *fakePluginEngineBackend) UnbindTurnToolContext(string)                   {}
-func (f *fakePluginEngineBackend) RunEngineTurn(_ context.Context, pid string, in pluginruntime.EngineTurnInput, onEv func(pluginruntime.EngineTurnEvent)) (pluginruntime.EngineTurnOutput, error) {
+func (f *fakePluginEngineBackend) RunEngineTurn(_ context.Context, pid string, in pluginapi.EngineTurnRequest, onEv func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 	f.lastPluginID = pid
 	f.lastInput = in
 	for _, ev := range f.emitEvents {
@@ -125,53 +129,63 @@ func (f *fakePluginEngineBackend) RunEngineTurn(_ context.Context, pid string, i
 			onEv(ev)
 		}
 	}
-	return pluginruntime.EngineTurnOutput{StopReason: "done", Text: "forwarded"}, nil
+	return pluginapi.EngineTurnResult{StopReason: "done", Text: "forwarded"}, nil
 }
-func (f *fakePluginEngineBackend) SteerEngineTurn(context.Context, string, pluginruntime.EngineTurnSteerInput) (bool, string, error) {
+func (f *fakePluginEngineBackend) SteerEngineTurn(context.Context, string, pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 	return true, "ok", nil
 }
 func (f *fakePluginEngineBackend) CancelEngineTurn(string, string, string, string) error { return nil }
-func (f *fakePluginEngineBackend) BindTurnMCPBridge(string, string, bool, bool, *agent.ToolContext) (pluginruntime.EngineMCPServer, bool, error) {
+func (f *fakePluginEngineBackend) BindTurnMCPBridge(string, string, string, uint64, bool, bool, bool, []string, *agent.ToolContext) (pluginapi.EngineMCPServer, bool, error) {
 	f.boundMCP = true
-	return pluginruntime.EngineMCPServer{Name: "host", URL: "http://127.0.0.1:1234/mcp"}, true, nil
+	return pluginapi.EngineMCPServer{Name: "host", URL: "http://127.0.0.1:1234/mcp"}, true, nil
 }
 func (f *fakePluginEngineBackend) UnbindTurnMCPBridge(string, string) { f.unboundMCP = true }
+func (f *fakePluginEngineBackend) DeleteSessionMCPBridge(sid string) {
+	f.deletedMCPIDs = append(f.deletedMCPIDs, sid)
+}
 func (f *fakePluginEngineBackend) ClearPluginSessionStore(_ context.Context, sid string) error {
 	f.clearedIDs = append(f.clearedIDs, sid)
 	return nil
 }
+func (f *fakePluginEngineBackend) ClearPluginSessionStoreForPlugin(_ context.Context, pid, sid string) error {
+	f.clearedPluginIDs = append(f.clearedPluginIDs, pid+":"+sid)
+	return nil
+}
+func (f *fakePluginEngineBackend) InstanceGen(string) uint64                  { return 7 }
+func (f *fakePluginEngineBackend) AgentRegistry() *extproviders.AgentRegistry { return nil }
 
 func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	backend := &fakePluginEngineBackend{
-		emitEvents: []pluginruntime.EngineTurnEvent{
+		emitEvents: []pluginapi.EngineTurnEvent{
 			{
 				Kind: "tool_done", ToolCallID: "c1", ToolName: "edit", ToolOutput: "ok",
 				DiffPath: "a.go", DiffOld: "old", DiffNew: "new",
+				PreImageState: pluginapi.EngineFilePreImagePresent,
 			},
 			{Kind: "context_estimate", UsedTokens: 1024, WindowTokens: 1048576},
 		},
 	}
-	var runner turnctl.EngineRunner = &pluginEngineRunner{rt: backend}
-	actionRunner, ok := runner.(turnctl.EngineActionRunner)
+	var runner turnengine.Runner = turnengine.NewRuntimeRunnerFromBackend(backend)
+	actionRunner, ok := runner.(turnengine.ActionRunner)
 	if !ok {
-		t.Fatal("pluginEngineRunner 必须实现 turnctl.EngineActionRunner")
+		t.Fatal("pluginEngineRunner 必须实现 turnengine.ActionRunner")
 	}
-	resetter, ok := runner.(turnctl.EngineSessionResetter)
+	resetter, ok := runner.(turnengine.SessionResetter)
 	if !ok {
-		t.Fatal("pluginEngineRunner 必须实现 turnctl.EngineSessionResetter")
+		t.Fatal("pluginEngineRunner 必须实现 turnengine.SessionResetter")
 	}
-	mcpBridge, ok := runner.(turnctl.EngineMCPBridge)
+	mcpBridge, ok := runner.(turnengine.MCPBridge)
 	if !ok {
-		t.Fatal("pluginEngineRunner 必须实现 turnctl.EngineMCPBridge")
+		t.Fatal("pluginEngineRunner 必须实现 turnengine.MCPBridge")
 	}
 
-	var gotEvents []turnctl.EngineTurnEvent
-	res, err := actionRunner.RunEngineActionTurn(context.Background(), "demo.plug", turnctl.EngineTurnRequest{
+	var gotEvents []pluginapi.EngineTurnEvent
+	res, err := actionRunner.RunEngineActionTurn(context.Background(), "demo.plug", pluginapi.EngineTurnRequest{
 		TurnID: "t1", SessionID: "s1", EngineID: "e1", ModelID: "m1",
 		Text: "/compact", SystemPromptAppend: "sys", Briefing: "brief",
-		Attachments: []turnctl.EngineMediaRef{{Ref: "/tmp/a.png", MediaURI: "media://_session/a.png"}},
-		MCPServers:  []turnctl.EngineMCPServer{{Name: "host", URL: "http://127.0.0.1:9999"}},
-	}, "compact", true, func(ev turnctl.EngineTurnEvent) {
+		Attachments: []pluginapi.MediaRef{{URI: "/tmp/a.png", MediaURI: "media://_session/a.png"}},
+		MCPServers:  []pluginapi.EngineMCPServer{{Name: "host", URL: "http://127.0.0.1:9999"}},
+	}, "compact", true, func(ev pluginapi.EngineTurnEvent) {
 		gotEvents = append(gotEvents, ev)
 	})
 	if err != nil || res.Text != "forwarded" {
@@ -183,8 +197,8 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	if backend.lastInput.SystemPromptAppend != "sys" || backend.lastInput.Briefing != "brief" || len(backend.lastInput.Attachments) != 1 || len(backend.lastInput.MCPServers) != 1 {
 		t.Fatalf("侧边会话扩展上下文未保留: in=%+v", backend.lastInput)
 	}
-	if len(gotEvents) != 2 || gotEvents[0].DiffPath != "a.go" || gotEvents[0].DiffOld != "old" || gotEvents[0].DiffNew != "new" || gotEvents[1].WindowTokens != 1048576 {
-		t.Fatalf("事件回调未完整透传 Diff 与 WindowTokens: %+v", gotEvents)
+	if len(gotEvents) != 2 || gotEvents[0].DiffPath != "a.go" || gotEvents[0].PreImageState != pluginapi.EngineFilePreImagePresent || gotEvents[1].WindowTokens != 1048576 {
+		t.Fatalf("事件回调未完整透传 Diff、PreImageState 与 WindowTokens: %+v", gotEvents)
 	}
 
 	if err := resetter.ClearPluginSessionStore(context.Background(), "s1"); err != nil {
@@ -193,7 +207,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	if len(backend.clearedIDs) != 1 || backend.clearedIDs[0] != "s1" {
 		t.Fatalf("ClearPluginSessionStore 未转发 sessionID: %v", backend.clearedIDs)
 	}
-	if srv, ok, err := mcpBridge.BindTurnMCPBridge("s1", "t1", true, false, nil); err != nil || !ok || srv.URL == "" {
+	if srv, ok, err := mcpBridge.BindTurnMCPBridge("s1", "t1", "demo.plug", 7, true, false, false, nil, nil); err != nil || !ok || srv.URL == "" {
 		t.Fatalf("BindTurnMCPBridge 转发异常: srv=%+v ok=%v err=%v", srv, ok, err)
 	}
 	mcpBridge.UnbindTurnMCPBridge("s1", "t1")
@@ -209,7 +223,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	if got := a.chat.composer.EngineSlashCommands("s1", "prov", "plug"); len(got) != 0 {
 		t.Fatalf("无 pluginRT 时 EngineSlashCommands 应返回空切片，got=%+v", got)
 	}
-	mapped := mapEngineSlashCommands([]pluginruntime.EngineSlashCommand{
+	mapped := mapEngineSlashCommands([]pluginapi.EngineSlashCommand{
 		{EngineID: "e1", Name: "review", Description: "Code review", ArgumentHint: "<path>"},
 	})
 	if len(mapped) != 1 || mapped[0].Name != "review" || mapped[0].Description != "Code review" || mapped[0].ArgumentHint != "<path>" {

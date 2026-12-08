@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,17 +20,17 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 		runner := newMockEngineRunner()
 		textStarted := make(chan struct{})
 		releaseFinish := make(chan struct{})
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			for i := 1; i <= 10; i++ {
 				id := fmt.Sprintf("call-%d", i)
-				emit(EngineTurnEvent{Kind: "tool_use_start", ToolCallID: id, ToolName: "inspect_code"})
-				emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: id, ToolName: "inspect_code", ToolInput: json.RawMessage(`{"idx":1}`)})
-				emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: id, ToolName: "inspect_code", ToolOutput: "ok"})
+				emit(pluginapi.EngineTurnEvent{Kind: "tool_use_start", ToolCallID: id, ToolName: "inspect_code"})
+				emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: id, ToolName: "inspect_code", ToolInput: json.RawMessage(`{"idx":1}`)})
+				emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: id, ToolName: "inspect_code", ToolOutput: "ok"})
 			}
-			emit(EngineTurnEvent{Kind: "text", Text: "1. 发送和调度。\n2. 执行回合。\n3. 刷新界面和恢复历史。"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "1. 发送和调度。\n2. 执行回合。\n3. 刷新界面和恢复历史。"})
 			close(textStarted)
 			<-releaseFinish
-			return EngineTurnResult{StopReason: "done", OutputTokens: 2700}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", OutputTokens: 2700}, nil
 		}
 
 		tc, sc, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -91,14 +92,14 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 		runner := newMockEngineRunner()
 		proseEmitted := make(chan struct{})
 		releaseToolDone := make(chan struct{})
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "bg-1", ToolName: "bash", ToolInput: json.RawMessage(`{"command":"sleep 1"}`)})
-			emit(EngineTurnEvent{Kind: "text", Text: "命令已在运行，下面是初步说明。"})
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "bg-1", ToolName: "bash", ToolInput: json.RawMessage(`{"command":"sleep 1"}`)})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "命令已在运行，下面是初步说明。"})
 			close(proseEmitted)
 			<-releaseToolDone
-			emit(EngineTurnEvent{Kind: "tool_output_delta", ToolCallID: "bg-1", ToolOutput: "chunk-1\n"})
-			emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "bg-1", ToolName: "bash", ToolOutput: "bg finished"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_output_delta", ToolCallID: "bg-1", ToolOutput: "chunk-1\n"})
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "bg-1", ToolName: "bash", ToolOutput: "bg finished"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, sc, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -146,13 +147,13 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 
 	t.Run("preamble_then_tool_then_explicit_step_start_does_not_create_empty_step", func(t *testing.T) {
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "text", Text: "先检查代码。"})
-			emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "t-1", ToolName: "read", ToolInput: json.RawMessage(`{"path":"a.go"}`)})
-			emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "t-1", ToolName: "read", ToolOutput: "package a"})
-			emit(EngineTurnEvent{Kind: "step_start"})
-			emit(EngineTurnEvent{Kind: "text", Text: "检查完毕。"})
-			return EngineTurnResult{StopReason: "done"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "先检查代码。"})
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "t-1", ToolName: "read", ToolInput: json.RawMessage(`{"path":"a.go"}`)})
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "t-1", ToolName: "read", ToolOutput: "package a"})
+			emit(pluginapi.EngineTurnEvent{Kind: "step_start"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "检查完毕。"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -183,14 +184,14 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 	t.Run("git_file_changes_attach_without_polluting_final_prose_tool_calls", func(t *testing.T) {
 		ws := initTestGitRepo(t, map[string]string{"app.txt": "before\n"})
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "edit-1", ToolName: "edit", ToolInput: json.RawMessage(`{"path":"app.txt"}`)})
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "edit-1", ToolName: "edit", ToolInput: json.RawMessage(`{"path":"app.txt"}`)})
 			if err := os.WriteFile(filepath.Join(req.CWD, "app.txt"), []byte("after\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
-			emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "edit-1", ToolName: "edit", ToolOutput: "ok"})
-			emit(EngineTurnEvent{Kind: "text", Text: "已修改 app.txt。"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "edit-1", ToolName: "edit", ToolOutput: "ok"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已修改 app.txt。"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, sc, a, st, updates, engModel := newEngineTestHarness(t, runner)

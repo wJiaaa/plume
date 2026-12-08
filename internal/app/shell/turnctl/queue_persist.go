@@ -4,15 +4,15 @@ package turnctl
 import (
 	"cmp"
 	"context"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -104,16 +104,16 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 	}
 	rt, runner, sid := t.App.RT, t.EngineRunner, view.Id
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
-	ro := run.readOnly
+	ro := run.ReadOnly
 	rt.Spawn(func() {
 		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 		defer cancel()
-		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.pluginID, EngineTurnSteerRequest{
-			TurnID:         run.turnID,
-			SessionID:      run.sessionID,
-			EngineID:       run.engineID,
+		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
+			TurnID:         run.TurnID,
+			SessionID:      run.SessionID,
+			EngineID:       run.EngineID,
 			Text:           batch.Text,
-			PermissionMode: run.permissionMode,
+			PermissionMode: run.PermissionMode,
 			ReadOnly:       &ro,
 		})
 		if err != nil || !accepted {
@@ -130,10 +130,10 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 	return true
 }
 
-func (t *Controller) applyAcceptedEngineCollabDelivery(parentCtx context.Context, view *state.SessionView, run activeEngineRun, text string, meta *session.RecordDeliveryMeta) {
+func (t *Controller) applyAcceptedEngineCollabDelivery(parentCtx context.Context, view *state.SessionView, run turnengine.ActiveRun, text string, meta *session.RecordDeliveryMeta) {
 	rt := t.App.RT
-	if run.acc != nil {
-		if handled, seq, postFn := run.acc.acceptMidTurnDelivery(parentCtx, rt.Store, run.sessionID, text, meta); handled {
+	if run.Acc != nil {
+		if handled, seq, postFn := run.Acc.AcceptMidTurnDelivery(parentCtx, rt.Store, run.SessionID, text, meta); handled {
 			if postFn != nil {
 				postFn()
 			}
@@ -143,56 +143,8 @@ func (t *Controller) applyAcceptedEngineCollabDelivery(parentCtx context.Context
 			return
 		}
 	}
-	seq := persistMidTurnDeliveryMessage(parentCtx, rt.Store, run.sessionID, text, meta)
+	seq := turnengine.PersistMidTurnDeliveryMessage(parentCtx, rt.Store, run.SessionID, text, meta)
 	t.dispatchDeliveryBubbleToView(view, text, meta, seq)
-}
-
-func (acc *engineTurnAcc) acceptMidTurnDelivery(ctx context.Context, store *session.Store, sessionID, text string, meta *session.RecordDeliveryMeta) (bool, int, func()) {
-	acc.sem <- struct{}{}
-	if !acc.finished && acc.hasContentLocked() && meta != nil && acc.cb.OnDelivery != nil {
-		snap := acc.takeStepSnapLocked()
-		acc.stepIdx++
-		acc.startedAt = time.Now().UnixMilli()
-		nextStep := acc.stepIdx
-		savedSeq := -1
-		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
-			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
-		} else {
-			acc.pendingSteps = append(acc.pendingSteps, snap)
-		}
-		delivSeq := persistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
-		<-acc.sem
-		onStepSaved, onDelivery, onStepStart := acc.cb.OnStepSaved, acc.cb.OnDelivery, acc.cb.OnStepStart
-		return true, delivSeq, func() {
-			if savedSeq >= 0 {
-				callIf2(onStepSaved, snap.stepIdx, savedSeq)
-			}
-			onDelivery(text, meta, delivSeq)
-			callIf2(onStepStart, nextStep, -1)
-		}
-	}
-	delivSeq := persistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
-	<-acc.sem
-	return false, delivSeq, nil
-}
-
-func persistMidTurnDeliveryMessage(ctx context.Context, store *session.Store, sessionID, text string, meta *session.RecordDeliveryMeta) int {
-	if store == nil || sessionID == "" {
-		return -1
-	}
-	msg := llm.Message{
-		Role:      llm.RoleUser,
-		Content:   []llm.Content{{Type: "text", Text: text}},
-		Synthetic: true,
-		MidTurn:   true,
-		Timestamp: time.Now().UnixMilli(),
-	}
-	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
-	if err != nil {
-		log.Printf("plume: persist mid-turn engine delivery for %q failed: %v", sessionID, err)
-		return -1
-	}
-	return seq
 }
 
 func (t *Controller) dispatchDeliveryBubbleToView(view *state.SessionView, text string, meta *session.RecordDeliveryMeta, seq int) {

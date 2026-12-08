@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -27,8 +29,8 @@ func (t stubCollabTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.
 }
 
 type stubSubagentEngineRunner struct {
-	gotReq   EngineTurnRequest
-	onStream func(onEvent func(EngineTurnEvent)) (EngineTurnResult, error)
+	gotReq   pluginapi.EngineTurnRequest
+	onStream func(onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
 }
 
 func (r *stubSubagentEngineRunner) ResolveEngine(_, _ string) (string, string, bool) {
@@ -36,18 +38,19 @@ func (r *stubSubagentEngineRunner) ResolveEngine(_, _ string) (string, string, b
 }
 func (r *stubSubagentEngineRunner) BindTurnToolContext(string, *agent.ToolContext) {}
 func (r *stubSubagentEngineRunner) UnbindTurnToolContext(string)                   {}
-func (r *stubSubagentEngineRunner) BindTurnMCPBridge(_, _ string, _, _ bool, _ *agent.ToolContext) (EngineMCPServer, bool, error) {
-	return EngineMCPServer{Name: "plume", URL: "http://127.0.0.1:4321/mcp/test"}, true, nil
+func (r *stubSubagentEngineRunner) BindTurnMCPBridge(_, _, _ string, _ uint64, _, _, _ bool, _ []string, _ *agent.ToolContext) (pluginapi.EngineMCPServer, bool, error) {
+	return pluginapi.EngineMCPServer{Name: "plume", URL: "http://127.0.0.1:4321/mcp/test"}, true, nil
 }
 func (r *stubSubagentEngineRunner) UnbindTurnMCPBridge(string, string) {}
-func (r *stubSubagentEngineRunner) RunEngineTurn(_ context.Context, _ string, req EngineTurnRequest, onEvent func(EngineTurnEvent)) (EngineTurnResult, error) {
+func (r *stubSubagentEngineRunner) DeleteSessionMCPBridge(string)      {}
+func (r *stubSubagentEngineRunner) RunEngineTurn(_ context.Context, _ string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 	r.gotReq = req
 	if r.onStream != nil {
 		return r.onStream(onEvent)
 	}
-	return EngineTurnResult{StopReason: "done", Text: "ok"}, nil
+	return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 }
-func (r *stubSubagentEngineRunner) SteerEngineTurn(context.Context, string, EngineTurnSteerRequest) (bool, string, error) {
+func (r *stubSubagentEngineRunner) SteerEngineTurn(context.Context, string, pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 	return false, "", nil
 }
 func (r *stubSubagentEngineRunner) CancelEngineTurn(string, string, string, string) error { return nil }
@@ -74,27 +77,27 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 
 	var seenStarts []string
 	runner := &stubSubagentEngineRunner{
-		onStream: func(onEvent func(EngineTurnEvent)) (EngineTurnResult, error) {
+		onStream: func(onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			// 1. Plume MCP 桥接工具名应自动归一化为裸工具名，确保内联卡片匹配。
-			onEvent(EngineTurnEvent{
+			onEvent(pluginapi.EngineTurnEvent{
 				Kind: "tool_start", ToolCallID: "call-mcp-1", ToolName: "mcp__plume_direct__task",
 				ToolInput: json.RawMessage(`{"description":"audit","prompt":"check"}`),
 			})
-			onEvent(EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-mcp-1", ToolOutput: "Dispatched subagent task sa-abcdef123456"})
+			onEvent(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-mcp-1", ToolOutput: "Dispatched subagent task sa-abcdef123456"})
 			// 非 Plume MCP 工具名应保持原样。
-			onEvent(EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-ext-1", ToolName: "mcp__github__list_issues"})
-			onEvent(EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-ext-1", ToolOutput: "[]"})
+			onEvent(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-ext-1", ToolName: "mcp__github__list_issues"})
+			onEvent(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-ext-1", ToolOutput: "[]"})
 			// 2. 外部引擎原生 subagent 事件应实时投影进 plume.subagents。
-			onEvent(EngineTurnEvent{
+			onEvent(pluginapi.EngineTurnEvent{
 				Kind: "tool_start", ToolCallID: "subagent-thr-9", ToolName: "subagent",
 				ToolInput: json.RawMessage(`{"provider":"codex","childSessionId":"thr-9","agent":"explorer","description":"Scan router","prompt":"Inspect router.go","toolCalls":1}`),
 			})
-			onEvent(EngineTurnEvent{Kind: "tool_output_delta", ToolCallID: "subagent-thr-9", ToolOutput: "→ read router.go\n"})
-			onEvent(EngineTurnEvent{
+			onEvent(pluginapi.EngineTurnEvent{Kind: "tool_output_delta", ToolCallID: "subagent-thr-9", ToolOutput: "→ read router.go\n"})
+			onEvent(pluginapi.EngineTurnEvent{
 				Kind: "tool_done", ToolCallID: "subagent-thr-9", ToolOutput: "router.go forwards approvals only.",
 				ToolInput: json.RawMessage(`{"provider":"codex","toolCalls":2,"status":"completed"}`),
 			})
-			return EngineTurnResult{StopReason: "done", Text: "all checked"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "all checked"}, nil
 		},
 	}
 
@@ -102,7 +105,7 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 	_, err := ctrl.runPluginEngineTurn(context.Background(), nil, turnAgent, agent.TurnRequest{
 		SessionID: "sess-parent",
 		Text:      "check repo",
-	}, state.ComposerModel{ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{
+	}, state.ComposerModel{AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{
 		OnToolStart: func(c llm.Content) { seenStarts = append(seenStarts, c.Name) },
 	})
 	if err != nil {
@@ -142,12 +145,12 @@ func TestPluginEngineFinalizeConvergesUnfinishedNativeSubagents(t *testing.T) {
 	}
 
 	runner := &stubSubagentEngineRunner{
-		onStream: func(onEvent func(EngineTurnEvent)) (EngineTurnResult, error) {
-			onEvent(EngineTurnEvent{
+		onStream: func(onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			onEvent(pluginapi.EngineTurnEvent{
 				Kind: "tool_start", ToolCallID: "subagent-thr-orphan", ToolName: "subagent",
 				ToolInput: json.RawMessage(`{"provider":"codex","childSessionId":"thr-orphan","agent":"worker","description":"Long task"}`),
 			})
-			return EngineTurnResult{StopReason: "cancelled"}, context.Canceled
+			return pluginapi.EngineTurnResult{StopReason: "cancelled"}, context.Canceled
 		},
 	}
 
@@ -155,7 +158,7 @@ func TestPluginEngineFinalizeConvergesUnfinishedNativeSubagents(t *testing.T) {
 	_, _ = ctrl.runPluginEngineTurn(context.Background(), nil, agent.NewKernel(nil, nil), agent.TurnRequest{
 		SessionID: "sess-abort",
 		Text:      "run task",
-	}, state.ComposerModel{ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{})
+	}, state.ComposerModel{AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{})
 
 	tasks := subPlugin.Registry().Store().ListTasks("sess-abort")
 	if len(tasks) != 1 || tasks[0].State != domain.TaskStopped || tasks[0].StopReason != domain.StopAborted {

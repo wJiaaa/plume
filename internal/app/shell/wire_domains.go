@@ -3,8 +3,9 @@ package shell
 
 import (
 	"cmp"
-	"context"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
@@ -41,7 +42,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -191,20 +191,26 @@ func (a *app) wirePanelHosts() {
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 	}
 	a.panels.git = panelgit.Host{
-		CreateAndSwitchGitBranch: func(cwd, target string) { sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
-		CreateTurnModel:          bind1R(s, setproviders.CreateTurnModel),
-		LoadBranchesFor:          func(cwd string) { sidebarproj.LoadBranchesFor(s, &a.sidebar.projects, cwd) },
-		NotifyPopoutWindows:      notifyPopout,
-		OpenFilePreview:          func(path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, path) },
-		PlumeEditorTheme:         editorTheme,
-		RefreshGitStatusFor:      bind2(s, sidebarproj.RefreshGitStatusFor),
+		CreateAndSwitchGitBranch: func(cwd, target string) {
+			a.notifyBranchWorkspaceMutated(cwd)
+			sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target)
+		},
+		CreateTurnModel:     bind1R(s, setproviders.CreateTurnModel),
+		LoadBranchesFor:     func(cwd string) { sidebarproj.LoadBranchesFor(s, &a.sidebar.projects, cwd) },
+		NotifyPopoutWindows: notifyPopout,
+		OpenFilePreview:     func(path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, path) },
+		PlumeEditorTheme:    editorTheme,
+		RefreshGitStatusFor: bind2(s, sidebarproj.RefreshGitStatusFor),
 		ResolveComposerModelPricing: func(m state.ComposerModel) *llm.ModelPricing {
 			return sidebarsess.ResolveComposerModelPricing(s, &a.sidebar.sessions, m)
 		},
 		SendDiffCommentsToAgent: func(sid, prompt string, fromPopout bool) {
 			shellbuiltin.SendDiffCommentsToAgent(s, sid, prompt, fromPopout)
 		},
-		SwitchGitBranch:                    func(cwd, target string) { sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
+		SwitchGitBranch: func(cwd, target string) {
+			a.notifyBranchWorkspaceMutated(cwd)
+			sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target)
+		},
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 	}
 	a.panels.plan = panelplan.Host{
@@ -278,10 +284,7 @@ func (a *app) wirePanelHosts() {
 
 func (a *app) wireSidebarHosts() {
 	s := &a.App
-	syncOpenPanels := func(force bool) {
-		panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force)
-		turnhost.OnWorkspaceOrSessionChanged(s, s.CurrentID, s.CurrentSessionCWD())
-	}
+	syncOpenPanels := a.makeSyncOpenPanelsWithBarrier()
 	a.sidebar.sessions = sidebarsess.Host{
 		AllDisplayProviders:               bind0R(s, setproviders.AllDisplayProviders),
 		DisposeSessionView:                a.sessions.DisposeSessionView,
@@ -360,11 +363,7 @@ func (a *app) wireSidebarHosts() {
 	a.sessions.SidebarProj = &a.sidebar.projects
 	a.sessions.SidebarSess = &a.sidebar.sessions
 	a.turns.SidebarSess = &a.sidebar.sessions
-	if s.RT != nil {
-		lifeCtx := cmp.Or(s.RT.LifeCtx, context.Background())
-		s.RT.OnSessionTruncated = func(sid string) { a.turns.HandleEngineSessionTruncated(lifeCtx, sid) }
-		s.RT.OnSessionForked = func(src, dst string) { a.turns.HandleEngineSessionForked(lifeCtx, src, dst) }
-	}
+	a.wireSessionSyncBarrier()
 }
 
 func bindOverlay2[H any](s *state.App, h *H, fn func(*state.App, *H, theme.Palette)) func(theme.Palette) {
@@ -385,7 +384,7 @@ func (a *app) engineSlashCommands(sessionID, providerID, managedBy string) []com
 	return nil
 }
 
-func mapEngineSlashCommands(raw []pluginruntime.EngineSlashCommand) []commands.Entry {
+func mapEngineSlashCommands(raw []pluginapi.EngineSlashCommand) []commands.Entry {
 	if len(raw) == 0 {
 		return nil
 	}

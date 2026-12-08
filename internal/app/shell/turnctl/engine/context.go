@@ -1,6 +1,5 @@
-// engine_context.go 负责外部插件执行引擎的通用回合上下文装配：
-// 只读门控汇总、沙箱安全图片媒体引用解析、系统提示词增量（自定义指令/语气/钩子/Plan）与 fork/切换交接摘要。
-package turnctl
+// context.go 负责外部引擎回合上下文装配：只读门控、媒体引用、系统提示词增量、工作区脏变更通告、交接摘要与 MCP 桥绑定。
+package engine
 
 import (
 	"cmp"
@@ -11,7 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	shellbuiltin "plume/internal/app/shell/builtin"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -21,10 +21,13 @@ import (
 )
 
 const (
-	maxEngineSystemPromptAppendBytes = 60 * 1024
-	maxEngineBriefingBytes           = 64 * 1024
-	maxEngineBriefingEntryBytes      = 2048
-	maxEngineBriefingEntries         = 40
+	// MaxSystemPromptAppendBytes 是宿主向外部引擎透传的系统提示词增量字节上限。
+	MaxSystemPromptAppendBytes = 60 * 1024
+	// MaxBriefingBytes 是交接摘要的字节上限。
+	MaxBriefingBytes      = 64 * 1024
+	maxBriefingEntryBytes = 2048
+	maxBriefingEntries    = 40
+	maxDirtyNoticePaths   = 64
 )
 
 var engineToneDirectives = map[prompt.Tone]string{
@@ -34,9 +37,8 @@ var engineToneDirectives = map[prompt.Tone]string{
 	prompt.ToneHumorous:     "Tone and Style: Be witty and subtly humorous while solving complex engineering problems effectively.",
 }
 
-// resolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束（如只读子智能体角色），
-// 只要任一来源要求只读即返回 true，确保审批包装、外部引擎与宿主工具上下文均强制收口为只读。
-func resolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
+// ResolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束。
+func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
 	if workflow.EffectiveReadOnly(ctx, store, sessionID, baseReadOnly) {
 		return true
 	}
@@ -51,15 +53,9 @@ func resolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, tur
 	return false
 }
 
-// resolveEngineEffectiveReadOnly 汇总外部引擎回合的有效只读态。
-func resolveEngineEffectiveReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, req agent.TurnRequest) bool {
-	return resolveEffectiveTurnReadOnly(ctx, store, turnAgent, req.SessionID, req.Prompt.ReadOnly)
-}
-
-// buildEngineSystemPromptAppend 按固定顺序收集外部引擎应遵循的宿主上下文增量：
-// 自定义指令 -> 非默认语气 -> 活跃 SessionPromptHook 静态/动态段（含子智能体角色人设与派生汇报协议）-> 顶层 Plan 规划指引。
-// 刻意不拼接面向裸模型的 8 段内置工具手册，避免污染或覆盖外部引擎自带系统提示词。
-func buildEngineSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly bool) string {
+// BuildSystemPromptAppend 按固定顺序收集外部引擎应遵循的宿主上下文增量：
+// 自定义指令 -> 非默认语气 -> 活跃 SessionPromptHook -> 顶层 Plan 规划指引。
+func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly bool) string {
 	var parts []string
 	if custom := strings.TrimSpace(req.Prompt.CustomInstructions); custom != "" {
 		parts = append(parts, "<global_user_instructions>\nUser's personal instructions:\n"+custom+"\n</global_user_instructions>")
@@ -122,17 +118,56 @@ func buildEngineSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnReques
 	if len(parts) == 0 {
 		return ""
 	}
-	return truncateUTF8ByBytes(strings.Join(parts, "\n\n"), maxEngineSystemPromptAppendBytes, "\n...[truncated]")
+	return TruncateUTF8ByBytes(strings.Join(parts, "\n\n"), MaxSystemPromptAppendBytes, "\n...[truncated]")
 }
 
-// buildEngineBriefing 从既有 SQLite 历史消息尾部反向采样，生成严格受 maxBytes 预算约束的紧凑交接摘要，
-// 供 fork 派生会话或中途切入外部引擎的首轮衔接前文；无历史消息时返回空字符串且零开销。
-func buildEngineBriefing(prior []llm.Message, maxBytes int) string {
+// AppendSystemPromptBlock 将非空附加段拼入外部引擎系统提示词增量并执行 UTF-8 字节上限裁切。
+func AppendSystemPromptBlock(base, extra string) string {
+	extra = strings.TrimSpace(extra)
+	if extra == "" {
+		return base
+	}
+	if strings.TrimSpace(base) == "" {
+		return TruncateUTF8ByBytes(extra, MaxSystemPromptAppendBytes, "\n...[truncated]")
+	}
+	return TruncateUTF8ByBytes(base+"\n\n"+extra, MaxSystemPromptAppendBytes, "\n...[truncated]")
+}
+
+// BuildWorkspaceRevertedNotice 为工作区撤回或分支切换后的下一轮外部引擎生成标准 `<workspace_reverted_notice>` 提示块。
+func BuildWorkspaceRevertedNotice(dirtyPaths []string) string {
+	if len(dirtyPaths) == 0 {
+		return ""
+	}
+	shown := dirtyPaths
+	omitted := 0
+	if len(shown) > maxDirtyNoticePaths {
+		omitted = len(shown) - maxDirtyNoticePaths
+		shown = shown[len(shown)-maxDirtyNoticePaths:]
+	}
+	var b strings.Builder
+	b.WriteString("<workspace_reverted_notice>\n")
+	b.WriteString("Workspace files were reverted or switched on disk since the previous turn. Re-read any affected files before making further assumptions or edits:\n")
+	for _, p := range shown {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			b.WriteString("- ")
+			b.WriteString(trimmed)
+			b.WriteByte('\n')
+		}
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&b, "- ... and %d earlier mutated paths\n", omitted)
+	}
+	b.WriteString("</workspace_reverted_notice>")
+	return b.String()
+}
+
+// BuildBriefing 从既有历史尾部反向采样，生成严格受 maxBytes 预算约束的紧凑交接摘要。
+func BuildBriefing(prior []llm.Message, maxBytes int) string {
 	if len(prior) == 0 {
 		return ""
 	}
 	if maxBytes <= 0 {
-		maxBytes = maxEngineBriefingBytes
+		maxBytes = MaxBriefingBytes
 	}
 	const (
 		header = "<conversation_handoff_briefing>\nPrior conversation context carried into this session (oldest to newest excerpt):\n"
@@ -143,9 +178,9 @@ func buildEngineBriefing(prior []llm.Message, maxBytes int) string {
 		return ""
 	}
 
-	selected := make([]string, 0, min(len(prior), maxEngineBriefingEntries))
+	selected := make([]string, 0, min(len(prior), maxBriefingEntries))
 	used := 0
-	for i := len(prior) - 1; i >= 0 && len(selected) < maxEngineBriefingEntries; i-- {
+	for i := len(prior) - 1; i >= 0 && len(selected) < maxBriefingEntries; i-- {
 		line := formatBriefingEntry(prior[i])
 		if line == "" {
 			continue
@@ -156,7 +191,7 @@ func buildEngineBriefing(prior []llm.Message, maxBytes int) string {
 		}
 		if used+sep+len(line) > budget {
 			if len(selected) == 0 {
-				line = truncateUTF8ByBytes(line, budget, "…")
+				line = TruncateUTF8ByBytes(line, budget, "…")
 				selected = append(selected, line)
 				used = len(line)
 			}
@@ -225,12 +260,12 @@ func formatBriefingEntry(msg llm.Message) string {
 		return ""
 	}
 	prefix := fmt.Sprintf("[%s] ", roleLabel)
-	maxBody := maxEngineBriefingEntryBytes - len(prefix)
+	maxBody := maxBriefingEntryBytes - len(prefix)
 	var toolNote string
 	if len(toolNames) > 0 {
 		toolNote = "[Tools: " + strings.Join(toolNames, ", ") + "]"
 		if len(toolNote) > maxBody {
-			toolNote = truncateUTF8ByBytes(toolNote, maxBody, "…")
+			toolNote = TruncateUTF8ByBytes(toolNote, maxBody, "…")
 		}
 	}
 	var body string
@@ -238,19 +273,20 @@ func formatBriefingEntry(msg llm.Message) string {
 	case text == "":
 		body = toolNote
 	case toolNote == "":
-		body = truncateUTF8ByBytes(text, maxBody, "…")
+		body = TruncateUTF8ByBytes(text, maxBody, "…")
 	default:
 		textBudget := maxBody - len(toolNote) - 1
 		if textBudget <= 0 {
 			body = toolNote
 		} else {
-			body = truncateUTF8ByBytes(text, textBudget, "…") + " " + toolNote
+			body = TruncateUTF8ByBytes(text, textBudget, "…") + " " + toolNote
 		}
 	}
 	return prefix + body
 }
 
-func truncateUTF8ByBytes(s string, maxBytes int, suffix string) string {
+// TruncateUTF8ByBytes 按字节上限安全截断 UTF-8 字符串，绝不破坏多字节字符边界。
+func TruncateUTF8ByBytes(s string, maxBytes int, suffix string) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
@@ -266,10 +302,8 @@ func truncateUTF8ByBytes(s string, maxBytes int, suffix string) string {
 	return s[:cut] + suffix
 }
 
-// resolveEngineMediaRefs 将本轮图片与文件附件统一解析为外部引擎媒体引用：
-// - 位于 session-media 的相对文件名补全为绝对 URI（供非沙箱或路径透传引擎使用），同时附带 `media://_session/<file>` 供严格 OS 沙箱引擎经 `media.rw` 读取；
-// - 绝对路径位于 mediaDir 根目录内的文件同样附带只读 `media://_session/<file>`。
-func resolveEngineMediaRefs(mediaDir string, atts []llm.Content, refs []llm.FileAttachment) []EngineMediaRef {
+// ResolveMediaRefs 将本轮图片与文件附件统一解析为标准 pluginapi.MediaRef 列表。
+func ResolveMediaRefs(mediaDir string, atts []llm.Content, refs []llm.FileAttachment) []pluginapi.MediaRef {
 	if len(atts) == 0 && len(refs) == 0 {
 		return nil
 	}
@@ -278,7 +312,7 @@ func resolveEngineMediaRefs(mediaDir string, atts []llm.Content, refs []llm.File
 		cleanMediaDir = filepath.Clean(cleanMediaDir)
 	}
 	seen := make(map[string]bool, len(atts)+len(refs))
-	out := make([]EngineMediaRef, 0, len(atts)+len(refs))
+	out := make([]pluginapi.MediaRef, 0, len(atts)+len(refs))
 	for _, a := range atts {
 		uri, mediaURI := resolveAttachmentPaths(cleanMediaDir, strings.TrimSpace(a.Path), strings.TrimSpace(a.SourcePath))
 		key := cmp.Or(mediaURI, uri)
@@ -286,7 +320,7 @@ func resolveEngineMediaRefs(mediaDir string, atts []llm.Content, refs []llm.File
 			continue
 		}
 		seen[key] = true
-		out = append(out, EngineMediaRef{Ref: uri, MediaURI: mediaURI, MIME: a.MediaType, Filename: a.Name})
+		out = append(out, pluginapi.MediaRef{URI: uri, MediaURI: mediaURI, MimeType: a.MediaType, Alt: a.Name})
 	}
 	for _, f := range refs {
 		uri, mediaURI := resolveAttachmentPaths(cleanMediaDir, strings.TrimSpace(f.Path), "")
@@ -295,7 +329,7 @@ func resolveEngineMediaRefs(mediaDir string, atts []llm.Content, refs []llm.File
 			continue
 		}
 		seen[key] = true
-		out = append(out, EngineMediaRef{Ref: uri, MediaURI: mediaURI, MIME: f.MediaType, Filename: cmp.Or(f.Name, f.Label)})
+		out = append(out, pluginapi.MediaRef{URI: uri, MediaURI: mediaURI, MimeType: f.MediaType, Alt: cmp.Or(f.Name, f.Label)})
 	}
 	return out
 }
@@ -336,7 +370,8 @@ func isBareSessionMediaFile(name string) bool {
 	return filepath.Base(name) == name
 }
 
-func trimContinueDuplicateUserMsg(prior []llm.Message, req agent.TurnRequest) []llm.Message {
+// TrimContinueDuplicateUserMsg 在续跑场景下裁剪尾部与本次续跑文本重复的用户消息。
+func TrimContinueDuplicateUserMsg(prior []llm.Message, req agent.TurnRequest) []llm.Message {
 	if !req.Continue || len(prior) == 0 {
 		return prior
 	}
@@ -348,21 +383,8 @@ func trimContinueDuplicateUserMsg(prior []llm.Message, req agent.TurnRequest) []
 	return prior
 }
 
-func bindEngineTurnMCP(runner EngineRunner, req agent.TurnRequest, turnID string, effReadOnly bool, tc *agent.ToolContext) ([]EngineMCPServer, func()) {
-	noop := func() {}
-	bridge, ok := runner.(EngineMCPBridge)
-	if !ok || strings.TrimSpace(req.SessionID) == "" {
-		return nil, noop
-	}
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	srv, hasTools, err := bridge.BindTurnMCPBridge(req.SessionID, turnID, isTopLevel, effReadOnly, tc)
-	if err != nil || !hasTools || strings.TrimSpace(srv.URL) == "" {
-		return nil, noop
-	}
-	return []EngineMCPServer{srv}, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
-}
-
-func isToolResultOnlyMessage(m llm.Message) bool {
+// IsToolResultOnlyMessage 报告消息是否仅包含 tool_result 块。
+func IsToolResultOnlyMessage(m llm.Message) bool {
 	if len(m.Content) == 0 {
 		return false
 	}
@@ -372,26 +394,4 @@ func isToolResultOnlyMessage(m llm.Message) bool {
 		}
 	}
 	return true
-}
-
-// appendEngineMCPCollabPrompt 在顶层外部引擎回合绑定了 Plume MCP 桥接时追加简明协作工具路由指引。
-func appendEngineMCPCollabPrompt(base string, turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly, hasMCPBridge bool) string {
-	if !hasMCPBridge || req.Prompt.IsSubsession || req.Prompt.IsSidechat || turnAgent == nil || turnAgent.Registry() == nil {
-		return base
-	}
-	reg := turnAgent.Registry()
-	taskTool, hasTask := reg.LookupFor(req.SessionID, "task", nil)
-	spawnTool, hasSpawn := reg.LookupFor(req.SessionID, "spawn_session", nil)
-	if effReadOnly {
-		hasTask = hasTask && taskTool != nil && taskTool.ReadOnly()
-		hasSpawn = hasSpawn && spawnTool != nil && spawnTool.ReadOnly()
-	}
-	note := strings.TrimSpace(shellbuiltin.ExternalEngineCollabPrompt(hasTask, hasSpawn))
-	if note == "" {
-		return base
-	}
-	if strings.TrimSpace(base) == "" {
-		return truncateUTF8ByBytes(note, maxEngineSystemPromptAppendBytes, "\n...[truncated]")
-	}
-	return truncateUTF8ByBytes(base+"\n\n"+note, maxEngineSystemPromptAppendBytes, "\n...[truncated]")
 }

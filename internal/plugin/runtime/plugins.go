@@ -43,7 +43,7 @@ type Runtime struct {
 	svcRouter  *services.Router
 	cmdHub     *extproviders.CommandHub
 	mentionHub *extproviders.MentionHub
-	engineHub  *extproviders.EngineHub
+	agentReg   *extproviders.AgentRegistry
 	procMgr    *procstdio.Manager
 	mcpBridge  *mcpbridge.Server
 	obsHub     *capext.ObservationHub

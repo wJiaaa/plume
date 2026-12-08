@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,16 +23,16 @@ func TestTrySteerActiveEngineCollabAccepted(t *testing.T) {
 	runner := newMockEngineRunner()
 	started := make(chan struct{})
 	release := make(chan struct{})
-	steerCh := make(chan EngineTurnSteerRequest, 1)
+	steerCh := make(chan pluginapi.EngineTurnSteerRequest, 1)
 
-	runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, onEvent func(EngineTurnEvent)) (EngineTurnResult, error) {
-		onEvent(EngineTurnEvent{Kind: "text", Text: "已派发子智能体，等待结果。"})
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		onEvent(pluginapi.EngineTurnEvent{Kind: "text", Text: "已派发子智能体，等待结果。"})
 		close(started)
 		<-release
-		onEvent(EngineTurnEvent{Kind: "text", Text: "已收到子智能体回报并汇总完成。"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		onEvent(pluginapi.EngineTurnEvent{Kind: "text", Text: "已收到子智能体回报并汇总完成。"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
-	runner.onSteer = func(_ context.Context, _ string, req EngineTurnSteerRequest) (bool, string, error) {
+	runner.onSteer = func(_ context.Context, _ string, req pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 		steerCh <- req
 		return true, "accepted", nil
 	}
@@ -125,12 +127,12 @@ func TestTrySteerActiveEngineCollabRejectedRestoresReadyAndWakesOnTurnEndRace(t 
 	steerStarted := make(chan struct{})
 	releaseSteer := make(chan struct{})
 
-	runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		close(started)
 		<-releaseRun
-		return EngineTurnResult{StopReason: "done", Text: "第一轮自然结束"}, nil
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "第一轮自然结束"}, nil
 	}
-	runner.onSteer = func(_ context.Context, _ string, _ EngineTurnSteerRequest) (bool, string, error) {
+	runner.onSteer = func(_ context.Context, _ string, _ pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 		close(steerStarted)
 		<-releaseSteer
 		return false, "activeTurnNotSteerable", nil
@@ -202,13 +204,13 @@ func TestResolveEngineStopOutcomeCancelledWrappedErrIsAborted(t *testing.T) {
 	cancel()
 
 	wrappedCancel := errors.Join(errors.New("cancelled: engine turn cancelled"), context.Canceled)
-	llmStop, stopReason, stopErr, finalErr := resolveEngineStopOutcome(ctx, EngineTurnResult{}, wrappedCancel)
+	llmStop, stopReason, stopErr, finalErr := turnengine.ResolveStopOutcome(ctx, pluginapi.EngineTurnResult{}, wrappedCancel)
 	if llmStop != llm.StopAborted || stopReason != session.StopReasonAborted || stopErr != "" || finalErr != nil {
 		t.Fatalf("expected StopAborted on wrapped cancel, got llmStop=%q reason=%q err=%q finalErr=%v", llmStop, stopReason, stopErr, finalErr)
 	}
 
 	// 确认非取消场景的插件错误仍准确归类为 StopReasonError。
-	llmStop, stopReason, stopErr, finalErr = resolveEngineStopOutcome(context.Background(), EngineTurnResult{}, errors.New("deadline_exceeded: engine turn idle timeout exceeded"))
+	llmStop, stopReason, stopErr, finalErr = turnengine.ResolveStopOutcome(context.Background(), pluginapi.EngineTurnResult{}, errors.New("deadline_exceeded: engine turn idle timeout exceeded"))
 	if llmStop != llm.StopError || stopReason != session.StopReasonError || stopErr == "" || finalErr == nil {
 		t.Fatalf("expected StopError on active ctx idle timeout, got llmStop=%q reason=%q err=%q finalErr=%v", llmStop, stopReason, stopErr, finalErr)
 	}

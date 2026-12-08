@@ -3,8 +3,10 @@ package turnctl
 import (
 	"context"
 	"errors"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"os"
 	"path/filepath"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +26,7 @@ import (
 
 type actionEngineCall struct {
 	pluginID     string
-	req          EngineTurnRequest
+	req          pluginapi.EngineTurnRequest
 	action       string
 	resetSession bool
 }
@@ -35,7 +37,7 @@ type mockActionResetEngineRunner struct {
 	actionCalls []actionEngineCall
 	clearedIDs  []string
 	clearErr    error
-	onAction    func(ctx context.Context, pluginID string, req EngineTurnRequest, action string, resetSession bool, emit func(EngineTurnEvent)) (EngineTurnResult, error)
+	onAction    func(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, action string, resetSession bool, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
 }
 
 func newMockActionResetEngineRunner() *mockActionResetEngineRunner {
@@ -55,11 +57,11 @@ func (m *mockActionResetEngineRunner) ClearPluginSessionStore(_ context.Context,
 func (m *mockActionResetEngineRunner) RunEngineActionTurn(
 	ctx context.Context,
 	pluginID string,
-	req EngineTurnRequest,
+	req pluginapi.EngineTurnRequest,
 	action string,
 	resetSession bool,
-	onEvent func(EngineTurnEvent),
-) (EngineTurnResult, error) {
+	onEvent func(pluginapi.EngineTurnEvent),
+) (pluginapi.EngineTurnResult, error) {
 	m.actionMu.Lock()
 	m.actionCalls = append(m.actionCalls, actionEngineCall{
 		pluginID:     pluginID,
@@ -72,7 +74,7 @@ func (m *mockActionResetEngineRunner) RunEngineActionTurn(
 	if fn != nil {
 		return fn(ctx, pluginID, req, action, resetSession, onEvent)
 	}
-	return EngineTurnResult{StopReason: "done"}, nil
+	return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 }
 
 func (m *mockActionResetEngineRunner) snapshotActionCalls() []actionEngineCall {
@@ -121,11 +123,11 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 	t.Run("truncate_and_run_turn_clears_binding_before_next_turn", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		var sawPendingOnStart atomic.Bool
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			if tcPending := req.SessionID; tcPending != "" {
 				sawPendingOnStart.Store(true)
 			}
-			return EngineTurnResult{StopReason: "done", Text: "新分支回复"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "新分支回复"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -153,9 +155,9 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 		a.Views[sum.ID] = view
 
 		var resetSeenInsideRun atomic.Bool
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			resetSeenInsideRun.Store(req.ResetSession && !tc.TakeEngineSessionReset(req.SessionID))
-			return EngineTurnResult{StopReason: "done", Text: "重发完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "重发完成"}, nil
 		}
 
 		tc.TruncateAndRunTurn(view, seq0, "修改后的问题", nil, engModel)
@@ -202,15 +204,15 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 func TestEngineNativeCompactRoutingSuccessFallbackAndError(t *testing.T) {
 	t.Run("action_runner_success_persists_context_and_updates_view", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
-		runner.onAction = func(_ context.Context, pluginID string, req EngineTurnRequest, action string, resetSession bool, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onAction = func(_ context.Context, pluginID string, req pluginapi.EngineTurnRequest, action string, resetSession bool, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			if pluginID != "demo.engine.plugin" || action != "compact" || resetSession || !req.Continue {
 				t.Errorf("原生压缩路由参数异常: plugin=%q action=%q reset=%v continue=%v", pluginID, action, resetSession, req.Continue)
 			}
 			if req.Text != "/compact 保留接口设计" {
 				t.Errorf("压缩提示词不符: %q", req.Text)
 			}
-			emit(EngineTurnEvent{Kind: "compaction", UsedTokens: 6400, WindowTokens: 128000})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "compaction", UsedTokens: 6400, WindowTokens: 128000})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -279,11 +281,11 @@ func TestEngineNativeCompactRoutingSuccessFallbackAndError(t *testing.T) {
 
 	t.Run("plain_engine_runner_fallback", func(t *testing.T) {
 		runner := newMockEngineRunner()
-		var gotReq EngineTurnRequest
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		var gotReq pluginapi.EngineTurnRequest
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			gotReq = req
-			emit(EngineTurnEvent{Kind: "context_estimate", UsedTokens: 3200, WindowTokens: 128000})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "context_estimate", UsedTokens: 3200, WindowTokens: 128000})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 		tc, _, _, st, _, engModel := newEngineTestHarness(t, runner)
 		sum, err := st.Create(context.Background())
@@ -301,8 +303,8 @@ func TestEngineNativeCompactRoutingSuccessFallbackAndError(t *testing.T) {
 
 	t.Run("plugin_error_surfaces_toast_and_cleans_running_row", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
-		runner.onAction = func(_ context.Context, _ string, _ EngineTurnRequest, _ string, _ bool, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
-			return EngineTurnResult{}, errors.New("upstream compact unsupported")
+		runner.onAction = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ string, _ bool, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			return pluginapi.EngineTurnResult{}, errors.New("upstream compact unsupported")
 		}
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		sum, err := st.Create(context.Background())
@@ -334,9 +336,9 @@ func TestEngineNativeCompactRoutingSuccessFallbackAndError(t *testing.T) {
 
 	t.Run("preserves_persisted_window_tokens_when_compact_event_omits_it", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
-		runner.onAction = func(_ context.Context, _ string, _ EngineTurnRequest, _ string, _ bool, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "compaction", UsedTokens: 12000, WindowTokens: 0})
-			return EngineTurnResult{StopReason: "done"}, nil
+		runner.onAction = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ string, _ bool, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "compaction", UsedTokens: 12000, WindowTokens: 0})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		ctx := context.Background()
@@ -378,16 +380,16 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 	t.Run("first_turn_triggers_engine_auto_title_and_updates_sidebar", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		titleDone := make(chan actionEngineCall, 1)
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
-			return EngineTurnResult{StopReason: "done", Text: "主回合完成"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "主回合完成"}, nil
 		}
-		runner.onAction = func(_ context.Context, pluginID string, req EngineTurnRequest, action string, resetSession bool, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onAction = func(_ context.Context, pluginID string, req pluginapi.EngineTurnRequest, action string, resetSession bool, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			titleDone <- actionEngineCall{pluginID: pluginID, req: req, action: action, resetSession: resetSession}
-			emit(EngineTurnEvent{
+			emit(pluginapi.EngineTurnEvent{
 				Kind: "session_title",
 				Text: "<think>先想想怎么概括</think>\n```markdown\n标题：\"重构会话压缩管线\"。\n```\n额外说明行",
 			})
-			return EngineTurnResult{StopReason: "done"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -479,15 +481,15 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 	})
 
 	t.Run("clean_title_strips_noise_and_truncates", func(t *testing.T) {
-		if got := cleanEngineSessionTitle("**\"会话压缩排查\"**！"); got != "会话压缩排查" {
+		if got := turnengine.CleanSessionTitle("**\"会话压缩排查\"**！"); got != "会话压缩排查" {
 			t.Fatalf("清洗 Markdown 与引号失败: got=%q", got)
 		}
-		if got := cleanEngineSessionTitle("a"); got != "" {
+		if got := turnengine.CleanSessionTitle("a"); got != "" {
 			t.Fatalf("单字符标题应过滤为空: got=%q", got)
 		}
 		longRaw := strings.Repeat("字", 45)
-		if got := cleanEngineSessionTitle(longRaw); len([]rune(got)) != maxEngineTitleRunes {
-			t.Fatalf("超长标题应截断至 %d 字，got=%d (%q)", maxEngineTitleRunes, len([]rune(got)), got)
+		if got := turnengine.CleanSessionTitle(longRaw); len([]rune(got)) != 30 {
+			t.Fatalf("超长标题应截断至 %d 字，got=%d (%q)", 30, len([]rune(got)), got)
 		}
 	})
 }
@@ -502,9 +504,9 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 	t.Run("revert_files_edit_resend_with_file_changes", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		var resetSeen atomic.Bool
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			resetSeen.Store(req.ResetSession)
-			return EngineTurnResult{StopReason: "done", Text: "编辑重发完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "编辑重发完成"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -572,9 +574,9 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 	t.Run("session_revert_confirm_resets_engine_session", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		var resetSeen atomic.Bool
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			resetSeen.Store(req.ResetSession)
-			return EngineTurnResult{StopReason: "done", Text: "撤回后再发完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "撤回后再发完成"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -622,9 +624,9 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 	t.Run("model_switch_resend_resets_engine_session", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		var resetSeen atomic.Bool
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			resetSeen.Store(req.ResetSession)
-			return EngineTurnResult{StopReason: "done", Text: "切模型重发完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "切模型重发完成"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -677,8 +679,8 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 
 	t.Run("truncate_and_run_turn_avoids_duplicate_reset_when_rt_wired", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
-			return EngineTurnResult{StopReason: "done", Text: "ok"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 		}
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		wireReset(a, tc)

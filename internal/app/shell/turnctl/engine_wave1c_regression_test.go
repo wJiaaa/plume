@@ -3,6 +3,7 @@ package turnctl
 import (
 	"context"
 	"encoding/json"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"sync"
 	"testing"
 	"time"
@@ -18,12 +19,12 @@ func TestPluginEngineLiveSteerPersistsAndRendersBubble(t *testing.T) {
 		runner := newMockEngineRunner()
 		started := make(chan struct{})
 		release := make(chan struct{})
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, _ func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			close(started)
 			<-release
-			return EngineTurnResult{StopReason: "done", Text: "已融合插话完成"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "已融合插话完成"}, nil
 		}
-		runner.onSteer = func(_ context.Context, _ string, _ EngineTurnSteerRequest) (bool, string, error) {
+		runner.onSteer = func(_ context.Context, _ string, _ pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 			return true, "accepted", nil
 		}
 
@@ -93,14 +94,14 @@ func TestPluginEngineLiveSteerPersistsAndRendersBubble(t *testing.T) {
 		runner := newMockEngineRunner()
 		firstTextSent := make(chan struct{})
 		releaseAfterSteer := make(chan struct{})
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "text", Text: "先完成主逻辑"})
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "先完成主逻辑"})
 			close(firstTextSent)
 			<-releaseAfterSteer
-			emit(EngineTurnEvent{Kind: "text", Text: "已同步更新文档"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已同步更新文档"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
-		runner.onSteer = func(_ context.Context, _ string, _ EngineTurnSteerRequest) (bool, string, error) {
+		runner.onSteer = func(_ context.Context, _ string, _ pluginapi.EngineTurnSteerRequest) (bool, string, error) {
 			return true, "accepted", nil
 		}
 
@@ -155,14 +156,14 @@ func TestPluginEngineLiveSteerPersistsAndRendersBubble(t *testing.T) {
 func TestPluginEngineMidTurnCompactionEvent(t *testing.T) {
 	t.Run("done_persists_run_and_updates_estimate_and_callback", func(t *testing.T) {
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "context_estimate", UsedTokens: 90000, WindowTokens: 200000})
-			emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "c1", ToolName: "read", ToolInput: json.RawMessage(`{"path":"a.go"}`)})
-			emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "c1", ToolName: "read", ToolOutput: "package a"})
-			emit(EngineTurnEvent{Kind: "step_start"})
-			emit(EngineTurnEvent{Kind: "compaction", UsedTokens: 18000, WindowTokens: 0, IsError: false})
-			emit(EngineTurnEvent{Kind: "text", Text: "压缩后继续完成任务"})
-			return EngineTurnResult{StopReason: "done"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "context_estimate", UsedTokens: 90000, WindowTokens: 200000})
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "c1", ToolName: "read", ToolInput: json.RawMessage(`{"path":"a.go"}`)})
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "c1", ToolName: "read", ToolOutput: "package a"})
+			emit(pluginapi.EngineTurnEvent{Kind: "step_start"})
+			emit(pluginapi.EngineTurnEvent{Kind: "compaction", UsedTokens: 18000, WindowTokens: 0, IsError: false})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "压缩后继续完成任务"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -225,10 +226,10 @@ func TestPluginEngineMidTurnCompactionEvent(t *testing.T) {
 
 	t.Run("error_records_failed_compaction_run", func(t *testing.T) {
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "compaction", UsedTokens: 80000, WindowTokens: 200000, IsError: true, Text: "context compaction failed"})
-			emit(EngineTurnEvent{Kind: "text", Text: "继续执行"})
-			return EngineTurnResult{StopReason: "done"}, nil
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "compaction", UsedTokens: 80000, WindowTokens: 200000, IsError: true, Text: "context compaction failed"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "继续执行"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -269,13 +270,13 @@ func TestPluginEngineMidTurnCompactionEvent(t *testing.T) {
 
 func TestPluginEngineFlushPendingStepsInvokesOnStepSaved(t *testing.T) {
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, _ EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-		emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "bg-1", ToolName: "bash", ToolInput: json.RawMessage(`{"command":"echo hi"}`)})
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "bg-1", ToolName: "bash", ToolInput: json.RawMessage(`{"command":"echo hi"}`)})
 		// 工具未完成时发正文，使第 0 步进入 pendingSteps。
-		emit(EngineTurnEvent{Kind: "text", Text: "正在运行命令。"})
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "正在运行命令。"})
 		// 工具完成后 flushCompletedPendingStepsLocked 落盘第 0 步，必须触发 OnStepSaved(0, seq)。
-		emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "bg-1", ToolName: "bash", ToolOutput: "hi"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "bg-1", ToolName: "bash", ToolOutput: "hi"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)

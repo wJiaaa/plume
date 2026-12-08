@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"os"
 	"os/exec"
 	"path/filepath"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"slices"
 	"strings"
 	"sync"
@@ -92,17 +94,17 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 			"existing.txt": "line1\nold\n",
 		})
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
-			emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-edit", ToolName: "edit", ToolInput: json.RawMessage(`{"path":"existing.txt"}`)})
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-edit", ToolName: "edit", ToolInput: json.RawMessage(`{"path":"existing.txt"}`)})
 			if err := os.WriteFile(filepath.Join(req.CWD, "existing.txt"), []byte("line1\nnew\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
 			if err := os.WriteFile(filepath.Join(req.CWD, "created.txt"), []byte("hello new\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
-			emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-edit", ToolName: "edit", ToolOutput: "updated files"})
-			emit(EngineTurnEvent{Kind: "text", Text: "已完成修改并创建新文件。"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-edit", ToolName: "edit", ToolOutput: "updated files"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已完成修改并创建新文件。"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -161,15 +163,15 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 			"note.txt": "v1\n",
 		})
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			if err := os.WriteFile(filepath.Join(req.CWD, "note.txt"), []byte("v2\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
 			if err := os.WriteFile(filepath.Join(req.CWD, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
-			emit(EngineTurnEvent{Kind: "text", Text: "直接完成了文件更新。"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "直接完成了文件更新。"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, sc, a, st, updates, engModel := newEngineTestHarness(t, runner)
@@ -235,21 +237,21 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		obs, err := beginEngineFileObservation(context.Background(), fcMgr, agent.TurnRequest{
+		obs, err := turnengine.BeginFileObservation(context.Background(), fcMgr, agent.TurnRequest{
 			SessionID: "sess-nongit",
 			Scope:     workspace.Scope{CWD: ws, DataDir: dataDir},
 		}, false, dataDir)
 		if err != nil {
-			t.Fatalf("beginEngineFileObservation: %v", err)
+			t.Fatalf("turnengine.BeginFileObservation: %v", err)
 		}
-		defer obs.close()
-		if obs.gitObserved {
+		defer obs.Close()
+		if obs.IsGitObserved() {
 			t.Fatal("非 Git 目录不应标记为 gitObserved")
 		}
-		obs.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "doc.txt", DiffOld: "before\n", DiffNew: "after\n"})
-		obs.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "new.txt", DiffOld: "", DiffNew: "brand new\n"})
-		ref := obs.finish(context.Background())
-		obs.close()
+		obs.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "doc.txt", DiffOld: "before\n", DiffNew: "after\n"}, "")
+		obs.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "new.txt", DiffOld: "", DiffNew: "brand new\n"}, "")
+		ref := obs.Finish(context.Background())
+		obs.Close()
 
 		if ref == nil || len(ref.IDs) != 2 {
 			t.Fatalf("非 Git 目录 DiffPath 兜底应产出 2 条快照 ID: %+v", ref)
@@ -271,14 +273,14 @@ func TestPluginEngineFileChangesReadOnlySkipsObservation(t *testing.T) {
 		"tracked.txt": "orig\n",
 	})
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		if !req.ReadOnly {
 			t.Errorf("Plan 只读模式必须向引擎透传 ReadOnly=true")
 		}
 		// 即使模拟引擎意外改盘，只读模式也绝不启动变更观测、不生成快照。
 		_ = os.WriteFile(filepath.Join(req.CWD, "tracked.txt"), []byte("mutated\n"), 0o644)
-		emit(EngineTurnEvent{Kind: "text", Text: "只读分析完成"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "只读分析完成"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -325,18 +327,18 @@ func TestPluginEngineFileChangesSensitivePathsSkipSnapshotWithWarning(t *testing
 		}
 
 		runner := newMockEngineRunner()
-		runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			if err := os.WriteFile(filepath.Join(req.CWD, ".env"), []byte("API_KEY=top-secret-dotenv\n"), 0o600); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
 			if err := os.WriteFile(filepath.Join(nestedDataDir, "preferences.json"), []byte(`{"token":"secret-datadir"}`), 0o600); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
 			if err := os.WriteFile(filepath.Join(req.CWD, "safe.txt"), []byte("v2\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
-			emit(EngineTurnEvent{Kind: "text", Text: "执行完毕"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "执行完毕"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 
 		tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -387,22 +389,22 @@ func TestPluginEngineFileChangesSensitivePathsSkipSnapshotWithWarning(t *testing
 
 		envPath := filepath.Join(ws, ".env")
 		_ = os.WriteFile(envPath, []byte("SECRET=1\n"), 0o600)
-		if ref := recordNonGitEngineDiff(fcMgr, "s-sec", ws, dataDir, envPath, "", "SECRET=1\n"); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "敏感") {
+		if ref := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "s-sec", ws, dataDir, envPath, "", "SECRET=1\n", nil); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "敏感") {
 			t.Fatalf(".env 应拒绝快照并保留敏感警告: %+v", ref)
 		}
 
 		prefPath := filepath.Join(dataDir, "preferences.json")
 		_ = os.WriteFile(prefPath, []byte(`{"k":"v"}`), 0o600)
-		if ref := recordNonGitEngineDiff(fcMgr, "s-sec", ws, dataDir, prefPath, "", `{"k":"v"}`); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "敏感") {
+		if ref := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "s-sec", ws, dataDir, prefPath, "", `{"k":"v"}`, nil); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "敏感") {
 			t.Fatalf("DataDir 下文件应拒绝快照并保留敏感警告: %+v", ref)
 		}
 
 		bigText := strings.Repeat("a", filechanges.MaxObservedFileBytes+1)
-		if ref := recordNonGitEngineDiff(fcMgr, "s-sec", ws, dataDir, filepath.Join(ws, "big.txt"), "", bigText); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "2 MiB") {
+		if ref := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "s-sec", ws, dataDir, filepath.Join(ws, "big.txt"), "", bigText, nil); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "2 MiB") {
 			t.Fatalf("超 2 MiB 内容应跳过快照并告警: %+v", ref)
 		}
 
-		if ref := recordNonGitEngineDiff(fcMgr, "s-sec", ws, dataDir, filepath.Join(ws, "bin.dat"), "", "abc\x00def"); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "二进制") {
+		if ref := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "s-sec", ws, dataDir, filepath.Join(ws, "bin.dat"), "", "abc\x00def", nil); ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "二进制") {
 			t.Fatalf("二进制内容应跳过快照并告警: %+v", ref)
 		}
 	})
@@ -417,25 +419,25 @@ func TestPluginEngineFileChangesConcurrentDifferentProjectsDoNotBlock(t *testing
 	releaseBoth := make(chan struct{})
 
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		switch req.CWD {
 		case repoA:
 			close(startedA)
 			<-releaseBoth
 			if err := os.WriteFile(filepath.Join(repoA, "a.txt"), []byte("a-new\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
 		case repoB:
 			close(startedB)
 			<-releaseBoth
 			if err := os.WriteFile(filepath.Join(repoB, "b.txt"), []byte("b-new\n"), 0o644); err != nil {
-				return EngineTurnResult{}, err
+				return pluginapi.EngineTurnResult{}, err
 			}
 		default:
 			t.Errorf("unexpected cwd: %q", req.CWD)
 		}
-		emit(EngineTurnEvent{Kind: "text", Text: "done"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "done"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -555,19 +557,19 @@ func TestEngineFileChangesMultiTurnSameFileUndo(t *testing.T) {
 	})
 	turnIdx := 0
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		turnIdx++
 		nextBody := "package main\n// v1\n"
 		if turnIdx == 2 {
 			nextBody = "package main\n// v2\n"
 		}
-		emit(EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-" + string(rune('0'+turnIdx)), ToolName: "edit", ToolInput: json.RawMessage(`{"path":"a.go"}`)})
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "call-" + string(rune('0'+turnIdx)), ToolName: "edit", ToolInput: json.RawMessage(`{"path":"a.go"}`)})
 		if err := os.WriteFile(filepath.Join(req.CWD, "a.go"), []byte(nextBody), 0o644); err != nil {
-			return EngineTurnResult{}, err
+			return pluginapi.EngineTurnResult{}, err
 		}
-		emit(EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-" + string(rune('0'+turnIdx)), ToolName: "edit", ToolOutput: "ok"})
-		emit(EngineTurnEvent{Kind: "text", Text: "已更新 a.go"})
-		return EngineTurnResult{StopReason: "done"}, nil
+		emit(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-" + string(rune('0'+turnIdx)), ToolName: "edit", ToolOutput: "ok"})
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "已更新 a.go"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 
 	tc, _, a, st, _, engModel := newEngineTestHarness(t, runner)
@@ -611,19 +613,19 @@ func TestEngineFileChangesMultiTurnSameFileUndo(t *testing.T) {
 		})
 		step := 0
 		delRunner := newMockEngineRunner()
-		delRunner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+		delRunner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			step++
 			if step == 1 {
 				if err := os.WriteFile(filepath.Join(req.CWD, "del.go"), []byte("package main\n// edited\n"), 0o644); err != nil {
-					return EngineTurnResult{}, err
+					return pluginapi.EngineTurnResult{}, err
 				}
 			} else {
 				if err := os.Remove(filepath.Join(req.CWD, "del.go")); err != nil {
-					return EngineTurnResult{}, err
+					return pluginapi.EngineTurnResult{}, err
 				}
 			}
-			emit(EngineTurnEvent{Kind: "text", Text: "done"})
-			return EngineTurnResult{StopReason: "done"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "done"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 		dtc, _, da, dst, _, deng := newEngineTestHarness(t, delRunner)
 		dsum, err := dst.CreateInProject(context.Background(), "proj-del", wsDel)
@@ -662,39 +664,39 @@ func TestEngineFileChangesNonGitMultipleEditsSameFileUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	obs, err := beginEngineFileObservation(context.Background(), fcMgr, agent.TurnRequest{
+	obs, err := turnengine.BeginFileObservation(context.Background(), fcMgr, agent.TurnRequest{
 		SessionID: "sess-nongit-multi",
 		Scope:     workspace.Scope{CWD: ws, DataDir: dataDir},
 	}, false, dataDir)
 	if err != nil {
-		t.Fatalf("beginEngineFileObservation: %v", err)
+		t.Fatalf("turnengine.BeginFileObservation: %v", err)
 	}
-	defer obs.close()
+	defer obs.Close()
 
 	// 同轮第一次编辑：v0 -> v1
 	if err := os.WriteFile(target, []byte("v1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	obs.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "v0\n", DiffNew: "v1\n"})
+	obs.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "v0\n", DiffNew: "v1\n"}, "")
 
 	// 同轮第二次编辑：v1 -> v2（确保 mtime/内容变更后仍串联 BeforeStat == prev.AfterStat）
 	if err := os.WriteFile(target, []byte("v2\nline2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	obs.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "v1\n", DiffNew: "v2\nline2\n"})
+	obs.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "v1\n", DiffNew: "v2\nline2\n"}, "")
 
 	// 同轮先清空为 0 字节再写入 v3，验证区分既有 0 字节文件与新建文件且不断链。
 	if err := os.WriteFile(target, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	obs.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "v2\nline2\n", DiffNew: ""})
+	obs.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "v2\nline2\n", DiffNew: ""}, "")
 	if err := os.WriteFile(target, []byte("v3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	obs.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "", DiffNew: "v3\n"})
+	obs.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "b.txt", DiffOld: "", DiffNew: "v3\n"}, "")
 
-	ref := obs.finish(context.Background())
-	obs.close()
+	ref := obs.Finish(context.Background())
+	obs.Close()
 	if ref == nil || len(ref.IDs) != 4 || ref.Warning != "" {
 		t.Fatalf("同轮 4 次连续编辑应产出 4 条无告警快照: %+v", ref)
 	}
@@ -717,15 +719,15 @@ func TestEngineFileChangesNonGitMultipleEditsSameFileUndo(t *testing.T) {
 		if err := os.WriteFile(mismatchPath, []byte("real-disk\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		refTrunc := recordNonGitEngineDiff(fcMgr, "sess-nongit-guard", ws, dataDir, "mismatch.txt", "old\n[...Diff 内容超出 256 KiB 已安全截断]", "real-disk\n")
+		refTrunc := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "sess-nongit-guard", ws, dataDir, "mismatch.txt", "old\n[...Diff 内容超出 256 KiB 已安全截断]", "real-disk\n", nil)
 		if refTrunc == nil || len(refTrunc.IDs) != 0 || refTrunc.Warning == "" {
 			t.Fatalf("含截断标记的 Diff 必须跳过落盘并返回 Warning: %+v", refTrunc)
 		}
-		refTrunc2 := recordNonGitEngineDiff(fcMgr, "sess-nongit-guard", ws, dataDir, "mismatch.txt", "old\n... (已截断)", "real-disk\n")
+		refTrunc2 := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "sess-nongit-guard", ws, dataDir, "mismatch.txt", "old\n... (已截断)", "real-disk\n", nil)
 		if refTrunc2 == nil || len(refTrunc2.IDs) != 0 || refTrunc2.Warning == "" {
 			t.Fatalf("含已截断标记的 Diff 必须跳过落盘并返回 Warning: %+v", refTrunc2)
 		}
-		refMis := recordNonGitEngineDiff(fcMgr, "sess-nongit-guard", ws, dataDir, "mismatch.txt", "old\n", "stale-diff-new\n")
+		refMis := turnengine.RecordNonGitEngineDiffWithStats(fcMgr, "sess-nongit-guard", ws, dataDir, "mismatch.txt", "old\n", "stale-diff-new\n", nil)
 		if refMis == nil || len(refMis.IDs) != 0 || refMis.Warning == "" {
 			t.Fatalf("磁盘内容与 DiffNew 不符时必须跳过落盘并返回 Warning: %+v", refMis)
 		}
@@ -742,24 +744,24 @@ func TestEngineFileChangesNonGitMultipleEditsSameFileUndo(t *testing.T) {
 		}
 		dDir := t.TempDir()
 		mgr := filechanges.NewManager(dDir)
-		o, err := beginEngineFileObservation(context.Background(), mgr, agent.TurnRequest{
+		o, err := turnengine.BeginFileObservation(context.Background(), mgr, agent.TurnRequest{
 			SessionID: "sess-git-degraded",
 			Scope:     workspace.Scope{CWD: wsGit, DataDir: dDir},
 		}, false, dDir)
 		if err != nil {
-			t.Fatalf("beginEngineFileObservation: %v", err)
+			t.Fatalf("turnengine.BeginFileObservation: %v", err)
 		}
-		defer o.close()
-		if o.gitObserved {
+		defer o.Close()
+		if o.IsGitObserved() {
 			t.Fatal("Git 观测超限降级时 gitObserved 必须为 false（依据 cmdObs.IsActive()）")
 		}
 		targetPath := filepath.Join(wsGit, "tracked.txt")
 		if err := os.WriteFile(targetPath, []byte("fallback-new\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		o.recordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "tracked.txt", DiffOld: "init\n", DiffNew: "fallback-new\n"})
-		fref := o.finish(context.Background())
-		o.close()
+		o.RecordToolResultIfNeeded(llm.Content{Type: "tool_result", DiffPath: "tracked.txt", DiffOld: "init\n", DiffNew: "fallback-new\n"}, "")
+		fref := o.Finish(context.Background())
+		o.Close()
 		if fref == nil || len(fref.IDs) != 1 {
 			t.Fatalf("Git 降级后应由非 Git Diff 兜底落盘 1 条快照，got=%+v", fref)
 		}

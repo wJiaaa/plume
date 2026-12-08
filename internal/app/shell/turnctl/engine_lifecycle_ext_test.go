@@ -4,6 +4,8 @@ package turnctl
 import (
 	"context"
 	"errors"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"slices"
 	"sync"
 	"testing"
@@ -21,12 +23,12 @@ func TestPluginEnginePR4ExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
 
 	var (
 		mu          sync.Mutex
-		seenReqs    []EngineTurnRequest
+		seenReqs    []pluginapi.EngineTurnRequest
 		revertFail  bool
 		gotWarnings []string
 	)
 	runner := newMockEngineRunner()
-	runner.onRun = func(_ context.Context, _ string, req EngineTurnRequest, emit func(EngineTurnEvent)) (EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		mu.Lock()
 		seenReqs = append(seenReqs, req)
 		failRev := revertFail
@@ -34,15 +36,15 @@ func TestPluginEnginePR4ExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
 		switch req.Action {
 		case "revert":
 			if failRev {
-				return EngineTurnResult{StopReason: "error"}, errors.New("unsupported revert")
+				return pluginapi.EngineTurnResult{StopReason: "error"}, errors.New("unsupported revert")
 			}
-			return EngineTurnResult{StopReason: "done"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		case "fork":
-			return EngineTurnResult{StopReason: "done"}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		default:
-			emit(EngineTurnEvent{Kind: "warning", Text: "Model rerouted to backup"})
-			emit(EngineTurnEvent{Kind: "text", Text: "answer ok"})
-			return EngineTurnResult{StopReason: "done", Text: "answer ok"}, nil
+			emit(pluginapi.EngineTurnEvent{Kind: "warning", Text: "Model rerouted to backup"})
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "answer ok"})
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "answer ok"}, nil
 		}
 	}
 
@@ -196,30 +198,37 @@ func TestResolveEngineLifecycleTargetSafetyCases(t *testing.T) {
 	}
 	toolRes := llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: "t1", Text: "done"}}}
 
+	toRecs := func(msgs ...llm.Message) []session.Record {
+		recs := make([]session.Record, len(msgs))
+		for i, m := range msgs {
+			recs[i] = session.Record{Seq: i, Message: m}
+		}
+		return recs
+	}
 	// 多步工具单回合：[U1, A1_step1, U_tool_result, A1_step2] 应精确计为 1 轮。
-	if pid, eid, keep, ok := resolveEngineLifecycleTarget(runner, []llm.Message{u("hi"), a("eng-test-coder"), toolRes, a("eng-test-coder")}); !ok || pid != "demo.engine.plugin" || eid != "runner-main" || keep != 1 {
-		t.Fatalf("multi-step turn miscounted: pid=%q eid=%q keep=%d ok=%v", pid, eid, keep, ok)
+	if c := turnengine.InspectRetainedAgentContinuity(runner, toRecs(u("hi"), a("eng-test-coder"), toolRes, a("eng-test-coder"))); !c.SingleExternal || c.PluginID != "demo.engine.plugin" || c.EngineID != "runner-main" || c.KeepTurns != 1 {
+		t.Fatalf("multi-step turn miscounted: %+v", c)
 	}
 	// 非外部引擎历史不可穿透。
-	if _, _, _, ok := resolveEngineLifecycleTarget(runner, []llm.Message{u("hi"), a("anthropic")}); ok {
+	if c := turnengine.InspectRetainedAgentContinuity(runner, toRecs(u("hi"), a("anthropic"))); c.SingleExternal {
 		t.Fatal("builtin anthropic history must not resolve to external engine")
 	}
 	// 混合引擎必须保守返回 false。
-	if _, _, _, ok := resolveEngineLifecycleTarget(runner, []llm.Message{u("t1"), a("anthropic"), u("t2"), a("eng-test-coder")}); ok {
-		t.Fatal("mixed-engine history must return ok=false")
+	if c := turnengine.InspectRetainedAgentContinuity(runner, toRecs(u("t1"), a("anthropic"), u("t2"), a("eng-test-coder"))); c.SingleExternal {
+		t.Fatal("mixed-engine history must return SingleExternal=false")
 	}
 	// 合成用户消息必须保守返回 false。
 	syn := u("batch")
 	syn.Synthetic = true
-	if _, _, _, ok := resolveEngineLifecycleTarget(runner, []llm.Message{syn, a("eng-test-coder")}); ok {
-		t.Fatal("synthetic turn must return ok=false")
+	if c := turnengine.InspectRetainedAgentContinuity(runner, toRecs(syn, a("eng-test-coder"))); c.SingleExternal {
+		t.Fatal("synthetic turn must return SingleExternal=false")
 	}
 	// Continue 产生的连续两个助手回复必须保守返回 false。
-	if _, _, _, ok := resolveEngineLifecycleTarget(runner, []llm.Message{u("t1"), a("eng-test-coder"), a("eng-test-coder")}); ok {
-		t.Fatal("back-to-back assistant replies (Continue) must return ok=false")
+	if c := turnengine.InspectRetainedAgentContinuity(runner, toRecs(u("t1"), a("eng-test-coder"), a("eng-test-coder"))); c.SingleExternal {
+		t.Fatal("back-to-back assistant replies (Continue) must return SingleExternal=false")
 	}
 	// 尾部未回复用户消息必须返回 false。
-	if _, _, _, ok := resolveEngineLifecycleTarget(runner, []llm.Message{u("t1"), a("eng-test-coder"), u("orphan")}); ok {
-		t.Fatal("trailing unanswered user turn must return ok=false")
+	if c := turnengine.InspectRetainedAgentContinuity(runner, toRecs(u("t1"), a("eng-test-coder"), u("orphan"))); c.SingleExternal {
+		t.Fatal("trailing unanswered user turn must return SingleExternal=false")
 	}
 }

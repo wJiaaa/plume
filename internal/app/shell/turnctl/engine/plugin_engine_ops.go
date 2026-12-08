@@ -1,0 +1,282 @@
+// plugin_engine_ops.go 实现 PluginTurnEngine 的插话、取消、压缩、单次文本生成、会话生命周期同步以及 MCP 桥接线辅助。
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/core/agent"
+	"plume/internal/core/session"
+)
+
+// SteerTurn 向运行中的外部引擎回合发送插话指令。
+func (e *PluginTurnEngine) SteerTurn(ctx context.Context, sessionID, turnID, prompt string) error {
+	if e == nil || e.cfg.Runner == nil {
+		return errors.New("plugin engine runner unavailable")
+	}
+	pluginID, engineID, ok := e.resolveTarget()
+	if !ok {
+		return fmt.Errorf("plugin engine provider %q not found", e.cfg.AgentID)
+	}
+	accepted, msg, err := e.cfg.Runner.SteerEngineTurn(cmp.Or(ctx, context.Background()), pluginID, pluginapi.EngineTurnSteerRequest{
+		TurnID:    strings.TrimSpace(turnID),
+		SessionID: strings.TrimSpace(sessionID),
+		EngineID:  engineID,
+		Text:      prompt,
+	})
+	if err != nil {
+		return err
+	}
+	if !accepted {
+		return errors.New(cmp.Or(strings.TrimSpace(msg), "engine rejected steer"))
+	}
+	return nil
+}
+
+// CancelTurn 向外部引擎发送中止指定回合的通知。
+func (e *PluginTurnEngine) CancelTurn(_ context.Context, sessionID, turnID string) error {
+	if e == nil || e.cfg.Runner == nil {
+		return errors.New("plugin engine runner unavailable")
+	}
+	pluginID, _, ok := e.resolveTarget()
+	if !ok {
+		return fmt.Errorf("plugin engine provider %q not found", e.cfg.AgentID)
+	}
+	return e.cfg.Runner.CancelEngineTurn(pluginID, strings.TrimSpace(turnID), strings.TrimSpace(sessionID), "cancelled")
+}
+
+// CompactSession 通过外部引擎 action="compact" 发起原生上下文压缩。
+func (e *PluginTurnEngine) CompactSession(ctx context.Context, req CompactRequest) (CompactResult, error) {
+	if e == nil || e.cfg.Runner == nil {
+		return CompactResult{}, errors.New("plugin engine runner unavailable")
+	}
+	sid := strings.TrimSpace(req.SessionID)
+	if sid == "" {
+		return CompactResult{}, errors.New("session id is empty")
+	}
+	pluginID, engineID, ok := e.resolveTarget()
+	if !ok {
+		return CompactResult{}, fmt.Errorf("plugin engine provider %q not found", cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	cwd := strings.TrimSpace(req.CWD)
+	if cwd == "" && e.cfg.Store != nil {
+		if sum, err := e.cfg.Store.Get(ctx, sid); err == nil {
+			cwd = sum.CWD
+		}
+	}
+	trimmedNote := strings.TrimSpace(req.Note)
+	promptText := "/compact"
+	if trimmedNote != "" {
+		promptText = "/compact " + trimmedNote
+	}
+	turnID := NextTurnID("eng-cmp", sid)
+	turnReq := pluginapi.EngineTurnRequest{
+		TurnID: turnID, SessionID: sid, EngineID: engineID,
+		ModelID: cmp.Or(strings.TrimSpace(req.ModelID), e.cfg.Model.ModelID),
+		Text:    promptText, CWD: cwd, Continue: true,
+	}
+	sem := make(chan struct{}, 1)
+	var usedTokens, windowTokens int
+	var compactErr string
+	stopCancelWatch := WatchCancel(ctx, e.cfg.Runner, pluginID, turnID, sid)
+	res, runErr := RunActionTurn(ctx, e.cfg.Runner, pluginID, turnReq, "compact", false, func(ev pluginapi.EngineTurnEvent) {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		if ev.Kind == "compaction" && ev.IsError {
+			compactErr = cmp.Or(strings.TrimSpace(ev.Text), "plugin engine compaction failed")
+		} else if ev.Kind == "compaction" || ev.Kind == "context_estimate" {
+			if ev.UsedTokens > 0 {
+				usedTokens = ev.UsedTokens
+			}
+			if ev.WindowTokens > 0 {
+				windowTokens = ev.WindowTokens
+			}
+		}
+	})
+	stopCancelWatch()
+	switch {
+	case runErr != nil:
+		return CompactResult{}, runErr
+	case ctx.Err() != nil:
+		return CompactResult{}, ctx.Err()
+	case res.StopReason == "aborted":
+		return CompactResult{}, context.Canceled
+	case res.StopReason == "error":
+		return CompactResult{}, errors.New(cmp.Or(strings.TrimSpace(res.ErrorMessage), "plugin engine compaction failed"))
+	case compactErr != "":
+		return CompactResult{}, errors.New(compactErr)
+	}
+	if usedTokens == 0 && res.InputTokens > 0 {
+		usedTokens = res.InputTokens
+	}
+	nowMs := time.Now().UnixMilli()
+	run := session.CompactionRun{
+		ID: fmt.Sprintf("cmp-engine-%d", time.Now().UnixNano()), At: nowMs, AfterSeq: -1,
+		Manual: true, Note: trimmedNote, Status: "done", Via: "engine",
+	}
+	return CompactResult{
+		Compacted: true,
+		Run:       run,
+		Estimate:  &session.ContextEstimate{Messages: usedTokens, WindowTokens: windowTokens, At: nowMs, Compacted: true},
+	}, nil
+}
+
+// RunOneshotText 通过外部引擎 action="oneshot"（ReadOnly=true）执行隔离单轮文本生成并返回真实 Token 用量。
+func (e *PluginTurnEngine) RunOneshotText(ctx context.Context, sessionID, cwd, modelID, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error) {
+	if e == nil || e.cfg.Runner == nil {
+		return "", pluginapi.EngineTurnUsage{}, errors.New("plugin engine runner unavailable")
+	}
+	pluginID, engineID, ok := e.resolveTarget()
+	if !ok {
+		return "", pluginapi.EngineTurnUsage{}, fmt.Errorf("plugin engine provider %q not found", cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	sid := strings.TrimSpace(sessionID)
+	turnID := NextTurnID("eng-oneshot", sid)
+	sem := make(chan struct{}, 1)
+	var textBuf strings.Builder
+	stopCancelWatch := WatchCancel(ctx, e.cfg.Runner, pluginID, turnID, sid)
+	res, runErr := RunActionTurn(ctx, e.cfg.Runner, pluginID, pluginapi.EngineTurnRequest{
+		TurnID: turnID, SessionID: sid, EngineID: engineID,
+		ModelID: cmp.Or(strings.TrimSpace(modelID), e.cfg.Model.ModelID),
+		Text:    userPrompt, CWD: strings.TrimSpace(cwd),
+		ReadOnly: true, Action: "oneshot", SystemPromptAppend: systemPrompt,
+	}, "oneshot", false, func(ev pluginapi.EngineTurnEvent) {
+		if ev.Kind == "text" && ev.Text != "" {
+			sem <- struct{}{}
+			textBuf.WriteString(ev.Text)
+			<-sem
+		}
+	})
+	stopCancelWatch()
+	usage := res.Usage()
+	if runErr != nil {
+		return "", usage, runErr
+	}
+	if ctx.Err() != nil || res.StopReason == "aborted" {
+		return "", usage, cmp.Or(ctx.Err(), context.Canceled)
+	}
+	if res.StopReason == "error" {
+		return "", usage, errors.New(cmp.Or(strings.TrimSpace(res.ErrorMessage), "plugin engine oneshot failed"))
+	}
+	return strings.TrimSpace(cmp.Or(textBuf.String(), res.Text)), usage, nil
+}
+
+// OnSessionTruncated 向外部引擎发起原生 action="revert" 截断同步。
+func (e *PluginTurnEngine) OnSessionTruncated(ctx context.Context, sessionID string, keptTurns int) error {
+	return e.runLifecycleAction(ctx, sessionID, "", "revert", keptTurns, 5*time.Second)
+}
+
+// OnSessionForked 向外部引擎发起原生 action="fork" 分叉同步。
+func (e *PluginTurnEngine) OnSessionForked(ctx context.Context, srcSessionID, dstSessionID string, keptTurns int) error {
+	return e.runLifecycleAction(ctx, dstSessionID, srcSessionID, "fork", keptTurns, 2*time.Second)
+}
+
+// OnSessionDeleted 清理本引擎关联插件的会话持久化存储并撤销一次性重置标记。
+func (e *PluginTurnEngine) OnSessionDeleted(ctx context.Context, sessionID string) error {
+	if e == nil {
+		return nil
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil
+	}
+	e.cfg.Resets.Clear(sid)
+	if e.cfg.Runner == nil {
+		return nil
+	}
+	pluginID, _, ok := e.resolveTarget()
+	if ok {
+		if scoped, hasScoped := e.cfg.Runner.(PluginSessionResetter); hasScoped && scoped != nil {
+			return scoped.ClearPluginSessionStoreForPlugin(cmp.Or(ctx, context.Background()), pluginID, sid)
+		}
+	}
+	if resetter, hasReset := e.cfg.Runner.(SessionResetter); hasReset && resetter != nil {
+		return resetter.ClearPluginSessionStore(cmp.Or(ctx, context.Background()), sid)
+	}
+	return nil
+}
+
+func (e *PluginTurnEngine) runLifecycleAction(ctx context.Context, targetSessionID, sourceSessionID, action string, keptTurns int, timeout time.Duration) error {
+	if e == nil || e.cfg.Runner == nil {
+		return errors.New("plugin engine runner unavailable")
+	}
+	pluginID, engineID, ok := e.resolveTarget()
+	if !ok {
+		return fmt.Errorf("plugin engine provider %q not found", e.cfg.AgentID)
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	cwd := ""
+	if e.cfg.Store != nil {
+		if sum, err := e.cfg.Store.Get(ctx, targetSessionID); err == nil {
+			cwd = strings.TrimSpace(sum.CWD)
+		}
+	}
+	actCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := RunActionTurn(actCtx, e.cfg.Runner, pluginID, pluginapi.EngineTurnRequest{
+		TurnID: NextTurnID("eng-"+action, targetSessionID), SessionID: targetSessionID, EngineID: engineID,
+		CWD: cwd, Action: action, KeepTurns: keptTurns, SourceSessionID: strings.TrimSpace(sourceSessionID),
+	}, action, false, nil)
+	if err != nil {
+		return err
+	}
+	if res.StopReason != "done" {
+		return errors.New(cmp.Or(strings.TrimSpace(res.ErrorMessage), "engine "+action+" rejected"))
+	}
+	return nil
+}
+
+// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，透传插件代际与原生工具组声明。
+func BindTurnMCP(
+	runner Runner,
+	pluginID string,
+	nativeTools []string,
+	req agent.TurnRequest,
+	turnID string,
+	effReadOnly bool,
+	tc *agent.ToolContext,
+) ([]pluginapi.EngineMCPServer, func()) {
+	noop := func() {}
+	bridge, ok := runner.(MCPBridge)
+	if !ok || strings.TrimSpace(req.SessionID) == "" {
+		return nil, noop
+	}
+	var instGen uint64
+	if gp, ok := runner.(InstanceGenProvider); ok && gp != nil {
+		instGen = gp.InstanceGen(pluginID)
+	}
+	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
+	srv, hasTools, err := bridge.BindTurnMCPBridge(req.SessionID, turnID, pluginID, instGen, isTopLevel, effReadOnly, req.Prompt.ReadOnly, nativeTools, tc)
+	if err != nil || !hasTools || strings.TrimSpace(srv.URL) == "" {
+		return nil, noop
+	}
+	return []pluginapi.EngineMCPServer{srv}, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
+}
+
+// AppendMCPCollabPrompt 在顶层外部引擎回合绑定了 Plume MCP 桥接时追加简明协作工具路由指引。
+func AppendMCPCollabPrompt(base string, turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly, hasMCPBridge bool) string {
+	if !hasMCPBridge || req.Prompt.IsSubsession || req.Prompt.IsSidechat || turnAgent == nil || turnAgent.Registry() == nil {
+		return base
+	}
+	reg := turnAgent.Registry()
+	taskTool, hasTask := reg.LookupFor(req.SessionID, "task", nil)
+	spawnTool, hasSpawn := reg.LookupFor(req.SessionID, "spawn_session", nil)
+	if effReadOnly {
+		hasTask = hasTask && taskTool != nil && taskTool.ReadOnly()
+		hasSpawn = hasSpawn && spawnTool != nil && spawnTool.ReadOnly()
+	}
+	note := strings.TrimSpace(shellbuiltin.ExternalEngineCollabPrompt(hasTask, hasSpawn))
+	if note == "" {
+		return base
+	}
+	return AppendSystemPromptBlock(base, note)
+}
