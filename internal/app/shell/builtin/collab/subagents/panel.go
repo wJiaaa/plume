@@ -226,9 +226,9 @@ func (p *Plugin) buildHeaderSubtitle(pal theme.Palette, msg msgBundle, selected 
 	if selected.State == domain.TaskRunning && !waiting && !metrics.Reconnecting {
 		liveAct = p.liveTaskActivity(selected, msg)
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Overflow(s.Clip)).Children(func() {
 		ui.Text("@"+selected.Agent).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
-		stStyle := []s.Attr{s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(statusCol), s.SingleLine(true), s.NoShrink(true)}
+		stStyle := []s.Attr{s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(statusCol), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0)}
 		if selected.State == domain.TaskRunning {
 			ui.Text(func() string {
 				_ = tickSig.Get()
@@ -238,7 +238,7 @@ func (p *Plugin) buildHeaderSubtitle(pal theme.Palette, msg msgBundle, selected 
 			ui.Text(msg.taskCardStatus(selected.State, waiting, true, metrics)).Style(stStyle...)
 		}
 		if liveAct != "" {
-			ui.Text(liveAct).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(liveAct).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(2), s.MinWidth(0))
 		}
 	})
 }
@@ -290,23 +290,29 @@ func (p *Plugin) buildCompactPanelHeaderLive(
 					return
 				}
 				ordered := orderRosterTasks(tasks)
-				pileItems := make([]display.AvatarPileItem, 0, len(ordered))
+				// 头部头像叠堆与主区 AgentsBar 统计口径统一：存在活跃任务时仅计活跃任务，并缩小叠堆省出标题宽度。
+				pileTasks := make([]domain.TaskRecord, 0, len(ordered))
 				for _, t := range ordered {
-					pileItems = append(pileItems, display.AvatarPileItem{
-						ID: t.ID, Avatar: avatarFor(avatars, t.Agent), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)),
-					})
+					if t.State.IsActive() {
+						pileTasks = append(pileTasks, t)
+					}
 				}
-				trigger := ui.ButtonBase().Key(hdrKey+"-trigger").Style(
-					s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space4, theme.Space6), s.Radius(pal.RBtn),
-					s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-					s.Hover(s.Background(pal.CardHover)), s.When(menuOpenSig, s.Background(pal.CardHover)),
-				).Label(fmt.Sprintf("@%s %s", selected.Agent, desc)).Expanded(menuOpenSig)
+				if len(pileTasks) == 0 {
+					pileTasks = ordered
+				} else if !selected.State.IsActive() {
+					pileTasks = append([]domain.TaskRecord{selected}, pileTasks...)
+				}
+				pileItems := make([]display.AvatarPileItem, 0, len(pileTasks))
+				for _, t := range pileTasks {
+					pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: avatarFor(avatars, t.Agent), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
+				}
+				trigger := ui.ButtonBase().Key(hdrKey+"-trigger").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space4, theme.Space6), s.Radius(pal.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)), s.When(menuOpenSig, s.Background(pal.CardHover))).Label(fmt.Sprintf("@%s %s", selected.Agent, desc)).Expanded(menuOpenSig)
 				pal.Hover(trigger)
-				trigger.OnHover(func(in bool) { triggerHover.Set(in) })
+				trigger.OnHover(triggerHover.Set)
 				trigger.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						display.AvatarPile(pal, display.AvatarPileOptions{
-							Key: hdrKey + "-pile", Items: pileItems, FocusID: selected.ID, Size: 26, Max: 3, Surface: pal.Shell,
+							Key: hdrKey + "-pile", Items: pileItems, FocusID: selected.ID, Size: 22, Max: 2, Surface: pal.Shell,
 							ExpandedFunc: func() bool { return triggerHover.Get() || menuOpenSig.Get() }, Reduced: pal.Reduced,
 						})
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {

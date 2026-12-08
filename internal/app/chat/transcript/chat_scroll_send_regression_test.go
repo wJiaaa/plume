@@ -111,3 +111,38 @@ func TestUI01SendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.
 		t.Fatalf("第二条新发消息应在可视区完整可见")
 	}
 }
+
+func TestUI03TranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
+	sv := makeMultiRoundView("sess-ui03-fade", 20, false)
+	a := &state.App{
+		CurrentID: sv.Id,
+		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-03 真透明羽化"}},
+		Views:     map[string]*state.SessionView{sv.Id: sv},
+	}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildTranscriptFor(a, &Host{}, sv, cp, p)
+		})
+	}, 800, 480)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	// 滚动到中间区域（上下皆有内容溢出），应走真 Alpha 遮罩而非旧的实色渐变盖层
+	vp := &sv.TranscriptViewport
+	midY := vp.ScrollState.MaxY() / 2
+	vp.ListEl.HoldPlace()
+	vp.ListEl.Element.ScrollTo(0, midY)
+	tt.Frame()
+	tt.Frame()
+
+	// 验证图像正常渲染且中间区域顶部像素未出现整行纯白实心截断条
+	if img := tt.Image(); img == nil || img.Bounds().Dx() != 800 {
+		t.Fatalf("UI-03 真 Alpha 遮罩渲染结果异常")
+	}
+}

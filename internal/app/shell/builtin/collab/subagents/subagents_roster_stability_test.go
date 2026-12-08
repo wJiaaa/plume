@@ -132,3 +132,71 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 	}
 	assertCleanReactive(t, ttPanel)
 }
+
+func TestUI05AndUI07NarrowHeaderSubtitleNoOverlapAndActiveOnlyPileCount(t *testing.T) {
+	h := newUITestHarness(t)
+	st := h.plugin.Registry().Store()
+	now := time.Now().Add(-2 * time.Minute).UnixMilli()
+	// 注入 12 个已完成历史任务 + 4 个当前活跃任务（模拟 UI-07 中 +12 与 +4 打架场景）
+	for i := 1; i <= 12; i++ {
+		_ = st.SaveTask(domain.TaskRecord{
+			ID: fmt.Sprintf("hist-%d", i), ParentID: "parent-ui07", SessionID: fmt.Sprintf("child-hist-%d", i),
+			Agent: "general", Description: fmt.Sprintf("历史已完成子任务 %d", i),
+			State: domain.TaskDone, CreatedAt: now - 60000, StartedAt: now - 60000, FinishedAt: now - 10000,
+		})
+	}
+	for i := 1; i <= 4; i++ {
+		sid := fmt.Sprintf("child-act-%d", i)
+		_ = st.SaveTask(domain.TaskRecord{
+			ID: fmt.Sprintf("act-%d", i), ParentID: "parent-ui07", SessionID: sid,
+			Agent: "general", Description: fmt.Sprintf("撰写真实长章节报告第 %d 章", i),
+			State: domain.TaskRunning, CreatedAt: now, StartedAt: now,
+		})
+		calls := make([]*state.ToolCallEntry, 30)
+		for k := range calls {
+			calls[k] = &state.ToolCallEntry{Id: fmt.Sprintf("c-%d-%d", i, k), Name: "edit", Done: true}
+		}
+		h.app.Views[sid] = &state.SessionView{Id: sid, Messages: []*state.ChatMessage{{Id: i, ToolCalls: calls}}}
+	}
+
+	pal := theme.Compute(false, s.Color{}, 0)
+	pal.Reduced = true
+	m := locales.In("zh-Hans")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			h.plugin.BuildPanelBody(pal, m, stateplugins.PanelBodyReq{
+				TabID: 9, Kind: domain.PanelKind, SessionID: "parent-ui07", CWD: h.wsDir, PanelW: 320, PanelH: 520, Shown: true,
+			})
+		})
+	}, 320, 520)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	// UI-07：4 个活跃任务 + 12 个历史任务，头部头像叠堆 Max=2 应仅显示 1 焦点头像 + "+3"（1+3=4 活跃），严禁把历史任务混入显示 +12/+13/+14
+	for _, forbidden := range []string{"+12", "+13", "+14", "+15"} {
+		if tt.HasText(forbidden) {
+			t.Fatalf("UI-07 头部叠堆不应把历史任务混入计数显示 %q，texts=%q", forbidden, tt.Texts())
+		}
+	}
+	if !tt.HasText("+3") {
+		t.Fatalf("UI-07 4 个活跃任务（Max=2，1 头像 + 余数）头部叠堆应显示 +3，texts=%q", tt.Texts())
+	}
+
+	// UI-05：窄面板 320px 下停止按钮完整留在右缘内，且副标题不得与停止按钮重叠碰撞
+	stopRect, ok := tt.Find(bundleFor(m).StopBtn)
+	if !ok {
+		t.Fatalf("UI-05 活跃任务头部应渲染停止按钮，texts=%q", tt.Texts())
+	}
+	if stopRect.X+stopRect.W > 320 {
+		t.Fatalf("UI-05 停止按钮不应被副标题挤出面板右缘：%v", stopRect)
+	}
+	agentRect, ok := tt.Find("@general")
+	if !ok {
+		t.Fatalf("UI-05 未找到头部 @general 副标题")
+	}
+	if agentRect.X+agentRect.W > stopRect.X {
+		t.Fatalf("UI-05 头部副标题不应撞入停止按钮：agent=%+v stop=%+v", agentRect, stopRect)
+	}
+	assertCleanReactive(t, tt)
+}

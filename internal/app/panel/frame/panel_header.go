@@ -193,9 +193,11 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.
 						_ = a.Signals.Watch(kit.DomainPanel)
 						_ = a.Signals.Watch(kit.DomainPlugins)
 						activeID, needReveal := a.syncPanelHeaderRevealState(m, animatingMemo.Get())
-						for _, tab := range a.Panels.PanelTabs {
+						multiTab := len(a.Panels.PanelTabs) > 1
+						for idx, tab := range a.Panels.PanelTabs {
 							current := tab.Id == activeID
-							a.buildPanelTabChip(tab, current, current && needReveal, p)
+							isLast := idx == len(a.Panels.PanelTabs)-1
+							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isLast, scroll, scrollSt, wrapSize, p)
 						}
 					})
 				})

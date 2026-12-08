@@ -291,3 +291,59 @@ func TestUI11PanelTopRowLiveZeroRebuildDuring60Resizes(t *testing.T) {
 		}
 	}
 }
+
+func TestUI04ActiveLastPanelTabFullyRevealedInsideNarrowHeader(t *testing.T) {
+	a := &state.App{
+		CurrentID: "sess-ui04-tabs",
+		Prefs:     state.Preferences{PanelWidth: 340},
+		Sessions:  []session.Summary{{ID: "sess-ui04-tabs", Title: "UI-04 顶栏标签"}},
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			ActivePanelTabID: 4,
+			NextPanelTabID:   4,
+			PanelTabs: []*state.PanelTab{
+				{Id: 1, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/临江市农产品冷链物流中心项目可研报告.md"}},
+				{Id: 2, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/long_architecture_design_document.go"}},
+				{Id: 3, Kind: state.PanelFiles},
+				{Id: 4, Kind: state.PanelTasks},
+			},
+			PanelHeader: state.PanelHeaderState{RevealActiveTab: true},
+		},
+	}
+	h := &Host{SyncCurrentSessionPanelPersistence: func() {}, PopoutPanelTab: func(int) {}}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Background(p.Shell)).Children(func() {
+			BuildPanelTopRowLive(a, h, p, PanelTopRowLiveLayout{
+				PanelW:        func() float32 { return 340 },
+				PanelProgress: func() float32 { return 1 },
+				MaxProgress:   func() float32 { return 0 },
+				LeftPad:       func() float32 { return 10 },
+				RightPad:      func() float32 { return 42 },
+				Compact:       func() bool { return false },
+			})
+		})
+	}, 340, 64)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+	tester.Frame()
+
+	// 末尾激活标签（Id=4）应完整滚入可视区，右缘不得超出顶栏裁切范围
+	tabRect, ok := tester.Find("后台任务")
+	if !ok {
+		t.Fatalf("未找到激活标签页文本，当前 texts=%q", tester.Texts())
+	}
+	scrollSt := a.Panels.PanelTabScroll
+	if scrollSt == nil {
+		t.Fatalf("面板标签滚动状态应已初始化")
+	}
+	if rem := scrollSt.MaxX() - scrollSt.X(); rem > 2 {
+		t.Fatalf("末尾激活标签页应滚至最右端以消除右侧白雾遮挡，剩余未滚距离=%.1f (X=%.1f MaxX=%.1f)", rem, scrollSt.X(), scrollSt.MaxX())
+	}
+	if tabRect.X < 0 || tabRect.X+tabRect.W > 300 {
+		t.Fatalf("末尾激活标签应完整落在可视顶栏内（右侧避让按钮区），实际 rect=%+v", tabRect)
+	}
+}

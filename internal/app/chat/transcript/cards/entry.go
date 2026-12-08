@@ -43,7 +43,7 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
-// BuildTranscriptEdgeFade 渲染对话流顶/底边缘渐隐遮罩。
+// BuildTranscriptEdgeFade 渲染对话流顶/底边缘渐隐遮罩（保留兼容入口）。
 func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height func() float32, angle float32, p theme.Palette) {
 	pos := s.Bottom(0)
 	if atTop {
@@ -54,6 +54,41 @@ func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height fu
 			painter.FillGradient(r, anim.PlumeEdgeFadeGradient(p.Shell, angle), 0)
 		})
 	})
+}
+
+func quantizeEdgeFade(v float32) float32 {
+	if v <= 0.5 {
+		return 0
+	}
+	return float32(int((v+3)/4) * 4)
+}
+
+// BindTranscriptEdgeFadeMask 为对话流视口挂载基于 GPU 单梯度 Alpha 的上下边缘真羽化遮罩，
+// 让滚过顶/底边缘的灰底卡片、气泡与代码块平滑透明融入背景，彻底消除实色渐变的「白色切层」；
+// 结合 4px 步进量化键防抖，稳态滚动零重复重建 ClipMask。
+func BindTranscriptEdgeFadeMask(host ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState) {
+	if !host.Valid() || scrollSt == nil {
+		return
+	}
+	hostSize := host.Size()
+	var maskKey anim.StickyMaskKey
+	syncMask := func() {
+		viewH := hostSize.Get().Height
+		if viewH <= 1 {
+			return
+		}
+		curY, maxY := scrollSt.Y(), scrollSt.MaxY()
+		var topFade, botFade float32
+		if curY > 0.5 {
+			topFade = quantizeEdgeFade(min(float32(20), curY))
+		}
+		atEnd := listEl != nil && listEl.AtEnd()
+		if !atEnd && maxY-curY > 1 {
+			botFade = quantizeEdgeFade(min(float32(26), max(float32(0), maxY-curY)))
+		}
+		anim.ApplyStickyFadeMask(host, &maskKey, viewH, 0, topFade, botFade)
+	}
+	ui.Effect(syncMask)
 }
 
 // FormatTurnStatsBadge 按当前默认语言格式化轮次耗时与吞吐角标。

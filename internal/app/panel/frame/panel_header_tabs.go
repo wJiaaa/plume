@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	panelTabFadeWidth       float32 = 20
+	panelTabFadeWidth       float32 = 16
 	panelTabNativeWheelSpan         = 250 * time.Millisecond
 )
 
@@ -96,15 +96,47 @@ func (a *view) buildPanelTabFadeEdges(scrollSt *ui.ScrollState, wrapSize ui.Read
 	renderFade("panel-tabs-fade-right", false, 270, ui.NewMemo(func() float32 {
 		viewW, maxX, curX := wrapSize.Get().Width, scrollSt.MaxX(), scrollSt.X()
 		rem := maxX - curX
-		if viewW <= 1 || maxX <= 1 || rem <= 0.5 {
+		if viewW <= 1 || maxX <= 2 || rem <= 2 {
 			return 0
 		}
 		return min(panelTabFadeWidth, min(viewW/2, rem))
 	}))
 }
 
-// buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（最多 160px）+ 仅当前/悬停显露的关闭按钮 + 中键关闭标签。
-func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal bool, p theme.Palette) {
+// revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开右缘渐隐条避免切成半截残影。
+func revealPanelTabInScroll(chip, scroll ui.Element, scrollSt *ui.ScrollState, isLast bool) {
+	if !chip.Valid() || !scroll.Valid() || scrollSt == nil {
+		return
+	}
+	sr, cr := scroll.Bounds(), chip.Bounds()
+	if sr.W <= 1 || cr.W <= 1 {
+		return
+	}
+	curX, maxX := ui.Untrack(scrollSt.X), ui.Untrack(scrollSt.MaxX)
+	if maxX <= 1 {
+		return
+	}
+	if isLast {
+		if maxX-curX > 0.5 {
+			scrollSt.ScrollTo(maxX, 0)
+		}
+		return
+	}
+	rightPad := panelTabFadeWidth + 4
+	if cr.X+cr.W > sr.X+sr.W-rightPad {
+		delta := (cr.X + cr.W) - (sr.X + sr.W - rightPad)
+		scrollSt.ScrollTo(min(maxX, curX+delta), 0)
+		return
+	}
+	leftPad := panelTabFadeWidth + 4
+	if curX > 0.5 && cr.X < sr.X+leftPad {
+		delta := (sr.X + leftPad) - cr.X
+		scrollSt.ScrollTo(max(float32(0), curX-delta), 0)
+	}
+}
+
+// buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（窄面板下非激活标签适度收窄优先保障激活标签完整展示）+ 关闭按钮 + 中键关闭。
+func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab, isLast bool, scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size], p theme.Palette) {
 	m := locales.In(currentLocale())
 	label := a.panelTabLabelFor(tab, m)
 	tabID := tab.Id
@@ -120,23 +152,47 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal bool, p th
 		s.Background(bg), s.Hover(s.Background(hoverBg)), theme.HoverAttr(p.Animating),
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
-	if reveal {
+	if current {
 		c := currentUIContext()
 		chipSize := chip.Size()
-		didReveal := false
+		var lastWrapW, lastMaxX float32
+		didReveal := !reveal
 		ui.Effect(func() {
-			if didReveal || chipSize.Get().Width <= 0 {
+			cw := chipSize.Get().Width
+			ww, maxX := float32(0), float32(0)
+			if wrapSize != nil {
+				ww = wrapSize.Get().Width
+			}
+			if scrollSt != nil {
+				maxX = scrollSt.MaxX()
+			}
+			if cw <= 0 {
 				return
 			}
-			didReveal = true
+			resized := ww > 0 && lastWrapW > 0 && (ww < lastWrapW-1 || ww > lastWrapW+1)
+			maxXGrew := maxX > 1 && lastMaxX <= 1
+			if ww > 0 {
+				lastWrapW = ww
+			}
+			if maxX > 0 {
+				lastMaxX = maxX
+			}
+			if didReveal && !resized && !maxXGrew {
+				return
+			}
+			if maxX > 1 {
+				didReveal = true
+			}
+			runReveal := func() {
+				if chip.Valid() {
+					chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
+					revealPanelTabInScroll(chip, scroll, scrollSt, isLast)
+				}
+			}
 			if c != nil {
-				c.Post(func() {
-					if chip.Valid() {
-						chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
-					}
-				})
-			} else if chip.Valid() {
-				chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
+				c.Post(runReveal)
+			} else {
+				runReveal()
 			}
 		})
 	}
@@ -181,7 +237,11 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal bool, p th
 			unread := a.panelTabUnread(tab, m)
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				a.buildPanelTabIconWithBadge(tab, s.Color{}, unread, chipHoverSig, p)
-				ui.Text(label).Style(s.FontSize(13), s.MaxWidth(160), s.SingleLine(true))
+				maxLabelW := float32(160)
+				if multiTab && !current {
+					maxLabelW = 116
+				}
+				ui.Text(label).Style(s.FontSize(13), s.MaxWidth(maxLabelW), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
 		sel.OnClick(func() { a.selectPanelTab(tabID) })

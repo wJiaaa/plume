@@ -185,21 +185,22 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 	// 按需定时唤醒驱动秒表、短语轮换与静默计时；仅在无待触发定时或新到期更早时重设，避免高频流式更新饿死秒表。
 	var cancelTimer func()
 	var timerDue time.Time
+	clearTimer := func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer, timerDue = nil, time.Time{}
+		}
+	}
 	arm := func(wait time.Duration) {
 		if wait <= 0 {
-			if cancelTimer != nil {
-				cancelTimer()
-				cancelTimer, timerDue = nil, time.Time{}
-			}
+			clearTimer()
 			return
 		}
 		due := c.Now().Add(wait)
 		if cancelTimer != nil && !due.Before(timerDue) {
 			return
 		}
-		if cancelTimer != nil {
-			cancelTimer()
-		}
+		clearTimer()
 		timerDue = due
 		cancelTimer = c.After(wait, func() {
 			cancelTimer, timerDue = nil, time.Time{}
@@ -207,12 +208,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		})
 	}
 	ui.Effect(func() { arm(snapMemo.Get().nextWake) })
-	ui.OnCleanup(func() {
-		if cancelTimer != nil {
-			cancelTimer()
-			cancelTimer, timerDue = nil, time.Time{}
-		}
-	})
+	ui.OnCleanup(clearTimer)
 
 	type modeKey struct {
 		mode    uint8
@@ -239,7 +235,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, p theme.Palette, reduced bool, snapMemo *ui.Memo[runningViewSnap]) {
 	rowHovered := ui.NewSignal(false)
 	row := ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("run-%d", turnKey))).Style(
-		s.Height(28), s.Align(s.Center), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.MinHeight(28), s.Wrap(true), s.Align(s.Center),
 	).OnHover(rowHovered.Set)
 	anim.AnimateArrivalFade(row, motion.DurationSmall, motion.EaseOut, reduced)
 
@@ -286,13 +282,17 @@ func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, p theme.P
 		}
 	}
 	initSn := ui.Untrack(snapMemo.Get)
+	hasPhrase := func() bool { return strings.TrimSpace(phraseMemo.Get().text) != "" }
 	row.Children(func() {
-		kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), initSn.modelID, initSn.modelName, 20, true, rowHovered, p, reduced)
-		ui.Show(func() bool { return phraseMemo.Get().text != "" }, func() {
-			ui.Box().Style(s.Width(6), s.NoShrink(true))
-			anim.PlumeSwapText(paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), func() string { return phraseMemo.Get().key }, func() string { return phraseMemo.Get().text }, 13, p.InkFaint, p.Ink, true, reduced)
+		// 图标与当前短语绑定为不可压缩首段，防止窄面板把短语压成 0px 造成蓝图标后残留孤立中点「·」；其余读数支持自然折行零硬裁。
+		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
+			kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), initSn.modelID, initSn.modelName, 20, true, rowHovered, p, reduced)
+			ui.Show(hasPhrase, func() {
+				ui.Box().Style(s.Width(6), s.NoShrink(true))
+				anim.PlumeSwapText(paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), func() string { return phraseMemo.Get().key }, func() string { return phraseMemo.Get().text }, 13, p.InkFaint, p.Ink, true, reduced)
+			})
 		})
-		anim.PlumeReadout(p, paneScopedKey(cp, "run-elapsed"), true, func() bool { return phraseMemo.Get().text != "" }, sep, reduced, readoutText(func() string { return kit.FormatElapsed(snapMemo.Get().elapsed) }))
+		anim.PlumeReadout(p, paneScopedKey(cp, "run-elapsed"), true, hasPhrase, sep, reduced, readoutText(func() string { return kit.FormatElapsed(snapMemo.Get().elapsed) }))
 		anim.PlumeReadout(p, paneScopedKey(cp, "run-tokens"), func() bool { return snapMemo.Get().tokens > 0 }, true, sep, reduced, readoutText(func() string {
 			return "↓ " + kit.FormatTokens(max(1, int(math.Round(float64(tokensAnim.Get()))))) + " tokens"
 		}))

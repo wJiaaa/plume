@@ -148,20 +148,12 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					listEl.Element.ScrollTo(0, prevY)
 				}
 			}
-			var lastFollow struct {
-				sp  ui.SpringOptions
-				dur time.Duration
-				set bool
-			}
-			setFollowAnim := func(anim ui.Animation) {
-				next := struct {
-					sp  ui.SpringOptions
-					dur time.Duration
-					set bool
-				}{anim.Spring, anim.Duration, true}
-				if lastFollow != next {
-					listEl.FollowAnimation(anim)
-					lastFollow = next
+			var lastFollow ui.Animation
+			followSet := false
+			setFollowAnim := func(an ui.Animation) {
+				if !followSet || lastFollow.Spring != an.Spring || lastFollow.Duration != an.Duration {
+					listEl.FollowAnimation(an)
+					lastFollow, followSet = an, true
 				}
 			}
 			if !reduced {
@@ -236,8 +228,7 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					c.Post(bumpWindow)
 				}
 			})
-			cards.BuildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-top"), true, func() bool { return scrollSt.Y() > 0.5 }, func() float32 { return min(float32(32), scrollSt.Y()) }, 180, p)
-			cards.BuildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-bottom"), false, func() bool { return scrollSt.MaxY()-scrollSt.Y() > 1 && !listEl.AtEnd() }, func() float32 { return min(float32(48), max(float32(0), scrollSt.MaxY()-scrollSt.Y())) }, 0, p)
+			cards.BindTranscriptEdgeFadeMask(selectHost, listEl, scrollSt)
 			hasSelQuote := ui.NewMemo(func() bool {
 				_, _ = quoteTick.Get(), vp.SelQuote.EnsureTick().Get()
 				a.watchDomains(kit.DomainOverlays)
@@ -351,7 +342,9 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		cards.BuildDeliveryCard(a.App, a.host.Cards, view, it.Key, it.TurnMessages, p)
 	case state.ItemPlanApproval:
 		if sn := ui.Untrack(readSnap); sn.pendingPlan != nil {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 12, 0)).Children(func() { chattools.BuildPlanApprovalCardFor(a.App, a.host.Tools, cp, sn.pendingPlan, sn.pendingPlanExtra, p) })
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 12, 0)).Children(func() {
+				chattools.BuildPlanApprovalCardFor(a.App, a.host.Tools, cp, sn.pendingPlan, sn.pendingPlanExtra, p)
+			})
 		}
 	case state.ItemTodoCard:
 		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 0, 6, 0)).Children(func() { cards.BuildTranscriptTodoCard(a.App, a.host.Cards, view, p) })
@@ -374,7 +367,8 @@ func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptVi
 		ui.Show(away, func() {
 			hovered := ui.NewSignal(false)
 			tip := func() string {
-				if a.watchDomains(kit.DomainChat); vp.UnreadWhileAway > 0 {
+				a.watchDomains(kit.DomainChat)
+				if vp.UnreadWhileAway > 0 {
 					return msgs.ChatScrollNewContent()
 				}
 				return msgs.ChatScrollLatest()
