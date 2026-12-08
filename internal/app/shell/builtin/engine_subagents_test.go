@@ -7,7 +7,9 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	"plume/internal/plugin/runtime/extproviders"
+	"plume/internal/ui/tokens/icons"
 )
 
 func TestLookupAndListEngineDisplayMetaFromAgentRegistry(t *testing.T) {
@@ -50,6 +52,21 @@ func TestLookupAndListEngineDisplayMetaFromAgentRegistry(t *testing.T) {
 	all := ListEngineDisplayMetas(reg)
 	if len(all) != 2 || all[0].AgentID != extproviders.DefaultHarnessID || all[1].AgentID != aid {
 		t.Fatalf("unexpected ListEngineDisplayMetas: %+v", all)
+	}
+
+	// 验证 BindNativeSubagentMetaResolver 将 nativeview 完整接通至动态 AgentRegistry。
+	t.Cleanup(func() { BindNativeSubagentMetaResolver(nil) })
+	BindNativeSubagentMetaResolver(func() *extproviders.AgentRegistry { return reg })
+	resolved := nativeview.ResolveMeta(aid)
+	if resolved.DisplayName != "Alpha Agent CLI" || resolved.Icon != "terminal" {
+		t.Fatalf("nativeview.ResolveMeta via AgentRegistry unexpected: %+v", resolved)
+	}
+	if nativeview.ProviderLabel("alpha-cli") != "Alpha Agent CLI" || nativeview.ProviderIcon("vendor.alpha") != icons.Terminal {
+		t.Fatalf("nativeview ProviderLabel/ProviderIcon mismatch: label=%q", nativeview.ProviderLabel("alpha-cli"))
+	}
+	BindNativeSubagentMetaResolver(nil)
+	if fallback := nativeview.ProviderLabel("alpha-cli"); fallback != "Alpha Cli" {
+		t.Fatalf("reset resolver should fall back to humanized slug, got %q", fallback)
 	}
 }
 

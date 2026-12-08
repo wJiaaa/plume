@@ -22,8 +22,10 @@ func AttachExternalRuntime(reg *stateplugins.Registry, rt *pluginruntime.Runtime
 		reg.SetExternalProvider(nil)
 		reg.SetExternalEventHook(nil)
 		reg.SetExternalToggle(nil)
+		BindNativeSubagentMetaResolver(nil)
 		return
 	}
+	BindNativeSubagentMetaResolver(rt.AgentRegistry)
 	reg.SetExternalProvider(func() []stateplugins.PluginOverview {
 		entries := rt.CatalogSnapshot()
 		if len(entries) == 0 {

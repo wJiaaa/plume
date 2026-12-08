@@ -14,6 +14,7 @@ import (
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/mcpbridge"
 )
 
 // SteerTurn 向运行中的外部引擎回合发送插话指令。
@@ -235,14 +236,26 @@ func (e *PluginTurnEngine) runLifecycleAction(ctx context.Context, targetSession
 	return nil
 }
 
-// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，透传插件代际与原生工具组声明。
+// ResolveSessionPlanMode 判断当前会话自身是否处于 Plan 计划模式（含显式标记与持久化会话上下文）。
+func ResolveSessionPlanMode(ctx context.Context, store *session.Store, sessionID string, selfPlanMode bool) bool {
+	if selfPlanMode {
+		return true
+	}
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	rec, err := store.Context(ctx, sessionID)
+	return err == nil && rec.PlanMode
+}
+
+// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，透传插件代际、PlanMode 与原生工具组声明。
 func BindTurnMCP(
 	runner Runner,
 	pluginID string,
 	nativeTools []string,
 	req agent.TurnRequest,
 	turnID string,
-	effReadOnly bool,
+	effReadOnly, planMode bool,
 	tc *agent.ToolContext,
 ) ([]pluginapi.EngineMCPServer, func()) {
 	noop := func() {}
@@ -255,26 +268,43 @@ func BindTurnMCP(
 		instGen = gp.InstanceGen(pluginID)
 	}
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	srv, hasTools, err := bridge.BindTurnMCPBridge(req.SessionID, turnID, pluginID, instGen, isTopLevel, effReadOnly, req.Prompt.ReadOnly, nativeTools, tc)
+	srv, hasTools, err := bridge.BindTurnMCPBridge(req.SessionID, turnID, pluginID, instGen, isTopLevel, effReadOnly, planMode, nativeTools, tc)
 	if err != nil || !hasTools || strings.TrimSpace(srv.URL) == "" {
 		return nil, noop
 	}
 	return []pluginapi.EngineMCPServer{srv}, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
 }
 
-// AppendMCPCollabPrompt 在顶层外部引擎回合绑定了 Plume MCP 桥接时追加简明协作工具路由指引。
-func AppendMCPCollabPrompt(base string, turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly, hasMCPBridge bool) string {
-	if !hasMCPBridge || req.Prompt.IsSubsession || req.Prompt.IsSidechat || turnAgent == nil || turnAgent.Registry() == nil {
+// AppendMCPToolsPrompt 严格按 mcpbridge 8 组 NativeTools 差集、顶层/子会话作用域、只读与 PlanMode 门控
+// 收集本轮实际通过 MCP 暴露给外部引擎的宿主工具列表，动态追加零硬编码假定的路由指引。
+func AppendMCPToolsPrompt(
+	base string,
+	turnAgent *agent.Kernel,
+	req agent.TurnRequest,
+	effReadOnly, planMode, hasMCPBridge bool,
+	nativeTools []string,
+) string {
+	if !hasMCPBridge || turnAgent == nil || turnAgent.Registry() == nil {
 		return base
 	}
-	reg := turnAgent.Registry()
-	taskTool, hasTask := reg.LookupFor(req.SessionID, "task", nil)
-	spawnTool, hasSpawn := reg.LookupFor(req.SessionID, "spawn_session", nil)
-	if effReadOnly {
-		hasTask = hasTask && taskTool != nil && taskTool.ReadOnly()
-		hasSpawn = hasSpawn && spawnTool != nil && spawnTool.ReadOnly()
+	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
+	defs := mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
+		Base:        turnAgent.SessionToolFilter(),
+		IsTopLevel:  isTopLevel,
+		ReadOnly:    effReadOnly,
+		PlanMode:    planMode,
+		NativeTools: nativeTools,
+	})
+	if len(defs) == 0 {
+		return base
 	}
-	note := strings.TrimSpace(shellbuiltin.ExternalEngineCollabPrompt(hasTask, hasSpawn))
+	names := make([]string, 0, len(defs))
+	for _, def := range defs {
+		if name := strings.TrimSpace(def.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	note := strings.TrimSpace(shellbuiltin.ExternalEngineToolsPrompt(names))
 	if note == "" {
 		return base
 	}

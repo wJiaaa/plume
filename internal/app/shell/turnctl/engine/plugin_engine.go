@@ -77,7 +77,7 @@ func NewPluginTurnEngine(cfg PluginEngineConfig) *PluginTurnEngine {
 	if cfg.Capabilities == (pluginapi.EngineCapabilities{}) && cfg.Model.EngineCaps != (pluginapi.EngineCapabilities{}) {
 		cfg.Capabilities = cfg.Model.EngineCaps
 	}
-	if len(cfg.NativeTools) == 0 && len(cfg.Model.NativeTools) > 0 {
+	if cfg.NativeTools == nil && cfg.Model.NativeTools != nil {
 		cfg.NativeTools = slices.Clone(cfg.Model.NativeTools)
 	}
 	if cfg.PluginID == "" || cfg.EngineID == "" {
@@ -87,14 +87,16 @@ func NewPluginTurnEngine(cfg PluginEngineConfig) *PluginTurnEngine {
 			}
 		}
 	}
-	if cfg.Runner != nil && cfg.Capabilities == (pluginapi.EngineCapabilities{}) {
+	if cfg.Runner != nil && (cfg.Capabilities == (pluginapi.EngineCapabilities{}) || cfg.ModelMode == "" || cfg.NativeTools == nil) {
 		if regProv, ok := cfg.Runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
 			if info, found := regProv.AgentRegistry().FindAgent(cfg.AgentID); found {
-				cfg.Capabilities = info.Capabilities
+				if cfg.Capabilities == (pluginapi.EngineCapabilities{}) {
+					cfg.Capabilities = info.Capabilities
+				}
 				if cfg.ModelMode == "" {
 					cfg.ModelMode = info.ModelMode
 				}
-				if len(cfg.NativeTools) == 0 {
+				if cfg.NativeTools == nil && info.NativeTools != nil {
 					cfg.NativeTools = slices.Clone(info.NativeTools)
 				}
 			}
@@ -164,6 +166,8 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	req.Permission = effPerm
 	req.Approver = WrapTurnOnlyApprover(e.cfg.Capabilities, req.PermissionTightened, req.Approver)
 
+	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
+	planMode := isTopLevel && ResolveSessionPlanMode(ctx, store, req.SessionID, req.Prompt.ReadOnly)
 	effReadOnly := ResolveEffectiveTurnReadOnly(ctx, store, k, req.SessionID, req.Prompt.ReadOnly)
 	if req.Scope.ChatWorkspace {
 		if mkErr := workspace.EnsureScopeWorkspace(req.Scope); mkErr != nil {
@@ -198,7 +202,7 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	tc := BuildToolContext(ctx, turnID, store, k, e.cfg.Runtime, req, effReadOnly)
 	runner.BindTurnToolContext(turnID, tc)
 	defer runner.UnbindTurnToolContext(turnID)
-	mcpServers, unbindMCP := BindTurnMCP(runner, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, tc)
+	mcpServers, unbindMCP := BindTurnMCP(runner, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
 	defer unbindMCP()
 
 	var dirtySnap []string
@@ -208,7 +212,7 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	sysAppend := BuildSystemPromptAppend(k, req, effReadOnly)
 	sysAppend = AppendSystemPromptBlock(sysAppend, promptAppendCtx)
 	sysAppend = AppendSystemPromptBlock(sysAppend, BuildWorkspaceRevertedNotice(dirtySnap))
-	sysAppend = AppendMCPCollabPrompt(sysAppend, k, req, effReadOnly, len(mcpServers) > 0)
+	sysAppend = AppendMCPToolsPrompt(sysAppend, k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools)
 	briefing := BuildBriefing(TrimContinueDuplicateUserMsg(priorMsgs, req), MaxBriefingBytes)
 
 	watcher := NewBudgetWatcher(BudgetWatcherConfig{

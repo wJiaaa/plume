@@ -36,6 +36,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -269,6 +270,12 @@ func (a *app) wireChatHosts() {
 	a.turns.ChatComposer = &a.chat.composer
 	a.turns.ChatModelMenu = &a.chat.modelmenu
 	a.turns.TurnHost = &a.turnHost
+	shellbuiltin.BindNativeSubagentMetaResolver(func() *extproviders.AgentRegistry {
+		if rt := a.pluginRT.Load(); rt != nil {
+			return rt.AgentRegistry()
+		}
+		return nil
+	})
 }
 
 func (a *app) approveLocalTrust(ctx context.Context, pluginID string, devMode bool) error {

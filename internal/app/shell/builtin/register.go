@@ -372,5 +372,6 @@ func Shutdown(ctx context.Context, a *state.App) error {
 	reg := a.RT.Plugins
 	reg.SetExternalEventHook(nil)
 	reg.SetExternalToggle(nil)
+	BindNativeSubagentMetaResolver(nil)
 	return reg.ShutdownAll(ctx)
 }

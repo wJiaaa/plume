@@ -86,6 +86,19 @@ func agentInfoToDisplayMeta(info extproviders.AgentInfo) EngineDisplayMeta {
 	}
 }
 
+// BindNativeSubagentMetaResolver 将子智能体 nativeview 展示元数据解析器绑定到动态 AgentRegistry，
+// 使运行时原生子智能体卡片始终按 AgentRegistry 动态解析显示名与图标（传 nil 时复位为通用回退）。
+func BindNativeSubagentMetaResolver(regFn func() *extproviders.AgentRegistry) {
+	if regFn == nil {
+		collabsubagents.SetEngineMetaResolver(nil)
+		return
+	}
+	collabsubagents.SetEngineMetaResolver(func(provider string) (string, string, string, string, string, bool) {
+		meta, ok := LookupEngineDisplayMeta(regFn(), provider)
+		return meta.AgentID, meta.PluginID, meta.EngineID, meta.DisplayName, meta.Icon, ok
+	})
+}
+
 // NormalizePlumeMCPToolName 将 Plume 本地 MCP 桥接暴露的工具名前缀（mcp__plume__ / mcp__plume_direct__）
 // 归一化为宿主原始工具名，以便对话流工具卡片与摘要格式化器无缝匹配。
 func NormalizePlumeMCPToolName(name string) (string, bool) {

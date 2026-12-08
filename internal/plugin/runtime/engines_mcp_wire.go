@@ -4,6 +4,7 @@ package pluginruntime
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -40,9 +41,9 @@ func (rt *Runtime) BindMCPBridgeAgent(ag *agent.Kernel) {
 	rt.mcpBridge.SetExecutor(ag.ExecuteExternalTool)
 }
 
-// BindTurnMCPBridge 为外部引擎活跃回合分配或复用按会话鉴权的回环 HTTP MCP 端点。
-// 若经会话过滤器与只读门控裁剪后可用工具数为 0，返回 ok=false 且不启动监听。
-// 注：pluginID/instanceGen/planMode/nativeTools 参数预留给 W3.B 扩展的 mcpbridge.TurnBinding 接线，合流后直接透传。
+// BindTurnMCPBridge 为外部引擎活跃回合分配或复用按会话与插件代际鉴权的回环 HTTP MCP 端点。
+// 若调用方未传入 instanceGen（0）且宿主已挂载，自动查询 rt.host.InstanceGen(pluginID) 兜底；
+// 若经 8 组 NativeTools 差集、会话过滤器与只读/计划门控裁剪后既无可用工具也无可读资源，返回 ok=false 且不启动监听。
 func (rt *Runtime) BindTurnMCPBridge(
 	sessionID, turnID, pluginID string,
 	instanceGen uint64,
@@ -53,13 +54,22 @@ func (rt *Runtime) BindTurnMCPBridge(
 	if rt == nil || rt.mcpBridge == nil {
 		return pluginapi.EngineMCPServer{}, false, nil
 	}
-	_, _, _, _ = pluginID, instanceGen, planMode, nativeTools
+	pid := strings.TrimSpace(pluginID)
+	if instanceGen == 0 && pid != "" && rt.host != nil {
+		if gen, ok := rt.host.InstanceGen(pid); ok {
+			instanceGen = gen
+		}
+	}
 	ep, ok, err := rt.mcpBridge.BindTurn(mcpbridge.TurnBinding{
-		SessionID:  sessionID,
-		TurnID:     turnID,
-		IsTopLevel: isTopLevel,
-		ReadOnly:   readOnly,
-		ToolCtx:    tc,
+		SessionID:   sessionID,
+		TurnID:      turnID,
+		PluginID:    pid,
+		InstanceGen: instanceGen,
+		NativeTools: nativeTools,
+		IsTopLevel:  isTopLevel,
+		ReadOnly:    readOnly,
+		PlanMode:    planMode,
+		ToolCtx:     tc,
 	})
 	if err != nil || !ok {
 		return pluginapi.EngineMCPServer{}, false, err

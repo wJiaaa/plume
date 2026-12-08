@@ -30,13 +30,6 @@ const (
 	maxDirtyNoticePaths   = 64
 )
 
-var engineToneDirectives = map[prompt.Tone]string{
-	prompt.ToneProfessional: "Tone and Style: Maintain a neutral, professional, matter-of-fact engineering tone.",
-	prompt.ToneConcise:      "Tone and Style: Be extremely concise, direct, and terse. Skip unnecessary conversational filler and focus purely on action and code.",
-	prompt.ToneCandid:       "Tone and Style: Be candid, pragmatic, and clear. Directly point out code flaws and architectural risks without sugarcoating.",
-	prompt.ToneHumorous:     "Tone and Style: Be witty and subtly humorous while solving complex engineering problems effectively.",
-}
-
 // ResolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束。
 func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
 	if workflow.EffectiveReadOnly(ctx, store, sessionID, baseReadOnly) {
@@ -54,16 +47,19 @@ func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, tur
 }
 
 // BuildSystemPromptAppend 按固定顺序收集外部引擎应遵循的宿主上下文增量：
-// 自定义指令 -> 非默认语气 -> 活跃 SessionPromptHook -> 顶层 Plan 规划指引。
+// 用户自建/覆写预设 + 自定义指令 + 非默认语气 -> 活跃 SessionPromptHook -> 顶层 Plan 规划指引。
+// 绝不将 Plume 未修改的内置默认预设系统提示词灌给外部执行引擎。
 func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly bool) string {
 	var parts []string
-	if custom := strings.TrimSpace(req.Prompt.CustomInstructions); custom != "" {
-		parts = append(parts, "<global_user_instructions>\nUser's personal instructions:\n"+custom+"\n</global_user_instructions>")
+	var presets *prompt.PresetStore
+	if turnAgent != nil {
+		presets = turnAgent.PresetStore()
 	}
-	if tone := req.Prompt.Tone; tone != "" && tone != prompt.ToneFriendly {
-		if directive, ok := engineToneDirectives[tone]; ok {
-			parts = append(parts, directive)
-		}
+	persistPreset := strings.TrimSpace(req.SessionID) != ""
+	if userPrompt := strings.TrimSpace(presets.ExternalUserPromptForRequest(
+		req.SessionID, req.Prompt.ParentID, persistPreset, req.Prompt.CustomInstructions, req.Prompt.Tone,
+	)); userPrompt != "" {
+		parts = append(parts, userPrompt)
 	}
 
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat

@@ -207,12 +207,8 @@ func (acc *TurnAcc) applyCompactionEventLocked(ctx context.Context, ev pluginapi
 	}
 }
 
-type batchRecordAppender interface {
-	AppendRecords(ctx context.Context, sessionID string, recs []session.Record) (int, error)
-}
-
 // persistStepSnapLocked 对任意中断未完成的 tool_use 自动补齐合成 interrupted tool_result，
-// 并将 Assistant(tool_use) + User(tool_result) + 执行 AgentID 原子配对落盘（优先单事务批量接口，回落时出错即截断回滚）。
+// 并将 Assistant(tool_use) + User(tool_result) + 执行 AgentID 通过单 SQLite 事务 AppendRecords 原子配对落盘。
 func (acc *TurnAcc) persistStepSnapLocked(
 	ctx context.Context,
 	snap *engineStepSnap,
@@ -273,22 +269,9 @@ func (acc *TurnAcc) persistStepSnapLocked(
 		Message:    llm.Message{Role: llm.RoleUser, Content: toolResults, Timestamp: nowMs},
 		FromPlugin: acc.agentID,
 	}
-	if batch, ok := any(acc.store).(batchRecordAppender); ok && batch != nil {
-		seq, err := batch.AppendRecords(saveCtx, acc.sessionID, []session.Record{assistantRec, toolRec})
-		if err != nil {
-			return msg, -1, err
-		}
-		acc.lastReplySeq = seq
-		return msg, seq, nil
-	}
-	seq, err := acc.store.AppendRecord(saveCtx, acc.sessionID, assistantRec)
+	seq, err := acc.store.AppendRecords(saveCtx, acc.sessionID, []session.Record{assistantRec, toolRec})
 	if err != nil {
 		return msg, -1, err
-	}
-	if _, tErr := acc.store.AppendRecord(saveCtx, acc.sessionID, toolRec); tErr != nil {
-		// 第二条写失败时立即截断回滚第一条 Assistant(tool_use)，杜绝半成品孤儿 tool_use 残留。
-		_, _ = acc.store.TruncateFrom(saveCtx, acc.sessionID, seq)
-		return msg, -1, tErr
 	}
 	acc.lastReplySeq = seq
 	return msg, seq, nil

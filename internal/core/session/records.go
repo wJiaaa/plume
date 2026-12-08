@@ -90,9 +90,17 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 
 // AppendRecord 追加携带可选协作元数据（Origin/FromPlugin/AnsweredBy/Delivery/Peer）的完整消息记录并返回 seq。
 func (s *Store) AppendRecord(ctx context.Context, sessionID string, rec Record) (int, error) {
+	return s.AppendRecords(ctx, sessionID, []Record{rec})
+}
+
+// AppendRecords 在单个 SQLite 事务内原子追加多条消息记录并同步更新会话摘要、媒体引用与草稿清理，返回首条记录的 seq。
+// 若 recs 为空则直接返回 (-1, nil)；任一条写入失败时整批回滚，绝不残留半成品配对记录。
+func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Record) (int, error) {
+	if len(recs) == 0 {
+		return -1, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	message := rec.Message
 	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return 0, err
@@ -101,63 +109,64 @@ func (s *Store) AppendRecord(ctx context.Context, sessionID string, rec Record) 
 	if err != nil {
 		return 0, locales.Wrap(locales.SessionErrReadSeq(sessionID, err.Error()), err)
 	}
-	seq := 0
+	firstSeq := 0
 	if len(seqRows.Values) > 0 {
-		seq = asInt(seqRows.Values[0][0])
+		firstSeq = asInt(seqRows.Values[0][0])
 	}
 
+	stmts := make([]sqlite.Statement, 0, len(recs)+2)
+	hasAssistant := false
+	for i, rec := range recs {
+		msg := rec.Message
+		if !summary.TitleEdited && summary.Title == "" && msg.Role == llm.RoleUser && !msg.Synthetic && !msg.IsToolResultOnly() {
+			title := titleOf(msg.SpokenText())
+			if title == "" && len(msg.Attachments) > 0 {
+				title = titleOf(msg.Attachments[0].Name)
+			}
+			if title == "" && len(msg.Images()) > 0 {
+				title = locales.ChatImageMessageFallback()
+			}
+			summary.Title = title
+		}
+		if msg.Role == llm.RoleAssistant {
+			hasAssistant = true
+		}
+		messageBody, err := marshalRecordBody(rec)
+		if err != nil {
+			return 0, err
+		}
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+			Args: []any{sessionID, firstSeq + i, string(messageBody)},
+		})
+		for _, media := range extractMediaPaths(msg) {
+			stmts = append(stmts, sqlite.Statement{
+				SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+				Args: []any{sessionID, media},
+			})
+		}
+	}
 	summary.UpdatedAt = time.Now().UnixMilli()
-	summary.MessageCount = count + 1
-	if !summary.TitleEdited && summary.Title == "" && message.Role == llm.RoleUser && !message.Synthetic && !message.IsToolResultOnly() {
-		title := titleOf(message.SpokenText())
-		if title == "" && len(message.Attachments) > 0 {
-			title = titleOf(message.Attachments[0].Name)
-		}
-		if title == "" && len(message.Images()) > 0 {
-			title = locales.ChatImageMessageFallback()
-		}
-		summary.Title = title
-	}
-
+	summary.MessageCount = count + len(recs)
 	summaryBody, err := json.Marshal(summary)
 	if err != nil {
 		return 0, err
 	}
-	messageBody, err := marshalRecordBody(rec)
-	if err != nil {
-		return 0, err
+	stmts = append(stmts, sqlite.Statement{
+		SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
+		Args: []any{summary.UpdatedAt, string(summaryBody), storedParentID(summary), sessionID},
+	})
+	if hasAssistant {
+		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM drafts WHERE session_id = ?", Args: []any{sessionID}})
 	}
-	stmts := []sqlite.Statement{
-		{
-			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
-			Args: []any{sessionID, seq, string(messageBody)},
-		},
-		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(summaryBody), storedParentID(summary), sessionID},
-		},
-	}
-	for _, media := range extractMediaPaths(message) {
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-			Args: []any{sessionID, media},
-		})
-	}
-	if message.Role == llm.RoleAssistant {
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  "DELETE FROM drafts WHERE session_id = ?",
-			Args: []any{sessionID},
-		})
-	}
-	_, err = s.db.Transaction(ctx, stmts)
-	if err != nil {
+	if _, err = s.db.Transaction(ctx, stmts); err != nil {
 		return 0, locales.Wrap(locales.SessionErrAppendMessage(sessionID, err.Error()), err)
 	}
-	if message.Role == llm.RoleAssistant && s.drafts != nil {
+	if hasAssistant && s.drafts != nil {
 		s.drafts.dropMem(sessionID)
 	}
 	s.maybeCheckpointWALLocked(ctx)
-	return seq, nil
+	return firstSeq, nil
 }
 
 // UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入），保留已有协作扩展元数据。
@@ -199,20 +208,11 @@ func (s *Store) updateRecordEntryLocked(ctx context.Context, sessionID string, r
 		return err
 	}
 	stmts := []sqlite.Statement{
-		{
-			SQL:  "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?",
-			Args: []any{string(messageBody), sessionID, rec.Seq},
-		},
-		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(summaryBody), storedParentID(summary), sessionID},
-		},
+		{SQL: "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", Args: []any{string(messageBody), sessionID, rec.Seq}},
+		{SQL: "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?", Args: []any{summary.UpdatedAt, string(summaryBody), storedParentID(summary), sessionID}},
 	}
 	for _, media := range extractMediaPaths(rec.Message) {
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-			Args: []any{sessionID, media},
-		})
+		stmts = append(stmts, sqlite.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, media}})
 	}
 	_, err = s.db.Transaction(ctx, stmts)
 	if err != nil {
@@ -254,18 +254,9 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	}
 	ctxArg := s.keptContextArgLocked(ctx, sessionID, fromSeq, remain)
 	_, err = s.db.Transaction(ctx, []sqlite.Statement{
-		{
-			SQL:  "DELETE FROM records WHERE session_id = ? AND seq >= ?",
-			Args: []any{sessionID, fromSeq},
-		},
-		{
-			SQL:  "DELETE FROM drafts WHERE session_id = ?",
-			Args: []any{sessionID},
-		},
-		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, context = ?, parent_id = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(body), ctxArg, storedParentID(summary), sessionID},
-		},
+		{SQL: "DELETE FROM records WHERE session_id = ? AND seq >= ?", Args: []any{sessionID, fromSeq}},
+		{SQL: "DELETE FROM drafts WHERE session_id = ?", Args: []any{sessionID}},
+		{SQL: "UPDATE sessions SET updated_at = ?, summary = ?, context = ?, parent_id = ? WHERE id = ?", Args: []any{summary.UpdatedAt, string(body), ctxArg, storedParentID(summary), sessionID}},
 	})
 	if err != nil {
 		s.mu.Unlock()

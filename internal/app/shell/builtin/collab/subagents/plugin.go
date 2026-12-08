@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/childchat"
+	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -103,11 +104,7 @@ func (p *Plugin) newRegistry(st *domain.Store) *domain.Registry {
 }
 
 // Registry 返回底层 L1 纯领域子智能体调度器（供测试与诊断核验）。
-func (p *Plugin) Registry() *domain.Registry {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.reg
-}
+func (p *Plugin) Registry() *domain.Registry { p.mu.RLock(); defer p.mu.RUnlock(); return p.reg }
 
 func (p *Plugin) hostCtx() stateplugins.HostContext {
 	p.mu.RLock()
@@ -358,14 +355,11 @@ func (p *Plugin) bumpUI(domains ...kit.UIDomain) { p.bump(false, domains...) }
 func (p *Plugin) bumpOverlay()                   { p.bump(true, kit.DomainOverlays) }
 
 func (p *Plugin) dispatchUI(fn func()) {
-	if fn == nil {
-		return
-	}
-	if p.app != nil {
+	if fn != nil && p.app != nil {
 		p.app.RT.PostUI(fn)
-		return
+	} else if fn != nil {
+		fn()
 	}
-	fn()
 }
 
 func (p *Plugin) requestRepaint() {
@@ -389,6 +383,17 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 }
 
 func (p *Plugin) hasPendingApproval(sessionID string) bool {
-	return p.app != nil && sessionID != "" && p.shellHost.HasPendingApprovalForSession != nil &&
-		p.shellHost.HasPendingApprovalForSession(sessionID)
+	return p.app != nil && sessionID != "" && p.shellHost.HasPendingApprovalForSession != nil && p.shellHost.HasPendingApprovalForSession(sessionID)
+}
+
+// SetEngineMetaResolver 将外部引擎展示元数据动态解析器注入 nativeview（传 nil 复位为通用回退）。
+func SetEngineMetaResolver(fn func(provider string) (id, pluginID, engineID, displayName, icon string, ok bool)) {
+	if fn == nil {
+		nativeview.SetMetaResolver(nil)
+		return
+	}
+	nativeview.SetMetaResolver(func(provider string) (nativeview.EngineMeta, bool) {
+		id, pid, eid, name, icon, ok := fn(provider)
+		return nativeview.EngineMeta{ID: id, PluginID: pid, EngineID: eid, DisplayName: name, Icon: icon}, ok
+	})
 }

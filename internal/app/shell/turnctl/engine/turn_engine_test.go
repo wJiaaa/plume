@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -469,5 +470,117 @@ func TestTurnOnlyApprovalGranularityGate(t *testing.T) {
 	}
 	if seenPerm != string(agent.PermissionAsk) {
 		t.Fatalf("expected turn_only tightened mode to send permissionMode=ask, got %q", seenPerm)
+	}
+}
+
+type engineStubTool struct {
+	name     string
+	readOnly bool
+}
+
+func (t engineStubTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{Name: t.name, Description: t.name}
+}
+func (t engineStubTool) ReadOnly() bool { return t.readOnly }
+func (t engineStubTool) Execute(context.Context, *agent.ToolContext, json.RawMessage) agent.ToolOutput {
+	return agent.ToolOutput{Content: "ok"}
+}
+
+func TestExternalUserPresetFilteringAndDynamicMCPToolsPrompt(t *testing.T) {
+	// 1. PresetStore：未修改内置预设绝不灌给外部引擎；用户自建/覆写预设、自定义指令与非默认语气完整导出并按会话锁定。
+	presets := prompt.NewPresetStore(t.TempDir(), nil)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(engineStubTool{name: "read", readOnly: true})
+	reg.RegisterTool(engineStubTool{name: "task", readOnly: false})
+	reg.RegisterTool(engineStubTool{name: "stop_subagent", readOnly: false})
+	reg.RegisterTool(engineStubTool{name: "yield", readOnly: false})
+	reg.RegisterTool(engineStubTool{name: "submit_plan", readOnly: false})
+	reg.RegisterTool(engineStubTool{name: "memory_search", readOnly: true})
+
+	k := agent.NewKernel(nil, reg)
+	k.SetPresetStore(presets)
+
+	defaultOut := BuildSystemPromptAppend(k, agent.TurnRequest{
+		SessionID: "sess-builtin-default",
+		Prompt:    agent.PromptConfig{Tone: prompt.ToneFriendly},
+	}, false)
+	if defaultOut != "" {
+		t.Fatalf("unmodified builtin preset + friendly tone must produce empty prompt append, got %q", defaultOut)
+	}
+
+	customItem, err := presets.Save(prompt.SavePresetInput{
+		Name:       "Reviewer",
+		Identity:   "You are a strict security auditor.",
+		Guidelines: "Always list concrete PoCs.",
+	})
+	if err != nil {
+		t.Fatalf("Save preset failed: %v", err)
+	}
+	if err := presets.Select(customItem.ID); err != nil {
+		t.Fatalf("Select preset failed: %v", err)
+	}
+	customOut := BuildSystemPromptAppend(k, agent.TurnRequest{
+		SessionID: "sess-custom",
+		Prompt: agent.PromptConfig{
+			Tone:               prompt.ToneConcise,
+			CustomInstructions: "Keep replies in Chinese.",
+		},
+	}, false)
+	for _, want := range []string{"<user_persona>", "strict security auditor", "Always list concrete PoCs.", "Keep replies in Chinese.", "extremely concise"} {
+		if !strings.Contains(customOut, want) {
+			t.Fatalf("custom preset SystemPromptAppend missing %q in:\n%s", want, customOut)
+		}
+	}
+
+	// 2. AppendMCPToolsPrompt 严格按 NativeTools 8 组差集、PlanMode 与子会话作用域生成动态提示。
+	topNoSubagents := AppendMCPToolsPrompt("", k, agent.TurnRequest{SessionID: "sess-top"}, false, false, true, []string{"fs", "shell", "search", "monitor", "subagents"})
+	if strings.Contains(topNoSubagents, "`task`") || strings.Contains(topNoSubagents, "stop_subagent") || strings.Contains(topNoSubagents, "`read`") {
+		t.Fatalf("NativeTools including subagents+fs must omit task/stop_subagent/read from prompt:\n%s", topNoSubagents)
+	}
+	if !strings.Contains(topNoSubagents, "memory_search") {
+		t.Fatalf("exposed host tool memory_search must appear in dynamic prompt:\n%s", topNoSubagents)
+	}
+
+	topPlanMode := AppendMCPToolsPrompt("", k, agent.TurnRequest{SessionID: "sess-plan", Prompt: agent.PromptConfig{ReadOnly: true}}, true, true, true, []string{"fs", "shell", "search", "monitor"})
+	if !strings.Contains(topPlanMode, "`submit_plan`") || strings.Contains(topPlanMode, "`task`") {
+		t.Fatalf("PlanMode+ReadOnly prompt must advertise submit_plan and omit non-ro task:\n%s", topPlanMode)
+	}
+
+	subOut := AppendMCPToolsPrompt("", k, agent.TurnRequest{SessionID: "sess-child", Prompt: agent.PromptConfig{IsSubsession: true}}, false, false, true, []string{"fs", "shell", "search", "monitor"})
+	if !strings.Contains(subOut, "`yield`") || strings.Contains(subOut, "`task`") {
+		t.Fatalf("subsession prompt must advertise yield and omit top-level task:\n%s", subOut)
+	}
+
+	// 3. NewPluginTurnEngine 保留显式非 nil 空 NativeTools 切片，并支持透传持久化 PlanMode 到 BindTurnMCPBridge。
+	st := openTestStore(t)
+	sum, err := st.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateContext(context.Background(), sum.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runner := newTestRunner()
+	runner.enableMCP = true
+	eng := NewPluginTurnEngine(PluginEngineConfig{
+		Runner:      runner,
+		Store:       st,
+		Model:       state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1", NativeTools: []string{"fs"}},
+		NativeTools: []string{},
+		Resets:      &ResetTracker{},
+	})
+	if eng.cfg.NativeTools == nil || len(eng.cfg.NativeTools) != 0 {
+		t.Fatalf("explicit non-nil empty NativeTools must be preserved, got %#v", eng.cfg.NativeTools)
+	}
+	if _, err := eng.RunTurn(context.Background(), k, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      "plan only",
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn plan session failed: %v", err)
+	}
+	if len(runner.mcpBindCalls) != 1 || !runner.mcpBindCalls[0].planMode || !runner.mcpBindCalls[0].readOnly || runner.mcpBindCalls[0].pluginID != "plug.a" || runner.mcpBindCalls[0].instanceGen != 3 {
+		t.Fatalf("expected persisted PlanMode + pluginID + instanceGen passed to BindTurnMCPBridge: %+v", runner.mcpBindCalls)
 	}
 }
