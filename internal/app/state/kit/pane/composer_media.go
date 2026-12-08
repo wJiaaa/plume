@@ -5,6 +5,7 @@ import (
 	"container/list"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -160,6 +161,14 @@ type ComposerModel struct {
 	SupportsTools    bool
 	Route            string
 	ManagedBy        string
+
+	// 以下字段由插件引擎目录显式填充，驱动微内核能力判定与 UI 呈现（宿主直连模型保持零值）。
+	AgentID         string
+	PluginID        string
+	EngineModelMode pluginapi.EngineModelMode
+	EngineCaps      pluginapi.EngineCapabilities
+	EngineIcon      string
+	NativeTools     []string
 
 	// 以下字段由 ensureModelMenuCache 按模型目录版本预计算，避免渲染热路径重复跑正则与归一化。
 	Brand       kit.ModelBrand

@@ -45,6 +45,7 @@ type Runtime struct {
 	ChoiceDismissed    map[string]string                  // sessionID -> 已关闭隐藏的选择卡集合（逗号分隔稳定键）
 	ChoicePicking      map[string]ChoicePickState         // cardKey -> 点击后的即时已选过渡态与 1000ms 结算计时
 	ChoiceError        map[string]string                  // cardKey -> 发送失败恢复提示
+	WorkspaceDirty     *WorkspaceDirtyTracker             // 规范化 CWD 维度的撤回/切分支脏路径追踪器（主线程无锁）
 }
 
 // EnsureInit 幂等初始化内部全部 map 与缓存。
@@ -78,6 +79,9 @@ func (r *Runtime) EnsureInit() {
 	}
 	if r.ChoiceError == nil {
 		r.ChoiceError = map[string]string{}
+	}
+	if r.WorkspaceDirty == nil {
+		r.WorkspaceDirty = NewWorkspaceDirtyTracker()
 	}
 }
 
