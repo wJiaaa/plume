@@ -43,12 +43,8 @@ func (vp *TranscriptViewport) ResetToLatest() {
 		vp.Window.End = 0
 		vp.Window.Size = 0
 	}
-	vp.PendingJumpMsgID = 0
-	vp.PendingAnchorKey = ""
-	vp.Returning = false
-	vp.UnreadWhileAway = 0
-	vp.Slack = 0
-	vp.HoldUntil = time.Time{}
+	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", true
+	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.HoldUntil = false, 0, 0, time.Time{}
 	if vp.ListEl != nil {
 		vp.ListEl.ScrollToEnd()
 	}

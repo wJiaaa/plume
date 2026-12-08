@@ -14,14 +14,9 @@ import (
 )
 
 const (
-	FollowReleaseMs       = 40.0
-	followReleaseFastRate = 0.5
-	followReleaseTailMs   = 80.0
-	followGapMaxMs        = 300.0
-	followGapResetMs      = 1500.0
-	followGapAlpha        = 0.3
-	followTail            = time.Second
-	followJumpMax         = 600.0
+	FollowReleaseMs, followReleaseFastRate, followReleaseTailMs = 40.0, 0.5, 80.0
+	followGapMaxMs, followGapResetMs, followGapAlpha            = 300.0, 1500.0, 0.3
+	followTail, followJumpMax                                   = time.Second, 600.0
 )
 
 type replyGrowth struct {
@@ -190,7 +185,8 @@ func (st *replyGrowth) addFlow(now time.Time, grew float64) {
 			if iv := float64(now.Sub(st.lastGrow)) / float64(time.Millisecond); iv > followGapResetMs {
 				st.gap = 0
 			} else if iv > 0 {
-				if clamped := min(followGapMaxMs, iv); st.gap == 0 {
+				clamped := min(followGapMaxMs, iv)
+				if st.gap == 0 {
 					st.gap = clamped
 				} else {
 					st.gap += followGapAlpha * (clamped - st.gap)
@@ -207,25 +203,19 @@ func (st *replyGrowth) outputRate(now time.Time) float64 {
 		return 0
 	}
 	elapsed := max(150, float64(now.Sub(st.since))/float64(time.Millisecond))
-	window := followFlowTauMs * (1 - math.Exp(-elapsed/followFlowTauMs))
-	return st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs) / window
+	return st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs) / (followFlowTauMs * (1 - math.Exp(-elapsed/followFlowTauMs)))
 }
 
 // markIndentedRoundTools 标记本轮紧跟在思考行下方且位于正式回复前的工具胶囊向右缩进对齐文字起点。
 func markIndentedRoundTools(items []state.TranscriptItem, start int) {
 	seenThought, seenReply := false, false
 	for idx := start; idx < len(items); idx++ {
-		switch items[idx].Kind {
-		case state.ItemThinking:
-			if !seenReply {
-				seenThought = true
-			}
-		case state.ItemReply:
+		if items[idx].Kind == state.ItemThinking && !seenReply {
+			seenThought = true
+		} else if items[idx].Kind == state.ItemReply {
 			seenReply = true
-		case state.ItemToolGroup:
-			if seenThought && !seenReply {
-				items[idx].ToolIndented = true
-			}
+		} else if items[idx].Kind == state.ItemToolGroup && seenThought && !seenReply {
+			items[idx].ToolIndented = true
 		}
 	}
 }
@@ -254,18 +244,14 @@ func promoteRunningTailAboveRoundTools(items []state.TranscriptItem, lastTurn []
 	}
 	tail := state.TranscriptItem{Kind: state.ItemTail, Key: "transcript-tail", TopGap: items[firstTool].TopGap, Turn: items[firstTool].Turn, RoundIdx: items[firstTool].RoundIdx, TurnMessages: lastTurn, LastReplyMsg: lastReply, SessionActive: true}
 	out := make([]state.TranscriptItem, 0, len(items)+1)
-	out = append(out, items[:firstTool]...)
-	out = append(out, tail)
+	out = append(append(out, items[:firstTool]...), tail)
 	for i := firstTool; i < len(items); i++ {
 		it := items[i]
 		if i == firstTool {
 			it.TopGap = 6
 		}
 		if it.Kind == state.ItemToolGroup {
-			it.ToolIndented = true
-			if i == len(items)-1 {
-				it.SessionActive = true
-			}
+			it.ToolIndented, it.SessionActive = true, it.SessionActive || i == len(items)-1
 		}
 		out = append(out, it)
 	}
@@ -302,7 +288,7 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 		}
 	}
 	if targetID := vp.PendingJumpMsgID; targetID != 0 {
-		vp.PendingJumpMsgID = 0
+		vp.PendingJumpMsgID, vp.PendingScrollToEnd = 0, false
 		for idx, it := range items {
 			if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
 				vp.PendingAnchorKey, vp.Returning = "", false
@@ -312,11 +298,24 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 		}
 	}
 	if targetKey := vp.PendingAnchorKey; targetKey != "" {
-		vp.PendingAnchorKey = ""
+		vp.PendingAnchorKey, vp.PendingScrollToEnd = "", false
 		for idx, it := range items {
 			if it.Key == targetKey {
 				jumpTo(idx)
 				return
+			}
+		}
+	}
+	if vp.PendingScrollToEnd {
+		vp.PendingScrollToEnd = false
+		if listEl := vp.ListEl; listEl != nil {
+			listEl.ScrollToEnd()
+			if c := ui.Current(); c != nil {
+				c.Post(func() {
+					if vp.ListEl == listEl && vp.PendingJumpMsgID == 0 && vp.PendingAnchorKey == "" && !vp.Returning && vp.HoldUntil.IsZero() && (vp.ScrollState == nil || !vp.ScrollState.Scrolling()) {
+						listEl.ScrollToEnd()
+					}
+				})
 			}
 		}
 	}

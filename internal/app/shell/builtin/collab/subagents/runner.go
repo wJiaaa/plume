@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	domain "plume/internal/plugin/builtin/collab/subagents"
+	"plume/internal/ui/atoms/display"
 )
 
 type appRunner struct {
@@ -353,25 +354,12 @@ func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domai
 	if len(entries) > 0 {
 		for i := range entries {
 			if t, ok := p.lookupTaskForDelivery(req, entries[i].TaskID); ok {
-				if entries[i].TaskID == "" {
-					entries[i].TaskID = t.ID
-				}
-				if entries[i].Agent == "" {
-					entries[i].Agent = t.Agent
-				}
-				if entries[i].Description == "" {
-					entries[i].Description = t.Description
-				}
-				if entries[i].Status == "" {
-					entries[i].Status = string(t.State)
-				}
-				if entries[i].StopReason == "" {
-					entries[i].StopReason = string(t.StopReason)
-				}
+				e := &entries[i]
+				e.TaskID, e.Agent = chooseStr(e.TaskID != "", e.TaskID, t.ID), chooseStr(e.Agent != "", e.Agent, t.Agent)
+				e.Description, e.Status = chooseStr(e.Description != "", e.Description, t.Description), chooseStr(e.Status != "", e.Status, string(t.State))
+				e.StopReason = chooseStr(e.StopReason != "", e.StopReason, string(t.StopReason))
 			}
-			if entries[i].Agent == "" {
-				entries[i].Agent = "general"
-			}
+			entries[i].Agent = chooseStr(entries[i].Agent != "", entries[i].Agent, "general")
 		}
 		return entries
 	}
@@ -379,4 +367,22 @@ func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domai
 		return []domain.SubagentDeliveryEntry{{TaskID: t.ID, SessionID: t.SessionID, Agent: t.Agent, Description: t.Description, Status: string(t.State), StopReason: string(t.StopReason)}}
 	}
 	return []domain.SubagentDeliveryEntry{{SessionID: req.SourceSession, Agent: "general", Description: strings.TrimSpace(req.Summary), Status: req.Status}}
+}
+
+func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
+	if waiting || st == domain.TaskQueued {
+		return display.AvatarMoodWaiting
+	}
+	switch st {
+	case domain.TaskRunning:
+		return display.AvatarMoodWorking
+	case domain.TaskDone:
+		return display.AvatarMoodDone
+	case domain.TaskFailed:
+		return display.AvatarMoodFailed
+	case domain.TaskStopped:
+		return display.AvatarMoodStopped
+	default:
+		return display.AvatarMoodIdle
+	}
 }

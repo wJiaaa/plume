@@ -28,56 +28,77 @@ const (
 	reportCopiedHold = 1600 * time.Millisecond
 )
 
-func (p *Plugin) buildRosterPopover(
-	pal theme.Palette, msg msgBundle, key string, anchor ui.Element,
-	placement overlay.PopoverPlacement, width float32, parentID string,
-	tasks []domain.TaskRecord, selectedID string, avatars map[string]display.Avatar, onClose func(),
+// buildRosterPopoverLive 渲染常驻外壳的子 Agent 名单浮层：展开期间不随高频 revSig 拆建重播动画，
+// 行按钮按任务 ID 稳定挂载，状态/计时/调用数就地响应式刷新且窄宽下零右裁。
+func (p *Plugin) buildRosterPopoverLive(
+	pal theme.Palette, msg msgBundle, key string, anchor ui.Element, placement overlay.PopoverPlacement, width float32,
+	parentID string, revSig *ui.Signal[uint64], readTasks func() []domain.TaskRecord, readSelectedID func() string, cwd string, onClose func(),
 ) {
 	overlay.Popover(pal, overlay.PopoverSpec{
 		Key: key, Anchor: anchor, Placement: placement, Align: overlay.AlignStart,
-		Width: width, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu,
-		Role: ui.RoleMenu, Label: msg.PanelTitle, OnClose: onClose,
+		Width: width, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: msg.PanelTitle, OnClose: onClose,
 		Body: func(_ ui.Element) {
-			rowRadius, now := overlay.PopoverRowRadius(pal), uiNow()
-			for _, item := range tasks {
-				t := item
-				waiting, metrics := p.hasPendingApproval(t.SessionID), p.taskMetrics(t, now)
-				isSel := selectedID != "" && t.ID == selectedID
-				desc := chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
-				baseBg := s.Transparent
-				if isSel {
-					baseBg = pal.CardHover
-				}
-				row := ui.ButtonBase().Key(key+"-row-"+t.ID).Style(
-					s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Radius(rowRadius),
-					s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(baseBg), s.Hover(s.Background(pal.CardHover)),
-				).Label(fmt.Sprintf("@%s %s", t.Agent, desc))
-				pal.Hover(row)
-				row.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						display.AgentAvatar(avatarFor(avatars, t.Agent), 20, taskAvatarMood(t.State, waiting))
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-							ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true))
-							meta, metaCol := "@"+t.Agent+" · "+msg.taskCardStatus(t.State, waiting, true, metrics), pal.InkFaint
-							if t.State == domain.TaskFailed {
-								metaCol = pal.Danger
-							} else if waiting {
-								metaCol = pal.Accent
-							}
-							ui.Text(meta).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(metaCol), s.SingleLine(true))
-						})
-						if isSel {
-							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent), s.NoShrink(true))
+			rowRadius, tickSig := overlay.PopoverRowRadius(pal), mountSecondTicker(true)
+			ui.DynamicOn(func() string { _ = revSig.Get(); return rosterIDsSignature(readTasks()) }, func(string) {
+				tasks, avatars := readTasks(), p.avatarMapFor(cwd)
+				for _, item := range tasks {
+					tid, initItem := item.ID, item
+					curTask := func() domain.TaskRecord {
+						if t, ok := findTaskByID(readTasks(), tid); ok {
+							return t
 						}
-					})
-				})
-				row.OnClick(func() {
-					if onClose != nil {
-						onClose()
+						return initItem
 					}
-					p.OpenPanelForTask(parentID, t.ID)
-				})
-			}
+					type rowSnap struct {
+						agent, desc, elapsed, statusLine, callsText string
+						statusCol                                   s.Color
+						selected                                    bool
+					}
+					snapMemo := ui.NewMemo(func() rowSnap {
+						_, _ = revSig.Get(), tickSig.Get()
+						t := curTask()
+						d, el, st, calls, col := p.rosterRowMeta(t, msg, pal)
+						sel := readSelectedID()
+						return rowSnap{agent: t.Agent, desc: d, elapsed: el, statusLine: st, callsText: calls, statusCol: col, selected: sel != "" && sel == tid}
+					})
+					row := ui.ButtonBase().Key(key+"-row-"+tid).Style(
+						s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Radius(rowRadius), s.Align(s.Center), s.Cursor(s.CursorPointer),
+						s.Background(func() s.Color { return chooseColor(snapMemo.Get().selected, pal.CardHover, s.Transparent) }), s.Hover(s.Background(pal.CardHover)),
+					).Label(func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc })
+					pal.Hover(row)
+					row.Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+							ui.DynamicOn(func() string {
+								_ = revSig.Get()
+								t := curTask()
+								return fmt.Sprintf("%s|%s|%v", t.Agent, t.State, p.hasPendingApproval(t.SessionID))
+							}, func(string) {
+								t := curTask()
+								display.AgentAvatar(avatarFor(avatars, t.Agent), 20, taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)))
+							})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+									ui.Text(func() string { return snapMemo.Get().desc }).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+									ui.Text(func() string { return snapMemo.Get().elapsed }).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+								})
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+									ui.Text(func() string { return snapMemo.Get().statusLine }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(func() s.Color { return snapMemo.Get().statusCol }), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+									ui.Text(func() string { return snapMemo.Get().callsText }).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+								})
+							})
+							ui.Show(func() bool { return snapMemo.Get().selected }, func() {
+								ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent), s.NoShrink(true))
+							})
+						})
+					})
+					row.OnClick(func() {
+						if onClose != nil {
+							onClose()
+						}
+						p.OpenPanelForTask(parentID, tid)
+					})
+				}
+			})
 		},
 	})
 }
@@ -88,10 +109,7 @@ func (p *Plugin) buildTaskBrief(pal theme.Palette, msg msgBundle, idKey, body st
 	long := utf8.RuneCountInString(body) > briefFoldRunes || strings.Count(body, "\n") >= briefFoldLines
 	expandedSig := ui.NewSignal(!long || p.ui.briefExpanded[idKey])
 
-	ui.Column().Key(keyBase).Style(
-		s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card),
-		s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Padding(theme.Space6, 14, theme.Space10, 14), s.Gap(theme.Space6),
-	).Children(func() {
+	ui.Column().Key(keyBase).Style(s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Padding(theme.Space6, 14, theme.Space10, 14), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Icon(icons.CornerRightDown).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.NoShrink(true))
 			ui.Text(msg.TaskBriefHeader).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true))
@@ -110,18 +128,12 @@ func (p *Plugin) buildTaskBrief(pal theme.Palette, msg msgBundle, idKey, body st
 		})
 		if long {
 			labelFn := func() string { return chooseStr(expandedSig.Get(), msg.CollapseText, msg.ExpandAll) }
-			toggle := ui.ButtonBase().Key(keyBase+"-toggle").Group().Style(
-				s.AlignSelf(s.Start), s.Padding(theme.Space2, theme.Space4), s.Radius(pal.RSM), s.Cursor(s.CursorPointer),
-			).Label(labelFn)
+			toggle := ui.ButtonBase().Key(keyBase+"-toggle").Group().Style(s.AlignSelf(s.Start), s.Padding(theme.Space2, theme.Space4), s.Radius(pal.RSM), s.Cursor(s.CursorPointer)).Label(labelFn)
 			pal.Hover(toggle)
 			toggle.Children(func() {
 				ui.Text(labelFn).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.GroupHover(s.TextColor(pal.Ink)), s.SingleLine(true))
 			})
-			toggle.OnClick(func() {
-				next := !expandedSig.Peek()
-				p.ui.briefExpanded[idKey] = next
-				expandedSig.Set(next)
-			})
+			toggle.OnClick(func() { next := !expandedSig.Peek(); p.ui.briefExpanded[idKey] = next; expandedSig.Set(next) })
 		}
 	})
 }
@@ -169,8 +181,7 @@ func (p *Plugin) buildReportCard(
 	} else if !t.IsReported() {
 		hdrText = msg.ReportUnsent
 	}
-	now := uiNow()
-	copiedSig := ui.NewSignal(now.Before(p.ui.copiedUntil[t.ID]))
+	now, copiedSig := uiNow(), ui.NewSignal(uiNow().Before(p.ui.copiedUntil[t.ID]))
 	var cancelCopyTimer func()
 	armCopyReset := func(d time.Duration) {
 		if cancelCopyTimer != nil {
@@ -186,26 +197,19 @@ func (p *Plugin) buildReportCard(
 	}
 	ui.OnCleanup(func() { armCopyReset(0) })
 
-	ui.Column().Key(repKey).Group().Style(
-		s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card),
-		s.BorderWidth(1), s.BorderColor(borderCol), s.Padding(theme.Space8, 14, 14, 14), s.Gap(theme.Space8),
-	).Children(func() {
+	ui.Column().Key(repKey).Group().Style(s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(borderCol), s.Padding(theme.Space8, 14, 14, 14), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Icon(hdrIcon).Style(s.Width(13), s.Height(13), s.TextColor(hdrCol), s.NoShrink(true))
 			ui.Text(hdrText).Style(s.FontSize(theme.FontLabel), s.TextColor(hdrCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			if metrics.ReportCopyText != "" {
 				tipFn := func() string { return chooseStr(copiedSig.Get(), msg.CopiedLabel, msg.CopyReportLabel) }
-				copyBtn := ui.ButtonBase().Key(repKey+"-copy").Style(
-					s.Width(22), s.Height(22), s.Radius(pal.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
-					s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Opacity(1)), s.Focused(s.Opacity(1)), s.When(copiedSig, s.Opacity(1)),
-				).Label(tipFn).Tooltip(msg.CopyReportLabel)
+				copyBtn := ui.ButtonBase().Key(repKey+"-copy").Style(s.Width(22), s.Height(22), s.Radius(pal.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)), s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Opacity(1)), s.Focused(s.Opacity(1)), s.When(copiedSig, s.Opacity(1))).Label(tipFn).Tooltip(msg.CopyReportLabel)
 				pal.Hover(copyBtn)
 				copyBtn.Children(func() {
 					ui.DynamicOn(copiedSig.Get, func(copied bool) {
-						ic, col := icons.Copy, pal.InkFaint
+						ic, col := icons.Copy, chooseColor(copied, pal.Ok, pal.InkFaint)
 						if copied {
-							ic, col = icons.Check, pal.Ok
+							ic = icons.Check
 						}
 						ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(col), s.NoShrink(true))
 					})
@@ -388,11 +392,4 @@ func (p *Plugin) buildStructuredRecordRow(pal theme.Palette, msg msgBundle, key 
 			}
 		})
 	})
-}
-
-func chooseStr(cond bool, yes, no string) string {
-	if cond {
-		return yes
-	}
-	return no
 }

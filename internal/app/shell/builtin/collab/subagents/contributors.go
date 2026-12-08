@@ -220,17 +220,10 @@ func (p *Plugin) pendingApprovalDetail(sessionID string) (bool, string) {
 	}
 	for _, pa := range p.app.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == sid {
-			detail := strings.TrimSpace(pa.Req.Title)
-			if detail == "" {
-				detail = strings.TrimSpace(pa.Req.ToolName)
-			}
-			return true, detail
+			return true, chooseStr(strings.TrimSpace(pa.Req.Title) != "", strings.TrimSpace(pa.Req.Title), strings.TrimSpace(pa.Req.ToolName))
 		}
 	}
-	if p.hasPendingApproval(sid) {
-		return true, ""
-	}
-	return false, ""
+	return p.hasPendingApproval(sid), ""
 }
 
 func (p *Plugin) waitingApprovalSummary(parentID string, msg msgBundle) string {
@@ -321,51 +314,63 @@ func (p *Plugin) taskMetrics(t domain.TaskRecord, now time.Time) domain.TaskMetr
 }
 
 type panelUIState struct {
-	headerMenuOpen  map[string]bool
-	barMenuOpen     map[string]bool
-	briefExpanded   map[string]bool
-	wayBackDrafted  map[string]bool
-	stoppingTasks   map[string]bool
-	copiedUntil     map[string]time.Time
-	observedParent  map[string]bool
-	lastActiveCount map[string]int
-	lastBarTasks    map[string][]domain.TaskRecord
-	headerAnchors   map[string]*ui.Element
-	barAnchors      map[string]*ui.Element
-	emptyScrolls    map[string]*ui.ScrollState
-	avatarCacheCWD  string
-	avatarCacheVer  uint64
-	avatarCacheAt   time.Time
-	avatarCache     map[string]display.Avatar
+	headerMenuOpen, barMenuOpen   map[string]bool
+	headerMenuSigs, barMenuSigs   map[string]*ui.Signal[bool]
+	briefExpanded, wayBackDrafted map[string]bool
+	stoppingTasks, observedParent map[string]bool
+	copiedUntil                   map[string]time.Time
+	lastActiveCount               map[string]int
+	lastBarTasks                  map[string][]domain.TaskRecord
+	headerAnchors, barAnchors     map[string]*ui.Element
+	emptyScrolls                  map[string]*ui.ScrollState
+	avatarCacheCWD                string
+	avatarCacheVer                uint64
+	avatarCacheAt                 time.Time
+	avatarCache                   map[string]display.Avatar
 }
 
 func newPanelUIState() *panelUIState {
 	return &panelUIState{
-		headerMenuOpen: map[string]bool{}, barMenuOpen: map[string]bool{},
-		briefExpanded: map[string]bool{}, wayBackDrafted: map[string]bool{}, stoppingTasks: map[string]bool{},
-		copiedUntil: map[string]time.Time{}, observedParent: map[string]bool{},
-		lastActiveCount: map[string]int{}, lastBarTasks: map[string][]domain.TaskRecord{},
-		headerAnchors: map[string]*ui.Element{}, barAnchors: map[string]*ui.Element{},
-		emptyScrolls: map[string]*ui.ScrollState{},
+		headerMenuOpen: map[string]bool{}, barMenuOpen: map[string]bool{}, headerMenuSigs: map[string]*ui.Signal[bool]{}, barMenuSigs: map[string]*ui.Signal[bool]{},
+		briefExpanded: map[string]bool{}, wayBackDrafted: map[string]bool{}, stoppingTasks: map[string]bool{}, copiedUntil: map[string]time.Time{},
+		observedParent: map[string]bool{}, lastActiveCount: map[string]int{}, lastBarTasks: map[string][]domain.TaskRecord{},
+		headerAnchors: map[string]*ui.Element{}, barAnchors: map[string]*ui.Element{}, emptyScrolls: map[string]*ui.ScrollState{},
 	}
+}
+
+func menuSigFor(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string) *ui.Signal[bool] {
+	if sig := sigs[key]; sig != nil {
+		return sig
+	}
+	sigs[key] = ui.NewSignal(flags[key])
+	return sigs[key]
+}
+func (st *panelUIState) setMenuOpen(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string, open bool) {
+	flags[key] = open
+	if sig := sigs[key]; sig != nil && sig.Peek() != open {
+		sig.Set(open)
+	}
+}
+func (st *panelUIState) setBarMenuOpen(key string, open bool) {
+	st.setMenuOpen(st.barMenuSigs, st.barMenuOpen, key, open)
+}
+func (st *panelUIState) setHeaderMenuOpen(key string, open bool) {
+	st.setMenuOpen(st.headerMenuSigs, st.headerMenuOpen, key, open)
 }
 
 func anchorElemFor(m map[string]*ui.Element, key string) *ui.Element {
-	el := m[key]
-	if el == nil {
-		el = &ui.Element{}
-		m[key] = el
+	if el := m[key]; el != nil {
+		return el
 	}
-	return el
+	m[key] = &ui.Element{}
+	return m[key]
 }
-
 func (st *panelUIState) emptyScrollFor(key string) *ui.ScrollState {
-	sc := st.emptyScrolls[key]
-	if sc == nil {
-		sc = ui.NewScrollState()
-		st.emptyScrolls[key] = sc
+	if sc := st.emptyScrolls[key]; sc != nil {
+		return sc
 	}
-	return sc
+	st.emptyScrolls[key] = ui.NewScrollState()
+	return st.emptyScrolls[key]
 }
 
 // maybeAutoOpenPanel 严格对齐 Electron ui.tsx observed：仅停留在当前会话期间活跃数由 0 → >0 才自动展开一次，

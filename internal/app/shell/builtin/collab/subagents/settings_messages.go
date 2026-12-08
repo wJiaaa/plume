@@ -350,20 +350,48 @@ func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
 			Resume       string `json:"resume"`
 		}
 		if json.Unmarshal(req.Input, &in) == nil {
-			if meta.TaskID == "" {
-				if in.ID != "" {
-					meta.TaskID = in.ID
-				} else if in.Resume != "" {
-					meta.TaskID = in.Resume
-				}
-			}
-			if meta.Description == "" {
-				meta.Description = in.Description
-			}
-			if meta.Agent == "" && in.SubagentType != "" {
-				meta.Agent = in.SubagentType
-			}
+			meta.TaskID = chooseStr(meta.TaskID != "", meta.TaskID, chooseStr(in.ID != "", in.ID, in.Resume))
+			meta.Description = chooseStr(meta.Description != "", meta.Description, in.Description)
+			meta.Agent = chooseStr(meta.Agent != "", meta.Agent, in.SubagentType)
 		}
 	}
 	return meta
+}
+
+func chooseStr(cond bool, yes, no string) string {
+	if cond {
+		return yes
+	}
+	return no
+}
+func rosterIDsSignature(tasks []domain.TaskRecord) string {
+	var sb strings.Builder
+	for i, t := range tasks {
+		if i > 0 {
+			sb.WriteByte('\x00')
+		}
+		sb.WriteString(t.ID)
+	}
+	return sb.String()
+}
+func findTaskByID(tasks []domain.TaskRecord, id string) (domain.TaskRecord, bool) {
+	for _, t := range tasks {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.TaskRecord{}, false
+}
+func avatarMapFromRecords(records []domain.AgentRecord) map[string]display.Avatar {
+	seeds := make([]display.AvatarSeed, len(records))
+	for i, rec := range records {
+		seeds[i] = display.AvatarSeed{Name: rec.Definition.Name, Avatar: rec.Definition.Avatar}
+	}
+	return display.AssignAvatars(seeds, nil)
+}
+func avatarFor(avatars map[string]display.Avatar, name string) display.Avatar {
+	if av, ok := avatars[name]; ok {
+		return av
+	}
+	return display.HashedAvatar(name, nil)
 }

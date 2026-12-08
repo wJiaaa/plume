@@ -44,11 +44,11 @@ type TranscriptViewport struct {
 	ListEl           *ui.ListElement[TranscriptItem, string]
 	ScrollState      *ui.ScrollState
 	FollowFlow       TranscriptFollowFlow
-	Returning        bool
-	ReturnEndAt      time.Time
-	ReturnGoal       float32
-	HoldUntil        time.Time
-	Slack            float32
+	Returning   bool
+	ReturnEndAt time.Time
+	ReturnGoal  float32
+	HoldUntil   time.Time
+	Slack       float32
 	UnreadWhileAway  int
 	QnavHovered      int
 	QnavCenter       int
@@ -60,9 +60,10 @@ type TranscriptViewport struct {
 	Window           kit.TranscriptWindow
 	WindowTotalTurns int
 	WindowLeftBottom bool
-	PendingJumpMsgID int
-	PendingAnchorKey string
-	WindowCacheValid bool
+	PendingJumpMsgID   int
+	PendingAnchorKey   string
+	PendingScrollToEnd bool
+	WindowCacheValid   bool
 	WindowCacheSig   uint64
 	WindowCacheCount int
 	WindowCacheStart int

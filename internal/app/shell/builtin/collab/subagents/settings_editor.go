@@ -377,3 +377,19 @@ func formatAdvancedJSON(def domain.RoleSpec) string {
 	}
 	return string(b)
 }
+
+func chooseColor(cond bool, yes, no s.Color) s.Color {
+	if cond {
+		return yes
+	}
+	return no
+}
+func buildRotateChevron(key string, openSig *ui.Signal[bool], pal theme.Palette) {
+	rot := theme.AnimateToOrJump(func() float32 {
+		if openSig.Get() {
+			return 180
+		}
+		return 0
+	}, ui.Animation{Duration: panelChevronDur, Ease: theme.EasePlumeOut}, func() bool { return pal.Reduced })
+	ui.Icon(icons.ChevronDown).Key(key).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
+}

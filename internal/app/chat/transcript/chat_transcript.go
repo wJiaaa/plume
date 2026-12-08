@@ -140,7 +140,9 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 
 			prevY, prevMaxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
 			listEl.TrackScroll(scrollSt).Scrollbars(false)
-			if prevMaxY > 1 && prevMaxY-prevY > 8 && !vp.Returning {
+			if vp.PendingScrollToEnd {
+				listEl.ScrollToEnd()
+			} else if prevMaxY > 1 && prevMaxY-prevY > 8 && !vp.Returning {
 				listEl.HoldPlace()
 				if prevY > 0 {
 					listEl.Element.ScrollTo(0, prevY)
@@ -178,7 +180,7 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 						holdCancel = c.After(rem, func() { holdCancel = nil; bumpWindow() })
 					}
 				}
-				if sn.holding || sn.slack > 0 || sn.hasLater {
+				if !vp.PendingScrollToEnd && (sn.holding || sn.slack > 0 || sn.hasLater) {
 					listEl.HoldPlace()
 				}
 				applyTranscriptWindowPendingScroll(vp, sn.items)
@@ -349,9 +351,7 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		cards.BuildDeliveryCard(a.App, a.host.Cards, view, it.Key, it.TurnMessages, p)
 	case state.ItemPlanApproval:
 		if sn := ui.Untrack(readSnap); sn.pendingPlan != nil {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 12, 0)).Children(func() {
-				chattools.BuildPlanApprovalCardFor(a.App, a.host.Tools, cp, sn.pendingPlan, sn.pendingPlanExtra, p)
-			})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 12, 0)).Children(func() { chattools.BuildPlanApprovalCardFor(a.App, a.host.Tools, cp, sn.pendingPlan, sn.pendingPlanExtra, p) })
 		}
 	case state.ItemTodoCard:
 		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 0, 6, 0)).Children(func() { cards.BuildTranscriptTodoCard(a.App, a.host.Cards, view, p) })
