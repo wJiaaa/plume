@@ -322,10 +322,10 @@ func syncShortcutOrderTrack(prev []string, pinnedIDs []string, catalog []sidebar
 	return out
 }
 
-// dashedRoundedRectPath 构造内缩 0.5px 的平滑圆角虚线矩形路径，圆角与侧栏胶囊按钮保持一致。
-func dashedRoundedRectPath(r ui.Rect, radius float32) *ui.Path {
-	x, y := r.X+0.5, r.Y+0.5
-	w, h := max(float32(1), r.W-1), max(float32(1), r.H-1)
+// roundedRectPath 构造内缩 0.75px 的平滑圆角闭合路径，严格贴合胶囊与圆角按钮轮廓。
+func roundedRectPath(r ui.Rect, radius float32) *ui.Path {
+	x, y := r.X+0.75, r.Y+0.75
+	w, h := max(float32(1), r.W-1.5), max(float32(1), r.H-1.5)
 	rad := min(radius, min(w, h)/2)
 	k, x1, y1 := rad*dashedRectBezierControl, x+w, y+h
 	p := &ui.Path{}
@@ -339,7 +339,7 @@ func dashedRoundedRectPath(r ui.Rect, radius float32) *ui.Path {
 	p.LineTo(x, y+rad)
 	p.CubeTo(x, y+rad-k, x+rad-k, y, x+rad, y)
 	p.Close()
-	return p.Cap(ui.RoundCap).Dash(0, 4, 3.5)
+	return p
 }
 
 // drawShortcutDropLine 绘制带两端细圆锚点的拖拽插入线，提升排序落点的清晰度与精致感。
@@ -355,15 +355,15 @@ func drawShortcutDropLine(key string, col s.Color) {
 	})
 }
 
-// drawLongPressChargeOverlay 在长按蓄力超过 100ms 时于按钮底部绘制贴合圆角内缩的柔和渐进强调色进度线。
-func drawLongPressChargeOverlay(painter *ui.Painter, r ui.Rect, progress float32, col s.Color) {
-	if progress <= 0.01 || r.W <= 20 {
+// drawLongPressRingOverlay 在长按蓄力超过 100ms 时绘制严格贴合按钮圆角轮廓的柔和微描边与极轻内晕，彻底取代突兀底部黑杠。
+func drawLongPressRingOverlay(painter *ui.Painter, r ui.Rect, radius, progress float32, col s.Color) {
+	if progress <= 0.01 || r.W <= 6 || r.H <= 6 {
 		return
 	}
-	inset := min(float32(10), r.W/4)
-	barW := (r.W - inset*2) * min(float32(1), progress)
-	alpha := min(float32(0.85), 0.35+0.5*progress)
-	painter.Fill(ui.Rect{X: r.X + inset, Y: r.Y + r.H - 2.5, W: max(float32(4), barW), H: 2}, col.Alpha(alpha), 1)
+	prog := min(float32(1), progress)
+	rad := min(radius, min(r.W, r.H)/2)
+	painter.Fill(r, col.Alpha(0.06*prog), rad)
+	painter.StrokePath(roundedRectPath(r, rad), 1.25, col.Alpha(0.16+0.26*prog))
 }
 
 func formatShortcutBadgeCount(n int) string {

@@ -1,4 +1,4 @@
-// sidebar_shortcuts_picker.go 渲染两套完全独立的侧栏自定义浮层（入口一顶部导航浮层 + 入口二快捷列表浮层）、溢出更多菜单与右键上下文菜单。
+// sidebar_shortcuts_picker.go 渲染统一的「自定义侧栏导航」分区管理浮层（顶部导航 / 快捷列表 / 可添加功能）、溢出更多菜单与右键上下文菜单。
 package rail
 
 import (
@@ -20,89 +20,40 @@ func (a *view) buildSidebarShortcutsPicker(p theme.Palette) {
 	st := &a.SessionList.Shortcuts
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return st.TopNavPickerOpen
+		return st.TopNavPickerOpen || st.PickerOpen
 	}, func() {
-		a.buildNavSlotPickerPopover(p, navSlotPickerConfig{
-			Key:           "sidebar-topnav-picker",
-			Title:         "自定义顶部导航",
-			Label:         "自定义顶部导航",
-			Slot:          state.SidebarNavSlotTopBar,
-			Anchor:        st.TopNavAnchorHandle,
-			FallbackPoint: ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 8},
-			HasCustom:     func() bool { return a.Prefs.HasCustomSidebarTopNav() },
-			OnReset: func() {
-				a.Prefs.ResetSidebarTopNav()
-				a.SavePreferences()
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-			},
-			OnClose: func() {
-				st.TopNavPickerOpen = false
-				st.TopNavPickerClosedAt = ui.Current().Now()
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-			},
-		})
-	})
-
-	ui.Show(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return st.PickerOpen
-	}, func() {
-		a.buildNavSlotPickerPopover(p, navSlotPickerConfig{
-			Key:           "sidebar-shortcuts-picker",
-			Title:         "自定义快捷列表",
-			Label:         "自定义侧栏功能",
-			Slot:          state.SidebarNavSlotShortcutList,
-			Anchor:        st.TopAnchorHandle,
-			FallbackPoint: ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44},
-			HasCustom:     func() bool { return a.Prefs.HasCustomSidebarShortcuts() },
-			OnReset: func() {
-				a.Prefs.ResetSidebarShortcuts()
-				a.SavePreferences()
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-			},
-			OnClose: func() {
-				st.PickerOpen = false
-				st.PickerClosedAt = ui.Current().Now()
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-			},
-		})
+		anchor := st.TopAnchorHandle
+		fallback := ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
+		if st.TopNavPickerOpen || !anchor.Valid() {
+			anchor = st.TopNavAnchorHandle
+			fallback = ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 8}
+		}
+		a.buildUnifiedNavCustomizerPopover(p, anchor, fallback)
 	})
 }
 
-type navSlotPickerConfig struct {
-	Key, Title, Label, Slot string
-	Anchor                  ui.Element
-	FallbackPoint           ui.Point
-	HasCustom               func() bool
-	OnReset, OnClose        func()
-}
-
-// buildNavSlotPickerPopover 渲染单个自定义导航入口的专属精简浮层（各自锚定在对应导航右缘，零多余 Tab 混杂）。
-func (a *view) buildNavSlotPickerPopover(p theme.Palette, cfg navSlotPickerConfig) {
-	isTopSlot := cfg.Slot == state.SidebarNavSlotTopBar
-	activeSlot := state.RailNavSlotShortcutList
-	if isTopSlot {
-		activeSlot = state.RailNavSlotTopBar
-	}
-	rowRadius := kit.PopoverRowRadius(p)
+// buildUnifiedNavCustomizerPopover 在单一浮层内清晰分区管理顶部导航栏、快捷列表与未固定功能：
+// 支持顺序微调、显式槽位切换、移除与恢复默认；关闭即保存，零残余编辑态、零顶栏挤走图标与 × 闪现。
+func (a *view) buildUnifiedNavCustomizerPopover(p theme.Palette, anchor ui.Element, fallback ui.Point) {
 	reduced := p.Reduced || a.ReduceMotion()
+	rowRadius := kit.PopoverRowRadius(p)
 
 	spec := kit.PopoverSpec{
-		Key:       cfg.Key,
-		Anchor:    cfg.Anchor,
+		Key:       "sidebar-nav-customizer",
+		Anchor:    anchor,
 		Placement: kit.PopoverRight,
 		Align:     kit.PopoverAlignStart,
-		Width:     kit.PopoverWidthDefault,
-		MaxHeight: kit.PopoverMaxHeight,
+		Width:     280,
+		MaxHeight: 460,
 		Surface:   kit.PopoverSurfaceMenu,
 		Role:      ui.RoleDialog,
-		Label:     cfg.Label,
-		OnClose:   cfg.OnClose,
+		Label:     "自定义侧栏导航",
+		OnClose:   a.closeUnifiedNavCustomizer,
 	}
-	if !cfg.Anchor.Valid() {
+	if !anchor.Valid() {
 		spec.Anchor = ui.Element{}
 		spec.FromPoint = true
-		spec.Point = cfg.FallbackPoint
+		spec.Point = fallback
 		spec.Placement = kit.PopoverRight
 	}
 
@@ -113,52 +64,69 @@ func (a *view) buildNavSlotPickerPopover(p theme.Palette, cfg navSlotPickerConfi
 			m := locales.In(ui.Current().Locale())
 			catalog := a.buildShortcutCatalog(m)
 			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
-			inTopSet := make(map[string]bool, len(topNavPinned))
+
+			assigned := make(map[string]bool, len(topNavPinned)+len(listPinned))
+			topIDs := make([]string, 0, len(topNavPinned))
 			for _, it := range topNavPinned {
-				inTopSet[it.ID] = true
+				assigned[it.ID] = true
+				topIDs = append(topIDs, it.ID)
 			}
-			inListSet := make(map[string]bool, len(listPinned))
+			listIDs := make([]string, 0, len(listPinned))
 			for _, it := range listPinned {
-				inListSet[it.ID] = true
+				assigned[it.ID] = true
+				listIDs = append(listIDs, it.ID)
+			}
+			var available []sidebarShortcutItem
+			for _, it := range catalog {
+				if !assigned[it.ID] && it.ID != state.SidebarTopNavHome {
+					available = append(available, it)
+				}
 			}
 
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Row().Key(cfg.Key+"-header").Style(
+				// 标题头与恢复默认
+				ui.Row().Key("nav-cust-header").Style(
 					s.Width(s.Fill), s.Height(26), s.Padding(theme.Space2, theme.Space6, theme.Space4, theme.Space8),
 					s.Align(s.Center), s.Gap(theme.Space6),
 				).Children(func() {
-					ui.Text(cfg.Title).Style(
-						s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true),
-					)
+					ui.Text("自定义侧栏导航").Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
 					ui.Spacer()
-					if cfg.HasCustom != nil && cfg.HasCustom() {
-						resetBtn := ui.ButtonBase().Key(cfg.Key+"-reset").Style(
-							s.Height(20), s.Padding(0, theme.Space6), s.Radius(p.RSM),
-							s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-							s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.07, p.DarkMix))), s.TextColor(p.InkMuted),
-							s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-							s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-							theme.HoverAttr(p.Animating),
-						).Label("恢复默认")
-						theme.ApplyPressMotion(resetBtn, reduced)
-						resetBtn.Children(func() {
-							ui.Text("恢复默认").Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+					if a.Prefs.HasCustomSidebarTopNav() || a.Prefs.HasCustomSidebarShortcuts() {
+						a.buildNavPillAction(p, "nav-cust-reset", "恢复默认", "恢复默认", false, reduced, func() {
+							a.Prefs.ResetAllSidebarNav()
+							a.SavePreferences()
+							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 						})
-						resetBtn.OnClick(cfg.OnReset)
 					}
 				})
 
-				for _, item := range catalog {
-					it := item
-					if !isTopSlot && it.ID == state.SidebarTopNavHome {
-						continue
+				// 分区 1：顶部导航栏
+				a.buildNavCustomizerSectionHeader(p, "顶部导航栏", "常驻横向胶囊")
+				for i, it := range topNavPinned {
+					a.buildNavPinnedRow(p, "top", it, i, len(topNavPinned), topIDs, rowRadius, reduced)
+				}
+
+				kit.PopoverMenuSeparator(p)
+
+				// 分区 2：快捷列表
+				a.buildNavCustomizerSectionHeader(p, "快捷列表", "新对话下方")
+				if len(listPinned) == 0 {
+					ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space8)).Children(func() {
+						ui.Text("暂无固定快捷项").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+					})
+				} else {
+					for i, it := range listPinned {
+						a.buildNavPinnedRow(p, "list", it, i, len(listPinned), listIDs, rowRadius, reduced)
 					}
-					allowed := it.NavPlacement.AllowsSlot(activeSlot)
-					pinned, inOther := inListSet[it.ID], inTopSet[it.ID]
-					if isTopSlot {
-						pinned, inOther = inTopSet[it.ID], inListSet[it.ID]
+				}
+
+				// 分区 3：未固定功能（显式一键加入顶部或快捷，零隐式搬家迷惑）
+				if len(available) > 0 {
+					kit.PopoverMenuSeparator(p)
+					a.buildNavCustomizerSectionHeader(p, "未固定功能", "点击添加到对应位置")
+					for _, it := range available {
+						a.buildNavAvailableRow(p, it, rowRadius, reduced)
 					}
-					a.buildNavSlotPickerRow(p, cfg.Key, it, isTopSlot, allowed, pinned, inOther, rowRadius, reduced)
 				}
 			})
 		})
@@ -166,137 +134,156 @@ func (a *view) buildNavSlotPickerPopover(p theme.Palette, cfg navSlotPickerConfi
 	kit.Popover(p, spec)
 }
 
-func (a *view) buildNavSlotPickerRow(
-	p theme.Palette,
-	cfgKey string,
-	it sidebarShortcutItem,
-	isTopSlot, allowed, pinned, inOther bool,
-	rowRadius float32,
-	reduced bool,
+func (a *view) buildNavCustomizerSectionHeader(p theme.Palette, title, hint string) {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space2, theme.Space8), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+		ui.Text(title).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
+		ui.Spacer()
+		ui.Text(hint).Style(s.FontSize(10.5), s.TextColor(p.InkFaint.Alpha(0.75)), s.SingleLine(true))
+	})
+}
+
+func (a *view) buildNavPinnedRow(
+	p theme.Palette, zone string, it sidebarShortcutItem, idx, total int, ids []string, rowRadius float32, reduced bool,
 ) {
-	rowKey := cfgKey + "-row-" + it.ID
-	actionTip := "固定到侧栏"
-	if isTopSlot {
-		actionTip = "固定到顶部导航"
-	}
-	switch {
-	case it.Locked:
-		actionTip = "常驻固定"
-	case !allowed:
-		if isTopSlot {
-			actionTip = "仅限快捷列表"
-		} else {
-			actionTip = "仅限顶部导航"
-		}
-	case pinned:
-		if isTopSlot {
-			actionTip = "从顶部导航移出"
-		} else {
-			actionTip = "从侧栏移出"
-		}
-	}
-	disabled := it.Locked || !allowed
-	tip := it.Description
-	if !allowed {
-		if isTopSlot {
-			tip = "该插件声明唯一入口为「快捷列表」"
-		} else {
-			tip = "该插件声明唯一入口为「顶部导航」"
-		}
-	} else if inOther && !pinned {
-		if isTopSlot {
-			tip = "当前位于快捷列表，点击将迁至顶部导航"
-		} else {
-			tip = "当前位于顶部导航，点击将迁至快捷列表"
-		}
-	}
-
-	iconFg, textFg, titleWeight := p.Icon, p.InkMuted, theme.WeightRegular
-	if pinned {
-		iconFg, textFg, titleWeight = p.Ink, p.Ink, theme.WeightMedium
-	}
-	checkFg := p.Ink.Alpha(theme.Lerp(0.76, 0.84, p.DarkMix))
-
-	rowAttrs := []s.Attr{
-		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Radius(rowRadius),
-		s.Background(s.Transparent), s.TextColor(textFg),
-		theme.HoverAttr(p.Animating),
-	}
-	if disabled {
-		rowAttrs = append(rowAttrs, s.Opacity(0.66))
-	} else {
-		rowAttrs = append(rowAttrs,
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+	isTop := zone == "top"
+	rowKey := "nav-cust-" + zone + "-" + it.ID
+	ui.Row().Key(rowKey).Style(
+		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space6, 0, theme.Space8),
+		s.Radius(rowRadius), s.Align(s.Center), s.Gap(theme.Space6),
+		s.Hover(s.Background(p.CardHover.Alpha(0.65))), theme.HoverAttr(p.Animating),
+	).Children(func() {
+		ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(p.Ink)).Children(func() {
+			ui.Icon(it.Icon).Style(s.Width(14.5), s.Height(14.5))
+		})
+		ui.Text(it.Title).Style(
+			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
-	}
-	row := ui.ButtonBase().Key(rowKey).Style(rowAttrs...).Label(it.Title + " · " + actionTip).Disabled(disabled)
-	if !disabled {
-		row.Group()
-		theme.ApplyPressMotion(row, reduced)
-	}
-	if tip != "" {
-		theme.AttachTooltip(row, tip, theme.TooltipRight)
-	}
+		if it.Locked {
+			ui.Text("常驻").Style(s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
+			return
+		}
 
-	row.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			iconSlotAttrs := []s.Attr{s.Width(18), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(iconFg)}
-			if !disabled {
-				iconSlotAttrs = append(iconSlotAttrs, s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)))
-			}
-			ui.Box().Key(rowKey + "-icon-slot").Style(iconSlotAttrs...).Children(func() {
-				if disabled {
-					ui.Icon(it.Icon).Style(s.Width(15), s.Height(15))
+		// 上移 / 下移按钮（顶栏首项 home 锁在 0 号位，故顶栏可调下限为 1）
+		minIdx := 0
+		if isTop && len(ids) > 0 && ids[0] == state.SidebarTopNavHome {
+			minIdx = 1
+		}
+		if idx > minIdx {
+			a.buildNavRowMiniIcon(p, rowKey+"-up", icons.ChevronUp, "上移 "+it.Title, false, reduced, func() {
+				if isTop {
+					a.Prefs.MoveSidebarTopNav(ids, idx, idx-1)
 				} else {
-					kit.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}, reduced)
+					a.Prefs.MoveSidebarShortcut(ids, idx, idx-1)
 				}
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			})
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-				ui.Text(it.Title).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(titleWeight), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-				)
-				if it.BadgeCount > 0 {
-					buildShortcutBadgePill(rowKey+"-badge", it.BadgeCount, it.BadgeDanger, p)
+		}
+		if idx < total-1 {
+			a.buildNavRowMiniIcon(p, rowKey+"-down", icons.ChevronDown, "下移 "+it.Title, false, reduced, func() {
+				if isTop {
+					a.Prefs.MoveSidebarTopNav(ids, idx, idx+1)
+				} else {
+					a.Prefs.MoveSidebarShortcut(ids, idx, idx+1)
 				}
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			})
-			switch {
-			case it.Locked:
-				ui.Text("常驻").Style(s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
-			case !allowed:
-				lockText := "仅快捷"
-				if !isTopSlot {
-					lockText = "仅顶部"
-				}
-				ui.Text(lockText).Style(s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
-			case pinned:
-				ui.Box().Key(rowKey+"-toggle").Style(
-					s.Width(16), s.Height(16), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
-					s.TextColor(checkFg), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)),
-				).Children(func() {
-					ui.Icon(icons.Check).Style(s.Width(13.5), s.Height(13.5))
-				})
-			case inOther:
-				fromText := "顶部"
-				if isTopSlot {
-					fromText = "快捷"
-				}
-				ui.Text(fromText).Style(s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
+		}
+
+		// 显式跨区迁移（仅在插件 NavPlacement 允许目标槽位时展示）
+		otherSlot, moveTip, moveLabel := state.RailNavSlotShortcutList, "移至快捷列表", "移至快捷列表 "+it.Title
+		if !isTop {
+			otherSlot, moveTip, moveLabel = state.RailNavSlotTopBar, "移至顶部导航", "移至顶部导航 "+it.Title
+		}
+		if it.NavPlacement.AllowsSlot(otherSlot) {
+			a.buildNavRowMiniIcon(p, rowKey+"-move", icons.ArrowRightLeft, moveLabel, false, reduced, func() {
+				a.moveNavItemToOtherSlot(it.ID, isTop)
+			})
+			_ = moveTip
+		} else {
+			lockTag := "仅顶栏"
+			if !isTop {
+				lockTag = "仅快捷"
 			}
+			ui.Text(lockTag).Style(s.FontSize(10), s.TextColor(p.InkFaint), s.SingleLine(true))
+		}
+
+		rmLabel := "从顶部导航移出 " + it.Title
+		if !isTop {
+			rmLabel = "从侧栏移出 " + it.Title
+		}
+		a.buildNavRowMiniIcon(p, rowKey+"-rm", icons.Close, rmLabel, true, reduced, func() {
+			a.removeNavItemFromSlot(it.ID, isTop)
 		})
 	})
-	if !disabled {
-		row.OnClick(func() {
-			if isTopSlot {
-				a.Prefs.ToggleSidebarTopNav(it.ID)
-			} else {
-				a.Prefs.ToggleSidebarShortcut(it.ID)
-			}
-			a.SavePreferences()
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+}
+
+func (a *view) buildNavAvailableRow(p theme.Palette, it sidebarShortcutItem, rowRadius float32, reduced bool) {
+	rowKey := "nav-cust-avail-" + it.ID
+	allowTop := it.NavPlacement.AllowsSlot(state.RailNavSlotTopBar)
+	allowList := it.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList)
+	ui.Row().Key(rowKey).Style(
+		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space6, 0, theme.Space8),
+		s.Radius(rowRadius), s.Align(s.Center), s.Gap(theme.Space6),
+		s.Hover(s.Background(p.CardHover.Alpha(0.65))), theme.HoverAttr(p.Animating),
+	).Children(func() {
+		ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(p.Icon)).Children(func() {
+			ui.Icon(it.Icon).Style(s.Width(14.5), s.Height(14.5))
 		})
+		ui.Text(it.Title).Style(
+			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightRegular), s.TextColor(p.InkMuted),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		)
+		if allowTop {
+			a.buildNavPillAction(p, rowKey+"-add-top", "顶栏", it.Title+" · 加入顶部导航", false, reduced, func() {
+				a.moveNavItemToOtherSlot(it.ID, false)
+			})
+		}
+		if allowList {
+			a.buildNavPillAction(p, rowKey+"-add-list", "快捷", it.Title+" · 加入快捷列表", false, reduced, func() {
+				a.moveNavItemToOtherSlot(it.ID, true)
+			})
+		}
+	})
+}
+
+func (a *view) buildNavRowMiniIcon(p theme.Palette, key string, ic *ui.SVG, label string, danger, reduced bool, onClick func()) {
+	hoverFg := p.Ink
+	if danger {
+		hoverFg = p.Danger
 	}
+	btn := ui.ButtonBase().Key(key).Style(
+		s.Width(20), s.Height(20), s.Radius(p.RSM), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
+		s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.TextColor(p.InkFaint),
+		s.Hover(s.Background(p.CardHover), s.TextColor(hoverFg)), s.Pressed(s.Background(p.Elevated), s.TextColor(hoverFg)),
+		theme.HoverAttr(p.Animating),
+	).Label(label)
+	theme.AttachTooltip(btn, label, theme.TooltipTop)
+	theme.ApplyPressMotion(btn, reduced)
+	btn.Children(func() { ui.Icon(ic).Style(s.Width(12), s.Height(12)) })
+	btn.OnClick(onClick)
+}
+
+func (a *view) buildNavPillAction(p theme.Palette, key, text, label string, danger, reduced bool, onClick func()) {
+	fg := p.InkMuted
+	if danger {
+		fg = p.Danger
+	}
+	btn := ui.ButtonBase().Key(key).Style(
+		s.Height(20), s.Padding(0, theme.Space6), s.Radius(p.RSM),
+		s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
+		s.Background(p.Ink.Alpha(theme.Lerp(0.045, 0.08, p.DarkMix))), s.TextColor(fg),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+		theme.HoverAttr(p.Animating),
+	).Label(label)
+	theme.ApplyPressMotion(btn, reduced)
+	btn.Children(func() {
+		ui.Text(text).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+	})
+	btn.OnClick(onClick)
 }
 
 func (a *view) buildSidebarShortcutContextMenu(p theme.Palette) {
@@ -323,10 +310,6 @@ func (a *view) buildSidebarShortcutContextMenu(p theme.Palette) {
 				}
 			}
 		}
-		customizeTitle := "自定义快捷功能"
-		if isTopSlot {
-			customizeTitle = "自定义顶部导航"
-		}
 
 		kit.Popover(p, kit.PopoverSpec{
 			Key: "sidebar-shortcut-context-menu", FromPoint: true, Point: menu.Point,
@@ -335,15 +318,11 @@ func (a *view) buildSidebarShortcutContextMenu(p theme.Palette) {
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-						Key: "sc-ctx-customize", Icon: icons.Sliders, Title: customizeTitle,
+						Key: "sc-ctx-customize", Icon: icons.Sliders, Title: "自定义侧栏导航",
 						OnClick: func() {
 							top := isTopSlot
 							closeMenu()
-							if top {
-								a.enterTopNavEditMode(true)
-							} else {
-								a.enterShortcutsEditMode(true)
-							}
+							a.openUnifiedNavCustomizer(top)
 						},
 					})
 					if targetItem != nil && !targetItem.Locked {
@@ -357,13 +336,7 @@ func (a *view) buildSidebarShortcutContextMenu(p theme.Palette) {
 								Key: "sc-ctx-move-slot", Icon: icons.ArrowRightLeft, Title: moveTitle,
 								OnClick: func() {
 									closeMenu()
-									if isTopSlot {
-										a.Prefs.ToggleSidebarShortcut(targetID)
-									} else {
-										a.Prefs.ToggleSidebarTopNav(targetID)
-									}
-									a.SavePreferences()
-									a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+									a.moveNavItemToOtherSlot(targetID, isTopSlot)
 								},
 							})
 						}
@@ -376,13 +349,7 @@ func (a *view) buildSidebarShortcutContextMenu(p theme.Palette) {
 							Key: "sc-ctx-remove", Icon: icons.Close, Title: removeTitle, Danger: true,
 							OnClick: func() {
 								closeMenu()
-								if isTopSlot {
-									a.Prefs.ToggleSidebarTopNav(targetID)
-								} else {
-									a.Prefs.ToggleSidebarShortcut(targetID)
-								}
-								a.SavePreferences()
-								a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+								a.removeNavItemFromSlot(targetID, isTopSlot)
 							},
 						})
 					}

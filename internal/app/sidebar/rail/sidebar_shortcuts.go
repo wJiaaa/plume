@@ -1,4 +1,4 @@
-// sidebar_shortcuts.go 渲染「新对话」下方快捷功能区：顶部固定圆角虚线编辑槽、条目平滑进退场动画与激活左指示胶囊。
+// sidebar_shortcuts.go 渲染默认对话侧栏的「新对话」按钮与快捷列表区（零干扰静息态、直接拖拽排序、条目进退场与激活指示胶囊）。
 package rail
 
 import (
@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -21,7 +20,6 @@ type shortcutListSnap struct {
 	overflowList  []sidebarShortcutItem
 	pinnedIDs     []string
 	pinnedIndex   map[string]int
-	listEditOpen  bool
 	canDrag       bool
 	wantMore      bool
 	overflowCount int
@@ -35,8 +33,7 @@ func (a *view) computeShortcutListSnap(m locales.Messages) *shortcutListSnap {
 	}
 	_, listPinned := a.resolveDualNavPinned(catalog)
 	st := &a.SessionList.Shortcuts
-	listEditOpen := st.EditMode || st.PickerOpen
-	visibleList, overflowList := partitionShortcutListItems(listPinned, state.SidebarShortcutMaxVisible, listEditOpen)
+	visibleList, overflowList := partitionShortcutListItems(listPinned, state.SidebarShortcutMaxVisible, false)
 	pinnedIDs := make([]string, 0, len(visibleList))
 	pinnedIndex := make(map[string]int, len(visibleList))
 	for i, item := range visibleList {
@@ -52,14 +49,14 @@ func (a *view) computeShortcutListSnap(m locales.Messages) *shortcutListSnap {
 		catalog: catalog, byID: byID, listPinned: listPinned,
 		visibleList: visibleList, overflowList: overflowList,
 		pinnedIDs: pinnedIDs, pinnedIndex: pinnedIndex,
-		listEditOpen: listEditOpen, canDrag: len(visibleList) > 1,
-		wantMore:      !listEditOpen && len(overflowList) > 0,
-		overflowCount: max(len(overflowList), max(0, len(listPinned)-state.SidebarShortcutMaxVisible)),
+		canDrag:       len(visibleList) > 1,
+		wantMore:      len(overflowList) > 0,
+		overflowCount: len(overflowList),
 	}
 }
 
-// buildSidebarTopZone 渲染侧栏顶部固定区：入口一（顶部横向胶囊导航栏）、「新对话」主按钮、稳锚虚线自定义编辑槽与入口二（快捷列表及溢出更多行）。
-func (a *view) buildSidebarTopZone(p theme.Palette, keyPrefix string, availW float32) {
+// buildSidebarChatTopSubZone 渲染默认对话侧栏内位于常驻顶栏正下方的「新对话」主按钮与快捷列表区（含直接拖拽排序与溢出更多行）。
+func (a *view) buildSidebarChatTopSubZone(p theme.Palette, keyPrefix string) {
 	m := locales.In(ui.Current().Locale())
 	st := &a.SessionList.Shortcuts
 	if st.ItemRects == nil {
@@ -100,22 +97,15 @@ func (a *view) buildSidebarTopZone(p theme.Palette, keyPrefix string, availW flo
 	}
 
 	ui.Column().Key(keyPrefix+"sidebar-top-zone").Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10, 4, 10),
 	).Children(func() {
-		a.buildSidebarTopNavBar(p, keyPrefix, availW, reduced)
-		ui.Box().Key(keyPrefix+"topnav-gap").Style(s.Width(s.Fill), s.Height(4), s.NoShrink(true))
 		a.newChatRow(p)
 
-		// 固定在「新对话」正下方的 0px 稳定锚点：无论下方增删多少项或虚线槽展开到何处，右侧「自定义快捷列表」浮层始终纹丝不动。
+		// 固定在「新对话」正下方的 0px 稳定锚点：无论下方快捷项如何增删，右侧「自定义侧栏导航」浮层 Y 坐标纹丝不动。
 		ui.Box().Key(keyPrefix+"shortcuts-top-anchor").Style(
 			s.Width(s.Fill), s.Height(0), s.NoShrink(true),
 		).IgnoreInput(true).Ref(&st.TopAnchorHandle)
 
-		listEditOpenFn := func() bool { return snapMemo.Get().listEditOpen }
-		listEditP := a.buildAnimatedShortcutEditSlot(p, keyPrefix, listEditOpenFn, reduced)
-		closingListEditFn := func() bool { return !listEditOpenFn() && listEditP.Get() > 0.01 }
-
-		// 有序进退场槽位与互补「更多」行：以 ui.For 保活全部槽位并做固定高度刚体缩放，兼顾新增从 0 展开与移出原地收拢。
 		ui.Column().Key(keyPrefix+"shortcuts-list").Style(
 			s.Width(s.Fill),
 			s.Dynamic(func() s.Attr {
@@ -131,29 +121,17 @@ func (a *view) buildSidebarTopZone(p theme.Palette, keyPrefix string, availW flo
 					return
 				}
 				if item, ok := snapMemo.Peek().byID[id]; ok {
-					a.buildAnimatedShortcutRowSlot(p, keyPrefix, item, snapMemo, listEditP, closingListEditFn, reduced)
+					a.buildAnimatedShortcutRowSlot(p, keyPrefix, item, snapMemo, reduced)
 				}
 			})
-			a.buildAnimatedShortcutMoreSlot(p, keyPrefix, snapMemo, listEditP, closingListEditFn, reduced)
+			a.buildAnimatedShortcutMoreSlot(p, keyPrefix, snapMemo, reduced)
 		})
 	})
 }
 
-// buildAnimatedShortcutEditSlot 以居中无裁切刚体缩放展开/收起编辑槽，四边圆角虚线永不破框、零顶切零毛边。
-func (a *view) buildAnimatedShortcutEditSlot(p theme.Palette, keyPrefix string, openFn func() bool, reduced bool) ui.Reader[float32] {
-	prog := animateEditProgress(openFn, reduced)
-	buildAnimatedShortcutRigidSlot(
-		keyPrefix+"shortcuts-edit-slot", prog, shortcutEditSlotHeight, 28, 19, 0.96, 0.68,
-		nil, func() bool { return !openFn() },
-		func() { a.buildShortcutEditHeaderSlot(p, keyPrefix, openFn, reduced) },
-	)
-	return prog
-}
-
-// buildAnimatedShortcutRowSlot 用固定 32px 临界阻尼刚体缩放承载快捷行增删进退场，彻底移除白色渐变遮罩与腰斩裁切。
+// buildAnimatedShortcutRowSlot 用固定 32px 临界阻尼刚体缩放承载快捷行增删进退场，无裁切、无纯白渐变遮罩。
 func (a *view) buildAnimatedShortcutRowSlot(
-	p theme.Palette, keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
-	listEditP ui.Reader[float32], closingListEditFn func() bool, reduced bool,
+	p theme.Palette, keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap], reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
 	isPinnedFn := func() bool { _, ok := snapMemo.Get().pinnedIndex[item.ID]; return ok }
@@ -174,16 +152,14 @@ func (a *view) buildAnimatedShortcutRowSlot(
 		keyPrefix+"shortcut-slot-"+item.ID, rowP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
 		isPinnedFn, func() bool { return !isPinnedFn() },
 		func() {
-			a.buildSidebarShortcutRow(p, keyPrefix, item, snapMemo, listEditP, func() bool {
-				return closingListEditFn() || !isPinnedFn()
-			}, reduced)
+			a.buildSidebarShortcutRow(p, keyPrefix, item, snapMemo, func() bool { return !isPinnedFn() }, reduced)
 		},
 	)
 }
 
 func (a *view) buildSidebarShortcutRow(
 	p theme.Palette, keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
-	editP ui.Reader[float32], closingEditFn func() bool, reduced bool,
+	closingFn func() bool, reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
 	rowKey := keyPrefix + "shortcut-" + item.ID
@@ -211,12 +187,6 @@ func (a *view) buildSidebarShortcutRow(
 		_ = a.Signals.Watch(kit.DomainSettings)
 		return a.isShortcutActive(item.ID)
 	}
-	removePFn := func() float32 {
-		if isDragging() {
-			return 0
-		}
-		return editP.Get()
-	}
 
 	var shell ui.Element
 	shell = ui.Box().Key(rowKey).Style(
@@ -228,10 +198,10 @@ func (a *view) buildSidebarShortcutRow(
 			return 1
 		}),
 		s.Background(func() s.Color {
-			if !closingEditFn() && pressedSig.Get() {
+			if !closingFn() && pressedSig.Get() {
 				return p.Elevated
 			}
-			if activeFn() || (!closingEditFn() && hoveredSig.Get()) {
+			if activeFn() || (!closingFn() && hoveredSig.Get()) {
 				return p.CardHover
 			}
 			return s.Transparent
@@ -249,12 +219,12 @@ func (a *view) buildSidebarShortcutRow(
 	})
 	shell.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
-			drawLongPressChargeOverlay(painter, r, prog, p.Accent)
+			drawLongPressRingOverlay(painter, r, p.RBtn, prog, p.Accent)
 		}
 	})
 
 	pillP := anim.AnimateToOrJump(func() float32 {
-		if activeFn() && !snapMemo.Get().listEditOpen && editP.Get() < 0.25 {
+		if activeFn() {
 			return 1
 		}
 		return 0
@@ -263,20 +233,19 @@ func (a *view) buildSidebarShortcutRow(
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase().Key(rowKey+"-btn").Style(
 			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
-		).Label(item.Title).IgnoreInput(closingEditFn)
+		).Label(item.Title).IgnoreInput(closingFn)
 		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
 		theme.ApplyPressMotion(mainBtn, reduced)
 
 		consumeGesture := a.bindNavItemGesture(mainBtn, navGestureSpec{
 			Slot: state.SidebarNavSlotShortcutList, ItemID: item.ID, Title: item.Title,
-			CanDrag:       func() bool { sn := snapMemo.Peek(); _, ok := sn.pinnedIndex[item.ID]; return ok && sn.canDrag },
-			Index:         func() int { return snapMemo.Peek().pinnedIndex[item.ID] },
-			IDs:           func() []string { return snapMemo.Peek().pinnedIDs },
-			Host:          func() ui.Element { return shell },
-			Charge:        chargeSig,
-			SuppressCheck: func() bool { return !snapMemo.Peek().listEditOpen && editP.Peek() > 0.01 },
-			OnRightClick:  func(pt ui.Point) { a.openShortcutContextMenuAt(pt, item.ID, item.Title) },
-			OnLongPress:   func() { a.enterShortcutsEditMode(true) },
+			CanDrag:      func() bool { sn := snapMemo.Peek(); _, ok := sn.pinnedIndex[item.ID]; return ok && sn.canDrag },
+			Index:        func() int { return snapMemo.Peek().pinnedIndex[item.ID] },
+			IDs:          func() []string { return snapMemo.Peek().pinnedIDs },
+			Host:         func() ui.Element { return shell },
+			Charge:       chargeSig,
+			OnRightClick: func(pt ui.Point) { a.openShortcutContextMenuAt(pt, item.ID, item.Title) },
+			OnLongPress:  func() { a.openUnifiedNavCustomizer(false) },
 			OnReorder: func(ids []string, from, to int) {
 				if a.Prefs.MoveSidebarShortcut(ids, from, to) {
 					a.SavePreferences()
@@ -284,33 +253,9 @@ func (a *view) buildSidebarShortcutRow(
 			},
 		})
 
-		hotFn := func() bool { return activeFn() || (!closingEditFn() && (hoveredSig.Get() || pressedSig.Get())) }
+		hotFn := func() bool { return activeFn() || (!closingFn() && (hoveredSig.Get() || pressedSig.Get())) }
 		mainBtn.Children(func() {
-			ui.Row().Style(
-				s.Width(s.Fill), s.Align(s.Center),
-				s.Dynamic(func() s.Attr { return s.Padding(0, 24*removePFn(), 0, 0) }),
-			).Children(func() {
-				// 拖拽手柄与上方编辑槽 100% 同频平滑伸缩（0→20px），图标文字同步滑移零硬跳。
-				ui.Show(func() bool { return editP.Get() > 0.02 }, func() {
-					ui.Box().Key(rowKey+"-grip").Style(
-						s.Height(16), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Overflow(s.Clip),
-						s.Dynamic(func() s.Attr { ep := editP.Get(); return s.Of(s.Width(12*ep), s.Margin(0, 8*ep, 0, 0)) }),
-						ui.LiveOpacity(editP.Get),
-						ui.LivePose(func() s.Transform {
-							if ep := editP.Get(); ep < 0.995 {
-								return s.Transform{Scale: 0.75 + 0.25*ep}
-							}
-							return s.Transform{}
-						}),
-					).Children(func() {
-						ui.Icon(icons.GripVertical).Style(s.Width(12), s.Height(12), s.TextColor(func() s.Color {
-							if hoveredSig.Get() {
-								return p.InkMuted
-							}
-							return p.InkFaint
-						}))
-					})
-				})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(s.NoShrink(true), s.TextColor(func() s.Color {
 					if hotFn() {
 						return p.Ink
@@ -318,7 +263,7 @@ func (a *view) buildSidebarShortcutRow(
 					return p.Icon
 				})).Children(func() {
 					kit.AnimatedIcon(rowKey+"-icon", item.Icon, 15, s.Color{}, func() bool {
-						return !closingEditFn() && hoveredSig.Get() && !isDragging()
+						return !closingFn() && hoveredSig.Get() && !isDragging()
 					}, reduced)
 				})
 				ui.Box().Key(rowKey+"-ic-gap").Style(s.Width(8), s.NoShrink(true))
@@ -336,7 +281,7 @@ func (a *view) buildSidebarShortcutRow(
 					}),
 				)
 				if item.BadgeCount > 0 {
-					ui.Show(func() bool { return removePFn() <= 0.04 && !activeFn() }, func() {
+					ui.Show(func() bool { return !activeFn() }, func() {
 						buildShortcutBadgePill(rowKey+"-badge", item.BadgeCount, item.BadgeDanger, p)
 					})
 				}
@@ -349,25 +294,6 @@ func (a *view) buildSidebarShortcutRow(
 		})
 
 		buildShortcutActivePill(rowKey+"-pill", pillP, p.Accent)
-		rmAlphaFn := func() float32 { return clamp01((removePFn() - 0.18) / 0.68) }
-		ui.Show(func() bool { return rmAlphaFn() > 0.02 }, func() {
-			ui.Row().Key(rowKey+"-remove-wrap").Style(
-				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Height(22), s.Align(s.Center),
-				ui.LiveOpacity(rmAlphaFn),
-				ui.LivePose(func() s.Transform {
-					if removePFn() >= 0.995 {
-						return s.Transform{}
-					}
-					return s.Transform{Scale: 0.80 + 0.20*rmAlphaFn()}
-				}),
-			).IgnoreInput(func() bool { return !snapMemo.Get().listEditOpen }).Children(func() {
-				kit.SidebarSmallIconButton(rowKey+"-remove", "从侧栏移出 "+item.Title, "从侧栏移出", icons.Close, false, p, func() {
-					a.Prefs.ToggleSidebarShortcut(item.ID)
-					a.SavePreferences()
-					a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-				}, nil)
-			})
-		})
 	})
 	ui.Show(func() bool { return showDrop(false) }, func() { drawShortcutDropLine(keyPrefix+"sc-drop-after-"+item.ID, p.Accent) })
 }

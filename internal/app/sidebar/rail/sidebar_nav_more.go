@@ -32,7 +32,7 @@ func (a *view) buildTopNavMorePopover(p theme.Palette) {
 			return
 		}
 		a.buildNavOverflowMenu(p, navOverflowSpec{
-			Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义顶部导航",
+			Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义侧栏导航",
 			Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: kit.PopoverBottom, Items: overflow,
 			OnClose: func() {
 				st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
@@ -51,13 +51,13 @@ func (a *view) buildShortcutListMorePopover(p theme.Palette) {
 		st := &a.SessionList.Shortcuts
 		m := locales.In(ui.Current().Locale())
 		_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
-		_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, st.EditMode || st.PickerOpen)
+		_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
 		if len(overflow) == 0 {
 			st.ListMoreOpen = false
 			return
 		}
 		a.buildNavOverflowMenu(p, navOverflowSpec{
-			Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义快捷列表",
+			Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义侧栏导航",
 			Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: kit.PopoverRight, Items: overflow,
 			OnClose: func() {
 				st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
@@ -141,11 +141,7 @@ func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
 				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: cfg.CustomizeTitle,
 				OnClick: func() {
 					cfg.OnClose()
-					if cfg.Slot == state.SidebarNavSlotTopBar {
-						a.enterTopNavEditMode(true)
-					} else {
-						a.enterShortcutsEditMode(true)
-					}
+					a.openUnifiedNavCustomizer(cfg.Slot == state.SidebarNavSlotTopBar)
 				},
 			})
 		})
@@ -209,10 +205,9 @@ func buildAnimatedShortcutRigidSlot(
 	})
 }
 
-// buildAnimatedShortcutMoreSlot 与第 5 项共享同一 220ms 临界阻尼曲线，退出编辑态时高度互补（32*(1-t)+32*t≡32px）杜绝上下抽搐。
+// buildAnimatedShortcutMoreSlot 以 220ms 临界阻尼刚体缩放承载入口二底端「更多」收纳行进退场。
 func (a *view) buildAnimatedShortcutMoreSlot(
-	p theme.Palette, keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap],
-	listEditP ui.Reader[float32], closingListEditFn func() bool, reduced bool,
+	p theme.Palette, keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap], reduced bool,
 ) {
 	wantMoreFn := func() bool { return snapMemo.Get().wantMore }
 	moreP := anim.AnimateToOrJump(func() float32 {
@@ -223,20 +218,20 @@ func (a *view) buildAnimatedShortcutMoreSlot(
 	}, shortcutRowMotionAnim, func() bool { return reduced })
 	buildAnimatedShortcutRigidSlot(
 		keyPrefix+"shortcuts-more-slot", moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
-		nil, func() bool { return !wantMoreFn() || closingListEditFn() },
+		nil, func() bool { return !wantMoreFn() },
 		func() {
 			a.buildShortcutListMoreRow(p, keyPrefix, func() ([]sidebarShortcutItem, int) {
 				sn := snapMemo.Get()
 				return sn.overflowList, sn.overflowCount
-			}, listEditP, func() bool { return wantMoreFn() && !closingListEditFn() }, reduced)
+			}, wantMoreFn, reduced)
 		},
 	)
 }
 
-// buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行，并与编辑态退场缩进同频对齐。
+// buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行。
 func (a *view) buildShortcutListMoreRow(
 	p theme.Palette, keyPrefix string, overflowFn func() ([]sidebarShortcutItem, int),
-	listEditP ui.Reader[float32], interactiveFn func() bool, reduced bool,
+	interactiveFn func() bool, reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
 	rowKey := keyPrefix + "shortcut-list-more"
@@ -269,7 +264,7 @@ func (a *view) buildShortcutListMoreRow(
 	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
 
 	pillP := anim.AnimateToOrJump(func() float32 {
-		if activeTitle, _, _, _ := activeState(); activeTitle != "" && listEditP.Get() < 0.25 {
+		if activeTitle, _, _, _ := activeState(); activeTitle != "" {
 			return 1
 		}
 		return 0
@@ -277,8 +272,7 @@ func (a *view) buildShortcutListMoreRow(
 
 	shell.Children(func() {
 		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-			s.Width(s.Fill), s.Height(30), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
-			s.Dynamic(func() s.Attr { return s.Padding(0, 8, 0, 10+20*listEditP.Get()) }),
+			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
 		).Label("更多快捷功能").IgnoreInput(func() bool { return !interactiveFn() })
 		btn.OnPress(func(down bool) { pressedSig.Set(down) })
 		theme.ApplyPressMotion(btn, reduced)

@@ -18,40 +18,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const shortcutEditSlotHeight, shortcutRowSlotHeight = float32(35), float32(32)
+const shortcutRowSlotHeight = float32(32)
 
-var (
-	shortcutEditOpenAnim  = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06}, NonMotion: true}
-	shortcutEditCloseAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0}, NonMotion: true}
-	shortcutRowMotionAnim = shortcutEditCloseAnim
-)
+var shortcutRowMotionAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0}, NonMotion: true}
 
 func clamp01(v float32) float32 { return min(float32(1), max(float32(0), v)) }
-
-// animateEditProgress 构造入口一与入口二共用的编辑态展开/收起弹簧进度信号，尊重减弱动效瞬切。
-func animateEditProgress(openFn func() bool, reduced bool) ui.Reader[float32] {
-	initVal := float32(0)
-	if ui.Untrack(openFn) {
-		initVal = 1
-	}
-	prog := ui.NewAnimated(initVal, shortcutEditCloseAnim)
-	ui.Watch(openFn, func(open, _ bool) {
-		if reduced {
-			v := float32(0)
-			if open {
-				v = 1
-			}
-			prog.Jump(v)
-			return
-		}
-		if open {
-			prog.Animate(1, shortcutEditOpenAnim)
-		} else {
-			prog.Animate(0, shortcutEditCloseAnim)
-		}
-	})
-	return prog
-}
 
 // TopToolbarWidth 是 [侧栏开关(28) + 2 + 后退(28) + 2 + 前进(28) + 2 + 搜索(28)] 的固定总宽。
 const TopToolbarWidth float32 = 28*4 + 2*3
@@ -60,9 +31,8 @@ const (
 	topNavItemHeight   = float32(30)
 	topNavIconWidth    = float32(34)
 	topNavItemGap      = float32(4)
-	topNavEditGap      = float32(6)
 	topNavExpandedMinW = float32(66)
-	topNavExpandedMaxW = float32(130)
+	topNavExpandedMaxW = float32(98)
 )
 
 // Host 定义侧栏外壳、顶部自定义快捷区、底栏工具与顶行导航区所需的最小跨大域回调与子 Host。
@@ -287,17 +257,17 @@ func (a *view) toolbarIconButton(key, label, tip string, icon *ui.SVG, disabled,
 	})
 }
 
-// estimateTopNavLabelWidth 按中英文字符宽度精准估算顶部胶囊文字净宽，左右对称且杜绝单行省略截断。
+// estimateTopNavLabelWidth 按中英文字符宽度精准估算顶部胶囊文字净宽，4 字中文完整展示且长标题克制封顶。
 func estimateTopNavLabelWidth(title string) float32 {
 	var w float32
 	for _, r := range title {
 		if r > 0x7f {
-			w += 13.4
+			w += 13.2
 		} else {
-			w += 7.8
+			w += 7.6
 		}
 	}
-	return min(float32(88), max(float32(28), w+4))
+	return min(float32(58), max(float32(28), w+4))
 }
 
 func topNavLabelWrapWidth(title string) float32 { return estimateTopNavLabelWidth(title) + 15 }
@@ -306,16 +276,10 @@ func topNavExpandedWidth(title string) float32 {
 	return min(topNavExpandedMaxW, max(topNavExpandedMinW, float32(9)+16+topNavLabelWrapWidth(title)))
 }
 
-func topNavSlotBudgetWidth(item sidebarShortcutItem, activeID string) float32 {
-	if item.ID == activeID {
-		return topNavExpandedWidth(item.Title)
-	}
-	return topNavIconWidth
-}
-
-// partitionTopNavItems 根据侧栏实时可用宽度与软上限切分顶部横向胶囊栏的直出项与溢出项。
-// 永远保证至少展示首位「主页」项；编辑态自动为尾部原地「+」与「完成」按钮预留空间，避免溢出侧栏右缘。
-func partitionTopNavItems(items []sidebarShortcutItem, activeID string, availW float32, maxVisible int, editMode bool) (visible, overflow []sidebarShortcutItem) {
+// partitionTopNavItems 按「恒定可见槽位不变量」切分顶部横向胶囊栏的直出项与溢出项：
+// 预算计算仅依赖可见前缀中最宽可能展开胶囊宽，与当前激活项 activeID 彻底解耦，
+// 保证点击任意已可见图标时 visible 集合 100% 恒定，绝不挤走左边/相邻项或自身，且零重建打断弹簧动画。
+func partitionTopNavItems(items []sidebarShortcutItem, _ string, availW float32, maxVisible int, _ bool) (visible, overflow []sidebarShortcutItem) {
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -325,42 +289,33 @@ func partitionTopNavItems(items []sidebarShortcutItem, activeID string, availW f
 	if maxVisible <= 0 {
 		maxVisible = state.SidebarTopNavMaxVisible
 	}
-	gap, editReserve := topNavItemGap, float32(0)
-	if editMode {
-		// 编辑态所有项统一收缩为等宽紧凑图标，既为尾部「+」「完成」留足空间，也让横向拖拽重排手感更规整。
-		activeID, gap, editReserve = "", topNavEditGap, 30+topNavEditGap+42+topNavEditGap
-	}
-	effectiveAvail := max(topNavExpandedMinW, availW-editReserve)
-
-	var totalW float32
-	for i, it := range items {
-		if i > 0 {
-			totalW += gap
+	gap := topNavItemGap
+	worstTotal := func(prefix []sidebarShortcutItem) float32 {
+		if len(prefix) == 0 {
+			return 0
 		}
-		totalW += topNavSlotBudgetWidth(it, activeID)
+		var maxExp float32
+		for _, it := range prefix {
+			if w := topNavExpandedWidth(it.Title); w > maxExp {
+				maxExp = w
+			}
+		}
+		return maxExp + float32(len(prefix)-1)*(topNavIconWidth+gap)
 	}
-	if len(items) <= maxVisible && totalW <= effectiveAvail+0.5 {
+	if len(items) <= maxVisible && worstTotal(items) <= availW+0.5 {
 		return items, nil
 	}
 
-	budget := max(topNavExpandedMinW, effectiveAvail-(topNavIconWidth+gap))
-	var used float32
-	cut := 0
-	for i, it := range items {
-		if i >= maxVisible {
+	budget := max(topNavExpandedMinW, availW-(topNavIconWidth+gap))
+	limit := min(len(items), maxVisible)
+	cut := 1
+	for k := 2; k <= limit; k++ {
+		if worstTotal(items[:k]) <= budget+0.5 {
+			cut = k
+		} else {
 			break
 		}
-		need := topNavSlotBudgetWidth(it, activeID)
-		if i > 0 {
-			need += gap
-		}
-		if i > 0 && used+need > budget+0.5 {
-			break
-		}
-		used += need
-		cut = i + 1
 	}
-	cut = max(1, cut)
 	if cut >= len(items) {
 		return items, nil
 	}

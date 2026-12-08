@@ -45,179 +45,184 @@ func (a *view) buildSidebarFooter(p theme.Palette, keyPrefix string) {
 	})
 }
 
-// buildSidebarInner 画侧栏顶部双自定义导航区、中部可滚动会话列表与底部左下角「设置」入口，供外置常驻侧栏与窄窗抽屉共用。
+// buildSidebarInner 采用三段式常驻骨架：顶部横向导航栏与底部系统栏永久常驻零重建，仅中部主体随插件自定义侧栏优雅平滑切换。
 func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.ScrollState, stickyBg s.Color, vibrantOuter ui.Reader[bool], sidebarW float32) {
 	ui.Effect(func() { sidebarsess.BeginSidebarHoverCardFrame(a.App, a.host.Sessions) })
 	m := locales.In(ui.Current().Locale())
 	reduced := a.ReduceMotion() || p.Reduced
 
-	ui.DynamicOn(func() string {
-		_ = a.Signals.Watch(kit.DomainSidebar)
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		_ = a.Signals.Watch(kit.DomainPlugins)
-		if customSidebar, pageID := a.activePageSidebar(m); customSidebar != nil {
-			return pageID
-		}
-		return ""
-	}, func(customPageID string) {
-		if customPageID != "" {
+	// 1. 顶部常驻段：入口一横向胶囊导航栏（切页/切插件侧栏 0 重建、0px 抖动、弹簧动画完整连贯）。
+	a.buildSidebarTopNavOnly(p, keyPrefix, max(float32(0), sidebarW-20))
+
+	// 2. 中部独立切换段：仅在主页默认侧栏与插件自定义侧栏（如 SSH 主机）间轻量淡入轻移切换。
+	mountedOnce := false
+	ui.Column().Key(keyPrefix+"sidebar-body-stage").Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
+	).Children(func() {
+		ui.DynamicOn(func() string {
+			_ = a.Signals.Watch(kit.DomainSidebar)
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			_ = a.Signals.Watch(kit.DomainPlugins)
 			if customSidebar, pageID := a.activePageSidebar(m); customSidebar != nil {
-				// 切入自定义侧栏页时收起默认会话侧栏入口二编辑浮层，仅保留入口一顶部胶囊栏与底部系统栏。
-				a.SessionList.Shortcuts.EditMode = false
-				a.SessionList.Shortcuts.PickerOpen = false
-				a.SessionList.Shortcuts.ListMoreOpen = false
-				a.buildSidebarTopNavOnly(p, keyPrefix, max(float32(0), sidebarW-20))
-				ui.Column().Key(keyPrefix+"plugin-sidebar-body").Style(
-					s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
-				).Children(func() {
-					customSidebar.BuildRailPageSidebar(p, m, state.PageSidebarReq{
-						PageID: pageID, KeyPrefix: keyPrefix, Width: sidebarW,
-						StickyBg: stickyBg, VibrantOuter: vibrantOuter != nil && vibrantOuter.Peek(), ReducedMotion: reduced,
-					})
-				})
-				a.buildSidebarFooter(p, keyPrefix)
-				return
+				return pageID
 			}
-		}
-
-		a.buildSidebarTopZone(p, keyPrefix, max(float32(0), sidebarW-20))
-		// 两级透明吸顶（L1 置顶/项目/聊天 + L2 展开项目目录）+ GPU 缓存 Element.Mask 上下边缘真 Alpha 虚化：
-		// 吸顶双槽全透明悬浮在毛玻璃外圈之上，列表滚动体在实时吸顶区挖空并在上下缘平滑羽化。
-		sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 { return a.Signals.Watch(kit.DomainSidebar) })
-
-		timeTickSig := ui.NewSignal[uint64](0)
-		c := ui.Current()
-		var cancelTick func()
-		var armTick func()
-		armTick = func() {
-			cancelTick = c.After(sidebarsess.SessionTimeRefreshStep, func() {
-				timeTickSig.Set(timeTickSig.Peek() + 1)
-				armTick()
+			return ""
+		}, func(customPageID string) {
+			animateSwitch := mountedOnce && !reduced
+			mountedOnce = true
+			stageBody := ui.Column().Key(keyPrefix+"sidebar-stage-"+customPageID).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip))
+			if animateSwitch {
+				anim.AnimateArrivalFade(stageBody, anim.PlumeDurationBase, anim.EasePlumeOut, reduced)
+			}
+			stageBody.Children(func() {
+				if customPageID != "" {
+					if customSidebar, pageID := a.activePageSidebar(m); customSidebar != nil {
+						a.SessionList.Shortcuts.ListMoreOpen = false
+						customSidebar.BuildRailPageSidebar(p, m, state.PageSidebarReq{
+							PageID: pageID, KeyPrefix: keyPrefix, Width: sidebarW,
+							StickyBg: stickyBg, VibrantOuter: vibrantOuter != nil && vibrantOuter.Peek(), ReducedMotion: reduced,
+						})
+						return
+					}
+				}
+				a.buildSidebarDefaultChatBody(p, m, keyPrefix, scroll, reduced)
 			})
-		}
-		armTick()
-		ui.OnCleanup(func() {
-			if cancelTick != nil {
-				cancelTick()
-				cancelTick = nil
-			}
 		})
+	})
 
-		ui.Box().Key(keyPrefix+"sidebar-scroll-host").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			anim.NativeScroll(p, keyPrefix+"sidebar-scroll", scroll, anim.NativeScrollOptions{
-				Reduced: reduced, TopInset: 4, BottomInset: 4,
-				OnScrollElement: sticky.AttachScroll,
-			}, func() {
-				// 用结构签名保活子树：拖拽期间不销毁正在按住的节点，避免指针捕获中断。
-				ui.DynamicOn(func() uint64 {
-					_ = a.Signals.Watch(kit.DomainSidebar)
-					tick := timeTickSig.Get()
-					return a.sidebarTreeStructuralSig(sidebarsess.SidebarGroups(a.App, a.host.Sessions), tick)
-				}, func(_ uint64) {
-					sticky.ResetEntries()
-					groups := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
-					pinned, byProject, loose := groups.Pinned, groups.ByProject, groups.Loose
-					now := kit.WallNow(ui.Current())
-					firstSection := true
-					sectionWrapAttrs := func() []s.Attr {
-						if firstSection {
-							return []s.Attr{s.Width(s.Fill)}
-						}
-						return []s.Attr{s.Width(s.Fill), s.Padding(16, 0, 0, 0)}
+	// 3. 底部常驻段：配额指示器与设置/通知/换肤 Footer（切页 0 重建、悬停态不丢失）。
+	a.buildSidebarFooter(p, keyPrefix)
+}
+
+func (a *view) buildSidebarDefaultChatBody(p theme.Palette, m locales.Messages, keyPrefix string, scroll *ui.ScrollState, reduced bool) {
+	a.buildSidebarChatTopSubZone(p, keyPrefix)
+	sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 { return a.Signals.Watch(kit.DomainSidebar) })
+	timeTickSig, c := ui.NewSignal[uint64](0), ui.Current()
+	var cancelTick func()
+	var armTick func()
+	armTick = func() {
+		cancelTick = c.After(sidebarsess.SessionTimeRefreshStep, func() { timeTickSig.Set(timeTickSig.Peek() + 1); armTick() })
+	}
+	armTick()
+	ui.OnCleanup(func() {
+		if cancelTick != nil {
+			cancelTick()
+			cancelTick = nil
+		}
+	})
+
+	ui.Box().Key(keyPrefix+"sidebar-scroll-host").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		anim.NativeScroll(p, keyPrefix+"sidebar-scroll", scroll, anim.NativeScrollOptions{
+			Reduced: reduced, TopInset: 4, BottomInset: 4,
+			OnScrollElement: sticky.AttachScroll,
+		}, func() {
+			// 用结构签名保活子树：拖拽期间不销毁正在按住的节点，避免指针捕获中断。
+			ui.DynamicOn(func() uint64 {
+				_ = a.Signals.Watch(kit.DomainSidebar)
+				tick := timeTickSig.Get()
+				return a.sidebarTreeStructuralSig(sidebarsess.SidebarGroups(a.App, a.host.Sessions), tick)
+			}, func(_ uint64) {
+				sticky.ResetEntries()
+				groups := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+				pinned, byProject, loose := groups.Pinned, groups.ByProject, groups.Loose
+				now := kit.WallNow(ui.Current())
+				firstSection := true
+				sectionWrapAttrs := func() []s.Attr {
+					if firstSection {
+						return []s.Attr{s.Width(s.Fill)}
 					}
+					return []s.Attr{s.Width(s.Fill), s.Padding(16, 0, 0, 0)}
+				}
 
-					sectionOpen := func(secKey string) func() bool {
-						return func() bool {
-							_ = a.Signals.Watch(kit.DomainSidebar)
-							return !sidebarsess.IsSectionCollapsed(a.App, secKey)
-						}
+				sectionOpen := func(secKey string) func() bool {
+					return func() bool {
+						_ = a.Signals.Watch(kit.DomainSidebar)
+						return !sidebarsess.IsSectionCollapsed(a.App, secKey)
 					}
+				}
 
-					projSticky := projects.ProjectStickyHooks{
-						Register: func(projID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
-							sticky.RegisterL2(state.SectionKeyProjects, projID, headEl, wrapEl, height, isOpen, hasNext)
-						},
-						IsCaptured: sticky.IsL2Captured,
-					}
-					sectionOpenUntracked := func(secKey string) func() bool {
-						return func() bool { return !sidebarsess.IsSectionCollapsed(a.App, secKey) }
-					}
+				projSticky := projects.ProjectStickyHooks{
+					Register: func(projID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
+						sticky.RegisterL2(state.SectionKeyProjects, projID, headEl, wrapEl, height, isOpen, hasNext)
+					},
+					IsCaptured: sticky.IsL2Captured,
+				}
+				sectionOpenUntracked := func(secKey string) func() bool {
+					return func() bool { return !sidebarsess.IsSectionCollapsed(a.App, secKey) }
+				}
 
-					listCol := ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10))
-					listColSize := listCol.Size()
-					listCol.Children(func() {
-						if len(pinned) > 0 {
-							pinnedWrap := ui.Column().Key(keyPrefix + "sec-wrap-pinned").Style(sectionWrapAttrs()...)
-							pinnedWrap.Children(func() {
-								open := sectionOpen(state.SectionKeyPinned)
-								pinnedHead := a.sectionHeader(keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, func() bool {
-									return sticky.IsL1Captured(state.SectionKeyPinned)
-								}, open, pinned, len(pinned), p, func() {
-									sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyPinned)
-								}, "", nil, nil)
-								sticky.RegisterL1(state.SectionKeyPinned, pinnedHead, pinnedWrap, 28, sectionOpenUntracked(state.SectionKeyPinned))
-								anim.PlumeCollapse(keyPrefix+"col-pinned", open, reduced, func() {
-									a.buildSessionTreeNodes(keyPrefix+"pin-", "", groups.PinnedTree, groups.PinnedRootIDs, false, now, p)
-								})
-							})
-							firstSection = false
-						}
-
-						// 「项目」分区在没有项目时也保留，创建第一个项目不必离开侧栏（对齐旧 Plume ProjectList.tsx）。
-						projWrap := ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...)
-						projWrap.Children(func() {
-							open := sectionOpen(state.SectionKeyProjects)
-							projHead := a.sectionHeader(keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, func() bool {
-								return sticky.IsL1Captured(state.SectionKeyProjects)
-							}, open, groups.AllProjectSessions, len(a.Projects), p, func() {
-								sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyProjects)
-							}, m.SidebarNewProject(), func() { projects.OpenProjectCreateDialog(a.App) }, func() {
-								a.buildProjectSortAction(keyPrefix, m, p)
-							})
-							sticky.RegisterL1(state.SectionKeyProjects, projHead, projWrap, 28, sectionOpenUntracked(state.SectionKeyProjects))
-							anim.PlumeCollapse(keyPrefix+"col-projects", open, reduced, func() {
-								ui.Column().Style(s.Width(s.Fill)).Children(func() {
-									for idx, proj := range a.Projects {
-										projects.BuildSidebarProjectGroup(a.App, a.host.Projects, keyPrefix, idx, proj, byProject[proj.ID], groups.ProjectTrees[proj.ID], groups.ProjectRootIDs[proj.ID], now, p, projSticky)
-									}
-								})
+				listCol := ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10))
+				listColSize := listCol.Size()
+				listCol.Children(func() {
+					if len(pinned) > 0 {
+						pinnedWrap := ui.Column().Key(keyPrefix + "sec-wrap-pinned").Style(sectionWrapAttrs()...)
+						pinnedWrap.Children(func() {
+							open := sectionOpen(state.SectionKeyPinned)
+							pinnedHead := a.sectionHeader(keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, func() bool {
+								return sticky.IsL1Captured(state.SectionKeyPinned)
+							}, open, pinned, len(pinned), p, func() {
+								sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyPinned)
+							}, "", nil, nil)
+							sticky.RegisterL1(state.SectionKeyPinned, pinnedHead, pinnedWrap, 28, sectionOpenUntracked(state.SectionKeyPinned))
+							anim.PlumeCollapse(keyPrefix+"col-pinned", open, reduced, func() {
+								a.buildSessionTreeNodes(keyPrefix+"pin-", "", groups.PinnedTree, groups.PinnedRootIDs, false, now, p)
 							})
 						})
 						firstSection = false
+					}
 
-						if len(loose) > 0 {
-							recentWrap := ui.Column().Key(keyPrefix + "sec-wrap-recent").Style(sectionWrapAttrs()...)
-							recentWrap.Children(func() {
-								open := sectionOpen(state.SectionKeyRecent)
-								recentHead := a.sectionHeader(keyPrefix+"sec-recent", m.SidebarSectionChats(), true, func() bool {
-									return sticky.IsL1Captured(state.SectionKeyRecent)
-								}, open, loose, len(loose), p, func() {
-									sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
-								}, m.SidebarNewLooseChat(), a.openLooseNewChat, nil)
-								sticky.RegisterL1(state.SectionKeyRecent, recentHead, recentWrap, 28, sectionOpenUntracked(state.SectionKeyRecent))
-								anim.PlumeCollapse(keyPrefix+"col-recent", open, reduced, func() {
-									a.buildSessionTreeNodes(keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now, p)
-								})
+					// 「项目」分区在没有项目时也保留，创建第一个项目不必离开侧栏（对齐旧 Plume ProjectList.tsx）。
+					projWrap := ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...)
+					projWrap.Children(func() {
+						open := sectionOpen(state.SectionKeyProjects)
+						projHead := a.sectionHeader(keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, func() bool {
+							return sticky.IsL1Captured(state.SectionKeyProjects)
+						}, open, groups.AllProjectSessions, len(a.Projects), p, func() {
+							sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyProjects)
+						}, m.SidebarNewProject(), func() { projects.OpenProjectCreateDialog(a.App) }, func() {
+							a.buildProjectSortAction(keyPrefix, m, p)
+						})
+						sticky.RegisterL1(state.SectionKeyProjects, projHead, projWrap, 28, sectionOpenUntracked(state.SectionKeyProjects))
+						anim.PlumeCollapse(keyPrefix+"col-projects", open, reduced, func() {
+							ui.Column().Style(s.Width(s.Fill)).Children(func() {
+								for idx, proj := range a.Projects {
+									projects.BuildSidebarProjectGroup(a.App, a.host.Projects, keyPrefix, idx, proj, byProject[proj.ID], groups.ProjectTrees[proj.ID], groups.ProjectRootIDs[proj.ID], now, p, projSticky)
+								}
 							})
-						}
-
-						if len(pinned) == 0 && len(a.Projects) == 0 && len(loose) == 0 {
-							ui.Column().Key(keyPrefix+"sidebar-empty").Style(
-								s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center),
-							).Children(func() {
-								ui.Text(m.SidebarEmptyLine1()).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(p.InkFaint))
-								ui.Text(m.SidebarEmptyLine2()).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(p.InkFaint))
-							})
-						}
+						})
 					})
-					ui.Watch(listColSize.Get, func(_, _ ui.Size) { sticky.Sync() })
-					c.Post(sticky.Sync)
-				})
-			})
-			a.buildSidebarStickyOverlay(sticky, p, m, keyPrefix)
-		})
+					firstSection = false
 
-		a.buildSidebarFooter(p, keyPrefix)
+					if len(loose) > 0 {
+						recentWrap := ui.Column().Key(keyPrefix + "sec-wrap-recent").Style(sectionWrapAttrs()...)
+						recentWrap.Children(func() {
+							open := sectionOpen(state.SectionKeyRecent)
+							recentHead := a.sectionHeader(keyPrefix+"sec-recent", m.SidebarSectionChats(), true, func() bool {
+								return sticky.IsL1Captured(state.SectionKeyRecent)
+							}, open, loose, len(loose), p, func() {
+								sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
+							}, m.SidebarNewLooseChat(), a.openLooseNewChat, nil)
+							sticky.RegisterL1(state.SectionKeyRecent, recentHead, recentWrap, 28, sectionOpenUntracked(state.SectionKeyRecent))
+							anim.PlumeCollapse(keyPrefix+"col-recent", open, reduced, func() {
+								a.buildSessionTreeNodes(keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now, p)
+							})
+						})
+					}
+
+					if len(pinned) == 0 && len(a.Projects) == 0 && len(loose) == 0 {
+						ui.Column().Key(keyPrefix+"sidebar-empty").Style(
+							s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center),
+						).Children(func() {
+							ui.Text(m.SidebarEmptyLine1()).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(p.InkFaint))
+							ui.Text(m.SidebarEmptyLine2()).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(p.InkFaint))
+						})
+					}
+				})
+				ui.Watch(listColSize.Get, func(_, _ ui.Size) { sticky.Sync() })
+				c.Post(sticky.Sync)
+			})
+		})
+		a.buildSidebarStickyOverlay(sticky, p, m, keyPrefix)
 	})
 }
 

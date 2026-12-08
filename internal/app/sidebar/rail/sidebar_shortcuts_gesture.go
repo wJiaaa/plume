@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 )
 
 const (
@@ -38,48 +39,71 @@ func (a *view) toggleDebouncedOverlay(open *bool, closedAt *time.Time, onOpen fu
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
-func (a *view) enterTopNavEditMode(openPicker bool) {
+// openUnifiedNavCustomizer 打开统一「自定义侧栏导航」管理浮层，关闭浮层即自动保存，绝不进入挤走图标或闪现 × 的残余编辑态。
+func (a *view) openUnifiedNavCustomizer(anchorTop bool) {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
 	st := &a.SessionList.Shortcuts
-	st.EditMode, st.Drag = false, state.SidebarShortcutDragState{}
-	st.TopNavEditMode, st.TopNavPickerOpen, st.TopNavPickerClosedAt = true, openPicker, time.Time{}
+	st.EditMode, st.TopNavEditMode = false, false
+	st.Drag, st.TopNavDrag = state.SidebarShortcutDragState{}, state.SidebarShortcutDragState{}
+	st.TopNavPickerOpen = anchorTop
+	st.PickerOpen = !anchorTop
+	st.TopNavPickerClosedAt, st.PickerClosedAt = time.Time{}, time.Time{}
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
-func (a *view) exitTopNavEditMode() {
+func (a *view) closeUnifiedNavCustomizer() {
 	st := &a.SessionList.Shortcuts
-	st.TopNavEditMode, st.TopNavPickerOpen, st.ContextMenu, st.TopNavDrag = false, false, nil, state.SidebarShortcutDragState{}
+	now := ui.Current().Now()
+	st.TopNavEditMode, st.EditMode = false, false
+	st.TopNavPickerOpen, st.PickerOpen = false, false
+	st.TopNavPickerClosedAt, st.PickerClosedAt = now, now
+	st.ContextMenu = nil
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+}
+
+func (a *view) removeNavItemFromSlot(id string, fromTop bool) {
+	m := locales.In(ui.Current().Locale())
+	topPinned, listPinned := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+	filterOut := func(items []sidebarShortcutItem) []string {
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			if it.ID != id {
+				out = append(out, it.ID)
+			}
+		}
+		return out
+	}
+	if fromTop {
+		a.Prefs.SetSidebarTopNav(filterOut(topPinned))
+	} else {
+		a.Prefs.SetSidebarShortcuts(filterOut(listPinned))
+	}
+	a.SavePreferences()
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
-func (a *view) toggleTopNavPicker() {
-	st := &a.SessionList.Shortcuts
-	a.toggleDebouncedOverlay(&st.TopNavPickerOpen, &st.TopNavPickerClosedAt, func() {
-		st.EditMode, st.TopNavEditMode = false, true
-	})
-}
-
-func (a *view) enterShortcutsEditMode(openPicker bool) {
-	a.DismissSidebarHoverCard()
-	a.CloseTransientPopovers()
-	st := &a.SessionList.Shortcuts
-	st.TopNavEditMode, st.TopNavDrag = false, state.SidebarShortcutDragState{}
-	st.EditMode, st.PickerOpen, st.PickerClosedAt = true, openPicker, time.Time{}
+func (a *view) moveNavItemToOtherSlot(id string, fromTop bool) {
+	m := locales.In(ui.Current().Locale())
+	topPinned, listPinned := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+	toIDs := func(items []sidebarShortcutItem, skip string) []string {
+		out := make([]string, 0, len(items)+1)
+		for _, it := range items {
+			if it.ID != skip {
+				out = append(out, it.ID)
+			}
+		}
+		return out
+	}
+	if fromTop {
+		a.Prefs.SetSidebarTopNav(toIDs(topPinned, id))
+		a.Prefs.SetSidebarShortcuts(append(toIDs(listPinned, id), id))
+	} else {
+		a.Prefs.SetSidebarShortcuts(toIDs(listPinned, id))
+		a.Prefs.SetSidebarTopNav(append(toIDs(topPinned, id), id))
+	}
+	a.SavePreferences()
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-}
-
-func (a *view) exitShortcutsEditMode() {
-	st := &a.SessionList.Shortcuts
-	st.EditMode, st.PickerOpen, st.ContextMenu, st.Drag = false, false, nil, state.SidebarShortcutDragState{}
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-}
-
-func (a *view) toggleShortcutsPicker() {
-	st := &a.SessionList.Shortcuts
-	a.toggleDebouncedOverlay(&st.PickerOpen, &st.PickerClosedAt, func() {
-		st.TopNavEditMode, st.EditMode = false, true
-	})
 }
 
 func (a *view) toggleTopNavMore() {

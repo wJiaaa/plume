@@ -1,4 +1,4 @@
-// sidebar_topnav.go 渲染「新对话」正上方的第一自定义导航入口（独立编辑态、Pill 胶囊微动效、长按自定义、横向拖排与自适应更多图标）。
+// sidebar_topnav.go 渲染侧栏常驻顶部横向 Pill 胶囊导航栏（恒定槽位、丝滑弹簧切页、直接横向拖排与自适应更多菜单）。
 package rail
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	topNavCapsuleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.16}, NonMotion: true}
+	topNavCapsuleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.14}, NonMotion: true}
 	topNavColorAnim     = ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
 )
 
@@ -28,20 +28,14 @@ type topNavSnap struct {
 	visibleIdx      map[string]int
 	visibleSig      string
 	displayActiveID string
-	editMode        bool
 	canDragAny      bool
 }
 
 func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap {
 	st := &a.SessionList.Shortcuts
 	items, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
-	editMode := st.TopNavEditMode || st.TopNavPickerOpen
 	displayActiveID := a.activeTopNavID()
-	if editMode {
-		// 编辑态所有项统一收成等宽图标态，退出编辑态后当前激活项再平滑弹簧展开回 Pill 胶囊。
-		displayActiveID = ""
-	}
-	visible, overflow := partitionTopNavItems(items, displayActiveID, availW, state.SidebarTopNavMaxVisible, editMode)
+	visible, overflow := partitionTopNavItems(items, displayActiveID, availW, state.SidebarTopNavMaxVisible, false)
 	visibleIDs := make([]string, 0, len(visible))
 	visibleIdx := make(map[string]int, len(visible))
 	for i, it := range visible {
@@ -56,22 +50,22 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap
 	return &topNavSnap{
 		visible: visible, overflow: overflow, visibleIDs: visibleIDs, visibleIdx: visibleIdx,
 		visibleSig: strings.Join(visibleIDs, "\x00"), displayActiveID: displayActiveID,
-		editMode: editMode, canDragAny: len(visible) > 2,
+		canDragAny: len(visible) > 2,
 	}
 }
 
-// buildSidebarTopNavOnly 在插件自定义接管左侧主侧栏主体区时，仅保留最顶部入口一横向胶囊导航栏，与默认顶栏 0px 对齐。
+// buildSidebarTopNavOnly 渲染三段式常驻骨架顶部的横向胶囊导航栏（与默认对话页及插件自定义侧栏 0px 稳定对齐）。
 func (a *view) buildSidebarTopNavOnly(p theme.Palette, keyPrefix string, availW float32) {
 	if a.SessionList.Shortcuts.TopNavRects == nil {
 		a.SessionList.Shortcuts.TopNavRects = make(map[string]ui.Rect)
 	}
 	reduced := p.Reduced || a.ReduceMotion()
-	ui.Column().Key(keyPrefix+"sidebar-top-zone").Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10),
+	ui.Column().Key(keyPrefix+"sidebar-topnav-frame").Style(
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10, 0, 10),
 	).Children(func() { a.buildSidebarTopNavBar(p, keyPrefix, availW, reduced) })
 }
 
-// buildSidebarTopNavBar 渲染侧栏最顶部横向 Pill 胶囊导航栏，完全独立于下方快捷列表的编辑态与浮层交互。
+// buildSidebarTopNavBar 渲染常驻顶部横向 Pill 胶囊导航栏：恒定槽位零挤走、直接按住拖排、右键/长按呼出统一自定义浮层。
 func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW float32, reduced bool) {
 	m := locales.In(ui.Current().Locale())
 	st := &a.SessionList.Shortcuts
@@ -85,43 +79,34 @@ func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW f
 		_ = a.Signals.Watch(kit.DomainPlugins)
 		return a.computeTopNavSnap(m, availW)
 	})
-	editModeFn := func() bool { return snapMemo.Get().editMode }
-	topEditP := animateEditProgress(editModeFn, reduced)
 	palSig := ui.NewSignal(p)
 
 	bar := ui.Row().Key(keyPrefix+"sidebar-topnav-bar").Style(
 		s.Width(s.Fill), s.Height(topNavItemHeight+8), s.NoShrink(true), s.Padding(4, 0), s.Align(s.Center),
-		s.Dynamic(func() s.Attr {
-			if editModeFn() {
-				return s.Gap(topNavEditGap)
-			}
-			return s.Gap(topNavItemGap)
-		}),
+		s.Gap(topNavItemGap),
 	).Ref(&st.TopNavAnchorHandle)
 
 	bar.Children(func() {
 		ui.DynamicOn(func() string { return snapMemo.Get().visibleSig }, func(_ string) {
 			for idx, item := range snapMemo.Peek().visible {
-				a.buildTopNavCapsuleItem(p, palSig, keyPrefix, idx, item, snapMemo, topEditP, reduced)
+				a.buildTopNavCapsuleItem(p, palSig, keyPrefix, idx, item, snapMemo, reduced)
 			}
 		})
 		ui.Show(func() bool { return len(snapMemo.Get().overflow) > 0 }, func() {
 			a.buildTopNavMoreButton(p, keyPrefix, snapMemo, reduced)
 		})
-		a.buildTopNavEditControls(p, keyPrefix, editModeFn, topEditP, reduced)
 	})
 }
 
 func (a *view) buildTopNavCapsuleItem(
 	p theme.Palette, palSig *ui.Signal[theme.Palette], keyPrefix string, idx int,
-	item sidebarShortcutItem, snapMemo *ui.Memo[*topNavSnap], editP ui.Reader[float32], reduced bool,
+	item sidebarShortcutItem, snapMemo *ui.Memo[*topNavSnap], reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
 	itemKey, radius := keyPrefix+"topnav-"+item.ID, topNavItemHeight/2
 	expandedW, labelWrapMaxW := topNavExpandedWidth(item.Title), topNavLabelWrapWidth(item.Title)
 
 	activeFn := func() bool { return snapMemo.Get().displayActiveID == item.ID }
-	editModeFn := func() bool { return snapMemo.Get().editMode }
 	canDragFn := func() bool { return snapMemo.Get().canDragAny && !item.Locked }
 	isDragging := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.TopNavDrag.Started }
 
@@ -139,10 +124,9 @@ func (a *view) buildTopNavCapsuleItem(
 	hoveredSig, pressedSig, chargeSig := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal[float32](0)
 	activeBg := p.Ink.Alpha(theme.Lerp(0.075, 0.12, p.DarkMix))
 	activeHoverBg := p.Ink.Alpha(theme.Lerp(0.105, 0.155, p.DarkMix))
-	editIdleBg := p.Ink.Alpha(theme.Lerp(0.035, 0.055, p.DarkMix))
 
 	bgAnim := theme.AnimateColorTo(palSig, func() s.Color {
-		act, hov, prs, ed := activeFn(), hoveredSig.Get(), pressedSig.Get(), editModeFn()
+		act, hov, prs := activeFn(), hoveredSig.Get(), pressedSig.Get()
 		switch {
 		case prs:
 			return p.Elevated
@@ -152,8 +136,6 @@ func (a *view) buildTopNavCapsuleItem(
 			return activeBg
 		case hov:
 			return p.CardHover
-		case ed && !item.Locked:
-			return editIdleBg
 		default:
 			return s.Transparent
 		}
@@ -179,12 +161,6 @@ func (a *view) buildTopNavCapsuleItem(
 			}
 			return 1
 		}),
-		s.Dynamic(func() s.Attr {
-			if editModeFn() && !item.Locked && !activeFn() {
-				return s.Of(s.BorderWidth(1), s.BorderColor(p.LineSoft))
-			}
-			return s.Attr{}
-		}),
 	)
 	slot.OnHover(func(in bool) { hoveredSig.Set(in) })
 	slot.Draw(func(_ *ui.Painter, r ui.Rect) {
@@ -197,7 +173,7 @@ func (a *view) buildTopNavCapsuleItem(
 	})
 	slot.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
-			drawLongPressChargeOverlay(painter, r, prog, p.Accent)
+			drawLongPressRingOverlay(painter, r, radius, prog, p.Accent)
 		}
 	})
 
@@ -224,7 +200,7 @@ func (a *view) buildTopNavCapsuleItem(
 				return to
 			},
 			OnRightClick: func(_ ui.Point) { a.openTopNavContextMenu(slot, item.ID, item.Title) },
-			OnLongPress:  func() { a.enterTopNavEditMode(true) },
+			OnLongPress:  func() { a.openUnifiedNavCustomizer(true) },
 			OnReorder: func(ids []string, from, to int) {
 				if a.Prefs.MoveSidebarTopNav(ids, from, to) {
 					a.SavePreferences()
@@ -282,40 +258,10 @@ func (a *view) buildTopNavCapsuleItem(
 			if !item.BadgeDanger {
 				dotColor = p.Accent
 			}
-			ui.Show(func() bool { return !(editModeFn() && !item.Locked) }, func() {
-				ui.Box().Key(itemKey+"-dot").Style(
-					s.Position(s.Absolute), s.Right(5), s.Top(4), s.Width(6), s.Height(6), s.Radius(3),
-					s.Background(dotColor), s.BorderWidth(1), s.BorderColor(p.WindowBg),
-				).IgnoreInput(true)
-			})
-		}
-
-		// 编辑态非 home 项外角高对比度移除圆钮，同频弹性缩放进退场且外推不擦挡图标本体。
-		if !item.Locked {
-			ui.Show(func() bool { return editP.Get() > 0.04 && !isDragging() }, func() {
-				rmBtn := ui.ButtonBase().Key(itemKey+"-rm").Style(
-					s.Position(s.Absolute), s.Right(-4), s.Top(-4), s.Width(14), s.Height(14), s.Radius(7),
-					s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(p.Ink.Alpha(theme.Lerp(0.76, 0.86, p.DarkMix))), s.TextColor(p.WindowBg),
-					s.BorderWidth(1), s.BorderColor(p.WindowBg),
-					s.Hover(s.Background(p.Danger), s.TextColor(p.OnAccent)),
-					s.Pressed(s.Background(p.Danger), s.TextColor(p.OnAccent)),
-					theme.HoverAttr(p.Animating), ui.LiveOpacity(editP.Get),
-					ui.LivePose(func() s.Transform {
-						ep := editP.Get()
-						if ep >= 0.995 {
-							return s.Transform{}
-						}
-						return s.Transform{Scale: 0.55 + 0.45*ep}
-					}),
-				).Label("从顶部导航移出 " + item.Title).IgnoreInput(func() bool { return !editModeFn() })
-				rmBtn.Children(func() { ui.Icon(icons.Close).Style(s.Width(8.5), s.Height(8.5)) })
-				rmBtn.OnClick(func() {
-					a.Prefs.ToggleSidebarTopNav(item.ID)
-					a.SavePreferences()
-					a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-				})
-			})
+			ui.Box().Key(itemKey+"-dot").Style(
+				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Width(6), s.Height(6), s.Radius(3),
+				s.Background(dotColor), s.BorderWidth(1), s.BorderColor(p.WindowBg),
+			).IgnoreInput(true)
 		}
 	})
 

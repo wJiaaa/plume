@@ -36,7 +36,7 @@ func (a *view) newChatRow(p theme.Palette) {
 	theme.ApplyPressMotion(row, reduced)
 	row.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
-			drawLongPressChargeOverlay(painter, r, prog, p.Accent)
+			drawLongPressRingOverlay(painter, r, p.RBtn, prog, p.Accent)
 		}
 	})
 	row.Children(func() {
@@ -52,7 +52,7 @@ func (a *view) newChatRow(p theme.Palette) {
 		Host:         func() ui.Element { return row },
 		Charge:       chargeSig,
 		OnRightClick: func(pt ui.Point) { a.openShortcutContextMenuAt(pt, "", "") },
-		OnLongPress:  func() { a.enterShortcutsEditMode(true) },
+		OnLongPress:  func() { a.openUnifiedNavCustomizer(false) },
 	})
 	row.OnClick(func() {
 		if consumeGesture() {
@@ -270,130 +270,5 @@ func (a *view) buildFooterNotifyButton(p theme.Palette, keyPrefix string) {
 	})
 	button.OnClick(func() {
 		a.toggleDebouncedOverlay(&a.Overlays.NotifyMenuOpen, &a.Overlays.NotifyClosedAt, nil)
-	})
-}
-
-func buildNavEditDoneButton(key, label string, height, radius, bgAlpha float32, p theme.Palette, reduced bool, onClick func()) {
-	doneBtn := ui.ButtonBase().Key(key).Style(
-		s.Height(height), s.Padding(0, 9), s.Radius(radius), s.Justify(s.Center), s.Align(s.Center),
-		s.NoShrink(true), s.Cursor(s.CursorPointer),
-		s.Background(p.Ink.Alpha(bgAlpha)), s.TextColor(p.InkMuted),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)), theme.HoverAttr(p.Animating),
-	).Label(label)
-	theme.ApplyPressMotion(doneBtn, reduced)
-	doneBtn.Children(func() { ui.Text("完成").Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true)) })
-	doneBtn.OnClick(onClick)
-}
-
-// buildTopNavEditControls 在顶部横向胶囊栏末尾原地平滑滑出/收回专属虚线「+」与「完成」按钮，绝不牵动下方快捷列表。
-func (a *view) buildTopNavEditControls(p theme.Palette, keyPrefix string, activeEditFn func() bool, editP ui.Reader[float32], reduced bool) {
-	st := &a.SessionList.Shortcuts
-	alphaFn := func() float32 {
-		ep := editP.Get()
-		if !activeEditFn() {
-			return clamp01((ep - 0.35) / 0.65)
-		}
-		return ep
-	}
-	ui.Show(func() bool { return alphaFn() > 0.01 }, func() {
-		wrap := ui.Row().Key(keyPrefix+"topnav-edit-ctrl").Style(
-			s.Height(topNavItemHeight), s.Gap(topNavEditGap), s.Align(s.Center), s.NoShrink(true), s.Overflow(s.Clip),
-			s.Width(func() s.Length { return s.Px(78 * editP.Get()) }),
-			ui.LiveOpacity(alphaFn),
-			ui.LivePose(func() s.Transform {
-				ep := editP.Get()
-				if ep >= 0.995 {
-					return s.Transform{}
-				}
-				return s.Transform{X: -6 * (1 - ep), Scale: 0.92 + 0.08*ep}
-			}),
-		).IgnoreInput(func() bool { return !activeEditFn() })
-
-		wrap.Children(func() {
-			radius := topNavItemHeight / 2
-			idleStroke, hotStroke := p.Ink.Alpha(theme.Lerp(0.22, 0.30, p.DarkMix)), p.Ink.Alpha(theme.Lerp(0.36, 0.46, p.DarkMix))
-			openState := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return activeEditFn() && st.TopNavPickerOpen }
-			addBtn := ui.ButtonBase().Key(keyPrefix+"btn-topnav-add").Group().Style(
-				s.Width(topNavItemHeight), s.Height(topNavItemHeight), s.Radius(radius),
-				s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
-				s.Background(func() s.Color {
-					if openState() {
-						return p.CardHover
-					}
-					return s.Transparent
-				}),
-				s.TextColor(func() s.Color {
-					if openState() {
-						return p.Ink
-					}
-					return p.InkMuted
-				}),
-				s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.05, 0.08, p.DarkMix))), s.TextColor(p.Ink)),
-				s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)), theme.HoverAttr(p.Animating),
-			).Label("自定义顶部导航")
-			theme.AttachTooltip(addBtn, "添加或管理顶部导航", theme.TooltipBottom)
-			theme.ApplyPressMotion(addBtn, reduced)
-			addBtn.Draw(func(painter *ui.Painter, r ui.Rect) {
-				if r.W > 2 && r.H > 2 {
-					col := idleStroke
-					if st.TopNavPickerOpen {
-						col = hotStroke
-					}
-					painter.StrokePath(dashedRoundedRectPath(r, radius), 1, col)
-				}
-			})
-			addBtn.Children(func() { kit.AnimatedIconGroup(keyPrefix+"btn-topnav-plus", icons.Plus, 14, s.Color{}, reduced) })
-			addBtn.OnClick(a.toggleTopNavPicker)
-
-			buildNavEditDoneButton(keyPrefix+"btn-topnav-done", "完成顶部导航自定义", 26, 13, theme.Lerp(0.06, 0.10, p.DarkMix), p, reduced, a.exitTopNavEditMode)
-		})
-	})
-}
-
-// buildShortcutEditHeaderSlot 渲染固定位于全部快捷项正上方的圆角虚线「+ 添加功能」槽与「完成」收起钮。
-func (a *view) buildShortcutEditHeaderSlot(p theme.Palette, keyPrefix string, activeEditFn func() bool, reduced bool) {
-	st := &a.SessionList.Shortcuts
-	idleStroke, hotStroke := p.Ink.Alpha(theme.Lerp(0.18, 0.24, p.DarkMix)), p.Ink.Alpha(theme.Lerp(0.32, 0.42, p.DarkMix))
-	openState := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return activeEditFn() && st.PickerOpen }
-
-	ui.Row().Key(keyPrefix+"shortcuts-edit-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-		btn := ui.ButtonBase().Key(keyPrefix+"btn-customize-shortcuts").Group().Style(
-			s.Grow(1), s.MinWidth(0), s.Height(28), s.Padding(0, 10), s.Radius(p.RBtn),
-			s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(func() s.Color {
-				if openState() {
-					return p.CardHover
-				}
-				return s.Transparent
-			}),
-			s.TextColor(func() s.Color {
-				if openState() {
-					return p.Ink
-				}
-				return p.InkMuted
-			}),
-			s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.07, p.DarkMix))), s.TextColor(p.Ink)),
-			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)), theme.HoverAttr(p.Animating),
-		).Label("自定义侧栏功能")
-		theme.ApplyPressMotion(btn, reduced)
-		btn.Draw(func(painter *ui.Painter, r ui.Rect) {
-			if r.W > 2 && r.H > 2 {
-				col := idleStroke
-				if st.PickerOpen {
-					col = hotStroke
-				}
-				painter.StrokePath(dashedRoundedRectPath(r, p.RBtn), 1, col)
-			}
-		})
-		btn.Children(func() {
-			ui.Row().Style(s.Gap(5), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				kit.AnimatedIconGroup(keyPrefix+"btn-customize-plus", icons.Plus, 13.5, s.Color{}, reduced)
-				ui.Text("添加功能").Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
-			})
-		})
-		btn.OnClick(a.toggleShortcutsPicker)
-
-		buildNavEditDoneButton(keyPrefix+"btn-customize-done", "完成自定义", 28, p.RBtn, theme.Lerp(0.05, 0.08, p.DarkMix), p, reduced, a.exitShortcutsEditMode)
 	})
 }
