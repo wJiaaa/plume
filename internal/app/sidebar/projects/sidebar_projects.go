@@ -163,7 +163,9 @@ func (a *view) buildSidebarProjectGroup(
 	wrap.Children(func() {
 		headWrap := ui.Box().Key(rowKey+"-head").Style(s.Width(s.Fill), s.Height(32), s.NoShrink(true))
 		if sticky.Register != nil {
-			sticky.Register(proj.ID, headWrap, wrap, 32)
+			sticky.Register(proj.ID, headWrap, wrap, 32, func() bool {
+				return !sidebarsess.IsSectionCollapsed(a.App, secKey)
+			}, projIdx < len(a.Projects)-1)
 		}
 		showInline := func() bool {
 			return sticky.IsCaptured == nil || !sticky.IsCaptured(proj.ID)

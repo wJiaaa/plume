@@ -16,6 +16,29 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func (a *view) buildRailMeters(p theme.Palette) {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		rm := &a.SessionList.RailMeter
+		items := a.visibleRailMeters()
+		if len(items) == 0 {
+			rm.HoveredID, rm.ShownID, rm.HoverSince, rm.LeaveSince = "", "", time.Time{}, time.Time{}
+			return
+		}
+		if rm.Handles == nil {
+			rm.Handles = make(map[string]ui.Element, len(items))
+		}
+		ui.Column().Key("rail-meters").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+			for _, item := range items {
+				it := item
+				rm.Handles[it.ID] = a.buildRailMeterButton(p, it)
+			}
+			ui.Box().Key("rail-meters-sep").Style(s.Width(22), s.Height(1), s.Margin(2, 0), s.Background(p.LineSoft))
+		})
+	})
+}
+
 func (a *view) hasRailMeterPopoverBlocker() bool {
 	if a.host != nil && a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen() {
 		return true

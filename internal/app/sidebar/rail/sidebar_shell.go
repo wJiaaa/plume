@@ -21,6 +21,21 @@ func (a *view) sidebarTreeStructuralSig(groups *state.SidebarGroupsCache, tick u
 	return sidebarsess.SidebarTreeStructuralSig(a.App, groups, tick)
 }
 
+func (a *view) buildProjectSortAction(keyPrefix string, m locales.Messages, p theme.Palette) {
+	sortBtn := kit.SidebarSmallIconButton(keyPrefix+"sec-projects-sort", m.SidebarProjectListSettings(), m.SidebarProjectListSettings(), icons.ListFilter, a.SessionList.ProjectSortMenuOpen, p, func() {
+		next := !a.SessionList.ProjectSortMenuOpen
+		a.CloseTransientPopovers()
+		a.SessionList.ProjectSortMenuOpen = next
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	}, nil)
+	if prev := a.SessionList.ProjectSortBtnHandle; prev != sortBtn {
+		a.SessionList.ProjectSortBtnHandle = sortBtn
+		if a.SessionList.ProjectSortMenuOpen {
+			ui.Current().Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+		}
+	}
+}
+
 func (a *view) buildSidebarFooter(p theme.Palette, keyPrefix string) {
 	ui.Column().Key(keyPrefix+"sidebar-footer").Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(4, 10, 10, 10),
@@ -66,9 +81,9 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 		}
 
 		a.buildSidebarTopZone(p, keyPrefix, max(float32(0), sidebarW-20))
-		// 层分离透明吸顶 + GPU 缓存 Element.Mask 上下边缘真 Alpha 虚化：
-		// 吸顶分组头全透明悬浮在毛玻璃外圈之上，列表滚动体在吸顶区挖空并在上下缘平滑羽化。
-		sticky := newSidebarStickyCtrl(scroll)
+		// 两级透明吸顶（L1 置顶/项目/聊天 + L2 展开项目目录）+ GPU 缓存 Element.Mask 上下边缘真 Alpha 虚化：
+		// 吸顶双槽全透明悬浮在毛玻璃外圈之上，列表滚动体在实时吸顶区挖空并在上下缘平滑羽化。
+		sticky := newSidebarStickyCtrl(scroll, func() uint64 { return a.Signals.Watch(kit.DomainSidebar) })
 
 		timeTickSig := ui.NewSignal[uint64](0)
 		c := ui.Current()
@@ -119,23 +134,28 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 					}
 
 					projSticky := projects.ProjectStickyHooks{
-						Register: func(projID string, headEl, wrapEl ui.Element, height float32) {
-							sticky.register(stickySlotProject, projID, headEl, wrapEl, height)
+						Register: func(projID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
+							sticky.registerL2(state.SectionKeyProjects, projID, headEl, wrapEl, height, isOpen, hasNext)
 						},
-						IsCaptured: func(projID string) bool {
-							return sticky.isCaptured(stickySlotProject, projID)
-						},
+						IsCaptured: sticky.isL2Captured,
+					}
+					sectionOpenUntracked := func(secKey string) func() bool {
+						return func() bool { return !sidebarsess.IsSectionCollapsed(a.App, secKey) }
 					}
 
 					listCol := ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10))
 					listColSize := listCol.Size()
 					listCol.Children(func() {
 						if len(pinned) > 0 {
-							ui.Column().Key(keyPrefix + "sec-wrap-pinned").Style(sectionWrapAttrs()...).Children(func() {
+							pinnedWrap := ui.Column().Key(keyPrefix + "sec-wrap-pinned").Style(sectionWrapAttrs()...)
+							pinnedWrap.Children(func() {
 								open := sectionOpen(state.SectionKeyPinned)
-								a.sectionHeader(keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, nil, open, pinned, len(pinned), p, func() {
+								pinnedHead := a.sectionHeader(keyPrefix+"sec-pinned", m.SidebarSectionPinned(), true, func() bool {
+									return sticky.isL1Captured(state.SectionKeyPinned)
+								}, open, pinned, len(pinned), p, func() {
 									sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyPinned)
 								}, "", nil, nil)
+								sticky.registerL1(state.SectionKeyPinned, pinnedHead, pinnedWrap, 28, sectionOpenUntracked(state.SectionKeyPinned))
 								anim.PlumeCollapse(keyPrefix+"col-pinned", open, reduced, func() {
 									a.buildSessionTreeNodes(keyPrefix+"pin-", "", groups.PinnedTree, groups.PinnedRootIDs, false, now, p)
 								})
@@ -144,24 +164,17 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 						}
 
 						// 「项目」分区在没有项目时也保留，创建第一个项目不必离开侧栏（对齐旧 Plume ProjectList.tsx）。
-						ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...).Children(func() {
+						projWrap := ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...)
+						projWrap.Children(func() {
 							open := sectionOpen(state.SectionKeyProjects)
-							a.sectionHeader(keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, nil, open, groups.AllProjectSessions, len(a.Projects), p, func() {
+							projHead := a.sectionHeader(keyPrefix+"sec-projects", m.SidebarSectionProjects(), true, func() bool {
+								return sticky.isL1Captured(state.SectionKeyProjects)
+							}, open, groups.AllProjectSessions, len(a.Projects), p, func() {
 								sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyProjects)
 							}, m.SidebarNewProject(), func() { projects.OpenProjectCreateDialog(a.App) }, func() {
-								sortBtn := kit.SidebarSmallIconButton(keyPrefix+"sec-projects-sort", m.SidebarProjectListSettings(), m.SidebarProjectListSettings(), icons.ListFilter, a.SessionList.ProjectSortMenuOpen, p, func() {
-									next := !a.SessionList.ProjectSortMenuOpen
-									a.CloseTransientPopovers()
-									a.SessionList.ProjectSortMenuOpen = next
-									a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-								}, nil)
-								if prev := a.SessionList.ProjectSortBtnHandle; prev != sortBtn {
-									a.SessionList.ProjectSortBtnHandle = sortBtn
-									if a.SessionList.ProjectSortMenuOpen {
-										ui.Current().Post(func() { a.Signals.Notify(kit.DomainOverlays) })
-									}
-								}
+								a.buildProjectSortAction(keyPrefix, m, p)
 							})
+							sticky.registerL1(state.SectionKeyProjects, projHead, projWrap, 28, sectionOpenUntracked(state.SectionKeyProjects))
 							anim.PlumeCollapse(keyPrefix+"col-projects", open, reduced, func() {
 								ui.Column().Style(s.Width(s.Fill)).Children(func() {
 									for idx, proj := range a.Projects {
@@ -177,11 +190,11 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 							recentWrap.Children(func() {
 								open := sectionOpen(state.SectionKeyRecent)
 								recentHead := a.sectionHeader(keyPrefix+"sec-recent", m.SidebarSectionChats(), true, func() bool {
-									return sticky.isCaptured(stickySlotRecent, "")
+									return sticky.isL1Captured(state.SectionKeyRecent)
 								}, open, loose, len(loose), p, func() {
 									sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
 								}, m.SidebarNewLooseChat(), a.openLooseNewChat, nil)
-								sticky.register(stickySlotRecent, "", recentHead, recentWrap, 28)
+								sticky.registerL1(state.SectionKeyRecent, recentHead, recentWrap, 28, sectionOpenUntracked(state.SectionKeyRecent))
 								anim.PlumeCollapse(keyPrefix+"col-recent", open, reduced, func() {
 									a.buildSessionTreeNodes(keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now, p)
 								})

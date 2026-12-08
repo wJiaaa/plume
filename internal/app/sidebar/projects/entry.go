@@ -130,9 +130,9 @@ func BuildSidebarCarriedPill(a *state.App, p theme.Palette) {
 	(&view{App: a}).buildSidebarCarriedPill(p)
 }
 
-// ProjectStickyHooks 衔接侧栏层分离透明吸顶槽：列表流内登记项目头与分组容器几何，并在被顶层槽接管时让位隐藏。
+// ProjectStickyHooks 衔接侧栏两级透明吸顶槽：列表流内登记项目头、容器与展开/后续状态，并在被二级吸顶槽接管时让位隐藏。
 type ProjectStickyHooks struct {
-	Register   func(projID string, headEl, wrapEl ui.Element, height float32)
+	Register   func(projID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool)
 	IsCaptured func(projID string) bool
 }
 

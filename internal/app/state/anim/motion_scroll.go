@@ -102,6 +102,23 @@ func ApplyVerticalFadeMask(el ui.Element, viewH, topClearPx, topFadePx, botFadeP
 	layout.ApplyVerticalFadeMask(el, viewH, topClearPx, topFadePx, botFadePx)
 }
 
+// StickyBand、StickyLayout 与 StickyMaskKey 透传 L2 两级透明吸顶与 GPU 羽化遮罩计算原语。
+type (
+	StickyBand    = layout.StickyBand
+	StickyLayout  = layout.StickyLayout
+	StickyMaskKey = layout.StickyMaskKey
+)
+
+// ComputeTwoLevelSticky 透传 layout.ComputeTwoLevelSticky 计算两级透明吸顶布局与遮罩参数。
+func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) StickyLayout {
+	return layout.ComputeTwoLevelSticky(topY, scrollY, maxY, l1s, l2s)
+}
+
+// ApplyStickyFadeMask 透传 layout.ApplyStickyFadeMask 按量化键防抖更新 GPU Alpha 遮罩。
+func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx float32) {
+	layout.ApplyStickyFadeMask(el, key, viewH, topClearPx, topFadePx, botFadePx)
+}
+
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
 func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
 	layout.VerticalEdgeFade(key, bg, fadeH, showTop, showBottom, reduced)

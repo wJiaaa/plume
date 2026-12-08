@@ -1,0 +1,101 @@
+package layout
+
+import "testing"
+
+func TestComputeTwoLevelStickyAllTransitions(t *testing.T) {
+	const topY = float32(150)
+
+	t.Run("at-top-only-bottom-fade", func(t *testing.T) {
+		got := ComputeTwoLevelSticky(topY, 0, 400, nil, nil)
+		if got.L1ID != "" || got.L2ID != "" || got.TopClear != 0 || got.TopFade != 0 || got.BotFade != stickyBottomFade {
+			t.Fatalf("unexpected top layout: %+v", got)
+		}
+		short := ComputeTwoLevelSticky(topY, 0, 0, nil, nil)
+		if short.BotFade != 0 {
+			t.Fatalf("short list should not have bottom fade: %+v", short)
+		}
+	})
+
+	t.Run("two-projects-L1-stays-still-while-L2-pushes-out", func(t *testing.T) {
+		l1 := []StickyBand{
+			{ID: "projects", Open: true, HeadY: topY - 80, HeadH: 28, WrapBottom: topY + 260, Height: 28},
+		}
+		// 项目 A 正在被项目 B 向上推走（WrapBottom = topY + 48 => L2PushY = -12），项目 B 在其下。
+		l2 := []StickyBand{
+			{ID: "projA", ParentID: "projects", Open: true, HeadY: topY - 52, HeadH: 32, WrapBottom: topY + 48, Height: 32, HasNextL2: true},
+			{ID: "projB", ParentID: "projects", Open: true, HeadY: topY + 56, HeadH: 32, WrapBottom: topY + 252, Height: 32, HasNextL2: false},
+		}
+		got := ComputeTwoLevelSticky(topY, 120, 500, l1, l2)
+		if got.L1ID != "projects" || got.L2ID != "projA" {
+			t.Fatalf("expected projects+projA, got %+v", got)
+		}
+		if got.GroupPushY != 0 {
+			t.Fatalf("L1 must stay still during intra-project push, got GroupPushY=%.1f", got.GroupPushY)
+		}
+		if got.L2PushY != -12 {
+			t.Fatalf("L2PushY = %.1f, want -12", got.L2PushY)
+		}
+		if got.L2TopFade <= 0 || got.OuterTopFade != 0 {
+			t.Fatalf("expected L2 top fade only, got L2TopFade=%.1f OuterTopFade=%.1f", got.L2TopFade, got.OuterTopFade)
+		}
+		// 可见总高 28 + 20 = 48px，底层挖空必须 >= 48px 防末条会话叠字。
+		if got.TopClear < 48 {
+			t.Fatalf("TopClear = %.1f < visible height 48", got.TopClear)
+		}
+	})
+
+	t.Run("last-project-pushes-together-with-L1-no-margin-flashback", func(t *testing.T) {
+		for _, push := range []float32{-4, -12, -24, -40, -56} {
+			wrapBot := topY + 60 + push
+			l1 := []StickyBand{
+				// sec-wrap-projects 底部含 8px margin
+				{ID: "projects", Open: true, HeadY: topY - 120, HeadH: 28, WrapBottom: wrapBot + 8, Height: 28},
+				{ID: "recent", Open: true, HeadY: wrapBot + 24, HeadH: 28, WrapBottom: wrapBot + 400, Height: 28},
+			}
+			l2 := []StickyBand{
+				{ID: "projLast", ParentID: "projects", Open: true, HeadY: topY - 80, HeadH: 32, WrapBottom: wrapBot, Height: 32, HasNextL2: false},
+			}
+			got := ComputeTwoLevelSticky(topY, 200, 600, l1, l2)
+			if got.L1ID != "projects" || got.L2ID != "projLast" {
+				t.Fatalf("push=%.0f: expected projects+projLast, got %+v", push, got)
+			}
+			if got.GroupPushY != push || got.L2PushY != 0 {
+				t.Fatalf("push=%.0f: expected unified GroupPushY=%.0f L2PushY=0, got %+v", push, push, got)
+			}
+			if got.OuterTopFade <= 0 {
+				t.Fatalf("push=%.0f: expected OuterTopFade > 0 to eliminate hard clip edge", push)
+			}
+			if visH := 60 + push; got.TopClear < visH {
+				t.Fatalf("push=%.0f: TopClear=%.1f < visible %.1f (would leak text!)", push, got.TopClear, visH)
+			}
+		}
+
+		// 末项目刚好完全推出 topY（wrapBot == topY），即使 L1 还有 8px margin，也必须同步清空不闪回 L1！
+		l1Done := []StickyBand{
+			{ID: "projects", Open: true, HeadY: topY - 180, HeadH: 28, WrapBottom: topY + 8, Height: 28},
+			{ID: "recent", Open: true, HeadY: topY + 24, HeadH: 28, WrapBottom: topY + 400, Height: 28},
+		}
+		l2Done := []StickyBand{
+			{ID: "projLast", ParentID: "projects", Open: true, HeadY: topY - 140, HeadH: 32, WrapBottom: topY, Height: 32, HasNextL2: false},
+		}
+		done := ComputeTwoLevelSticky(topY, 260, 600, l1Done, l2Done)
+		if done.L1ID != "" || done.L2ID != "" {
+			t.Fatalf("L1 must not flash back on trailing 8px margin after last project exits: %+v", done)
+		}
+	})
+
+	t.Run("collapsed-L2-or-L1-immediately-exits-sticky", func(t *testing.T) {
+		l1Open := []StickyBand{{ID: "projects", Open: true, HeadY: topY - 40, HeadH: 28, WrapBottom: topY + 200, Height: 28}}
+		l2Collapsed := []StickyBand{{ID: "projA", ParentID: "projects", Open: false, HeadY: topY - 10, HeadH: 32, WrapBottom: topY + 120, Height: 32}}
+		got := ComputeTwoLevelSticky(topY, 80, 300, l1Open, l2Collapsed)
+		if got.L1ID != "projects" || got.L2ID != "" || got.TopClear != 28 {
+			t.Fatalf("collapsed project must yield L2 while L1 stays 28px: %+v", got)
+		}
+
+		l1Closed := []StickyBand{{ID: "projects", Open: false, HeadY: topY - 40, HeadH: 28, WrapBottom: topY + 200, Height: 28}}
+		gotClosed := ComputeTwoLevelSticky(topY, 80, 300, l1Closed, l2Collapsed)
+		if gotClosed.L1ID != "" || gotClosed.L2ID != "" || gotClosed.TopClear != 0 {
+			t.Fatalf("collapsed L1 must exit sticky immediately: %+v", gotClosed)
+		}
+	})
+}
