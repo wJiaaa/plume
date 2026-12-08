@@ -235,10 +235,10 @@ func (p *Plugin) buildPRDiffFileBody(
 			ds.Font = editor.Font{Family: codeFont, Size: codeSize}
 			ds.LineHeight = codeLH
 			if ds.FitContent {
-				editor.DiffView(ds).Key("pr-dv-" + fk).Style(s.Width(s.Fill))
+				editor.DiffView(kit.IsolatedDiffState(ds)).Key("pr-dv-" + fk).Style(s.Width(s.Fill))
 			} else {
 				ui.Box().Key("pr-dv-box-"+fk).Style(s.Width(s.Fill), s.Height(360), s.Overflow(s.Clip)).Children(func() {
-					editor.DiffView(ds).Key("pr-dv-"+fk).Style(s.Width(s.Fill), s.Height(s.Fill))
+					editor.DiffView(kit.IsolatedDiffState(ds)).Key("pr-dv-"+fk).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		default:

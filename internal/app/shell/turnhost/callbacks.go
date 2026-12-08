@@ -241,10 +241,15 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	}
 	cb.OnToolUseDelta = func(id, partialJSON string) {
 		d.Update(func() {
+			now := time.Now()
 			for _, tc := range (*d.CurReply).ToolCalls {
 				if tc.Id == id {
-					tc.PartialInput += partialJSON
-					notifyDomains(d.App, kit.DomainChat)
+					pathJustFound := tc.AppendPartialInput(partialJSON)
+					// 流式参数碎片仅在首次解析出路径或距上次通知 ≥120ms 时才节流通知 UI，彻底防止每 token 广播风暴打爆主线程。
+					if pathJustFound || tc.LastDeltaNotifyAt.IsZero() || now.Sub(tc.LastDeltaNotifyAt) >= 120*time.Millisecond {
+						tc.LastDeltaNotifyAt = now
+						notifyDomains(d.App, kit.DomainChat)
+					}
 					return
 				}
 			}
@@ -256,15 +261,12 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			cur := *d.CurReply
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
-					tc.Input = cCopy.Input
-					tc.PartialInput = string(cCopy.Input)
+					tc.SetFinalInput(cCopy.Input)
 					notifyDomains(d.App, kit.DomainChat)
 					return
 				}
 			}
-			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
-				Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, PartialInput: string(cCopy.Input), Pending: true,
-			})
+			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, Pending: true})
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}

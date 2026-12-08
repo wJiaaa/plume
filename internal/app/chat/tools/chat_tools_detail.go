@@ -157,7 +157,7 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 		a.buildToolCardFileHeader(itemKey+"-diffhdr", kit.RelativeDisplayPath(cwd, tc.DiffPath), tc.DiffPath, tc.DiffNew, m, p)
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(codeview.SectionDivider(p)))
 		ui.Box().Key(itemKey+"-diffbox").Style(s.Width(s.Fill), s.Background(bg), s.Overflow(s.Clip)).Children(func() {
-			editor.DiffView(tc.DiffState).Key(itemKey + "-diff").Style(s.Width(s.Fill))
+			editor.DiffView(kit.IsolatedDiffState(tc.DiffState)).Key(itemKey + "-diff").Style(s.Width(s.Fill))
 		})
 	})
 	if tc.DiffTruncated > 0 {
@@ -233,15 +233,15 @@ func (a *view) tryBuildToolReadCard(itemKey string, tc *state.ToolCallEntry, cwd
 		}
 		ui.Box().Key(itemKey+"-readbox").Style(s.Width(s.Fill), s.Background(bg), s.Overflow(s.Clip)).Children(func() {
 			if !canFold {
-				editor.View(tc.ReadEdState).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				editor.View(kit.IsolatedEditorState(tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 				return
 			}
 			ui.DynamicOn(readExpanded.Get, func(exp bool) {
 				if !exp && previewState != nil {
-					editor.View(previewState).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
+					editor.View(kit.IsolatedEditorState(previewState)).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
 					return
 				}
-				editor.View(tc.ReadEdState).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				editor.View(kit.IsolatedEditorState(tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 			})
 		})
 		if canFold {

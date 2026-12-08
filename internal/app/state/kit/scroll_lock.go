@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -253,4 +254,79 @@ func ScrollMaxY(st *ui.ScrollState) float32 {
 		return 0
 	}
 	return st.MaxY()
+}
+
+// IsolatedEditorState 拷贝公开配置字段并共享底层 *editor.Buffer，返回带全新私有渲染态的新 *editor.State，
+// 防止重挂、分屏或主题渐变重建时旧 editor.View 的 OnCleanup 将活跃视图的 ed.c 置 nil 导致 onScroll SIGSEGV。
+func IsolatedEditorState(src *editor.State) *editor.State {
+	if src == nil {
+		return nil
+	}
+	dst := &editor.State{
+		Buffer: src.Buffer, Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Indent: src.Indent,
+		SoftWrap: src.SoftWrap, WrapColumn: src.WrapColumn, LineNumbers: src.LineNumbers, GutterDigits: src.GutterDigits,
+		ReadOnly: src.ReadOnly, Whitespace: src.Whitespace, WrapGuides: src.WrapGuides, NoIndentGuides: src.NoIndentGuides,
+		NoScrollPastEnd: src.NoScrollPastEnd, ScrollMargin: src.ScrollMargin, NoAutoClose: src.NoAutoClose,
+		NoFolding: src.NoFolding, NoActiveLine: src.NoActiveLine, CursorShape: src.CursorShape, FitContent: src.FitContent,
+		KeepScrollbars: src.KeepScrollbars, NoScrollbars: src.NoScrollbars, Scrollbar: src.Scrollbar,
+		Placeholder: src.Placeholder, Label: src.Label, Theme: src.Theme, Bindings: src.Bindings,
+		MultiCursorModifier: src.MultiCursorModifier, DiffBase: src.DiffBase, OnCompletion: src.OnCompletion,
+		OnHover: src.OnHover, HoverDelay: src.HoverDelay, NoPointerHover: src.NoPointerHover, OnDefinition: src.OnDefinition,
+		NoDefinitionClick: src.NoDefinitionClick, NoDefinitionLink: src.NoDefinitionLink, OnGutterClick: src.OnGutterClick,
+		ContextMenu: src.ContextMenu, GutterMarks: src.GutterMarks, LineBackgrounds: src.LineBackgrounds,
+		TextBackgrounds: src.TextBackgrounds, OnInput: src.OnInput, NoInputMethod: src.NoInputMethod,
+		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
+		RenderCompletions: src.RenderCompletions, RenderHover: src.RenderHover,
+	}
+	if sy := src.ScrollY(); sy > 0 {
+		dst.SetScrollY(sy)
+	}
+	if sx := src.ScrollX(); sx > 0 {
+		dst.SetScrollX(sx)
+	}
+	return dst
+}
+
+// PrepareEditorMount 返回与 src 共享底层 Buffer 的独立 *editor.State 供单次 editor.View 挂载使用，
+// 保持外部 src 指针稳定不变，同时在卸载时仅将用户实际滚动后的新位置同步回 src，彻底隔绝旧视图 OnCleanup 置空活跃 ed.c 的崩溃。
+func PrepareEditorMount(src *editor.State) *editor.State {
+	mounted := IsolatedEditorState(src)
+	if mounted == nil {
+		return nil
+	}
+	initY, initX := mounted.ScrollY(), mounted.ScrollX()
+	ui.OnCleanup(func() {
+		if y := mounted.ScrollY(); y != initY {
+			src.SetScrollY(y)
+		}
+		if x := mounted.ScrollX(); x != initX {
+			src.SetScrollX(x)
+		}
+	})
+	return mounted
+}
+
+// IsolatedDiffState 拷贝公开配置字段并共享底层 Old/New *editor.Buffer，返回带全新私有渲染态的 *editor.DiffState，
+// 防止重挂或双窗共享同一 DiffState 时旧 DiffView 的 OnCleanup 清空活跃侧栏/对话流 DiffView 的 ed.c 引发崩溃。
+func IsolatedDiffState(src *editor.DiffState) *editor.DiffState {
+	if src == nil {
+		return nil
+	}
+	dst := &editor.DiffState{
+		Old: src.Old, New: src.New, Layout: src.Layout, SplitPercent: src.SplitPercent, Editable: src.Editable,
+		Inline: src.Inline, Indicators: src.Indicators, ContextLines: src.ContextLines,
+		ExpansionLines: src.ExpansionLines, ExpandUnchanged: src.ExpandUnchanged,
+		NoBackground: src.NoBackground, NoLineNumbers: src.NoLineNumbers, Wrap: src.Wrap, FitContent: src.FitContent,
+		ScrollPastEnd: src.ScrollPastEnd, KeepScrollbars: src.KeepScrollbars, NoScrollbars: src.NoScrollbars,
+		Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Theme: src.Theme, Bindings: src.Bindings,
+		MultiCursorModifier: src.MultiCursorModifier, HunkActions: src.HunkActions, LineSelection: src.LineSelection,
+		OnLineSelection: src.OnLineSelection, OnGutterButton: src.OnGutterButton, Annotations: src.Annotations,
+		RenderAnnotation: src.RenderAnnotation, OnView: src.OnView, RenderSeparator: src.RenderSeparator,
+		RenderHunkActions: src.RenderHunkActions, RenderGutterButton: src.RenderGutterButton,
+		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
+	}
+	if sy := src.ScrollY(); sy > 0 {
+		dst.SetScrollY(sy)
+	}
+	return dst
 }

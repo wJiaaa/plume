@@ -27,72 +27,107 @@ type mcpMediaDetails struct {
 	Documents   []mcpDocumentItem `json:"documents,omitempty"`
 	Spill       *mcpSpillItem     `json:"spill,omitempty"`
 }
-
 type mcpShownImage struct {
 	Data     string `json:"data,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
 	Path     string `json:"path,omitempty"`
 }
-
 type mcpDocumentItem struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Bytes int    `json:"bytes"`
 }
-
 type mcpSpillItem struct {
 	Address    string `json:"address"`
 	Path       string `json:"path"`
 	Characters int    `json:"characters"`
 }
-
-type toolMediaImage struct {
-	Title     string
-	Path      string
-	MediaType string
-	Data      string
-}
+type toolMediaImage struct{ Title, Path, MediaType, Data string }
 
 // BuildToolMediaStripForGroup 按工具组内调用 ID 精确匹配关联消息的 ToolImages，并渲染缩略图与 MCP 文档预览卡。
 func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
 	BuildToolMediaStripForGroupExcluding(a, h, view, cp, sid, groupKey, members, nil, p)
 }
 
-// BuildToolMediaStripForGroupExcluding 按工具组匹配关联消息的 ToolImages，并排除已由插件卡片自绘的图片路径。
-func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember, p theme.Palette) {
-	skip := collectHandledPluginImagePaths(handled)
-	var msgImages []llm.Content
-	if view != nil && len(members) > 0 {
-		callIDs := map[string]bool{}
-		for _, mb := range members {
-			if mb.Call != nil && mb.Call.Id != "" {
-				callIDs[mb.Call.Id] = true
-			}
-		}
-		if len(callIDs) > 0 {
-			for _, m := range view.Messages {
-				if m == nil || len(m.ToolImages) == 0 {
-					continue
-				}
-				matched := false
-				for _, tc := range m.ToolCalls {
-					if tc != nil && callIDs[tc.Id] {
-						matched = true
-						break
-					}
-				}
-				if matched {
-					for _, img := range m.ToolImages {
-						if ip := strings.TrimSpace(img.Path); ip != "" && (skip[ip] || skip[filepath.Base(ip)]) {
-							continue
-						}
-						msgImages = append(msgImages, img)
-					}
-				}
-			}
+func inlineDataFingerprint(data string) string {
+	n := len(data)
+	if n == 0 {
+		return ""
+	}
+	if n <= 96 {
+		return data
+	}
+	mid := n / 2
+	return fmt.Sprintf("b%d:%s:%s:%s", n, data[:32], data[mid-16:mid+16], data[n-32:])
+}
+
+// ToolMediaStripSignature 为工具组关联媒体与文档生成 O(1) 轻量稳定签名，供外层 ui.DynamicOn 精确去重，
+// 防止任意点击/弹层/滚动事件触发 DomainOverlays 导致正在按下的缩略图按钮被销毁重建。
+func ToolMediaStripSignature(view *state.SessionView, members, handled []state.ToolGroupMember) string {
+	msgImages := collectGroupMessageImages(view, members, handled)
+	images, docs := collectToolMediaItems(members, msgImages)
+	if len(images) == 0 && len(docs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "i%d:d%d", len(images), len(docs))
+	for _, img := range images {
+		b.WriteByte('|')
+		if img.Path != "" {
+			b.WriteString(img.Path)
+		} else if img.Data != "" {
+			b.WriteString(inlineDataFingerprint(img.Data))
 		}
 	}
+	for _, doc := range docs {
+		b.WriteByte('#')
+		b.WriteString(doc.ID)
+	}
+	return b.String()
+}
+
+// BuildToolMediaStripForGroupExcluding 按工具组匹配关联消息的 ToolImages，并排除已由插件卡片自绘的图片路径。
+func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember, p theme.Palette) {
+	msgImages := collectGroupMessageImages(view, members, handled)
 	BuildToolMediaStrip(a, h, cp, sid, groupKey, members, msgImages, p)
+}
+
+func collectGroupMessageImages(view *state.SessionView, members, handled []state.ToolGroupMember) []llm.Content {
+	if view == nil || len(members) == 0 {
+		return nil
+	}
+	skip, callIDs := collectHandledPluginImagePaths(handled), map[string]bool{}
+	for _, mb := range members {
+		if mb.Call != nil && mb.Call.Id != "" {
+			callIDs[mb.Call.Id] = true
+		}
+	}
+	if len(callIDs) == 0 {
+		return nil
+	}
+	var msgImages []llm.Content
+	for _, m := range view.Messages {
+		if m == nil || len(m.ToolImages) == 0 {
+			continue
+		}
+		matched := false
+		for _, tc := range m.ToolCalls {
+			if tc != nil && callIDs[tc.Id] {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		for _, img := range m.ToolImages {
+			if ip := strings.TrimSpace(img.Path); ip != "" && (skip[ip] || skip[filepath.Base(ip)]) {
+				continue
+			}
+			msgImages = append(msgImages, img)
+		}
+	}
+	return msgImages
 }
 
 func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]bool {
@@ -161,12 +196,8 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 	var images []toolMediaImage
 	addImg := func(img toolMediaImage) {
 		sig := img.Path
-		if sig == "" && len(img.Data) > 0 {
-			head := img.Data
-			if len(head) > 64 {
-				head = head[:64]
-			}
-			sig = fmt.Sprintf("b64:%d:%s", len(img.Data), head)
+		if sig == "" && img.Data != "" {
+			sig = inlineDataFingerprint(img.Data)
 		}
 		if sig == "" || seenImg[sig] {
 			return
@@ -182,12 +213,7 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 		images = append(images, img)
 	}
 	for _, img := range msgImages {
-		addImg(toolMediaImage{
-			Title:     img.Name,
-			Path:      strings.TrimSpace(img.Path),
-			MediaType: img.MediaType,
-			Data:      img.Data,
-		})
+		addImg(toolMediaImage{Title: img.Name, Path: strings.TrimSpace(img.Path), MediaType: img.MediaType, Data: img.Data})
 	}
 	seenDoc := map[string]bool{}
 	var docs []mcpDocumentItem
@@ -200,19 +226,13 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 			continue
 		}
 		for _, si := range det.ShownImages {
-			addImg(toolMediaImage{
-				Path:      strings.TrimSpace(si.Path),
-				MediaType: si.MimeType,
-				Data:      si.Data,
-			})
+			addImg(toolMediaImage{Path: strings.TrimSpace(si.Path), MediaType: si.MimeType, Data: si.Data})
 		}
 		for _, doc := range det.Documents {
-			id := strings.TrimSpace(doc.ID)
-			if id == "" || seenDoc[id] {
-				continue
+			if id := strings.TrimSpace(doc.ID); id != "" && !seenDoc[id] {
+				seenDoc[id] = true
+				docs = append(docs, doc)
 			}
-			seenDoc[id] = true
-			docs = append(docs, doc)
 		}
 	}
 	return images, docs
@@ -236,13 +256,15 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 				s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)),
 				theme.HoverAttr(p.Animating),
 			).Label(img.Title).Tooltip(img.Title)
-			src := resolveToolMediaImageSource(h, img)
 			tile.Children(func() {
-				if src != nil {
-					ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-				} else {
-					ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkMuted))
-				}
+				ui.Dynamic(func() {
+					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+					if src := resolveToolMediaImageSource(a, h, img); src != nil {
+						ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					} else {
+						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkMuted))
+					}
+				})
 			})
 			tile.OnClick(func() {
 				if img.Path != "" || img.Data != "" {
@@ -253,10 +275,23 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 	})
 }
 
-func resolveToolMediaImageSource(h *Host, img toolMediaImage) ui.ImageSource {
+func resolveToolMediaImageSource(a *state.App, h *Host, img toolMediaImage) ui.ImageSource {
+	if h.MediaInlineThumbBitmapState != nil {
+		src, _ := h.MediaInlineThumbBitmapState(img.Path, img.Data, img.MediaType, state.MediaThumbCardMax)
+		return src
+	}
 	if img.Path != "" && !filepath.IsAbs(img.Path) && h.MediaThumbBitmapState != nil {
-		if bmp, _ := h.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax); bmp != nil {
+		if bmp, _ := h.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax); bmp != nil {
 			return bmp
+		}
+	}
+	cacheKey := img.Path
+	if cacheKey == "" && len(img.Data) > 0 {
+		cacheKey = fmt.Sprintf("tmedia:%d:%s", len(img.Data), img.Data[:min(48, len(img.Data))])
+	}
+	if cacheKey != "" {
+		if cached, ok := a.Composer.MediaBitmaps.Get(cacheKey); ok {
+			return cached
 		}
 	}
 	var raw []byte
@@ -267,7 +302,7 @@ func resolveToolMediaImageSource(h *Host, img toolMediaImage) ui.ImageSource {
 	} else if img.Data != "" {
 		raw, _ = base64.StdEncoding.DecodeString(img.Data)
 	}
-	if len(raw) == 0 {
+	if len(raw) == 0 || !llm.IsImageDimensionsSafe(raw) {
 		return nil
 	}
 	if strings.Contains(strings.ToLower(img.MediaType), "svg") || strings.EqualFold(filepath.Ext(img.Path), ".svg") {
@@ -275,7 +310,10 @@ func resolveToolMediaImageSource(h *Host, img toolMediaImage) ui.ImageSource {
 			return svg
 		}
 	}
-	if bmp, err := ui.DecodeBitmap(raw); err == nil {
+	if bmp, err := ui.DecodeBitmapScaled(raw, state.MediaThumbCardMax); err == nil && bmp != nil {
+		if cacheKey != "" {
+			a.Composer.MediaBitmaps.Put(cacheKey, bmp, 96)
+		}
 		return bmp
 	}
 	return nil
@@ -288,38 +326,21 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 	}
 	ui.Column().Key(keyPrefix+"-docs").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 		for idx, item := range docs {
-			doc := item
+			doc, rowKey := item, fmt.Sprintf("%s-doc-%d", keyPrefix, idx)
 			name := strings.TrimSpace(doc.Name)
 			if name == "" {
 				name = doc.ID
 			}
-			sizeText := formatToolDocBytes(doc.Bytes)
-			rowKey := fmt.Sprintf("%s-doc-%d", keyPrefix, idx)
-			docPath := resolveMCPDocumentPath(a.DataDir, sid, doc.ID)
-
-			row := ui.Row().Key(rowKey).Style(
-				s.Width(s.Fill), s.MinHeight(34), s.Padding(5, 10), s.Gap(8),
-				s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
-				s.Align(s.Center), theme.HoverAttr(p.Animating),
-			)
+			sizeText, docPath := formatToolDocBytes(doc.Bytes), resolveMCPDocumentPath(a.DataDir, sid, doc.ID)
+			row := ui.Row().Key(rowKey).Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(5, 10), s.Gap(8), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), theme.HoverAttr(p.Animating))
 			row.Children(func() {
 				ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.Shrink(0))
-				ui.Text(name).Style(
-					s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink),
-					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				).Tooltip(name)
+				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
 				if sizeText != "" {
-					ui.Text(sizeText).Style(
-						s.FontSize(11.5), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0),
-					)
+					ui.Text(sizeText).Style(s.FontSize(11.5), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0))
 				}
 				action.Button(p, action.ButtonSpec{
-					Key:      rowKey + "-preview",
-					Label:    "预览",
-					Icon:     icons.Eye,
-					IconSize: 12,
-					Tone:     action.ToneGhost,
-					Size:     action.SizeSM,
+					Key: rowKey + "-preview", Label: "预览", Icon: icons.Eye, IconSize: 12, Tone: action.ToneGhost, Size: action.SizeSM,
 					OnClick: func() {
 						if docPath == "" {
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})
@@ -332,14 +353,7 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 					},
 				})
 				action.IconButton(p, action.IconSpec{
-					Key:        rowKey + "-open",
-					Icon:       icons.ExternalLink,
-					Label:      "打开",
-					Tooltip:    "用外部应用打开",
-					Size:       22,
-					IconSize:   12,
-					Radius:     p.RSM,
-					ShrinkZero: true,
+					Key: rowKey + "-open", Icon: icons.ExternalLink, Label: "打开", Tooltip: "用外部应用打开", Size: 22, IconSize: 12, Radius: p.RSM, ShrinkZero: true,
 					OnClick: func() {
 						if docPath == "" {
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})
@@ -373,10 +387,9 @@ func resolveMCPDocumentPath(dataDir, sessionID, docID string) string {
 }
 
 func formatToolDocBytes(n int) string {
-	if n <= 0 {
-		return ""
-	}
 	switch {
+	case n <= 0:
+		return ""
 	case n < 1024:
 		return fmt.Sprintf("%d B", n)
 	case n < 1024*1024:

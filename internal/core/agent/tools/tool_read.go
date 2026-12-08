@@ -28,7 +28,7 @@ const (
 	readLongLineThreshold = 2000
 	readDefaultCharLimit  = 2000
 	readMaxCharLimit      = 30_000
-	readMaxImageBytes     = 5 * 1024 * 1024
+	readMaxImageBytes     = 20 * 1024 * 1024
 	readStreamAboveBytes  = 8 * 1024 * 1024
 	readOutlineMinLines   = 300
 )
@@ -143,14 +143,10 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 	}
 
-	// 3. ≤5MB 图片多模态回传（严格校验真实 magic bytes，拒绝损坏或伪造扩展名文件防模型 400）。
+	// 3. 图片多模态回传：校验真实 magic bytes 与像素上限，优先无损落盘 session-media/ 避免数 MB base64 落库。
 	if mt := supportedVisionImageMIME(ext); mt != "" {
 		if info.Size() > readMaxImageBytes {
-			return agent.ToolOutput{
-				Content: fmt.Sprintf("图片 %s 大小 %.2f MB，超过 5 MB 读取上限。", shown, float64(info.Size())/(1024*1024)),
-				IsError: true,
-				Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
-			}
+			return agent.ToolOutput{Content: fmt.Sprintf("图片 %s 大小 %.2f MB，超过 20 MB 读取上限。", shown, float64(info.Size())/(1024*1024)), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 		}
 		raw, err := os.ReadFile(abs)
 		if err != nil {
@@ -158,24 +154,26 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 		detected := detectSupportedImageMagic(raw)
 		if detected == "" {
-			return agent.ToolOutput{
-				Content: fmt.Sprintf("图片 %s 文件头损坏或并非有效的 PNG/JPEG/GIF/WebP 图像。", shown),
-				IsError: true,
-				Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+			return agent.ToolOutput{Content: fmt.Sprintf("图片 %s 文件头损坏或并非有效的 PNG/JPEG/GIF/WebP 图像。", shown), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+		}
+		if !llm.IsImageDimensionsSafe(raw) {
+			return agent.ToolOutput{Content: fmt.Sprintf("图片 %s 分辨率超过安全解码上限（64MP），已拒绝读取以防内存溢出。", shown), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+		}
+		MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, false, false)
+		imgBlock := llm.Content{Type: "image", MediaType: detected, Name: filepath.Base(abs)}
+		if tc != nil && strings.TrimSpace(tc.Scope.DataDir) != "" {
+			if relPath, optMT, _, saveErr := llm.SaveMediaAsset(filepath.Join(tc.Scope.DataDir, "session-media"), filepath.Base(abs), raw, detected); saveErr == nil && relPath != "" {
+				imgBlock.MediaType, imgBlock.Path = optMT, relPath
 			}
 		}
-		mt = detected
-		MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, false, false)
-		return agent.ToolOutput{
-			Content: fmt.Sprintf("[%s] 图片文件（%s，%d 字节）已作为多模态图片返回。", shown, mt, len(raw)),
-			Images: []llm.Content{{
-				Type:      "image",
-				MediaType: mt,
-				Data:      base64.StdEncoding.EncodeToString(raw),
-				Name:      filepath.Base(abs),
-			}},
-			Summary: locales.ToolSummaryReadPathLines(shown, 1),
+		if imgBlock.Path == "" {
+			if optRaw, optMT, _, optErr := llm.OptimizeLocalImageLossless(raw, detected); optErr == nil && len(optRaw) > 0 {
+				imgBlock.MediaType, imgBlock.Data = optMT, base64.StdEncoding.EncodeToString(optRaw)
+			} else {
+				imgBlock.Data = base64.StdEncoding.EncodeToString(raw)
+			}
 		}
+		return agent.ToolOutput{Content: fmt.Sprintf("[%s] 图片文件（%s，%d 字节）已作为多模态图片返回。", shown, imgBlock.MediaType, len(raw)), Images: []llm.Content{imgBlock}, Summary: locales.ToolSummaryReadPathLines(shown, 1)}
 	}
 
 	// 4. 文档文字层抽字（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP_LIKE）。

@@ -2,6 +2,8 @@
 package overlays
 
 import (
+	"sync"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -13,6 +15,8 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+var panelPopoutByCtx sync.Map
 
 // OverlayBuilders 汇总所有由顶层壳层注入的跨业务域浮层与模态弹窗渲染器，取代原 state.Bus 上的 36 个 Build* 插槽。
 type OverlayBuilders struct {
@@ -103,7 +107,8 @@ type Host struct {
 	TogglePanelKindShortcut      func(kind state.PanelTabKind)
 	TriggerEndpointDiscovery     func(sessionID string)
 
-	cmdKTrack theme.DialogMotionTrack
+	cmdKTrack     theme.DialogMotionTrack
+	lightboxTrack theme.DialogMotionTrack
 }
 
 func (h *Host) orEmpty() *Host {
@@ -191,4 +196,86 @@ func ToggleCmdK(a *state.App) {
 // UnreadNotificationCount 计算当前未读通知总数（含隐藏子会话归并与插件未读通知）。
 func UnreadNotificationCount(a *state.App, h *Host) int {
 	return (&view{App: a, host: h.orEmpty()}).unreadNotificationCount()
+}
+
+// BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到当前渲染窗口上下文，供弹出预览面板内的图片灯箱识别所属独立窗。
+func BindPanelPopoutPaneID(paneID string) {
+	if c := currentUIContextSafe(); c != nil {
+		panelPopoutByCtx.Store(c, paneID)
+		ui.OnCleanup(func() { panelPopoutByCtx.Delete(c) })
+	}
+}
+
+// WindowOverlayPaneID 返回当前渲染窗口的独立窗格 ID（同时支持独立会话窗与独立面板窗），主窗口返回空串。
+func WindowOverlayPaneID(a *state.App) string {
+	if a != nil {
+		if id := a.WindowPopoutPaneID(); id != "" {
+			return id
+		}
+	}
+	if c := currentUIContextSafe(); c != nil {
+		if v, ok := panelPopoutByCtx.Load(c); ok {
+			if id, ok := v.(string); ok {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
+func BuildPanelWindowLightbox(a *state.App, h *Host, p theme.Palette, paneID string) {
+	ui.Overlay(func() {})
+	if a == nil || paneID == "" {
+		return
+	}
+	(&view{App: a, host: h.orEmpty()}).buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+		return lb != nil && len(lb.Images) > 0 && lb.PaneID == paneID
+	})
+}
+
+// lightboxSourceIntrinsicSize 读取位图物理像素或矢量图逻辑尺寸。
+func lightboxSourceIntrinsicSize(src ui.ImageSource) (w, h float32, isVector bool) {
+	switch v := src.(type) {
+	case *ui.Bitmap:
+		if v != nil {
+			bw, bh := v.Size()
+			return float32(bw), float32(bh), false
+		}
+	case *ui.SVG:
+		if v != nil {
+			sw, sh := v.Size()
+			return sw, sh, true
+		}
+	case interface{ Size() (int, int) }:
+		bw, bh := v.Size()
+		return float32(bw), float32(bh), false
+	case interface{ Size() (float32, float32) }:
+		sw, sh := v.Size()
+		return sw, sh, true
+	}
+	return 0, 0, false
+}
+
+// ComputeLightboxDisplaySize 按自然逻辑尺寸计算灯箱初始展示尺寸与真实适配比例：大图等比缩进视口，小图默认 1:1 清晰居中绝不暴拉发糊。
+func ComputeLightboxDisplaySize(pxW, pxH float32, isVector bool, dpr, maxW, maxH float32) (dispW, dispH, fitScale float32) {
+	if pxW <= 0 || pxH <= 0 || maxW <= 0 || maxH <= 0 {
+		return 0, 0, 1
+	}
+	natW, natH := pxW, pxH
+	if !isVector {
+		if dpr < 1 {
+			dpr = 1
+		}
+		natW, natH = pxW/dpr, pxH/dpr
+	}
+	fitScale = min(float32(1), min(maxW/natW, maxH/natH))
+	dispW, dispH = natW*fitScale, natH*fitScale
+	const minLongSide float32 = 64
+	if longSide := max(dispW, dispH); longSide > 0 && longSide < minLongSide {
+		if up := min(minLongSide/longSide, min(maxW/dispW, maxH/dispH)); up > 1 {
+			dispW, dispH, fitScale = dispW*up, dispH*up, fitScale*up
+		}
+	}
+	return dispW, dispH, fitScale
 }

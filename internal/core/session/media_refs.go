@@ -108,9 +108,9 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 	return refs, nil
 }
 
-// thumbOwnerStem 从缩略图文件名 "<stem>.800.jpg" 或 "<stem>.128.jpg" 还原对应的原图 stem。
+// thumbOwnerStem 从缩略图文件名 "<stem>.800.jpg" / "<stem>.256.jpg" / "<stem>.128.jpg" 还原对应的原图 stem。
 func thumbOwnerStem(name string) string {
-	for _, suffix := range []string{".800.jpg", ".128.jpg"} {
+	for _, suffix := range []string{".800.jpg", ".256.jpg", ".128.jpg"} {
 		if strings.HasSuffix(name, suffix) {
 			return strings.TrimSuffix(name, suffix)
 		}
@@ -193,6 +193,21 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 				continue
 			}
 			if rmErr := os.Remove(filepath.Join(thumbsDir, entry.Name())); rmErr == nil {
+				removed++
+			}
+		}
+	}
+	wireDir := filepath.Join(mediaDir, "wire")
+	if wireEntries, wErr := os.ReadDir(wireDir); wErr == nil {
+		for _, entry := range wireEntries {
+			if entry.IsDir() || isFreshOrTemp(entry) {
+				continue
+			}
+			stem, _, _ := strings.Cut(entry.Name(), "-")
+			if stem != "" && liveStems[stem] {
+				continue
+			}
+			if rmErr := os.Remove(filepath.Join(wireDir, entry.Name())); rmErr == nil {
 				removed++
 			}
 		}

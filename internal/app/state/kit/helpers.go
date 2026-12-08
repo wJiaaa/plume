@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	_ "golang.org/x/image/webp"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -329,4 +330,53 @@ func SmallPillButton(key, label string, p theme.Palette, disabled bool, onClick 
 		Disabled: disabled,
 		OnClick:  onClick,
 	})
+}
+
+// ExtractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值。
+func ExtractStreamedJSONString(partial, key string) string {
+	if partial == "" || key == "" {
+		return ""
+	}
+	needle := `"` + key + `"`
+	idx := strings.Index(partial, needle)
+	if idx < 0 {
+		return ""
+	}
+	rest := partial[idx+len(needle):]
+	colon := strings.IndexByte(rest, ':')
+	if colon < 0 {
+		return ""
+	}
+	rest = strings.TrimLeft(rest[colon+1:], " \t\r\n")
+	if len(rest) == 0 || rest[0] != '"' {
+		return ""
+	}
+	var out strings.Builder
+	escaped := false
+	for i := 1; i < len(rest); i++ {
+		ch := rest[i]
+		if escaped {
+			switch ch {
+			case 'n':
+				out.WriteByte('\n')
+			case 't':
+				out.WriteByte('\t')
+			case 'r':
+				out.WriteByte('\r')
+			default:
+				out.WriteByte(ch)
+			}
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			return out.String()
+		}
+		out.WriteByte(ch)
+	}
+	return ""
 }

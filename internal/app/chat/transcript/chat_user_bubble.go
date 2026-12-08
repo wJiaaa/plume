@@ -133,54 +133,42 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 		return
 	}
 	ui.Row().Style(s.Wrap(true), s.GapX(8), s.GapY(12), s.Justify(s.End), s.Padding(0, 0, 8, 0), s.MaxWidth(s.Percent(85))).Children(func() {
-		for idx, img := range m.Images {
-			imgIdx := idx
+		for idx, item := range m.Images {
+			img, imgIdx := item, idx
 			var sentImg kit.SentAttachment
 			if idx < len(sentFiles) {
 				sentImg = sentFiles[idx]
 			}
 			previewImg := func() { a.OpenImageLightboxFor(paneID(cp), lbImages, imgIdx) }
-			var bmp *ui.Bitmap
-			var imgLoading bool
-			if a.host.MediaThumbBitmapState != nil {
-				bmp, imgLoading = a.host.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax)
-			}
-			if bmp != nil || imgLoading {
-				hovered := ui.NewSignal(false)
-				tile := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Style(
-					s.Width(80), s.Height(80), s.Radius(p.RBtn), s.BorderWidth(1), s.Background(p.Card),
-					s.Overflow(s.Clip), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
-					s.Dynamic(func() s.Attr {
-						if hovered.Get() {
-							return s.Of(s.BorderColor(p.LineFloat), s.Opacity(0.92))
-						}
-						return s.BorderColor(p.Line)
-					}),
-				).Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title).
-					OnHover(hovered.Set).OnClick(previewImg).
-					ContextMenu(func(menu *ui.Menu) {
-						composer.BuildSentAttachmentContextMenu(a.App, a.host.Composer, sentImg, previewImg, menu)
-					})
-				tile.Children(func() {
+			hovered := ui.NewSignal(false)
+			tile := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Style(
+				s.Width(80), s.Height(80), s.Radius(p.RBtn), s.BorderWidth(1), s.Background(p.Card),
+				s.Overflow(s.Clip), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
+				s.Dynamic(func() s.Attr {
+					if hovered.Get() {
+						return s.Of(s.BorderColor(p.LineFloat), s.Opacity(0.92))
+					}
+					return s.BorderColor(p.Line)
+				}),
+			).Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title).
+				OnHover(hovered.Set).OnClick(previewImg).
+				ContextMenu(func(menu *ui.Menu) {
+					composer.BuildSentAttachmentContextMenu(a.App, a.host.Composer, sentImg, previewImg, menu)
+				})
+			tile.Children(func() {
+				ui.Dynamic(func() {
+					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+					var bmp *ui.Bitmap
+					if a.host.MediaThumbBitmapState != nil {
+						bmp, _ = a.host.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax)
+					}
 					if bmp != nil {
 						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					} else {
 						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkFaint))
 					}
 				})
-			} else {
-				name := img.Name
-				if name == "" {
-					name = msgs.ChatImageAttachmentFallback()
-				}
-				ui.Row().Style(
-					s.Height(32), s.Padding(0, 10, 0, 8), s.Gap(6), s.Radius(p.RBtn),
-					s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line), s.Align(s.Center),
-				).Children(func() {
-					ui.Icon(icons.Image).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted))
-					ui.Text(name).Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true)).TruncateMiddle()
-				})
-			}
+			})
 		}
 	})
 }

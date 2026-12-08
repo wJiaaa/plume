@@ -371,6 +371,6 @@ func (a *view) buildReviewDiffBody(st *statewf.ReviewPanelState, f filechanges.C
 				}
 			})
 		}
-		editor.DiffView(ds).Key(rowKey + "-diff").Style(s.Width(s.Fill))
+		editor.DiffView(kit.IsolatedDiffState(ds)).Key(rowKey + "-diff").Style(s.Width(s.Fill))
 	})
 }

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/egoist/mygo/ui"
+
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
@@ -112,7 +114,10 @@ func (a *app) wireChatHosts() {
 		ContinueCurrent:       continueCurrent,
 		ContinueSession:       continueSession,
 		MediaThumbBitmapState: mediaThumb,
-		OpenFilePreview:       openFilePreview,
+		MediaInlineThumbBitmapState: func(p, d, mt string, maxSide int) (ui.ImageSource, bool) {
+			return deskmedia.MediaInlineThumbBitmapState(s, p, d, mt, maxSide)
+		},
+		OpenFilePreview: openFilePreview,
 		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 			panelpreview.OpenReviewPanel(s, &a.panels.preview, sid, cwd, turnKey, title, singleFile, sum)
 		},

@@ -69,18 +69,13 @@ func extractURLsFromText(text string, limit int) []string {
 	return urls
 }
 
-// ToolCallColoredBadge 返回单条工具调用对应的多色官方品牌/语义图标。
+// ToolCallColoredBadge 返回单条工具调用对应的多色官方品牌/语义图标（全程复用 EnsureParsedArgs 缓存，零重复 JSON 反序列化）。
 func ToolCallColoredBadge(tc *state.ToolCallEntry) *icons.BrandBadge {
 	if tc == nil {
 		return icons.BadgeSearch
 	}
 	args := tc.EnsureParsedArgs()
-	raw := tc.EffectiveInput()
-	hint := strings.Join([]string{
-		ExtractToolJSONString(raw, "url"),
-		ExtractToolJSONString(raw, "query"),
-		tc.Summary,
-	}, " ")
+	hint := strings.Join([]string{args.URL, args.Query, tc.Summary}, " ")
 	if isWebToolName(tc.Name) {
 		if urls := extractURLsFromText(tc.Result, 1); len(urls) > 0 {
 			hint += " " + urls[0]
@@ -113,8 +108,7 @@ func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icon
 		if tc == nil {
 			continue
 		}
-		raw := tc.EffectiveInput()
-		if u := ExtractToolJSONString(raw, "url"); u != "" {
+		if u := tc.EnsureParsedArgs().URL; u != "" {
 			push(icons.ResolveBrandBadgeForHost(u))
 		}
 		if isWebToolName(tc.Name) {
@@ -185,7 +179,7 @@ func countDistinctWebSources(calls []*state.ToolCallEntry) int {
 		if tc == nil {
 			continue
 		}
-		if u := ExtractToolJSONString(tc.EffectiveInput(), "url"); u != "" {
+		if u := tc.EnsureParsedArgs().URL; u != "" {
 			seen[u] = true
 		}
 		for _, u := range extractURLsFromText(tc.Result, 8) {
@@ -319,7 +313,6 @@ func (a *view) emptyResultStatusText(sessionID string, m locales.Messages, tc *s
 		return m.ToolNoOutput()
 	}
 }
-
 func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEntry, p theme.Palette) (string, s.Color) {
 	if tc == nil || !tc.Done {
 		return "", s.Transparent
@@ -373,6 +366,22 @@ func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThi
 			s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
 		)
 	})
+}
+
+func groupBadgeKeyAndSources(calls []*state.ToolCallEntry) (ids string, ws int) {
+	if badges := CollectGroupBrandBadges(calls, 4); len(badges) > 1 {
+		parts := make([]string, len(badges))
+		for i, b := range badges {
+			parts[i] = b.ID
+		}
+		ids = strings.Join(parts, ",")
+	}
+	for _, tc := range calls {
+		if tc.Name == "web_search" || tc.Name == "web_fetch" {
+			return ids, countDistinctWebSources(calls)
+		}
+	}
+	return ids, 0
 }
 
 func (a *view) buildInlineGroupThought(view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool, p theme.Palette) {

@@ -216,8 +216,8 @@ const (
 	SidebarShortcutMaxVisible            = stateprefs.SidebarShortcutMaxVisible
 
 	// 跨垂直大域共享的媒体缩略图尺寸与虚拟供应商标识常量。
-	MediaThumbLargeMax, MediaThumbSmallMax = 800, 128
-	MagpieVirtualProviderID                = "magpie"
+	MediaThumbLargeMax, MediaThumbCardMax, MediaThumbSmallMax = 800, 256, 128
+	MagpieVirtualProviderID                                   = "magpie"
 )
 
 var (

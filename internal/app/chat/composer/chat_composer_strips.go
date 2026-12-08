@@ -68,16 +68,14 @@ func (a *view) toggleQuotePreviewFor(pc paneComposer, quoteID string, rect ui.Re
 		return
 	}
 	if pc.draft.QuotePreviewID == quoteID {
-		pc.draft.QuotePreviewID = ""
-		pc.draft.QuoteChips.AnchorRect = ui.Rect{}
+		pc.draft.QuotePreviewID, pc.draft.QuoteChips.AnchorRect = "", ui.Rect{}
 		pc.draft.QuoteChips.Version++
 		a.ClearAnchorPane()
 		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
 	a.CloseTransientPopovers()
-	pc.draft.QuotePreviewID = quoteID
-	pc.draft.QuoteChips.AnchorRect = rect
+	pc.draft.QuotePreviewID, pc.draft.QuoteChips.AnchorRect = quoteID, rect
 	pc.draft.QuoteChips.Version++
 	a.SetAnchorPane(pc.cp)
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
@@ -100,8 +98,7 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 		a.ClearAnchorPane()
 	}
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, locales.In(locale), p)
-	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
+	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, locales.In(locale), p), true, availW, fontSize, lineH, &draft.Input)
 	draft.SyncInsertedChips()
 	draft.QuoteChips.Version++
 	a.syncDraftCrossWindow(pc)
@@ -145,11 +142,6 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32, p 
 					att, imgIdx, wrapHovered := item, idx, ui.NewSignal(false)
 					wrap := ui.Box().Key(pc.scoped("att-wrap-"+att.Id)).Style(s.NoShrink(true), theme.MotionAttr(motion.TagPopSpec())).OnHover(wrapHovered.Set)
 					wrap.Children(func() {
-						var bmp *ui.Bitmap
-						imgLoading := false
-						if a.host.MediaThumbBitmapState != nil {
-							bmp, imgLoading = a.host.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
-						}
 						tip := att.Name + "\n" + kit.AttachmentKindLabel(m, kit.AttachmentKindImage)
 						tile := ui.ButtonBase().Key(pc.scoped("att-tile-"+att.Id)).Style(
 							s.Width(56), s.Height(56), s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.Line), s.Background(p.Card),
@@ -157,15 +149,31 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32, p 
 							s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)), theme.HoverAttr(p.Animating),
 						).Label(m.ChatPreviewImageLabel(att.Name)).Tooltip(tip).
 							ContextMenu(func(menu *ui.Menu) { a.buildAttachmentContextMenuFor(pc, cardW(), p, att, menu) }).
-							OnClick(func() { a.OpenImageLightboxFor(pc.cp.ID, lbImages, imgIdx) })
+							OnClick(func() {
+								if !att.Loading && att.MediaPath != "" {
+									a.OpenImageLightboxFor(pc.cp.ID, lbImages, imgIdx)
+								}
+							})
 						tile.Children(func() {
-							if bmp != nil {
-								ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-							} else if imgLoading {
-								ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(p.InkFaint))
-							} else {
-								ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted))
-							}
+							ui.Dynamic(func() {
+								_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+								if att.Loading {
+									anim.DrawStatusSpinner(15, p.InkFaint, reduced)
+									return
+								}
+								var bmp *ui.Bitmap
+								var imgLoading bool
+								if a.host.MediaThumbBitmapState != nil {
+									bmp, imgLoading = a.host.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
+								}
+								if bmp != nil {
+									ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+								} else if imgLoading {
+									ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(p.InkFaint))
+								} else {
+									ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted))
+								}
+							})
 						})
 						rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), func() bool { return reduced })
 						rmHovered := ui.NewSignal(false)
@@ -311,10 +319,7 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 			menu.Separator()
 		}
 		if canCopy {
-			menu.Item(m.ChatAttachmentMenuCut()).OnClick(func() {
-				copyPrimary()
-				onRemove()
-			})
+			menu.Item(m.ChatAttachmentMenuCut()).OnClick(func() { copyPrimary(); onRemove() })
 		}
 		menu.Item(m.CommonRemove()).Danger().OnClick(onRemove)
 	}
@@ -337,8 +342,7 @@ func (a *view) buildConnectMagpieButtonFor(pc paneComposer, p theme.Palette) {
 		if a.Gateway.Connected && a.host.SelectSettingsProvider != nil {
 			a.host.SelectSettingsProvider(state.MagpieVirtualProviderID)
 		}
-		a.Settings.SettingsSection = state.SecModels
-		a.Settings.SettingsOpen = true
+		a.Settings.SettingsSection, a.Settings.SettingsOpen = state.SecModels, true
 		a.Signals.Notify(kit.DomainSettings)
 		if pc.cp.IsPopout() {
 			if a.RT.HasDispatch() {
@@ -361,32 +365,24 @@ func (a *view) showScreenshotInComposer(isChild bool) bool {
 }
 
 func (a *view) buildComposerScreenshotButtonFor(pc paneComposer, p theme.Palette, m locales.Messages) {
-	hovered := ui.NewSignal(false)
 	shotBtn := ui.ButtonBase().Key(pc.scoped("composer-screenshot")).Style(
 		s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-	).Label(m.SettingsNavScreenshot()).Tooltip(m.ShotTriggerNow()).OnHover(hovered.Set).OnClick(func() {
+		s.Background(s.Transparent), s.TextColor(p.InkMuted),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)), theme.HoverAttr(p.Animating),
+	).Label(m.SettingsNavScreenshot()).Tooltip(m.ShotTriggerNow()).OnClick(func() {
 		if a.host.OpenGlobalScreenshot != nil {
 			a.host.OpenGlobalScreenshot()
 		}
 	})
-	shotBtn.Children(func() {
-		ui.Icon(icons.Camera).Style(s.Width(15), s.Height(15), s.TextColor(func() s.Color {
-			if hovered.Get() {
-				return p.Ink
-			}
-			return p.InkMuted
-		}))
-	})
+	shotBtn.Children(func() { ui.Icon(icons.Camera).Style(s.Width(15), s.Height(15)) })
 }
 
 func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
 	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return
 	}
-	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-	if !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+	if pref := strings.TrimSpace(a.Prefs.PreferredEditor); !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
 		if ed, ok := kit.PreferredEditorFor(pref); ok {
 			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})

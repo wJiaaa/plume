@@ -25,6 +25,7 @@ func encodeOpenAIChatMessagesCompat(system string, history []llm.Message, mediaD
 	for _, msg := range llm.SanitizeHistory(history) {
 		switch msg.Role {
 		case llm.RoleUser:
+			msgImgCount := countOpenAIMessageImages(msg.Content)
 			var parts []map[string]any
 			var toolResults []llm.Content
 			for _, c := range msg.Content {
@@ -38,7 +39,7 @@ func encodeOpenAIChatMessagesCompat(system string, history []llm.Message, mediaD
 						parts = append(parts, map[string]any{"type": "text", "text": llm.VisionOmittedPlaceholder})
 						continue
 					}
-					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir)
+					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir, msgImgCount)
 					if err != nil {
 						return nil, err
 					}
@@ -60,7 +61,7 @@ func encodeOpenAIChatMessagesCompat(system string, history []llm.Message, mediaD
 							contentText = appendLineText(contentText, llm.VisionOmittedPlaceholder)
 							continue
 						}
-						dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir)
+						dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir, msgImgCount)
 						if err != nil {
 							return nil, err
 						}
@@ -142,6 +143,7 @@ func encodeOpenAIResponsesInputCompat(history []llm.Message, mediaDir string, su
 	for _, msg := range llm.SanitizeHistory(history) {
 		switch msg.Role {
 		case llm.RoleUser:
+			msgImgCount := countOpenAIMessageImages(msg.Content)
 			var parts []map[string]any
 			var liftedImages []map[string]any
 			for _, c := range msg.Content {
@@ -155,7 +157,7 @@ func encodeOpenAIResponsesInputCompat(history []llm.Message, mediaDir string, su
 						parts = append(parts, map[string]any{"type": "input_text", "text": llm.ResponsesVisionOmittedPlaceholder})
 						continue
 					}
-					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir)
+					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir, msgImgCount)
 					if err != nil {
 						return nil, err
 					}
@@ -166,7 +168,7 @@ func encodeOpenAIResponsesInputCompat(history []llm.Message, mediaDir string, su
 					if c.ToolUseID == "" {
 						continue
 					}
-					outputVal, extraImgs, err := encodeResponsesToolResultOutput(c, mediaDir, supportsImages, lifted)
+					outputVal, extraImgs, err := encodeResponsesToolResultOutput(c, mediaDir, supportsImages, lifted, msgImgCount)
 					if err != nil {
 						return nil, err
 					}
@@ -232,7 +234,19 @@ func encodeOpenAIResponsesInputCompat(history []llm.Message, mediaDir string, su
 	return out, nil
 }
 
-func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsImages, lifted bool) (any, []map[string]any, error) {
+func countOpenAIMessageImages(parts []llm.Content) int {
+	n := 0
+	for _, p := range parts {
+		if p.Type == "image" {
+			n++
+		} else if p.Type == "tool_result" {
+			n += len(p.Images)
+		}
+	}
+	return max(1, n)
+}
+
+func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsImages, lifted bool, batchCount int) (any, []map[string]any, error) {
 	if len(tr.Images) == 0 {
 		return tr.Result, nil, nil
 	}
@@ -247,7 +261,7 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsIm
 		text := tr.Result
 		var hoisted []map[string]any
 		for _, img := range tr.Images {
-			dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir)
+			dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir, batchCount)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -266,7 +280,7 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsIm
 	}
 	hasImage := false
 	for _, img := range tr.Images {
-		dataURI, _, err := encodeImageDataURIWithMIME(img, mediaDir)
+		dataURI, _, err := encodeImageDataURIWithMIME(img, mediaDir, batchCount)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -282,8 +296,8 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsIm
 	return items, nil, nil
 }
 
-func encodeImageDataURIWithMIME(part llm.Content, mediaDir string) (string, string, error) {
-	mt, data, err := llm.ResolveWireImageBase64(part, mediaDir)
+func encodeImageDataURIWithMIME(part llm.Content, mediaDir string, batchCount int) (string, string, error) {
+	mt, data, err := llm.ResolveWireImageBase64Budget(part, mediaDir, batchCount)
 	if err != nil || data == "" {
 		return "", "", err
 	}

@@ -163,6 +163,7 @@ func isEmptyAnthropicBlock(b anthropicContentBlock) bool {
 func encodeAnthropicBlocks(message llm.Message, mediaDir string, supportsImages bool) ([]anthropicContentBlock, error) {
 	blocks := make([]anthropicContentBlock, 0, len(message.Content))
 	var hoistedImages []anthropicContentBlock
+	msgImageCount := countMessageImages(message.Content)
 
 	for _, part := range message.Content {
 		switch part.Type {
@@ -188,7 +189,7 @@ func encodeAnthropicBlocks(message llm.Message, mediaDir string, supportsImages 
 			}
 		case "tool_result":
 			if message.Role == llm.RoleUser && part.ToolUseID != "" {
-				block, hoisted, err := encodeAnthropicToolResult(part, mediaDir, supportsImages)
+				block, hoisted, err := encodeAnthropicToolResult(part, mediaDir, supportsImages, msgImageCount)
 				if err != nil {
 					return nil, err
 				}
@@ -203,7 +204,7 @@ func encodeAnthropicBlocks(message llm.Message, mediaDir string, supportsImages 
 				blocks = append(blocks, anthropicContentBlock{Type: "text", Text: llm.VisionOmittedPlaceholder})
 				continue
 			}
-			mt, data, err := llm.ResolveWireImageBase64(part, mediaDir)
+			mt, data, err := llm.ResolveWireImageBase64Budget(part, mediaDir, msgImageCount)
 			if err != nil {
 				return nil, err
 			}
@@ -231,7 +232,19 @@ func encodeAnthropicBlocks(message llm.Message, mediaDir string, supportsImages 
 	return blocks, nil
 }
 
-func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages bool) (anthropicContentBlock, []anthropicContentBlock, error) {
+func countMessageImages(parts []llm.Content) int {
+	n := 0
+	for _, p := range parts {
+		if p.Type == "image" {
+			n++
+		} else if p.Type == "tool_result" {
+			n += len(p.Images)
+		}
+	}
+	return max(1, n)
+}
+
+func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages bool, batchCount int) (anthropicContentBlock, []anthropicContentBlock, error) {
 	block := anthropicContentBlock{
 		Type:      "tool_result",
 		ToolUseID: part.ToolUseID,
@@ -260,7 +273,7 @@ func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages
 	var imgBlocks []anthropicContentBlock
 	var imgParts []anthropicToolResultPart
 	for _, img := range part.Images {
-		mt, data, err := llm.ResolveWireImageBase64(img, mediaDir)
+		mt, data, err := llm.ResolveWireImageBase64Budget(img, mediaDir, batchCount)
 		if err != nil {
 			return anthropicContentBlock{}, nil, err
 		}

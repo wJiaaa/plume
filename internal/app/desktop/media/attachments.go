@@ -13,10 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/infra/doctext"
 	"plume/internal/infra/locales"
 )
@@ -32,12 +31,16 @@ func (a *view) mediaDir() string {
 	return filepath.Join(a.DataDir, "session-media")
 }
 
-// saveImageAttachment 把图片字节按内容哈希存进 session-media/，返回待发附件。
+// saveImageAttachment 做安全像素尺寸护栏与无损优化后按内容哈希存进 session-media/，返回待发附件；
+// 全程避免在主线程同步全分辨率 ui.DecodeBitmap，缩略图由受限后台工作池生成并直接预热内存 LRU。
 func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (state.PendingAttachment, error) {
 	if len(raw) == 0 {
 		return state.PendingAttachment{}, errors.New(locales.AttachImageEmpty())
 	}
 	if len(raw) > MaxImageAttachmentBytes {
+		return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+	}
+	if !llm.IsImageDimensionsSafe(raw) {
 		return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
 	}
 	if mediaType == "" {
@@ -47,44 +50,56 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 	if ext == "" {
 		return state.PendingAttachment{}, errors.New(locales.AttachImageUnsupported(mediaType))
 	}
+	optRaw, optMT, _, optErr := llm.OptimizeLocalImageLossless(raw, mediaType)
+	if optErr != nil {
+		return state.PendingAttachment{}, optErr
+	}
+	mediaType = optMT
+	ext = extForImageMediaType(mediaType)
 	dir := a.mediaDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return state.PendingAttachment{}, err
 	}
-	sum := sha256.Sum256(raw)
+	sum := sha256.Sum256(optRaw)
 	filename := hex.EncodeToString(sum[:16]) + ext
 	dst := filepath.Join(dir, filename)
 	if _, err := os.Stat(dst); err != nil {
-		if err := WriteFileAtomic(dst, raw, 0o600); err != nil {
+		if err := WriteFileAtomic(dst, optRaw, 0o600); err != nil {
 			return state.PendingAttachment{}, err
 		}
 	} else {
-		// 复贴旧哈希文件时刷新原图与缩略图 mtime，若恰被并发 GC 删去则回落原子补写，彻底消除竞态微窗。
 		now := time.Now()
 		if err := os.Chtimes(dst, now, now); err != nil {
-			if werr := WriteFileAtomic(dst, raw, 0o600); werr != nil {
+			if werr := WriteFileAtomic(dst, optRaw, 0o600); werr != nil {
 				return state.PendingAttachment{}, werr
 			}
 		}
 		_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbLargeMax), now, now)
 		_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbSmallMax), now, now)
 	}
+	a.Composer.MediaBitmaps.Init()
 	if a.RT.HasDispatch() {
-		rawCopy := append([]byte(nil), raw...)
+		a.Composer.MediaBitmaps.Generating[filename] = true
+		rawCopy := append([]byte(nil), optRaw...)
 		update := a.RT.Dispatch
-		go func() {
-			generateMediaThumbnails(dir, filename, rawCopy, mediaType)
+		runMediaDecodeJob(a.RT, func() {
+			prewarmed := buildThumbBitmapsInMemory(dir, filename, rawCopy, mediaType)
 			update(func() {
+				a.Composer.MediaBitmaps.Init()
+				delete(a.Composer.MediaBitmaps.Generating, filename)
 				delete(a.Composer.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbLargeMax))
 				delete(a.Composer.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbSmallMax))
-				a.Signals.Notify(kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
+				for k, bmp := range prewarmed {
+					a.Composer.MediaBitmaps.PutWithBudget(k, bmp, maxMediaBitmapEntries, maxMediaBitmapBytes)
+				}
+				a.Composer.MediaBitmaps.Bump()
+				a.Signals.Notify(kit.DomainComposer)
 			})
-		}()
+		})
 	} else {
-		generateMediaThumbnails(dir, filename, raw, mediaType)
-	}
-	if bmp, err := ui.DecodeBitmap(raw); err == nil {
-		a.Composer.MediaBitmaps.Put(filename, bmp, maxMediaBitmapCache)
+		for k, bmp := range buildThumbBitmapsInMemory(dir, filename, optRaw, mediaType) {
+			a.Composer.MediaBitmaps.PutWithBudget(k, bmp, maxMediaBitmapEntries, maxMediaBitmapBytes)
+		}
 	}
 	if name == "" {
 		name = locales.AttachClipboardName() + ext
@@ -280,86 +295,6 @@ func sniffFileMIME(sample []byte, name string) string {
 	default:
 		return "application/octet-stream"
 	}
-}
-
-func (a *view) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
-	a.Composer.MediaBitmaps.Init()
-	delete(a.Composer.MediaBitmaps.Loading, key)
-	if err != nil || bmp == nil {
-		a.Composer.MediaBitmaps.Failed[key] = true
-		return
-	}
-	a.Composer.MediaBitmaps.Put(key, bmp, maxMediaBitmapCache)
-}
-
-// mediaBitmapState 查询图片 LRU 缓存（支持 session-media 相对文件名与本地绝对路径）；未命中时后台异步读盘解码。
-func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) {
-	if relOrAbs == "" {
-		return nil, false
-	}
-	key := filepath.Base(relOrAbs)
-	filePath := filepath.Join(a.mediaDir(), key)
-	if filepath.IsAbs(relOrAbs) {
-		key = filepath.Clean(relOrAbs)
-		filePath = key
-	}
-	if cached, ok := a.Composer.MediaBitmaps.Get(key); ok {
-		return cached, false
-	}
-	if a.Composer.MediaBitmaps.Failed[key] {
-		return nil, false
-	}
-	if !a.RT.HasDispatch() {
-		raw, err := os.ReadFile(filePath)
-		if err != nil {
-			a.finishMediaBitmapLoad(key, nil, err)
-			return nil, false
-		}
-		decoded, err := ui.DecodeBitmap(raw)
-		a.finishMediaBitmapLoad(key, decoded, err)
-		return decoded, false
-	}
-	a.Composer.MediaBitmaps.Init()
-	if !a.Composer.MediaBitmaps.Loading[key] {
-		a.Composer.MediaBitmaps.Loading[key] = true
-		update := a.RT.Dispatch
-		go func() {
-			raw, err := os.ReadFile(filePath)
-			var decoded *ui.Bitmap
-			if err == nil {
-				decoded, err = ui.DecodeBitmap(raw)
-			}
-			update(func() {
-				a.finishMediaBitmapLoad(key, decoded, err)
-				a.Signals.Notify(kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
-			})
-		}()
-	}
-	return nil, true
-}
-
-// mediaThumbBitmapState 优先读取内存缓存中的缩略图（零同步 os.Stat），未命中时由后台异步解码，缩略图缺失则自动回退原图。
-func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool) {
-	if relPath == "" {
-		return nil, false
-	}
-	if !filepath.IsAbs(relPath) && !strings.EqualFold(filepath.Ext(relPath), ".gif") && a.DataDir != "" {
-		if thumb := MediaThumbPath(a.mediaDir(), relPath, maxSide); thumb != "" {
-			if cached, ok := a.Composer.MediaBitmaps.Get(thumb); ok {
-				return cached, false
-			}
-			if !a.Composer.MediaBitmaps.Failed[thumb] {
-				return a.mediaBitmapState(thumb)
-			}
-		}
-	}
-	return a.mediaBitmapState(relPath)
-}
-
-// mediaBitmap 读取并缓存 session-media/ 里的位图，未加载完成时返回 nil 并在后台触发解码。
-func (a *view) mediaBitmap(relPath string) *ui.Bitmap {
-	bmp, _ := a.mediaBitmapState(relPath)
-	return bmp
 }
 
 func detectImageMediaType(raw []byte, name string) string {

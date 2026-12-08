@@ -45,15 +45,11 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 	if isLegacy {
 		syncLegacyMarkdownOptions(&a.Composer.Md, mdOpts)
 	}
-
 	vp := a.TranscriptViewportFor(cp, view)
 	scrollSt, envState := kit.EnsureScroll(&vp.ScrollState), a.EnvCardStateFor(cp)
 	vpTick, quoteTick := ui.NewSignal[uint64](0), ui.NewSignal[uint64](0)
-	bumpWindow := func() { vpTick.Set(vpTick.Peek() + 1) }
-	hoveredTurn, lastReplyRevealed := ui.NewSignal(-1), ui.NewSignal(true)
-	focusedFrom, focusedRowRect := ui.NewSignal("assistant"), ui.NewSignal(ui.Rect{})
-	slackMeasured := float32(0)
-
+	bumpWindow, hoveredTurn, lastReplyRevealed := func() { vpTick.Set(vpTick.Peek() + 1) }, ui.NewSignal(-1), ui.NewSignal(true)
+	focusedFrom, focusedRowRect, slackMeasured := ui.NewSignal("assistant"), ui.NewSignal(ui.Rect{}), float32(0)
 	var holdCancel func()
 	stopHoldTimer := func() {
 		if holdCancel != nil {
@@ -70,16 +66,14 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 	watchStreamBootstrap(a, view, bumpWindow)
 	listW := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, c.Size().Peek().Width))
 	colMetrics := ui.NewMemo(func() transcriptColMetrics {
-		w, maxW := listW.Get(), maxWMemo.Get()
+		w, maxW, minColW := listW.Get(), maxWMemo.Get(), float32(240)
 		pl, pr := kit.ChatColumnInsets(w, maxW)
-		minColW := float32(240)
 		if isChild {
 			minColW = 200
 		}
 		return transcriptColMetrics{pl, pr, max(minColW, min(maxW, max(minColW, w-pl-pr)))}
 	})
-	wrap := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-	initialMsgIDs := make(map[int]bool, len(view.Messages))
+	wrap, initialMsgIDs := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)), make(map[int]bool, len(view.Messages))
 	for _, msg := range view.Messages {
 		if msg != nil {
 			initialMsgIDs[msg.Id] = true
@@ -152,14 +146,17 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					listEl.Element.ScrollTo(0, prevY)
 				}
 			}
-			type followKey struct {
+			var lastFollow struct {
 				sp  ui.SpringOptions
 				dur time.Duration
 				set bool
 			}
-			var lastFollow followKey
 			setFollowAnim := func(anim ui.Animation) {
-				next := followKey{anim.Spring, anim.Duration, true}
+				next := struct {
+					sp  ui.SpringOptions
+					dur time.Duration
+					set bool
+				}{anim.Spring, anim.Duration, true}
 				if lastFollow != next {
 					listEl.FollowAnimation(anim)
 					lastFollow = next
@@ -239,21 +236,26 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 			})
 			cards.BuildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-top"), true, func() bool { return scrollSt.Y() > 0.5 }, func() float32 { return min(float32(32), scrollSt.Y()) }, 180, p)
 			cards.BuildTranscriptEdgeFade(paneScopedKey(cp, "transcript-fade-bottom"), false, func() bool { return scrollSt.MaxY()-scrollSt.Y() > 1 && !listEl.AtEnd() }, func() float32 { return min(float32(48), max(float32(0), scrollSt.MaxY()-scrollSt.Y())) }, 0, p)
-			ui.Dynamic(func() {
-				_ = quoteTick.Get()
+			hasSelQuote := ui.NewMemo(func() bool {
+				_, _ = quoteTick.Get(), vp.SelQuote.EnsureTick().Get()
 				a.watchDomains(kit.DomainOverlays)
-				_ = scrollSt.Y()
-				if selectHost.Selecting() {
-					return
+				if selectHost.Selecting() || vp.SelQuote.Pressing {
+					return false
 				}
-				selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap)
-				if selQuote == "" {
-					if !vp.SelQuote.Pressing {
-						vp.SelQuote.Reset()
+				if display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap) == "" {
+					vp.SelQuote.Reset()
+					return false
+				}
+				return true
+			})
+			ui.Show(hasSelQuote.Get, func() {
+				ui.Dynamic(func() {
+					_, _, _ = quoteTick.Get(), vp.SelQuote.EnsureTick().Get(), scrollSt.Y()
+					a.watchDomains(kit.DomainOverlays)
+					if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap); !selectHost.Selecting() && selQuote != "" {
+						a.buildSelectionQuotePopoverFor(view, cp, selectHost, listEl.Bounds(), focusedRowRect.Get(), selQuote, focusedFrom.Get(), c.Now(), p)
 					}
-					return
-				}
-				a.buildSelectionQuotePopoverFor(view, cp, selectHost, listEl.Bounds(), focusedRowRect.Get(), selQuote, focusedFrom.Get(), c.Now(), p)
+				})
 			})
 			a.buildQuestionNavFor(view, cp, snapMemo.Get, listW.Get, scrollSt, bumpWindow, p)
 			a.buildBackToLatestButton(cp, vp, listEl, scrollSt, snapMemo.Get, bumpWindow, reduced, msgs, p)

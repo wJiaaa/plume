@@ -23,6 +23,31 @@ const toolGroupSummaryKey = "summary"
 
 var toolRowHoverSpec = motion.Spec{Transition: ui.Transition{Animation: ui.Animation{Duration: 65 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}}
 
+func (a *view) buildGroupBadgesAndSources(sid, cwd, loc string, m locales.Messages, p theme.Palette, snapMemo *ui.Memo[toolGroupSnap], heldKey ui.Reader[string], chipBg func() s.Color) {
+	sigMemo := ui.NewMemo(func() groupBadgeSig {
+		sn := snapMemo.Get()
+		if _, glide, _, _, _, _ := a.resolveGroupHead(sid, cwd, m, sn, heldKey.Get()); glide || len(sn.calls) == 0 {
+			return groupBadgeSig{}
+		}
+		ids, ws := groupBadgeKeyAndSources(sn.calls)
+		return groupBadgeSig{ids: ids, ws: ws}
+	})
+	srcFmt := "%d 个来源"
+	if strings.HasPrefix(strings.ToLower(loc), "en") {
+		srcFmt = "%d sources"
+	}
+	ui.DynamicOn(sigMemo.Get, func(sig groupBadgeSig) {
+		if sig.ids != "" {
+			if badges := CollectGroupBrandBadges(ui.Untrack(snapMemo.Get).calls, 4); len(badges) > 1 {
+				renderBrandBadgeCluster(badges, ui.Untrack(chipBg).Over(p.Shell), p.DarkMix)
+			}
+		}
+		if sig.ws > 0 {
+			ui.Text(fmt.Sprintf(srcFmt, sig.ws)).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		}
+	})
+}
+
 func (a *view) buildToolGroupFor(sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
 	if len(members) > 0 {
 		a.buildToolGroupReactive(sv, cp, groupKey, func() []state.ToolGroupMember { return members }, func() bool { return tailLive }, p)
@@ -38,11 +63,9 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 	}
 	m, cwd := locales.In(loc), a.SessionCWD(sid)
 	snapMemo := ui.NewMemoFunc(func() toolGroupSnap {
-		_ = a.Signals.Watch(kit.DomainChat)
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.Signals.Watch(kit.DomainChat), a.Signals.Watch(kit.DomainOverlays)
 		return a.computeToolGroupSnap(sv, sid, groupKey, readMembers(), readTailLive != nil && readTailLive())
 	}, nil)
-
 	ui.Show(func() bool {
 		sn := snapMemo.Get()
 		return len(sn.calls) == 0 && sn.tailLiveThink != nil && a.host.BuildThinkingBlock != nil
@@ -120,10 +143,8 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 	wrap.Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "toolgrp-headrow-"+groupKey)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			hdr = ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-hdr-"+groupKey)).Style(
-				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26),
-				s.Padding(3, 10, 3, 9), s.Radius(min(p.RPill, float32(14))), s.Align(s.Center),
-				s.BorderWidth(1), theme.HoverAttr(p.Animating),
-				s.When(expMemo.Get, s.Cursor(s.CursorPointer)), s.When(expMemo.Get, theme.PressMotionAttr(reduced)),
+				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26), s.Padding(3, 10, 3, 9), s.Radius(min(p.RPill, float32(14))),
+				s.Align(s.Center), s.BorderWidth(1), theme.HoverAttr(p.Animating), s.When(expMemo.Get, s.Cursor(s.CursorPointer)), s.When(expMemo.Get, theme.PressMotionAttr(reduced)),
 				s.Dynamic(func() s.Attr {
 					border := s.Transparent
 					if openMemo.Get() {
@@ -161,27 +182,7 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 						}
 						return toolWordsState{swapKey: swKey, plain: text, glide: glide, words: words, marks: toolMarkSpans(m, marks, 12.5, p)}
 					}, 12.5, p, reduced)
-					ui.Dynamic(func() {
-						sn := snapMemo.Get()
-						if _, glide, _, _, _, _ := a.resolveGroupHead(sid, cwd, m, sn, heldKey.Get()); glide || len(sn.calls) == 0 {
-							return
-						}
-						if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) > 1 {
-							renderBrandBadgeCluster(badges, chipBg().Over(p.Shell), p.DarkMix)
-						}
-						for _, tc := range sn.calls {
-							if tc.Name == "web_search" || tc.Name == "web_fetch" {
-								if ws := countDistinctWebSources(sn.calls); ws > 0 {
-									srcText := fmt.Sprintf("%d 个来源", ws)
-									if strings.HasPrefix(strings.ToLower(loc), "en") {
-										srcText = fmt.Sprintf("%d sources", ws)
-									}
-									ui.Text(srcText).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
-								}
-								break
-							}
-						}
-					})
+					a.buildGroupBadgesAndSources(sid, cwd, loc, m, p, snapMemo, heldKey, chipBg)
 					ui.Show(func() bool { sn := snapMemo.Get(); return sn.tailLiveThink != nil && sn.runningCount == 0 }, func() {
 						if sn := ui.Untrack(snapMemo.Get); sn.tailLiveThink != nil {
 							a.buildTailLiveThought(cp, groupKey, sn.tailLiveThink, p, reduced)
@@ -220,14 +221,12 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 			cardBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0))
 			cardBodyEl.Children(func() {
 				ui.DynamicOn(func() bool { return snapMemo.Get().single }, func(isSingle bool) {
-					sn := ui.Untrack(snapMemo.Get)
-					if len(sn.calls) == 0 {
-						return
-					}
-					if isSingle {
-						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() { a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd, p) })
-					} else {
-						ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0)).Children(func() { a.buildToolGroupRows(sv, cp, groupKey, loc, cwd, p, reduced, snapMemo) })
+					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 {
+						if isSingle {
+							ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() { a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd, p) })
+						} else {
+							ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0)).Children(func() { a.buildToolGroupRows(sv, cp, groupKey, loc, cwd, p, reduced, snapMemo) })
+						}
 					}
 				})
 			})
@@ -293,8 +292,8 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 	})
 }
 func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
-	c := ui.Current()
-	m, reduced, sid := locales.In(c.Locale()), a.ReduceMotion() || p.Reduced, ""
+	c, reduced, sid := ui.Current(), a.ReduceMotion() || p.Reduced, ""
+	m := locales.In(c.Locale())
 	if sv != nil {
 		sid = sv.Id
 	}
@@ -306,8 +305,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		lbl                                                  ToolCallLabel
 	}
 	rMemo := ui.NewMemo(func() rowSnap {
-		_ = a.Signals.Watch(kit.DomainChat)
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.Signals.Watch(kit.DomainChat), a.Signals.Watch(kit.DomainOverlays)
 		live, bgID := !tc.Done, ""
 		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
 			live, bgID = true, snap.ID
@@ -376,14 +374,12 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			if rs.bgLiveJobID != "" && a.host.OpenTasksPanel != nil {
 				a.host.OpenTasksPanel(rs.bgLiveJobID)
 				if cp != nil && cp.IsPopout() && a.Host.FocusMainWindow != nil {
-					if a.RT.HasDispatch() {
-						a.RT.Dispatch(func() {})
-					}
+					a.RT.Dispatch(func() {})
 					a.Host.FocusMainWindow()
 				}
 				return
 			}
-			shrinking := float32(0)
+			var shrinking float32
 			if tc.Expanded {
 				shrinking = collapseShrinkHeight(detailShown, detailBodyEl)
 			}

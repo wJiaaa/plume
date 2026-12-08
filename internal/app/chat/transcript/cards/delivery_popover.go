@@ -241,7 +241,7 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 			layout.NativeScroll(p, "delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
 				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: 4,
 			}, func() {
-				editor.DiffView(ds).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
+				editor.DiffView(kit.IsolatedDiffState(ds)).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
 			})
 		})
 	})

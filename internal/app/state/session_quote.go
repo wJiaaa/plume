@@ -267,6 +267,22 @@ type SelectionQuoteState struct {
 	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
 	ReadyAt                                  time.Time
 	LastQuote                                string
+	Tick                                     *ui.Signal[uint64]
+}
+
+// EnsureTick 惰性返回局部划词状态变化信号，避免每次鼠标按下/松手轰炸全局 DomainOverlays。
+func (s *SelectionQuoteState) EnsureTick() *ui.Signal[uint64] {
+	if s.Tick == nil {
+		s.Tick = ui.NewSignal[uint64](0)
+	}
+	return s.Tick
+}
+
+// Bump 递增局部划词状态版本号，仅通知本会话划词浮条。
+func (s *SelectionQuoteState) Bump() {
+	if s != nil && s.Tick != nil {
+		s.Tick.Set(s.Tick.Peek() + 1)
+	}
 }
 
 func (s *SelectionQuoteState) Dismiss() {
@@ -283,19 +299,11 @@ func (s *SelectionQuoteState) ObserveRootInput(ev ui.InputEvent, now time.Time, 
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		s.PrevSnapshot = SelectionQuoteSnapshot{
-			HasAnchor:     s.HasAnchor,
-			AnchorLocalX:  s.AnchorLocalX,
-			AnchorTopDocY: s.AnchorTopDocY,
-			AnchorSpanH:   s.AnchorSpanH,
-			ReadyAt:       s.ReadyAt,
-			Dismissed:     s.Dismissed,
+			HasAnchor: s.HasAnchor, AnchorLocalX: s.AnchorLocalX, AnchorTopDocY: s.AnchorTopDocY,
+			AnchorSpanH: s.AnchorSpanH, ReadyAt: s.ReadyAt, Dismissed: s.Dismissed,
 		}
-		s.ClickingCard = false
-		s.Pressing = false
-		s.HasAnchor = false
-		s.KeyboardPending = false
-		s.ReadyAt = time.Time{}
-		s.Dismissed = true
+		s.ClickingCard, s.Pressing, s.HasAnchor, s.KeyboardPending = false, false, false, false
+		s.ReadyAt, s.Dismissed = time.Time{}, true
 	case ui.InputPointerUp:
 		if s.ClickingCard {
 			s.ClickingCard = false

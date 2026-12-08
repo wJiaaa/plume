@@ -6,29 +6,27 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-var panelPopoutByCtx sync.Map
-
-func currentUIContextSafe() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
+func currentUIContextSafe() (c *ui.Context) { defer func() { _ = recover() }(); return ui.Current() }
 func currentLocaleSafe() string {
 	if c := currentUIContextSafe(); c != nil {
 		return c.Locale()
@@ -59,71 +57,117 @@ func (a *view) saveLightboxImageWithBytes(cur state.LightboxImage, raw []byte) {
 	if a.Host.SaveFileDialog == nil {
 		return
 	}
-	saveDlg, update := a.Host.SaveFileDialog, a.RT.Dispatch
-	defName := cur.Title
+	saveDlg, update, defName := a.Host.SaveFileDialog, a.RT.Dispatch, cur.Title
 	if defName == "" {
 		defName = "image.png"
 	}
 	go func() {
-		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       locales.LightboxSaveDialogTitle(),
-			DefaultPath: defName,
-		})
+		dst, err := saveDlg(mygo.SaveDialogOptions{Title: locales.LightboxSaveDialogTitle(), DefaultPath: defName})
 		if err != nil || strings.TrimSpace(dst) == "" {
 			return
 		}
 		if wErr := media.WriteFileAtomic(dst, raw, 0o644); wErr != nil {
-			update(func() {
-				a.PushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
-			})
+			update(func() { a.PushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"}) })
 			return
 		}
-		update(func() {
-			a.PushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
-		})
+		update(func() { a.PushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))}) })
 	}()
 }
 
-// BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到当前渲染窗口上下文，供弹出预览面板内的图片灯箱识别所属独立窗。
-func BindPanelPopoutPaneID(paneID string) {
-	c := currentUIContextSafe()
-	if c == nil {
-		return
+func (a *view) copyLightboxImage(cur state.LightboxImage, m locales.Messages) bool {
+	raw, err := a.readLightboxImageBytes(cur)
+	if err != nil {
+		a.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
+		return false
 	}
-	panelPopoutByCtx.Store(c, paneID)
-	ui.OnCleanup(func() {
-		panelPopoutByCtx.Delete(c)
-	})
+	if err := a.writeImageToClipboard(raw); err != nil {
+		if a.Host.SaveFileDialog != nil {
+			a.PushToast(ui.Toast{Title: m.LightboxCopyFallbackSaveToast()})
+			a.saveLightboxImageWithBytes(cur, raw)
+			return false
+		}
+		a.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
+		return false
+	}
+	return true
 }
 
-// WindowOverlayPaneID 返回当前渲染窗口的独立窗格 ID（同时支持独立会话窗与独立面板窗），主窗口返回空串。
-func WindowOverlayPaneID(a *state.App) string {
-	if a != nil {
-		if id := a.WindowPopoutPaneID(); id != "" {
-			return id
+func (a *view) openLightboxAnnotate(cur state.LightboxImage, m locales.Messages, openAnnotate func(string, bool, string)) {
+	src := cur.Path
+	if src == "" && cur.Data != "" {
+		src = "data:image/png;base64," + cur.Data
+	} else if cur.Root != "" {
+		rel, err := filepath.Rel(cur.Root, cur.Path)
+		if err != nil {
+			a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+			return
 		}
-	}
-	c := currentUIContextSafe()
-	if c == nil {
-		return ""
-	}
-	if v, ok := panelPopoutByCtx.Load(c); ok {
-		if id, ok := v.(string); ok {
-			return id
+		validated, err := markdown.FileImagePath(cur.Root, rel)
+		if err != nil {
+			a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+			return
 		}
+		src = validated
 	}
-	return ""
-}
-
-// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
-func BuildPanelWindowLightbox(a *state.App, h *Host, p theme.Palette, paneID string) {
-	ui.Overlay(func() {})
-	if a == nil || paneID == "" {
+	host := a.host.orEmpty()
+	if cur.OnAttach != nil && host.Annotate != nil {
+		deskannotate.OpenWithCallback(a.App, host.Annotate, src, a.ActiveSessionID(), cur.OnAttach)
 		return
 	}
-	(&view{App: a, host: h.orEmpty()}).buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
-		return lb != nil && len(lb.Images) > 0 && lb.PaneID == paneID
+	openAnnotate(src, cur.FromBubble, a.ActiveSessionID())
+}
+
+func (a *view) saveLightboxImage(cur state.LightboxImage, m locales.Messages) {
+	if a.Host.SaveFileDialog == nil {
+		return
+	}
+	raw, err := a.readLightboxImageBytes(cur)
+	if err != nil {
+		a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+		return
+	}
+	a.saveLightboxImageWithBytes(cur, raw)
+}
+
+func (a *view) buildLightboxPager(
+	p theme.Palette, winSize ui.Reader[ui.Size], curLB func() *state.ImageLightboxState,
+	idxSig *ui.Signal[int], leavingReader func() bool, bindFadeEffect func(ui.Element, bool),
+	stepIndex func(int), m locales.Messages, reduced bool,
+) {
+	glassPillBg, glassPillBorder, white := s.RGBA(20, 20, 22, 0.72), s.RGBA(255, 255, 255, 0.14), s.RGB(255, 255, 255)
+	pagerWrap := ui.Row().Key("lightbox-pager-wrap").Style(
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(22), s.Justify(s.Center),
+	).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+	bindFadeEffect(pagerWrap, false)
+	pagerWrap.Children(func() {
+		ui.Row().Key("lightbox-pager").Style(
+			s.Height(30), s.Padding(0, 12), s.Radius(15), s.Background(glassPillBg),
+			s.BorderWidth(1), s.BorderColor(glassPillBorder), s.Align(s.Center), s.Justify(s.Center),
+		).Children(func() {
+			ui.Text(func() string {
+				a.Signals.Watch(kit.DomainOverlays)
+				return fmt.Sprintf("%d / %d", idxSig.Get()+1, len(curLB().Images))
+			}).Style(s.FontSize(12.5), s.TextColor(s.RGBA(255, 255, 255, 0.88)), s.FontFeatures("tnum"), s.SingleLine(true))
+		})
 	})
+	navTopFn := func() s.Length { return s.Px(max(float32(60), (winSize.Get().Height-36)/2)) }
+	buildNavBtn := func(key string, isPrev bool, ic *ui.SVG, label string, delta int) {
+		sideAttr := s.Right(20)
+		if isPrev {
+			sideAttr = s.Left(20)
+		}
+		btn := ui.ButtonBase().Key(key).Style(
+			s.Position(s.Absolute), sideAttr, s.Top(navTopFn), s.Width(36), s.Height(36), s.Radius(18),
+			s.Background(glassPillBg), s.BorderWidth(1), s.BorderColor(glassPillBorder),
+			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.24))),
+		).Group().Label(label).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+		p.Hover(btn)
+		bindFadeEffect(btn, false)
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, white, reduced) })
+		btn.OnClick(func() { stepIndex(delta) })
+	}
+	buildNavBtn("lightbox-prev", true, icons.ChevronLeft, m.LightboxPrev(), -1)
+	buildNavBtn("lightbox-next", false, icons.Chevron, m.LightboxNext(), 1)
 }
 
 func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error) {
@@ -230,28 +274,31 @@ func (a *view) markdownImageSourceState(root, path string) (source ui.ImageSourc
 	if entry.Loading {
 		return nil, true
 	}
+	decode := func(raw []byte) (ui.ImageSource, error) {
+		if !llm.IsImageDimensionsSafe(raw) && !bytes.HasPrefix(bytes.ToLower(bytes.TrimSpace(raw)), []byte("<svg")) {
+			return nil, os.ErrInvalid
+		}
+		return ui.DecodeImage(raw)
+	}
 	if !a.RT.HasDispatch() {
-		raw, err := os.ReadFile(clean)
-		if err == nil {
-			entry.Source, err = ui.DecodeImage(raw)
+		if raw, err := os.ReadFile(clean); err == nil {
+			entry.Source, _ = decode(raw)
 		}
-		if entry.Source == nil {
-			entry.Failed = true
-		}
+		entry.Failed = entry.Source == nil
 		return entry.Source, false
 	}
 	entry.Loading = true
 	update := a.RT.Dispatch
 	go func() {
-		raw, err := os.ReadFile(clean)
 		var src ui.ImageSource
-		if err == nil {
-			src, err = ui.DecodeImage(raw)
+		var err error
+		if raw, rErr := os.ReadFile(clean); rErr == nil {
+			src, err = decode(raw)
+		} else {
+			err = rErr
 		}
 		update(func() {
-			entry.Loading = false
-			entry.Source = src
-			entry.Failed = src == nil || err != nil
+			entry.Loading, entry.Source, entry.Failed = false, src, src == nil || err != nil
 			a.Signals.Notify(kit.DomainOverlays)
 		})
 	}()
@@ -319,6 +366,9 @@ func (a *view) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
 		raw, err := base64.StdEncoding.DecodeString(rawB64)
 		if err != nil {
 			return nil, err
+		}
+		if !llm.IsImageDimensionsSafe(raw) {
+			return nil, os.ErrInvalid
 		}
 		return ui.DecodeBitmap(raw)
 	}

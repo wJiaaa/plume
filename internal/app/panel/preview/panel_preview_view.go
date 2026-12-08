@@ -335,7 +335,7 @@ func (a *view) renderPreviewEditor(tab *state.PanelTab, st *state.PreviewPanelSt
 	st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
 	st.Ed.SoftWrap = st.Wrap
 	a.applyPreviewRevealHighlight(st, p)
-	editor.View(st.Ed).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
+	editor.View(kit.PrepareEditorMount(st.Ed)).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
 }
 
 func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {

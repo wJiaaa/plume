@@ -321,7 +321,7 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 					boxAttrs = append(boxAttrs, s.MaxHeight(210))
 				}
 				ui.Box().Key(paneScopedKey(cp, "approval-diffbox-"+req.ID)).Style(boxAttrs...).Children(func() {
-					editor.DiffView(pa.DiffState).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...)
+					editor.DiffView(kit.IsolatedDiffState(pa.DiffState)).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...)
 				})
 			} else if req.Detail != "" {
 				if req.ToolName == "bash" {

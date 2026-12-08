@@ -128,6 +128,7 @@ type PendingAttachment struct {
 	Truncated  bool
 	TotalChars int
 	ImageOnly  bool
+	Loading    bool
 }
 
 // AttachmentChipSessionState 维护当前草稿内联芯片的撤销暂存池、已落位集合与顶部图片条滚动状态。

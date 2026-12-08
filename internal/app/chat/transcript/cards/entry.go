@@ -20,19 +20,20 @@ import (
 
 // Host 定义交付卡片、工具媒体条、协作跳转与待办卡片所需的最小跨大域回调契约。
 type Host struct {
-	BuildMarkdown         func(key, text, docDir string, p theme.Palette)
-	CarryOnSession        func(sessionID, prompt string)
-	ContinueCurrent       func()
-	ContinueSession       func(sessionID string)
-	MediaThumbBitmapState func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
-	OpenFilePreview       func(filePath string)
-	OpenReviewPanel       func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
-	OpenSession           func(sessionID string)
-	PlumeEditorTheme      func(p theme.Palette, bg s.Color) *editor.Theme
-	RequestDeliveryUndo   func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
-	RetryTurnFromTodo     func()
-	StopCurrent           func()
-	StopSession           func(sessionID string)
+	BuildMarkdown               func(key, text, docDir string, p theme.Palette)
+	CarryOnSession              func(sessionID, prompt string)
+	ContinueCurrent             func()
+	ContinueSession             func(sessionID string)
+	MediaThumbBitmapState       func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
+	MediaInlineThumbBitmapState func(relOrAbsPath, dataB64, mediaType string, maxSide int) (ui.ImageSource, bool)
+	OpenFilePreview             func(filePath string)
+	OpenReviewPanel             func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
+	OpenSession                 func(sessionID string)
+	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme
+	RequestDeliveryUndo         func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
+	RetryTurnFromTodo           func()
+	StopCurrent                 func()
+	StopSession                 func(sessionID string)
 }
 
 func (h *Host) orEmpty() *Host {

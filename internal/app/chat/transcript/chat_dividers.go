@@ -179,9 +179,15 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 	ui.DynamicOn(specialMemo.Get, func(isSpecial bool) {
 		if !isSpecial {
 			chattools.BuildToolGroupForLive(a.App, a.host.Tools, view, cp, groupKey, readMembers, readTailLive, p)
-			ui.Dynamic(func() {
+			mediaSig := ui.NewMemo(func() string {
 				a.watchDomains(kit.DomainChat)
-				cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, readMembers(), p)
+				return cards.ToolMediaStripSignature(view, readMembers(), nil)
+			})
+			ui.DynamicOn(mediaSig.Get, func(sig string) {
+				if sig == "" {
+					return
+				}
+				cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, ui.Untrack(readMembers), p)
 			})
 			return
 		}

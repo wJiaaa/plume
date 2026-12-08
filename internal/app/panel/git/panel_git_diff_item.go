@@ -211,11 +211,12 @@ func (a *view) buildGitDiffFileBody(tabID int, st *state.GitPanelState, item git
 				entry.DiffState.RenderAnnotation = nil
 			}
 			dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, item.Key, entry.Gen)
+			ds := kit.IsolatedDiffState(entry.DiffState)
+			entry.DiffState = ds
 			if entry.Fit {
-				editor.DiffView(entry.DiffState).Key(dvKey).Style(s.Width(s.Fill))
+				editor.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill))
 			} else {
 				box := ui.Box().Key(dvKey+"-box").Style(s.Width(s.Fill), s.Height(420), s.Overflow(s.Clip))
-				ds := entry.DiffState
 				kit.GuardNestedEditorScroll(box, ds.ScrollY)
 				box.Children(func() {
 					editor.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill), s.Height(s.Fill))

@@ -45,7 +45,7 @@ func observeSelQuote(q *state.SelectionQuoteState, ev ui.InputEvent, now time.Ti
 }
 
 func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
-	now, lineH, changed := ui.Current().Now(), a.Prefs.FontSizeValue()*1.6, false
+	now, lineH := ui.Current().Now(), a.Prefs.FontSizeValue()*1.6
 	seen, hitPane := map[*state.SessionView]bool{}, a.PaneAtPoint(ev.X, ev.Y)
 	for _, cp := range a.VisiblePanes() {
 		sv := a.ViewForPane(cp)
@@ -53,13 +53,14 @@ func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
 			continue
 		}
 		seen[sv] = true
-		changed = observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) || changed
+		if observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) {
+			sv.SelQuote.Bump()
+		}
 	}
 	if sv := a.CurrentView(); sv != nil && !seen[sv] {
-		changed = observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) || changed
-	}
-	if changed {
-		a.Signals.Notify(kit.DomainOverlays)
+		if observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) {
+			sv.SelQuote.Bump()
+		}
 	}
 }
 
@@ -68,7 +69,7 @@ func (a *view) observeSelectionQuotePopoutInput(sw *state.SessionPopoutWindow, e
 		return
 	}
 	if observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.Prefs.FontSizeValue()*1.6) {
-		a.Signals.Notify(kit.DomainOverlays)
+		sw.Viewport.SelQuote.Bump()
 	}
 }
 
@@ -132,7 +133,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 	}
 	if !q.ReadyAt.IsZero() && now.Before(q.ReadyAt) {
 		cancel := c.After(max(time.Millisecond, q.ReadyAt.Sub(now)), func() {
-			a.Signals.Notify(kit.DomainOverlays)
+			q.Bump()
 		})
 		ui.OnCleanup(cancel)
 		return
@@ -195,7 +196,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 	q.LastQuote = selectedQuote
 	dismiss := func() {
 		vp.SelQuote.Dismiss()
-		a.Signals.Notify(kit.DomainOverlays)
+		vp.SelQuote.Bump()
 	}
 	ui.Overlay(func() {
 		target := ui.Box().Key(paneScopedKey(cp, "selection-quote-anchor")).Style(

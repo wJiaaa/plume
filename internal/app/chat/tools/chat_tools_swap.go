@@ -381,3 +381,8 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	}
 	return false
 }
+
+type groupBadgeSig struct {
+	ids string
+	ws  int
+}
