@@ -329,15 +329,6 @@ func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord)
 	return orderRosterTasks(tasks)[0]
 }
 
-func (p *Plugin) avatarMapFor(cwd string) map[string]display.Avatar {
-	reg := p.Registry()
-	if reg == nil {
-		return nil
-	}
-	records, _ := reg.Definitions().List(cwd, p.availableToolOptions())
-	return avatarMapFromRecords(records)
-}
-
 func avatarMapFromRecords(records []domain.AgentRecord) map[string]display.Avatar {
 	seeds := make([]display.AvatarSeed, len(records))
 	for i, rec := range records {

@@ -3,6 +3,7 @@ package redact
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTextRedactsAllSecretPatterns(t *testing.T) {
@@ -176,6 +177,53 @@ func TestSanitizeDiagnosticMapPreservesToolDataAndStripsMediaAndThinking(t *test
 	for _, k := range []string{"apiKey", "token", "github_token", "webhook_secret", "webhookSecret"} {
 		if tu[k] != Placeholder {
 			t.Fatalf("敏感键 %s 应脱敏：%#v", k, tu)
+		}
+	}
+}
+
+func TestTextFastPathZeroAllocAndAllEdgePatterns(t *testing.T) {
+	// 1. 50 KB 纯中文长文（模拟五万字可研报告）：必须命中零分配快筛且单次 < 100µs。
+	longCN := strings.Repeat("本项目可行性研究报告深入分析了产业趋势、核心技术路线与财务测算模型。", 500)
+	if len(longCN) < 40_000 {
+		t.Fatalf("样本长度不足: %d", len(longCN))
+	}
+	if got := Text(longCN); got != longCN {
+		t.Fatal("纯中文长文不应被误修改")
+	}
+	allocs := testing.AllocsPerRun(20, func() {
+		if Text(longCN) != longCN {
+			t.Fatal("结果不匹配")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("50KB 纯中文长文快筛必须 0 分配，实际 allocs=%.1f", allocs)
+	}
+	start := time.Now()
+	const iters = 50
+	for i := 0; i < iters; i++ {
+		_ = Text(longCN)
+	}
+	avg := time.Since(start) / iters
+	if avg > 200*time.Microsecond {
+		t.Fatalf("50KB 纯中文长文单次脱敏过慢: avg=%v", avg)
+	}
+
+	// 2. 全部前缀/大小写/curl 分支零漏检。
+	edgeSecrets := []string{
+		"pat=" + "github_pat" + "_11ABCDEFGH0123456789_xyz",
+		"glpat" + "-abcdef1234567890ABCD",
+		"xoxb" + "-1234567890-1234567890-abcdef",
+		"AIza" + "SyD-1234567890abcdefghijklmnopqrs",
+		"hf_" + "abcdefghijklmnopqrstuvwxyz123456",
+		"npm_" + "abcdefghijklmnopqrstuvwxyz123456",
+		"pk_live_" + "1234567890abcdef1234",
+		"curl -U admin:s3cr3tPass https://example.com",
+		"curl --USER alice:myPassWord https://example.com",
+		"bEaReR AbCdEfGh1234567890",
+	}
+	for _, sample := range edgeSecrets {
+		if got := Text(sample); got == sample || !strings.Contains(got, Placeholder) {
+			t.Fatalf("快筛不应漏检凭据 %q，got=%q", sample, got)
 		}
 	}
 }

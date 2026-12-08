@@ -184,18 +184,19 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 				return cards.ToolMediaStripSignature(view, readMembers(), nil)
 			})
 			ui.DynamicOn(mediaSig.Get, func(sig string) {
-				if sig == "" {
-					return
+				if sig != "" {
+					cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, ui.Untrack(readMembers), p)
 				}
-				cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, ui.Untrack(readMembers), p)
 			})
 			return
 		}
-		ui.Dynamic(func() {
+		specialSig := ui.NewMemo(func() uint64 {
 			a.watchDomains(kit.DomainChat, kit.DomainPlugins)
-			members := readMembers()
-			tailLive := readTailLive != nil && readTailLive()
-			width := readWidth()
+			return a.specialToolGroupSig(cp, sid, view, readMembers(), readTailLive != nil && readTailLive(), readWidth())
+		})
+		ui.DynamicOn(specialSig.Get, func(uint64) {
+			members, width := ui.Untrack(readMembers), ui.Untrack(readWidth)
+			tailLive := readTailLive != nil && ui.Untrack(readTailLive)
 			hasPlugin, _ := a.hasSpecialToolGroupMembers(cp, sid, members, width)
 			msgs := locales.In(ui.Current().Locale())
 			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {

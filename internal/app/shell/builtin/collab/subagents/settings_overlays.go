@@ -4,6 +4,7 @@ package subagents
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -370,4 +371,23 @@ func (p *Plugin) buildDeleteConfirmDialog(pal theme.Palette, sm settingsMsg, cwd
 			p.bumpUI(kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 		},
 	})
+}
+
+// avatarMapFor 仅读取角色名称与头像并按 cwd + 定义版本号 + 2s TTL 缓存，彻底避免渲染热路径生成全仓工具 Schema。
+func (p *Plugin) avatarMapFor(cwd string) map[string]display.Avatar {
+	reg := p.Registry()
+	if reg == nil {
+		return nil
+	}
+	defs := reg.Definitions()
+	ver, now := defs.DefinitionVersion(), time.Now()
+	if p.ui != nil && p.ui.avatarCache != nil && p.ui.avatarCacheCWD == cwd && p.ui.avatarCacheVer == ver && now.Sub(p.ui.avatarCacheAt) < 2*time.Second {
+		return p.ui.avatarCache
+	}
+	records, _ := defs.List(cwd, nil)
+	out := avatarMapFromRecords(records)
+	if p.ui != nil {
+		p.ui.avatarCacheCWD, p.ui.avatarCacheVer, p.ui.avatarCacheAt, p.ui.avatarCache = cwd, ver, now, out
+	}
+	return out
 }

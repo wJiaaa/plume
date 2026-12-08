@@ -181,11 +181,16 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
+	runUpdate := d.Update
+	if runUpdate == nil {
+		runUpdate = d.UpdateAndNotify
+	}
+	var lastTextNotify, lastThinkNotify time.Time
 	cb.OnText = func(delta string) {
 		if delta != "" && d.Host != nil && d.Host.OnAssistantDelta != nil && d.SessionID != "" {
 			d.Host.OnAssistantDelta(d.SessionID, delta)
 		}
-		d.UpdateAndNotify(func() {
+		runUpdate(func() {
 			cur := *d.CurReply
 			hadRetry, firstWord := cur.Retry != nil || len(cur.Retries) > 0, cur.FirstWordAt.IsZero()
 			cur.Retry = nil
@@ -199,13 +204,11 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			beforeUnread := d.View.UnreadWhileAway
 			recordUnread(d)
 			cur.SyncStream(true)
-			if cur.Stream == nil || firstWord || hadRetry || d.View.UnreadWhileAway != beforeUnread {
-				notifyDomains(d.App, kit.DomainChat)
-			}
+			notifyStreamDelta(d.App, d.SessionID, cur, firstWord || hadRetry || d.View.UnreadWhileAway != beforeUnread, nowDelta, &lastTextNotify)
 		})
 	}
 	cb.OnThinking = func(delta string) {
-		d.UpdateAndNotify(func() {
+		runUpdate(func() {
 			cur := *d.CurReply
 			hadRetry, firstThink := cur.Retry != nil || len(cur.Retries) > 0, cur.ThinkingStartedAt.IsZero()
 			cur.Retry = nil
@@ -216,9 +219,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			}
 			cur.ProgressAt, cur.Thinking = nowDelta, cur.Thinking+delta
 			cur.SyncStream(true)
-			if cur.Stream == nil || firstThink || hadRetry {
-				notifyDomains(d.App, kit.DomainChat)
-			}
+			notifyStreamDelta(d.App, d.SessionID, cur, firstThink || hadRetry, nowDelta, &lastThinkNotify)
 		})
 	}
 }
@@ -245,11 +246,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			for _, tc := range (*d.CurReply).ToolCalls {
 				if tc.Id == id {
 					pathJustFound := tc.AppendPartialInput(partialJSON)
-					// 流式参数碎片仅在首次解析出路径或距上次通知 ≥120ms 时才节流通知 UI，彻底防止每 token 广播风暴打爆主线程。
-					if pathJustFound || tc.LastDeltaNotifyAt.IsZero() || now.Sub(tc.LastDeltaNotifyAt) >= 120*time.Millisecond {
-						tc.LastDeltaNotifyAt = now
-						notifyDomains(d.App, kit.DomainChat)
-					}
+					notifyToolDelta(d.App, d.SessionID, pathJustFound && isTurnSessionVisible(d.App, d.SessionID), now, &tc.LastDeltaNotifyAt)
 					return
 				}
 			}
@@ -301,10 +298,14 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnToolOutputDelta = func(id, chunk string) {
-		d.UpdateAndNotify(func() {
+		runUpdate := d.Update
+		if runUpdate == nil {
+			runUpdate = d.UpdateAndNotify
+		}
+		runUpdate(func() {
 			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, id); tc != nil && len(tc.LiveOutput) < 24*1024 {
 				tc.LiveOutput += chunk
-				notifyDomains(d.App, kit.DomainChat)
+				notifyToolDelta(d.App, d.SessionID, false, time.Now(), &tc.LastDeltaNotifyAt)
 			}
 		})
 	}

@@ -352,3 +352,45 @@ func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *s
 		a.HoldTranscriptFor(cp, view, now, shrinking)
 	})
 }
+
+// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，避免后台子代理广播导致插件卡片重建。
+func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool, width float32) uint64 {
+	var h uint64 = 14695981039346656037
+	mix := func(v uint64) { h = (h ^ v) * 1099511628211 }
+	mixStr := func(s string) {
+		mix(uint64(len(s)))
+		for i := 0; i < len(s); i++ {
+			h = (h ^ uint64(s[i])) * 1099511628211
+		}
+	}
+	mix(uint64(len(members))<<32 | uint64(uint32(int32(width))))
+	if tailLive {
+		mix(1)
+	}
+	for _, mb := range members {
+		if mb.ThinkingMsg != nil {
+			mix(uint64(mb.ThinkingMsg.Id)<<32 | uint64(len(mb.ThinkingMsg.Thinking)))
+			if mb.ThinkingLive {
+				mix(7)
+			}
+		}
+		tc := mb.Call
+		if tc == nil {
+			continue
+		}
+		for _, s := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
+			mixStr(s)
+		}
+		hasContrib := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, tc, width)) != nil
+		for i, b := range [4]bool{tc.Pending, tc.Done, tc.IsError, hasContrib} {
+			if b {
+				mix(uint64(11 + i*2))
+			}
+		}
+		mix(uint64(len(tc.Input))<<32 | uint64(len(tc.PartialInput)))
+		mix(uint64(len(tc.Result))<<32 | uint64(len(tc.LiveOutput)))
+		mix(uint64(len(tc.Details)))
+	}
+	mixStr(cards.ToolMediaStripSignature(view, members, nil))
+	return h
+}

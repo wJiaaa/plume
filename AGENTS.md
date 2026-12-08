@@ -76,7 +76,10 @@
 2. **并发与时钟**：后台协程必须绑定 `context.Context` 或显式停止通道，确保进程退出可回收无泄漏；轮询优先使用 `time.Ticker` 配合 `select <-ctx.Done()`，避免裸 `time.Sleep`。
 3. **测试无 Magic Sleep**：测试同步等待异步状态时必须使用通道信号或有界条件轮询（`waitUntil` / `applyUntil`），禁止用固定 `time.Sleep` 猜测异步完成时间。
 4. **缺陷修复必须带先红后绿回归测试**：修复逻辑/并发/UI 视觉缺陷时，必须补充在旧代码上会失败、在新代码上稳定通过的自动化测试（并发修复对**受影响子包**跑通 `go test -race -count=3 ./<pkg>`，不必动辄全仓 `make race`；涉及像素外观/重叠/浮层/暗黑渲染的 UI 缺陷必须补充真渲染回归测试，如 [regression_ui_smoke_test.go](internal/app/shell/regression_ui_smoke_test.go)）。
-5. **协作合并对齐纪律（Merge Parity Gate）**：
+5. **零干扰后台 E2E 交互验证纪律**：
+   - **严禁抢占用户鼠标、键盘焦点与前台桌面**：所有端到端交互测试与截图核验严禁使用 `CGEvent`、`osascript`、`cliclick`、前台窗口置顶或屏幕区域截屏等任何干扰用户正常工作的手段。
+   - **统一使用 Plume 原生后台自动化引擎（`-tags=e2e` + `PLUME_MYGO_HOME` + `PLUME_E2E_HIDDEN=1` + `MYGO_AUTOMATION`）**：经独立临时 `-tags=e2e` 二进制（绝不污染正式 `make build` 发布产物）与 [scripts/e2e/bg_driver.py](scripts/e2e/bg_driver.py) 在隔离数据目录后台隐藏启动，直接经 `MYGO_AUTOMATION` Unix Socket 进程内驱动 `tree`/`act`/`input`/`wheel`/`idle`/`capture`（`w.CapturePage()` 抓真实 Metal 帧 PNG），实现 **0 抢鼠标、0 抢焦点、0 污染用户数据** 且完整覆盖全交互态。
+6. **协作合并对齐纪律（Merge Parity Gate）**：
    - 合入远端/队友新提交前，必须先读完 `git log <base>..<theirs>` 逐条理解对方的功能变更与删除意图（例如对方刻意删除的分区、调整的默认偏好与新增防回归测试）。
    - **严禁为了解决合并冲突而反改、削弱或删除队友已有的防回归测试断言**；若双方产品意图存在真实冲突，必须先与用户明确拍板再落地。
    - 合并完成后必须按模块核对 `git diff <theirs> HEAD`，验证未回退对方已修复的缺陷或破坏既有 UI/默认偏好，并通过 `make check && make race-changed && make build` 真机冒烟后再推送（若涉及跨大域并发重构再补全仓 `make race`）。
@@ -124,8 +127,9 @@ make check-full
 make race
 make build
 
-# 按需：8 屏无头视觉快照拼图 / 安装轻量 pre-push 钩子
+# 按需：8 屏无头视觉快照拼图 / 零干扰后台 E2E 冒烟 / 安装轻量 pre-push 钩子
 make snapshots
+python3 scripts/e2e/bg_driver.py smoke --out /tmp/plume-e2e-smoke
 make install-hooks
 ```
 

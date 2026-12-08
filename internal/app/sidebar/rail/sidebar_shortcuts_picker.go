@@ -48,6 +48,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(p theme.Palette, anchor ui.Eleme
 		Surface:   kit.PopoverSurfaceMenu,
 		Role:      ui.RoleDialog,
 		Label:     "自定义侧栏导航",
+		NoExit:    true,
 		OnClose:   a.closeUnifiedNavCustomizer,
 	}
 	if !anchor.Valid() {
@@ -179,6 +180,8 @@ func (a *view) buildNavPinnedRow(
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			})
+		} else {
+			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true))
 		}
 		if idx < total-1 {
 			a.buildNavRowMiniIcon(p, rowKey+"-down", icons.ChevronDown, "下移 "+it.Title, false, reduced, func() {
@@ -190,6 +193,8 @@ func (a *view) buildNavPinnedRow(
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			})
+		} else {
+			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true))
 		}
 
 		// 显式跨区迁移（仅在插件 NavPlacement 允许目标槽位时展示）

@@ -333,6 +333,10 @@ type panelUIState struct {
 	headerAnchors   map[string]*ui.Element
 	barAnchors      map[string]*ui.Element
 	emptyScrolls    map[string]*ui.ScrollState
+	avatarCacheCWD  string
+	avatarCacheVer  uint64
+	avatarCacheAt   time.Time
+	avatarCache     map[string]display.Avatar
 }
 
 func newPanelUIState() *panelUIState {

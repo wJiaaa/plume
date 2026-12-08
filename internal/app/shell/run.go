@@ -189,6 +189,7 @@ func Run() {
 			TitleBarHeight: int(kit.NativeHeaderHeight),
 			// 打开在上次关掉的位置。
 			StateKey: "main",
+			Hidden:   os.Getenv("PLUME_E2E_HIDDEN") == "1",
 			Content:  ui.View(a.view),
 		}
 		if runtime.GOOS == "darwin" {
