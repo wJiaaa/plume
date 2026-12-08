@@ -31,13 +31,13 @@ func registerSessionHandlers(r *capimpl.Router, deps Deps) {
 		return
 	}
 	h := &sessionHandler{deps: deps}
-	r.RegisterExtra(pluginapi.CapSessionsRead, h.handleRead)
-	r.RegisterExtra(pluginapi.CapSessionsWrite, h.handleWrite)
-	r.RegisterExtra(pluginapi.CapSessionsSubsession, h.handleSubsession)
-	r.RegisterExtra(pluginapi.CapBgJobsTrack, h.handleBgJobsTrack)
-	r.RegisterExtra(pluginapi.CapWakeupsSchedule, h.handleWakeupsSchedule)
-	r.RegisterExtra(pluginapi.CapDeliverySend, h.handleDeliverySend)
-	r.RegisterExtra(pluginapi.CapParentEnqueue, h.handleParentEnqueue)
+	registerAudited(r, deps, pluginapi.CapSessionsRead, h.handleRead)
+	registerAudited(r, deps, pluginapi.CapSessionsWrite, h.handleWrite)
+	registerAudited(r, deps, pluginapi.CapSessionsSubsession, h.handleSubsession)
+	registerAudited(r, deps, pluginapi.CapBgJobsTrack, h.handleBgJobsTrack)
+	registerAudited(r, deps, pluginapi.CapWakeupsSchedule, h.handleWakeupsSchedule)
+	registerAudited(r, deps, pluginapi.CapDeliverySend, h.handleDeliverySend)
+	registerAudited(r, deps, pluginapi.CapParentEnqueue, h.handleParentEnqueue)
 }
 
 func (h *sessionHandler) requireStore() (*session.Store, error) {

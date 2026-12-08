@@ -103,19 +103,19 @@ type DesktopOps interface {
 
 func registerDesktopHandlers(r *capimpl.Router, deps Deps) {
 	ops := deps.DesktopOps
-	r.RegisterExtra(pluginapi.CapGlobalShortcut, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	registerAudited(r, deps, pluginapi.CapGlobalShortcut, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleGlobalShortcut(ctx, ops, req)
 	})
-	r.RegisterExtra(pluginapi.CapScreenCapture, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	registerAudited(r, deps, pluginapi.CapScreenCapture, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleScreenCapture(ctx, ops, req)
 	})
-	r.RegisterExtra(pluginapi.CapScreenPin, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	registerAudited(r, deps, pluginapi.CapScreenPin, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleScreenPin(ctx, ops, req)
 	})
-	r.RegisterExtra(pluginapi.CapClipboardWrite, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	registerAudited(r, deps, pluginapi.CapClipboardWrite, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleClipboardWrite(ctx, ops, req)
 	})
-	r.RegisterExtra(pluginapi.CapFilesExport, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	registerAudited(r, deps, pluginapi.CapFilesExport, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleFilesExport(ctx, ops, req)
 	})
 }

@@ -61,10 +61,10 @@ func TestEngineHubCommandsForCWDAndInvalidation(t *testing.T) {
 	if _, err := hub.SyncPluginEngines("com.plumeai.codex", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}}); err != nil {
 		t.Fatal(err)
 	}
-	_ = hub.ListEngineProviders(context.Background())
+	_ = hub.AllEngineModels()
 
 	provID := EngineProviderID("com.plumeai.codex", "codex")
-	initial := hub.CommandsForCWD(provID, "com.plumeai.codex", "/ws/proj-a")
+	initial := hub.SlashCommands(provID, "/ws/proj-a")
 	if len(initial) != 1 || initial[0].Name != "global-cmd" {
 		t.Fatalf("expected non-blocking global fallback on first miss, got %+v", initial)
 	}
@@ -121,7 +121,7 @@ func TestEngineHubCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T)
 	}
 	hub := NewEngineHub(nil, fInv)
 	_, _ = hub.SyncPluginEngines("legacy.plug", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
-	_ = hub.ListEngineProviders(context.Background())
+	_ = hub.AllEngineModels()
 	provID := EngineProviderID("legacy.plug", "codex")
 	for range 5 {
 		got := hub.CommandsForCWD(provID, "legacy.plug", "/ws/p1")
@@ -153,7 +153,7 @@ func TestEngineHubCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T)
 	}
 	hub2 := NewEngineHub(nil, inv2)
 	_, _ = hub2.SyncPluginEngines("old.plug", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
-	_ = hub2.ListEngineProviders(context.Background())
+	_ = hub2.AllEngineModels()
 	prov2 := EngineProviderID("old.plug", "codex")
 	_ = hub2.CommandsForCWD(prov2, "old.plug", "/ws/p2")
 	<-invDone

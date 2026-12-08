@@ -1,11 +1,13 @@
-// steward_ops.go 实现 Steward 独占代管能力（session.manage）的强制来源标注与永禁 always_allow 安全门禁。
+// steward_ops.go 实现 Steward 独占代管能力（session.manage）、只读脱敏 engine.list 能力与统一审计日志包装。
 package capext
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -22,7 +24,150 @@ func registerStewardHandlers(r *capimpl.Router, deps Deps) {
 		return
 	}
 	h := &stewardHandler{ops: deps.StewardOps}
-	r.RegisterExtra(pluginapi.CapSessionManage, h.handleManage)
+	registerAudited(r, deps, pluginapi.CapSessionManage, h.handleManage)
+}
+
+func registerEngineListHandler(r *capimpl.Router, deps Deps) {
+	if r == nil {
+		return
+	}
+	registerAudited(r, deps, CapEngineList, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleEngineList(ctx, deps, req)
+	})
+}
+
+func registerAudited(r *capimpl.Router, deps Deps, cap pluginapi.Capability, h capgate.Handler) {
+	if r == nil {
+		return
+	}
+	if deps.AuditLog == nil {
+		r.RegisterExtra(cap, h)
+		return
+	}
+	r.RegisterExtra(cap, wrapAudit(r, deps, cap, h))
+}
+
+func wrapAudit(r *capimpl.Router, deps Deps, cap pluginapi.Capability, h capgate.Handler) capgate.Handler {
+	return func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		res, err := h(ctx, req)
+		turnID := strings.TrimSpace(req.CallID)
+		sessionID := strings.TrimSpace(req.SessionID)
+		if tc, ok := r.LookupCall(req.CallID); ok && tc != nil {
+			if strings.TrimSpace(tc.TurnID) != "" {
+				turnID = strings.TrimSpace(tc.TurnID)
+			}
+			if strings.TrimSpace(tc.SessionID) != "" {
+				sessionID = strings.TrimSpace(tc.SessionID)
+			}
+		}
+		rootSessionID := sessionID
+		if sessionID != "" && deps.Store != nil {
+			if resolved, rerr := deps.Store.RootSessionID(ctx, sessionID); rerr == nil && strings.TrimSpace(resolved) != "" {
+				rootSessionID = strings.TrimSpace(resolved)
+			}
+		}
+		entry := AuditEntry{
+			PluginID:      sanitizeAuditField(req.Caller.PluginID),
+			Capability:    string(cap),
+			Action:        sanitizeAuditField(req.Action),
+			TurnID:        sanitizeAuditField(turnID),
+			SessionID:     sanitizeAuditField(sessionID),
+			RootSessionID: sanitizeAuditField(rootSessionID),
+			OK:            err == nil,
+		}
+		if err != nil {
+			var perr *pluginapi.Error
+			if errors.As(err, &perr) && perr != nil {
+				entry.ErrorCode = string(perr.Code)
+				entry.ErrorSummary = sanitizeEngineText(perr.Message)
+			} else {
+				entry.ErrorSummary = sanitizeEngineText(err.Error())
+			}
+		}
+		deps.AuditLog(entry)
+		return res, err
+	}
+}
+
+func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json.RawMessage, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	pluginID := strings.TrimSpace(req.Caller.PluginID)
+	if !IsSafeID(pluginID) {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "engine.list requires valid caller pluginId")
+	}
+	if !hasCapGrant(req.Caller.Capabilities, CapEngineList) {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, `capability "engine.list" is not granted`)
+	}
+	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "list" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown engine.list action %q", req.Action))
+	}
+	var in struct {
+		IncludeModels *bool  `json:"includeModels,omitempty"`
+		AgentID       string `json:"agentId,omitempty"`
+	}
+	if err := DecodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	filterAgentID := strings.TrimSpace(in.AgentID)
+	if len(filterAgentID) > 128 || strings.ContainsRune(filterAgentID, 0) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid engine.list agentId")
+	}
+	if deps.Agents == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "engine registry is not configured")
+	}
+	includeModels := in.IncludeModels == nil || *in.IncludeModels
+	agents := deps.Agents.ListAgents()
+	items := make([]EngineListItem, 0, len(agents))
+	for _, a := range agents {
+		if filterAgentID != "" && a.ID != filterAgentID {
+			continue
+		}
+		cachedModels := deps.Agents.CachedModelsForAgent(a.ID)
+		modelCount := max(a.ModelCount, len(cachedModels))
+		var summaries []EngineModelSummary
+		if includeModels && len(cachedModels) > 0 {
+			summaries = make([]EngineModelSummary, 0, len(cachedModels))
+			for _, m := range cachedModels {
+				summaries = append(summaries, EngineModelSummary{
+					ModelID:          strings.TrimSpace(m.Model.ModelID),
+					Name:             sanitizeEngineText(m.Model.Name),
+					ContextWindow:    m.Model.ContextWindow,
+					MaxOutputTokens:  m.Model.MaxOutputTokens,
+					SupportsThinking: m.Model.SupportsThinking,
+					SupportsImages:   m.Model.SupportsImages,
+					SupportsTools:    m.Model.SupportsTools,
+				})
+			}
+		}
+		items = append(items, EngineListItem{
+			ID:           a.ID,
+			PluginID:     a.PluginID,
+			EngineID:     a.EngineID,
+			Builtin:      a.Builtin,
+			DisplayName:  sanitizeEngineText(a.DisplayName),
+			Description:  sanitizeEngineText(a.Description),
+			Icon:         sanitizeEngineText(a.Icon),
+			ModelMode:    a.ModelMode,
+			Capabilities: a.Capabilities,
+			NativeTools:  slices.Clone(a.NativeTools),
+			Status:       string(a.Status),
+			ModelCount:   modelCount,
+			Models:       summaries,
+			ErrorSummary: sanitizeEngineText(a.LastError),
+		})
+	}
+	return MarshalJSON(map[string]any{"agents": items, "total": len(items)})
+}
+
+func hasCapGrant(grants []pluginapi.CapabilityGrant, want pluginapi.Capability) bool {
+	for _, g := range grants {
+		if g.Name == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *stewardHandler) handleManage(ctx context.Context, req capgate.Request) (json.RawMessage, error) {

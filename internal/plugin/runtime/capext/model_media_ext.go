@@ -37,11 +37,11 @@ func registerModelMediaExtHandlers(r *capimpl.Router, deps Deps) {
 		return
 	}
 	gw := &extGateway{r: r, deps: deps}
-	r.RegisterExtra(pluginapi.CapModelComplete, gw.handleModelComplete)
-	r.RegisterExtra(pluginapi.CapModelImage, gw.handleModelImage)
-	r.RegisterExtra(pluginapi.CapUsageScan, gw.handleUsageScan)
-	r.RegisterExtra(pluginapi.CapMediaRW, gw.handleMediaRW)
-	r.RegisterExtra(pluginapi.CapSystemTrash, gw.handleSystemTrash)
+	registerAudited(r, deps, pluginapi.CapModelComplete, gw.handleModelComplete)
+	registerAudited(r, deps, pluginapi.CapModelImage, gw.handleModelImage)
+	registerAudited(r, deps, pluginapi.CapUsageScan, gw.handleUsageScan)
+	registerAudited(r, deps, pluginapi.CapMediaRW, gw.handleMediaRW)
+	registerAudited(r, deps, pluginapi.CapSystemTrash, gw.handleSystemTrash)
 	gw.registerResourceGitHandlers()
 }
 

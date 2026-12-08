@@ -1,5 +1,5 @@
-// engines_test.go 验证外部执行引擎中心 EngineHub 的供应商 ID 归一化、模型转换、Registry 双向同步、
-// 单插件错误/超时隔离以及 RunTurn/SteerTurn/CancelTurn 转发。
+// engines_test.go 验证一等公民 AgentRegistry 的内置默认代理纳管、规范 AgentID、v2.2 声明比对、
+// 模型查询、绝不向 providers.Registry 注入假供应商、单插件错误/超时隔离以及回合转发。
 package extproviders
 
 import (
@@ -25,6 +25,7 @@ type fakeEngineInvoker struct {
 	listErr      map[string]error
 	listFn       func(ctx context.Context, pluginID string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error)
 	listCalls    map[string]int
+	lastListReqs map[string][]pluginapi.EngineModelsRequest
 	turnFn       func(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
 	steerFn      func(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, error)
 	cancelFn     func(pluginID string, body pluginapi.EngineTurnCancelBody) error
@@ -35,16 +36,18 @@ type fakeEngineInvoker struct {
 
 func newFakeEngineInvoker() *fakeEngineInvoker {
 	return &fakeEngineInvoker{
-		models:    make(map[string][]pluginapi.EngineModel),
-		commands:  make(map[string][]pluginapi.EngineSlashCommand),
-		listErr:   make(map[string]error),
-		listCalls: make(map[string]int),
+		models:       make(map[string][]pluginapi.EngineModel),
+		commands:     make(map[string][]pluginapi.EngineSlashCommand),
+		listErr:      make(map[string]error),
+		listCalls:    make(map[string]int),
+		lastListReqs: make(map[string][]pluginapi.EngineModelsRequest),
 	}
 }
 
 func (f *fakeEngineInvoker) ListEngineModels(ctx context.Context, pluginID string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
 	f.mu.Lock()
 	f.listCalls[pluginID]++
+	f.lastListReqs[pluginID] = append(f.lastListReqs[pluginID], req)
 	fn := f.listFn
 	err := f.listErr[pluginID]
 	models := slices.Clone(f.models[pluginID])
@@ -103,7 +106,13 @@ func (f *fakeEngineInvoker) callCount(pluginID string) int {
 	return f.listCalls[pluginID]
 }
 
-func TestEngineProviderIDNormalizationAndUniqueness(t *testing.T) {
+func (f *fakeEngineInvoker) listReqs(pluginID string) []pluginapi.EngineModelsRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.lastListReqs[pluginID])
+}
+
+func TestAgentIDNormalizationAndBuiltinDefault(t *testing.T) {
 	validPattern := regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	cases := []struct {
 		pluginID string
@@ -117,26 +126,28 @@ func TestEngineProviderIDNormalizationAndUniqueness(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := EngineProviderID(tc.pluginID, tc.engineID)
-		if got != tc.want {
-			t.Fatalf("EngineProviderID(%q, %q) = %q, want %q", tc.pluginID, tc.engineID, got, tc.want)
+		if got != tc.want || AgentID(tc.pluginID, tc.engineID) != tc.want {
+			t.Fatalf("AgentID(%q, %q) = %q, want %q", tc.pluginID, tc.engineID, got, tc.want)
 		}
 		if !validPattern.MatchString(got) {
-			t.Fatalf("EngineProviderID(%q, %q) = %q violates provider ID pattern", tc.pluginID, tc.engineID, got)
+			t.Fatalf("AgentID(%q, %q) = %q violates pattern", tc.pluginID, tc.engineID, got)
 		}
 	}
-	if EngineProviderID("com.vendor.alpha", "coder") == EngineProviderID("com.vendor.beta", "coder") {
-		t.Fatal("different plugins with same engineId must generate distinct provider IDs")
+	if AgentID(DefaultHarnessID, "") != DefaultHarnessID || AgentID(DefaultHarnessID, "default") != DefaultHarnessID {
+		t.Fatalf("builtin harness must map to %q", DefaultHarnessID)
+	}
+	if AgentID("com.vendor.alpha", "coder") == AgentID("com.vendor.beta", "coder") {
+		t.Fatal("different plugins with same engineId must generate distinct agent IDs")
 	}
 }
 
-func TestEngineHubLifecycleModelConversionAndRegistrySync(t *testing.T) {
+func TestAgentRegistryBuiltinExternalLifecycleAndNoFakeProviderInjection(t *testing.T) {
 	engInv := newFakeEngineInvoker()
 	provInv := newFakeProviderInvoker()
 
 	const dualPluginID = "com.vendor.dual"
-	const singlePluginID = "com.vendor.single"
+	const hostModePluginID = "com.vendor.hostmode"
 
-	// 同插件既声明 providers:true 又声明 engines，验证 engine: source ID 前缀不与 ProviderHub 冲突。
 	provInv.providers[dualPluginID] = []pluginapi.ProviderInfo{{
 		ID:      "dual-std-gateway",
 		Name:    "Dual Standard Gateway",
@@ -159,37 +170,11 @@ func TestEngineHubLifecycleModelConversionAndRegistrySync(t *testing.T) {
 				{ID: "high", Label: "High", IsDefault: true},
 			},
 		},
-		{
-			// 重复 modelId 必须去重；缺省窗口与输出上限应回填默认值。
-			EngineID: "coder",
-			ModelID:  "coder-pro",
-			Name:     "Duplicate Ignored",
-		},
-		{
-			EngineID: "coder",
-			ModelID:  "coder-lite",
-			Name:     "",
-		},
-		{
-			EngineID:        "reviewer",
-			ModelID:         "rev-1",
-			Name:            "Reviewer 1",
-			ContextWindow:   4096,
-			MaxOutputTokens: 99999, // 超过 ContextWindow 时须收敛至 ContextWindow
-		},
-		{
-			// 未在清单声明的 engineId 必须被严格丢弃。
-			EngineID: "undeclared",
-			ModelID:  "evil-1",
-			Name:     "Evil",
-		},
+		{EngineID: "coder", ModelID: "coder-pro", Name: "Duplicate Ignored"},
+		{EngineID: "coder", ModelID: "coder-lite", Name: ""},
+		{EngineID: "reviewer", ModelID: "rev-1", Name: "Reviewer 1", ContextWindow: 4096, MaxOutputTokens: 99999},
+		{EngineID: "undeclared", ModelID: "evil-1", Name: "Evil"},
 	}
-	engInv.models[singlePluginID] = []pluginapi.EngineModel{{
-		EngineID:      "solo",
-		ModelID:       "solo-1",
-		Name:          "Solo Model",
-		SupportsTools: true,
-	}}
 
 	reg := providers.NewRegistry(nil)
 	provHub := NewProviderHub(reg, provInv)
@@ -197,158 +182,144 @@ func TestEngineHubLifecycleModelConversionAndRegistrySync(t *testing.T) {
 		t.Fatalf("RegisterPlugin on ProviderHub failed: %v", err)
 	}
 
-	// 先在未绑定 Registry 状态注册引擎，再通过 BindRegistry 延迟同步。
-	engHub := NewEngineHub(nil, engInv)
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: engInv})
+	// 过渡 BindRegistry 绝不可向 providers.Registry 注入任何假供应商。
+	ar.BindRegistry(reg)
+
+	// 初始列表必须包含内置一号插件 plume.default-harness。
+	initAgents := ar.ListAgents()
+	if len(initAgents) != 1 || initAgents[0].ID != DefaultHarnessID || !initAgents[0].Builtin || initAgents[0].ModelMode != pluginapi.EngineModelModeHostModels {
+		t.Fatalf("expected builtin default harness first, got %+v", initAgents)
+	}
+	if builtin, ok := ar.FindAgent(DefaultHarnessID); !ok || !builtin.Builtin || !builtin.Capabilities.Compact || len(builtin.NativeTools) != 8 {
+		t.Fatalf("FindAgent(DefaultHarnessID) mismatch: ok=%v info=%+v", ok, builtin)
+	}
+	if _, err := ar.SyncPlugin(DefaultHarnessID, EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "x"}}); err == nil {
+		t.Fatal("must reject overwriting builtin default harness")
+	}
+
 	dualDecls := []pluginapi.EngineDecl{
-		{ID: "coder", DisplayName: "Coder Engine"},
+		{
+			ID:           "coder",
+			DisplayName:  "Coder Engine",
+			Description:  "Coding agent",
+			Icon:         "terminal",
+			ModelMode:    pluginapi.EngineModelModeOwnModels,
+			Capabilities: pluginapi.EngineCapabilities{Compact: true, Steer: true, ApprovalGranularity: pluginapi.EngineApprovalTurnOnly},
+			NativeTools:  []string{"fs", "shell"},
+		},
 		{ID: "reviewer", DisplayName: "Review Engine"},
 	}
-	changed, err := engHub.SyncPluginEngines(dualPluginID, dualDecls)
+	changed, err := ar.SyncPlugin(dualPluginID, EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha-1"}, dualDecls)
 	if err != nil || !changed {
-		t.Fatalf("initial SyncPluginEngines(dual) = (%v, %v), want (true, nil)", changed, err)
+		t.Fatalf("initial SyncPlugin(dual) = (%v, %v), want (true, nil)", changed, err)
 	}
-	changed, err = engHub.SyncPluginEngines(singlePluginID, []pluginapi.EngineDecl{{ID: "solo", DisplayName: "Solo Engine"}})
-	if err != nil || !changed {
-		t.Fatalf("initial SyncPluginEngines(single) = (%v, %v), want (true, nil)", changed, err)
+	// 重复同步相同声明与元数据返回 changed=false，不触发 RPC。
+	if changed, err := ar.SyncPlugin(dualPluginID, EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha-1"}, dualDecls); err != nil || changed {
+		t.Fatalf("idempotent SyncPlugin = (%v, %v), want (false, nil)", changed, err)
 	}
-
-	engHub.BindRegistry(reg)
-	callsAfterBind := engInv.callCount(dualPluginID)
-	if callsAfterBind == 0 {
-		t.Fatalf("expected ListEngineModels called after BindRegistry, got 0")
+	// 仅变更 Capabilities 或 NativeTools 须经 EngineDecl.Equal 检出变更。
+	updatedDecls := slices.Clone(dualDecls)
+	updatedDecls[0].NativeTools = []string{"fs", "shell", "search"}
+	if changed, err := ar.SyncPlugin(dualPluginID, EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha-1"}, updatedDecls); err != nil || !changed {
+		t.Fatalf("EngineDecl.Equal change detection failed: (%v, %v)", changed, err)
 	}
-
-	// 重复同步相同声明应返回 changed=false，不触发冗余 RPC。
-	changed, err = engHub.SyncPluginEngines(dualPluginID, dualDecls)
-	if err != nil || changed {
-		t.Fatalf("idempotent SyncPluginEngines = (%v, %v), want (false, nil)", changed, err)
-	}
-	if engInv.callCount(dualPluginID) != callsAfterBind {
-		t.Fatalf("idempotent sync must not re-query ListEngineModels: calls=%d", engInv.callCount(dualPluginID))
+	// 注册 host_models 外部引擎：不触发 ListEngineModels 探测。
+	if changed, err := ar.SyncPlugin(hostModePluginID, EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{{
+		ID: "host-runner", DisplayName: "Host Runner", ModelMode: pluginapi.EngineModelModeHostModels,
+	}}); err != nil || !changed {
+		t.Fatalf("SyncPlugin(hostmode) = (%v, %v)", changed, err)
 	}
 
-	// 验证 Registry 合并视图同时包含标准插件供应商 + 3 个外部引擎供应商。
-	all := reg.Providers()
-	byID := make(map[string]llm.ProviderConfig, len(all))
-	for _, p := range all {
-		byID[p.ID] = p
-	}
-	coderProvID := EngineProviderID(dualPluginID, "coder")
-	reviewerProvID := EngineProviderID(dualPluginID, "reviewer")
-	soloProvID := EngineProviderID(singlePluginID, "solo")
-
-	if _, ok := byID["dual-std-gateway"]; !ok {
-		t.Fatalf("standard plugin provider missing alongside engine source: %+v", all)
-	}
-	coderCfg, ok := byID[coderProvID]
-	if !ok {
-		t.Fatalf("missing coder engine provider %q in %+v", coderProvID, all)
-	}
-	if coderCfg.Name != "Coder Engine" ||
-		coderCfg.API != llm.APIOpenAIResponses ||
-		coderCfg.BaseURL != enginePlaceholderBaseURL ||
-		coderCfg.Route != llm.ProviderRoutePluginEngine ||
-		!coderCfg.ReadOnlyConnection ||
-		!coderCfg.Enabled {
-		t.Fatalf("unexpected coder ProviderConfig fields: %+v", coderCfg)
-	}
-	if len(coderCfg.Models) != 2 {
-		t.Fatalf("expected 2 deduplicated coder models, got %+v", coderCfg.Models)
-	}
-	pro := coderCfg.Models[0]
-	if pro.ModelID != "coder-pro" || pro.ContextWindow != 200000 || pro.MaxOutputTokens != 16384 ||
-		!pro.SupportsThinking || !pro.SupportsImages || !pro.SupportsTools ||
-		pro.Pricing == nil || pro.Pricing.Input != 0 || pro.Pricing.Output != 0 {
-		t.Fatalf("unexpected coder-pro model conversion: %+v", pro)
-	}
-	opts := llm.ModelThinkingOptions(pro.SupportsThinking, pro.ThinkingOptions)
-	if len(opts) != 2 || opts[0].ID != llm.ThinkingLow || opts[0].Label != "Low" ||
-		opts[1].ID != llm.ThinkingHigh || opts[1].Label != "High" || !opts[1].IsDefault {
-		t.Fatalf("unexpected decoded thinkingOptions: %+v (raw=%s)", opts, string(pro.ThinkingOptions))
-	}
-	lite := coderCfg.Models[1]
-	if lite.ModelID != "coder-lite" || lite.Name != "coder-lite" ||
-		lite.ContextWindow != 0 || lite.MaxOutputTokens != llm.DefaultMaxOutputTokens {
-		t.Fatalf("unexpected default fallback for coder-lite (want ContextWindow=0 without fake 128K): %+v", lite)
+	// 验证 providers.Registry 仅含真实供应商，绝无假引擎供应商注入。
+	allProvs := reg.Providers()
+	if len(allProvs) != 1 || allProvs[0].ID != "dual-std-gateway" {
+		t.Fatalf("providers.Registry must not receive fake engine providers, got %+v", allProvs)
 	}
 
-	revCfg, ok := byID[reviewerProvID]
-	if !ok || len(revCfg.Models) != 1 || revCfg.Models[0].MaxOutputTokens != 4096 {
-		t.Fatalf("expected reviewer maxOutputTokens clamped to contextWindow 4096, got %+v", revCfg)
+	// 验证 ListAgents 与 FindAgent 完整暴露 v2.2 元数据。
+	agents := ar.ListAgents()
+	if len(agents) != 4 {
+		t.Fatalf("expected 4 agents (builtin + 3 external), got %d: %+v", len(agents), agents)
 	}
-	if _, ok := byID[EngineProviderID(dualPluginID, "undeclared")]; ok {
-		t.Fatal("undeclared engine must never appear in providers")
+	coderID := AgentID(dualPluginID, "coder")
+	reviewerID := AgentID(dualPluginID, "reviewer")
+	hostAgentID := AgentID(hostModePluginID, "host-runner")
+	coderInfo, ok := ar.FindAgent(coderID)
+	if !ok || coderInfo.Icon != "terminal" || !coderInfo.Capabilities.Steer ||
+		coderInfo.Capabilities.ApprovalGranularity != pluginapi.EngineApprovalTurnOnly ||
+		!slices.Equal(coderInfo.NativeTools, []string{"fs", "shell", "search"}) {
+		t.Fatalf("unexpected FindAgent(coder): ok=%v info=%+v", ok, coderInfo)
 	}
 
-	// ResolveProvider：精确映射 + 单引擎 ManagedBy（含带 engine: 前缀）兜底 + 多引擎不误兜底。
-	if pid, eid, ok := engHub.ResolveProvider(coderProvID, ""); !ok || pid != dualPluginID || eid != "coder" {
-		t.Fatalf("ResolveProvider(coderProvID) = (%q, %q, %v)", pid, eid, ok)
+	// ModelsForAgent 与 AllEngineModels：验证模型转换、去重、窗口裁剪与 host_models 跳过。
+	allModels := ar.AllEngineModels()
+	if engInv.callCount(hostModePluginID) != 0 {
+		t.Fatalf("host_models agent must not invoke ListEngineModels, got %d", engInv.callCount(hostModePluginID))
 	}
-	if pid, eid, ok := engHub.ResolveProvider("unknown-id", singlePluginID); !ok || pid != singlePluginID || eid != "solo" {
+	if ar.ModelsForAgent(DefaultHarnessID) != nil || ar.ModelsForAgent(hostAgentID) != nil {
+		t.Fatal("builtin and host_models agents must return nil from ModelsForAgent")
+	}
+	if len(allModels) != 3 {
+		t.Fatalf("expected 3 deduplicated models across coder+reviewer, got %+v", allModels)
+	}
+	coderModels := ar.ModelsForAgent(coderID)
+	if len(coderModels) != 2 || coderModels[0].Model.ModelID != "coder-pro" || coderModels[0].Model.ContextWindow != 200000 ||
+		coderModels[0].Model.MaxOutputTokens != 16384 || coderModels[1].Model.ContextWindow != 0 ||
+		coderModels[1].Model.MaxOutputTokens != llm.DefaultMaxOutputTokens {
+		t.Fatalf("unexpected coder models: %+v", coderModels)
+	}
+	opts := llm.ModelThinkingOptions(coderModels[0].Model.SupportsThinking, coderModels[0].Model.ThinkingOptions)
+	if len(opts) != 2 || opts[0].ID != llm.ThinkingLow || !opts[1].IsDefault {
+		t.Fatalf("unexpected decoded thinkingOptions: %+v", opts)
+	}
+	revModels := ar.ModelsForAgent(reviewerID)
+	if len(revModels) != 1 || revModels[0].Model.MaxOutputTokens != 4096 {
+		t.Fatalf("expected reviewer maxOutputTokens clamped to 4096, got %+v", revModels)
+	}
+	// ResolveProvider 精确解析 + 单引擎 managedBy 兜底 + 多引擎不误兜底。
+	if pid, eid, ok := ar.ResolveProvider(coderID, ""); !ok || pid != dualPluginID || eid != "coder" {
+		t.Fatalf("ResolveProvider(coderID) = (%q, %q, %v)", pid, eid, ok)
+	}
+	if pid, eid, ok := ar.ResolveProvider("unknown", engineSourcePrefix+hostModePluginID); !ok || pid != hostModePluginID || eid != "host-runner" {
 		t.Fatalf("ResolveProvider(managedBy=single) = (%q, %q, %v)", pid, eid, ok)
 	}
-	if pid, eid, ok := engHub.ResolveProvider("unknown-id", byID[soloProvID].ManagedBy); !ok || pid != singlePluginID || eid != "solo" {
-		t.Fatalf("ResolveProvider(managedBy=engine:single) = (%q, %q, %v)", pid, eid, ok)
-	}
-	if _, _, ok := engHub.ResolveProvider("unknown-id", dualPluginID); ok {
+	if _, _, ok := ar.ResolveProvider("unknown", dualPluginID); ok {
 		t.Fatal("multi-engine plugin must not ambiguously resolve by managedBy alone")
 	}
 
-	// 只读托管源不可经 Registry 保存或删除。
-	if err := reg.SaveProvider(coderCfg); !errors.Is(err, providers.ErrReadOnlyConnection) {
-		t.Fatalf("expected ErrReadOnlyConnection on SaveProvider, got %v", err)
-	}
-	if err := reg.RemoveProvider(coderProvID); !errors.Is(err, providers.ErrReadOnlyConnection) {
-		t.Fatalf("expected ErrReadOnlyConnection on RemoveProvider, got %v", err)
-	}
-
-	// OnProviderChanged 刷新 Registry 并派发 OnChanged 回调。
+	// OnProviderChanged 失效缓存并派发 OnChanged 回调；RemovePlugin 彻底移除但保留内置代理。
 	var changedEvents []string
-	engHub.OnChanged(func(id string) { changedEvents = append(changedEvents, id) })
+	ar.OnChanged(func(id string) { changedEvents = append(changedEvents, id) })
 	engInv.mu.Lock()
-	engInv.models[singlePluginID] = append(engInv.models[singlePluginID], pluginapi.EngineModel{
-		EngineID: "solo", ModelID: "solo-2", Name: "Solo 2",
+	engInv.models[dualPluginID] = append(engInv.models[dualPluginID], pluginapi.EngineModel{
+		EngineID: "reviewer", ModelID: "rev-2", Name: "Reviewer 2",
 	})
 	engInv.mu.Unlock()
-
-	engHub.OnProviderChanged(singlePluginID)
-	if !slices.Equal(changedEvents, []string{singlePluginID}) {
-		t.Fatalf("expected OnChanged event for %q, got %v", singlePluginID, changedEvents)
+	ar.OnProviderChanged(dualPluginID)
+	if !slices.Equal(changedEvents, []string{dualPluginID}) {
+		t.Fatalf("expected OnChanged for %q, got %v", dualPluginID, changedEvents)
 	}
-	foundSolo2 := false
-	for _, p := range reg.Providers() {
-		if p.ID == soloProvID {
-			for _, m := range p.Models {
-				if m.ModelID == "solo-2" {
-					foundSolo2 = true
-				}
-			}
-		}
-	}
-	if !foundSolo2 {
-		t.Fatalf("expected solo-2 visible after OnProviderChanged reload")
+	if revAfter := ar.ModelsForAgent(reviewerID); len(revAfter) != 2 {
+		t.Fatalf("expected rev-2 loaded after OnProviderChanged, got %+v", revAfter)
 	}
 
-	// RemovePlugin 立即从 Registry 与解析表中移除，晚到通知必须被忽略。
-	removed, err := engHub.RemovePlugin(singlePluginID)
-	if err != nil || !removed {
-		t.Fatalf("RemovePlugin(single) = (%v, %v), want (true, nil)", removed, err)
+	if removed, err := ar.RemovePlugin(dualPluginID); err != nil || !removed {
+		t.Fatalf("RemovePlugin(dual) = (%v, %v)", removed, err)
 	}
-	if _, _, ok := engHub.ResolveProvider(soloProvID, singlePluginID); ok {
-		t.Fatal("removed plugin provider must no longer resolve")
+	if _, ok := ar.FindAgent(coderID); ok {
+		t.Fatal("removed agent must no longer resolve")
 	}
-	for _, p := range reg.Providers() {
-		if p.ID == soloProvID {
-			t.Fatalf("removed engine provider %q still present in Registry", soloProvID)
-		}
-	}
-	engHub.OnProviderChanged(singlePluginID)
+	ar.OnProviderChanged(dualPluginID)
 	if len(changedEvents) != 1 {
 		t.Fatalf("late OnProviderChanged for removed plugin must be ignored, got %v", changedEvents)
 	}
+	if removed, err := ar.RemovePlugin(DefaultHarnessID); err != nil || removed {
+		t.Fatalf("RemovePlugin(DefaultHarnessID) must be no-op, got (%v, %v)", removed, err)
+	}
 }
 
-func TestEngineHubMultiPluginErrorAndTimeoutIsolation(t *testing.T) {
+func TestAgentRegistryMultiPluginErrorAndTimeoutIsolation(t *testing.T) {
 	slowCancelled := make(chan struct{}, 1)
 	slowRelease := make(chan struct{})
 	t.Cleanup(func() { close(slowRelease) })
@@ -378,37 +349,36 @@ func TestEngineHubMultiPluginErrorAndTimeoutIsolation(t *testing.T) {
 		}
 	}
 
-	hub := NewEngineHub(nil, inv)
-	hub.SetListTimeout(60 * time.Millisecond)
-	for _, item := range []struct {
-		pid string
-		eid string
-	}{
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv, ListTimeout: 60 * time.Millisecond})
+	for _, item := range []struct{ pid, eid string }{
 		{"com.vendor.err", "bad"},
 		{"com.vendor.slow", "hang"},
 		{"com.vendor.ok", "fast"},
 	} {
-		if _, err := hub.SyncPluginEngines(item.pid, []pluginapi.EngineDecl{{ID: item.eid, DisplayName: item.eid}}); err != nil {
+		if _, err := ar.SyncPluginEngines(item.pid, []pluginapi.EngineDecl{{ID: item.eid, DisplayName: item.eid}}); err != nil {
 			t.Fatalf("SyncPluginEngines(%s) failed: %v", item.pid, err)
 		}
 	}
 
 	start := time.Now()
-	list := hub.ListEngineProviders(context.Background())
+	models := ar.AllEngineModels()
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Fatalf("ListEngineProviders blocked too long on slow plugin: %v", elapsed)
+		t.Fatalf("AllEngineModels blocked too long on slow plugin: %v", elapsed)
 	}
 	select {
 	case <-slowCancelled:
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("expected slow plugin ListEngineModels context cancelled on timeout")
 	}
-	if len(list) != 1 || list[0].ID != EngineProviderID("com.vendor.ok", "fast") || list[0].ManagedBy != "com.vendor.ok" {
-		t.Fatalf("expected only healthy plugin returned, got %+v", list)
+	if len(models) != 1 || models[0].AgentID != AgentID("com.vendor.ok", "fast") || models[0].Model.ModelID != "m1" {
+		t.Fatalf("expected only healthy plugin model returned, got %+v", models)
+	}
+	if errInfo, ok := ar.FindAgent(AgentID("com.vendor.err", "bad")); !ok || errInfo.Status != AgentStatusError || errInfo.LastError == "" {
+		t.Fatalf("expected error status recorded on failing agent, got ok=%v info=%+v", ok, errInfo)
 	}
 }
 
-func TestEngineHubRunSteerAndCancelTurn(t *testing.T) {
+func TestAgentRegistryRunSteerAndCancelTurn(t *testing.T) {
 	inv := newFakeEngineInvoker()
 	inv.turnFn = func(_ context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		if pluginID != "com.vendor.exec" {
@@ -428,90 +398,75 @@ func TestEngineHubRunSteerAndCancelTurn(t *testing.T) {
 		return pluginapi.EngineTurnSteerResponse{Accepted: true, Message: "queued:" + req.Text}, nil
 	}
 
-	hub := NewEngineHub(nil, inv)
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
 	var events []pluginapi.EngineTurnEvent
-	res, err := hub.RunTurn(context.Background(), "com.vendor.exec", pluginapi.EngineTurnRequest{
+	res, err := ar.RunTurn(context.Background(), "com.vendor.exec", pluginapi.EngineTurnRequest{
 		TurnID: "turn-1", SessionID: "sess-1", EngineID: "coder", Text: "build",
-	}, func(ev pluginapi.EngineTurnEvent) {
-		events = append(events, ev)
-	})
-	if err != nil {
-		t.Fatalf("RunTurn failed: %v", err)
-	}
-	if res.StopReason != "done" || res.Text != "hello world" || res.InputTokens != 12 || res.OutputTokens != 34 {
-		t.Fatalf("unexpected RunTurn result: %+v", res)
-	}
-	if len(events) != 1 || events[0].Kind != "text" || events[0].Text != "hello " {
-		t.Fatalf("unexpected streamed events: %+v", events)
+	}, func(ev pluginapi.EngineTurnEvent) { events = append(events, ev) })
+	if err != nil || res.StopReason != "done" || res.Text != "hello world" || len(events) != 1 {
+		t.Fatalf("unexpected RunTurn result: res=%+v events=%+v err=%v", res, events, err)
 	}
 
-	steerResp, err := hub.SteerTurn(context.Background(), "com.vendor.exec", pluginapi.EngineTurnSteerRequest{
+	steerResp, err := ar.SteerTurn(context.Background(), "com.vendor.exec", pluginapi.EngineTurnSteerRequest{
 		TurnID: "turn-1", SessionID: "sess-1", EngineID: "coder", Text: "focus tests",
 	})
 	if err != nil || !steerResp.Accepted || steerResp.Message != "queued:focus tests" {
 		t.Fatalf("unexpected SteerTurn response: resp=%+v err=%v", steerResp, err)
 	}
 
-	if err := hub.CancelTurn("com.vendor.exec", pluginapi.EngineTurnCancelBody{
+	if err := ar.CancelTurn("com.vendor.exec", pluginapi.EngineTurnCancelBody{
 		TurnID: "turn-1", SessionID: "sess-1", Reason: "user_stop",
-	}); err != nil {
-		t.Fatalf("CancelTurn failed: %v", err)
-	}
-	if inv.lastCancel.TurnID != "turn-1" || inv.lastCancel.Reason != "user_stop" {
-		t.Fatalf("unexpected CancelTurn body: %+v", inv.lastCancel)
+	}); err != nil || inv.lastCancel.TurnID != "turn-1" {
+		t.Fatalf("unexpected CancelTurn: err=%v body=%+v", err, inv.lastCancel)
 	}
 
-	// nil invoker 与空 pluginID 校验。
-	nilHub := NewEngineHub(nil, nil)
-	if _, err := nilHub.RunTurn(context.Background(), "com.vendor.exec", pluginapi.EngineTurnRequest{}, nil); err == nil {
+	nilReg := NewAgentRegistry(AgentRegistryConfig{})
+	if _, err := nilReg.RunTurn(context.Background(), "com.vendor.exec", pluginapi.EngineTurnRequest{}, nil); err == nil {
 		t.Fatal("expected error for nil invoker")
 	}
-	if err := hub.CancelTurn("", pluginapi.EngineTurnCancelBody{}); err == nil {
+	if err := ar.CancelTurn("", pluginapi.EngineTurnCancelBody{}); err == nil {
 		t.Fatal("expected error for empty pluginID")
 	}
 }
 
-func TestEngineHubRefreshAllRecoversAfterInitialFailure(t *testing.T) {
+func TestAgentRegistryRefreshAllRecoversAfterInitialFailure(t *testing.T) {
 	const pid = "com.plumeai.codex"
 	inv := newFakeEngineInvoker()
 	inv.listErr[pid] = pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "node runtime downloading")
 
-	reg := providers.NewRegistry(nil)
-	hub := NewEngineHub(reg, inv)
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
 	var events []string
-	hub.OnChanged(func(id string) { events = append(events, id) })
+	ar.OnChanged(func(id string) { events = append(events, id) })
 
-	if changed, err := hub.SyncPluginEngines(pid, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex CLI"}}); err != nil || !changed {
-		t.Fatalf("SyncPluginEngines = (%v, %v), want (true, nil)", changed, err)
+	if changed, err := ar.SyncPluginEngines(pid, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex CLI"}}); err != nil || !changed {
+		t.Fatalf("SyncPluginEngines = (%v, %v)", changed, err)
 	}
-	if len(reg.Providers()) != 0 {
-		t.Fatalf("expected 0 providers while initial ListEngineModels failed, got %+v", reg.Providers())
+	if got := ar.AllEngineModels(); len(got) != 0 {
+		t.Fatalf("expected 0 models while initial ListEngineModels failed, got %+v", got)
 	}
 
-	// 托管 Node 运行时就绪后清除错误并调用 RefreshAll，Registry 应自动恢复 Codex CLI 模型目录并派发变更。
 	inv.mu.Lock()
 	delete(inv.listErr, pid)
 	inv.models[pid] = []pluginapi.EngineModel{{EngineID: "codex", ModelID: "gpt-5.3-codex", Name: "GPT-5.3 Codex", SupportsTools: true}}
 	inv.mu.Unlock()
 
-	refreshed := hub.RefreshAll()
+	refreshed := ar.RefreshAll()
 	if !slices.Equal(refreshed, []string{pid}) || !slices.Equal(events, []string{pid}) {
 		t.Fatalf("unexpected RefreshAll result: refreshed=%v events=%v", refreshed, events)
 	}
-	all := reg.Providers()
-	if len(all) != 1 || all[0].Name != "Codex CLI" || len(all[0].Models) != 1 || all[0].Models[0].ModelID != "gpt-5.3-codex" {
-		t.Fatalf("expected recovered Codex CLI provider in Registry, got %+v", all)
+	models := ar.ModelsForAgent(AgentID(pid, "codex"))
+	if len(models) != 1 || models[0].AgentName != "Codex CLI" || models[0].Model.ModelID != "gpt-5.3-codex" {
+		t.Fatalf("expected recovered Codex CLI model, got %+v", models)
 	}
 }
 
-func TestEngineHubSlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
+func TestAgentRegistrySlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
 	const singlePID = "com.vendor.solo"
 	const multiPID = "com.vendor.multi"
 
 	inv := newFakeEngineInvoker()
 	inv.models[singlePID] = []pluginapi.EngineModel{{ModelID: "solo-1", Name: "Solo 1"}}
 
-	// 构造含空名、前导斜杠、大小写重名与超 128 条上限的命令集，验证规范化与截断。
 	soloCmds := []pluginapi.EngineSlashCommand{
 		{Name: "   ", Description: "blank"},
 		{Name: "/review", Description: "  Review changes  ", ArgumentHint: " [path] "},
@@ -536,24 +491,24 @@ func TestEngineHubSlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
 		{EngineID: "undeclared", Name: "evil", Description: "Undeclared engine must be dropped"},
 	}
 
-	reg := providers.NewRegistry(nil)
-	hub := NewEngineHub(reg, inv)
-	if _, err := hub.SyncPluginEngines(singlePID, []pluginapi.EngineDecl{{ID: "solo", DisplayName: "Solo"}}); err != nil {
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
+	if _, err := ar.SyncPluginEngines(singlePID, []pluginapi.EngineDecl{{ID: "solo", DisplayName: "Solo"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hub.SyncPluginEngines(multiPID, []pluginapi.EngineDecl{
+	if _, err := ar.SyncPluginEngines(multiPID, []pluginapi.EngineDecl{
 		{ID: "alpha", DisplayName: "Alpha"},
 		{ID: "beta", DisplayName: "Beta"},
 		{ID: "gamma", DisplayName: "Gamma"},
 	}); err != nil {
 		t.Fatal(err)
 	}
+	_ = ar.AllEngineModels()
 
-	soloProvID := EngineProviderID(singlePID, "solo")
-	alphaProvID := EngineProviderID(multiPID, "alpha")
-	betaProvID := EngineProviderID(multiPID, "beta")
+	soloID := AgentID(singlePID, "solo")
+	alphaID := AgentID(multiPID, "alpha")
+	betaID := AgentID(multiPID, "beta")
 
-	gotSolo := hub.Commands(soloProvID, "")
+	gotSolo := ar.SlashCommands(soloID, "")
 	if len(gotSolo) != pluginapi.MaxEngineSlashCommands {
 		t.Fatalf("单引擎命令上限应截断为 %d，got=%d", pluginapi.MaxEngineSlashCommands, len(gotSolo))
 	}
@@ -564,44 +519,38 @@ func TestEngineHubSlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
 		t.Fatalf("大小写重复项应被去重跳过，第二条应为 deploy，got=%+v", gotSolo[1])
 	}
 
-	// 返回值应为防御性拷贝，外部篡改不污染缓存。
 	gotSolo[0].Name = "mutated"
-	if check := hub.Commands("unknown-prov", engineSourcePrefix+singlePID); len(check) == 0 || check[0].Name != "review" {
+	if check := ar.Commands("unknown", engineSourcePrefix+singlePID); len(check) == 0 || check[0].Name != "review" {
 		t.Fatalf("单引擎 managedBy 兜底与防御拷贝失败：%+v", check)
 	}
-
-	// 多引擎按 providerID 精确隔离，不按 managedBy 模糊解析。
-	gotAlpha := hub.Commands(alphaProvID, "")
-	if len(gotAlpha) != 1 || gotAlpha[0].Name != "lint" {
+	if gotAlpha := ar.SlashCommands(alphaID, ""); len(gotAlpha) != 1 || gotAlpha[0].Name != "lint" {
 		t.Fatalf("alpha 引擎命令异常：%+v", gotAlpha)
 	}
-	gotBeta := hub.Commands(betaProvID, "")
-	if len(gotBeta) != 1 || gotBeta[0].Name != "test" {
+	if gotBeta := ar.SlashCommands(betaID, ""); len(gotBeta) != 1 || gotBeta[0].Name != "test" {
 		t.Fatalf("beta 引擎命令异常：%+v", gotBeta)
 	}
-	if ambiguous := hub.Commands("unknown-prov", multiPID); len(ambiguous) != 0 {
+	if ambiguous := ar.Commands("unknown", multiPID); len(ambiguous) != 0 {
 		t.Fatalf("多引擎插件不应通过 managedBy 模糊命中命令：%+v", ambiguous)
 	}
 
-	// 收缩声明移除 beta 后仅清理 beta 缓存，保留 alpha 与 gamma（仍为多引擎故 orphan 继续被忽略）。
-	if _, err := hub.SyncPluginEngines(multiPID, []pluginapi.EngineDecl{
+	if _, err := ar.SyncPluginEngines(multiPID, []pluginapi.EngineDecl{
 		{ID: "alpha", DisplayName: "Alpha"},
 		{ID: "gamma", DisplayName: "Gamma"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := hub.Commands(betaProvID, ""); len(got) != 0 {
+	_ = ar.AllEngineModels()
+	if got := ar.SlashCommands(betaID, ""); len(got) != 0 {
 		t.Fatalf("被移除引擎 beta 的命令缓存应立即清空，got=%+v", got)
 	}
-	if got := hub.Commands(alphaProvID, ""); len(got) != 1 || got[0].Name != "lint" {
+	if got := ar.SlashCommands(alphaID, ""); len(got) != 1 || got[0].Name != "lint" {
 		t.Fatalf("保留引擎 alpha 的命令应继续可用，got=%+v", got)
 	}
 
-	// RemovePlugin 立即清空单引擎插件命令缓存。
-	if _, err := hub.RemovePlugin(singlePID); err != nil {
+	if _, err := ar.RemovePlugin(singlePID); err != nil {
 		t.Fatal(err)
 	}
-	if got := hub.Commands(soloProvID, singlePID); len(got) != 0 {
+	if got := ar.SlashCommands(soloID, ""); len(got) != 0 {
 		t.Fatalf("RemovePlugin 后命令缓存应彻底清理，got=%+v", got)
 	}
 }

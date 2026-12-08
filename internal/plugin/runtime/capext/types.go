@@ -6,11 +6,66 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/plugin/runtime/capimpl"
+	"plume/internal/plugin/runtime/extproviders"
 )
+
+// CapEngineList 是只读脱敏的已注册智能体引擎清单查询能力名。
+const CapEngineList pluginapi.Capability = "engine.list"
+
+// EngineLister 抽象只读智能体引擎注册表查询源（*extproviders.AgentRegistry 天然实现此接口）。
+type EngineLister interface {
+	ListAgents() []extproviders.AgentInfo
+	CachedModelsForAgent(agentID string) []extproviders.AgentModel
+}
+
+var _ EngineLister = (*extproviders.AgentRegistry)(nil)
+
+// EngineModelSummary 描述 engine.list 返回的单条只读脱敏模型摘要（绝不含密钥、BaseURL 或本地私有路径）。
+type EngineModelSummary struct {
+	ModelID          string `json:"modelId"`
+	Name             string `json:"name"`
+	ContextWindow    int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens  int    `json:"maxOutputTokens,omitempty"`
+	SupportsThinking bool   `json:"supportsThinking,omitempty"`
+	SupportsImages   bool   `json:"supportsImages,omitempty"`
+	SupportsTools    bool   `json:"supportsTools,omitempty"`
+}
+
+// EngineListItem 描述 engine.list 返回的单条只读脱敏已注册智能体引擎摘要。
+type EngineListItem struct {
+	ID           string                       `json:"id"`
+	PluginID     string                       `json:"pluginId,omitempty"`
+	EngineID     string                       `json:"engineId,omitempty"`
+	Builtin      bool                         `json:"builtin,omitempty"`
+	DisplayName  string                       `json:"displayName"`
+	Description  string                       `json:"description,omitempty"`
+	Icon         string                       `json:"icon,omitempty"`
+	ModelMode    pluginapi.EngineModelMode    `json:"modelMode"`
+	Capabilities pluginapi.EngineCapabilities `json:"capabilities"`
+	NativeTools  []string                     `json:"nativeTools,omitempty"`
+	Status       string                       `json:"status"`
+	ModelCount   int                          `json:"modelCount"`
+	Models       []EngineModelSummary         `json:"models,omitempty"`
+	ErrorSummary string                       `json:"errorSummary,omitempty"`
+}
+
+// AuditEntry 描述 capext 能力网关单次调用的脱敏审计日志记录（带脱敏 turnId / rootSessionID，绝不记录明文载荷）。
+type AuditEntry struct {
+	PluginID      string `json:"pluginId"`
+	Capability    string `json:"capability"`
+	Action        string `json:"action,omitempty"`
+	TurnID        string `json:"turnId,omitempty"`
+	SessionID     string `json:"sessionId,omitempty"`
+	RootSessionID string `json:"rootSessionId,omitempty"`
+	OK            bool   `json:"ok"`
+	ErrorCode     string `json:"errorCode,omitempty"`
+	ErrorSummary  string `json:"errorSummary,omitempty"`
+}
 
 // WakeupScheduleRequest 描述插件为指定会话创建延迟唤醒或定时轮询的参数。
 type WakeupScheduleRequest struct {
@@ -164,17 +219,20 @@ type Deps struct {
 	GitOps         GitOps
 	ChangesOps     ChangesOps
 	DesktopOps     DesktopOps
+	Agents         EngineLister
+	AuditLog       func(AuditEntry)
 	TrashFn        func(ctx context.Context, path string) error
 	DataDir        string
 }
 
-// RegisterAll 将 SessionAccess、Steward 代管及模型/媒体/资源/Git/变更/回收站全部能力处理器注册到 capimpl.Router。
+// RegisterAll 将 SessionAccess、Steward 代管、engine.list 及模型/媒体/资源/Git/变更/回收站全部能力处理器注册到 capimpl.Router。
 func RegisterAll(r *capimpl.Router, deps Deps) {
 	if r == nil {
 		return
 	}
 	registerSessionHandlers(r, deps)
 	registerStewardHandlers(r, deps)
+	registerEngineListHandler(r, deps)
 	registerModelMediaExtHandlers(r, deps)
 	registerDesktopHandlers(r, deps)
 }

@@ -6,15 +6,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/redact"
 	"plume/internal/plugin/host/capgate"
+)
+
+var (
+	posixLocalPathRe = regexp.MustCompile(`(^|[\s"'(\[=])(/(?:Users|home|private|var|tmp|etc|opt|Applications|Volumes|root|srv|mnt)/[^\s"'()\[\]{},;<>:]+|~/[^\s"'()\[\]{},;<>:]+)`)
+	winLocalPathRe   = regexp.MustCompile(`(?i)(^|[\s"'(\[=])([a-z]:[\\/][^\s"'()\[\]{},;<>]+|\\\\[^\s"'()\[\]{},;<>]+)`)
 )
 
 // DecodePayload 校验并解码标准能力请求的 JSON 对象载荷（遵循 pluginapi.MaxPayloadBytes 上限）。
@@ -65,6 +73,11 @@ func MapErr(ctx context.Context, err error) error {
 	}
 	var pe *pluginapi.Error
 	if errors.As(err, &pe) && pe != nil {
+		if redacted := redact.Text(pe.Message); redacted != pe.Message {
+			cp := *pe
+			cp.Message = redacted
+			return &cp
+		}
 		return pe
 	}
 	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
@@ -73,24 +86,58 @@ func MapErr(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
 		return pluginapi.NewError(pluginapi.CodeCancelled, "capability operation cancelled")
 	}
+	msg := redact.Text(err.Error())
 	if errors.Is(err, os.ErrNotExist) {
-		return pluginapi.NewError(pluginapi.CodeNotFound, err.Error())
+		return pluginapi.NewError(pluginapi.CodeNotFound, msg)
 	}
 	if errors.Is(err, os.ErrPermission) {
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, err.Error())
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, msg)
 	}
 	if errors.Is(err, session.ErrNestedChild) ||
 		errors.Is(err, session.ErrBadSpawnName) ||
 		errors.Is(err, session.ErrBadSpawnCallIn) ||
 		errors.Is(err, session.ErrReportNeedsCall) ||
 		errors.Is(err, session.ErrArchivedSender) {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, msg)
 	}
-	msg := err.Error()
 	if strings.Contains(strings.ToLower(msg), "not found") || strings.Contains(msg, "没有会话") {
 		return pluginapi.NewError(pluginapi.CodeNotFound, msg)
 	}
 	return pluginapi.NewError(pluginapi.CodeHandlerError, msg)
+}
+
+// sanitizeEngineText 对暴露给外部插件的智能体描述、名称或错误摘要执行凭据脱敏与本地私有路径抹除。
+func sanitizeEngineText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = redact.Text(s)
+	s = posixLocalPathRe.ReplaceAllString(s, "${1}[path]")
+	s = winLocalPathRe.ReplaceAllString(s, "${1}[path]")
+	return pluginapi.SanitizeMessage(s)
+}
+
+func sanitizeAuditField(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	return pluginapi.SanitizeMessage(redact.Text(s))
+}
+
+// FormatAuditEntry 将脱敏后的能力审计记录格式化为单行日志字符串（仅含元数据与脱敏标识，不含明文载荷）。
+func FormatAuditEntry(e AuditEntry) string {
+	return fmt.Sprintf("capext plugin=%s cap=%s action=%s turnId=%s rootSessionId=%s ok=%t errCode=%s err=%s",
+		sanitizeAuditField(e.PluginID),
+		sanitizeAuditField(e.Capability),
+		sanitizeAuditField(e.Action),
+		sanitizeAuditField(e.TurnID),
+		sanitizeAuditField(e.RootSessionID),
+		e.OK,
+		sanitizeAuditField(e.ErrorCode),
+		sanitizeAuditField(e.ErrorSummary),
+	)
 }
 
 // IsSafeID 校验会话 ID、任务 ID、唤醒 ID、审批 ID 与插件 ID 是否为安全的单段标识符（无控制字符、路径分隔符与目录穿越）。

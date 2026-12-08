@@ -20,10 +20,10 @@ const extMaxSchemeDescRunes = 256
 
 func (g *extGateway) registerResourceGitHandlers() {
 	reg := &extResourceRegistry{router: g.deps.Resources, bridge: g.deps.ResourceBridge, slots: make(map[string]*extPluginSchemeSlot)}
-	g.r.RegisterExtra(pluginapi.CapResourcesRegister, reg.handle)
-	g.r.RegisterExtra(pluginapi.CapWorkspaceGit, g.handleWorkspaceGit)
-	g.r.RegisterExtra(pluginapi.CapChangesInclude, g.handleChanges)
-	g.r.RegisterExtra(pluginapi.CapChangesManage, g.handleChanges)
+	registerAudited(g.r, g.deps, pluginapi.CapResourcesRegister, reg.handle)
+	registerAudited(g.r, g.deps, pluginapi.CapWorkspaceGit, g.handleWorkspaceGit)
+	registerAudited(g.r, g.deps, pluginapi.CapChangesInclude, g.handleChanges)
+	registerAudited(g.r, g.deps, pluginapi.CapChangesManage, g.handleChanges)
 }
 
 // extPluginSchemeSlot 以只读包装槽挂载到 *resources.Router，支持按插件归属停用与重注册。
