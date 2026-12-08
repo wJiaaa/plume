@@ -81,12 +81,18 @@ type sessionPersonaFile struct {
 	Guidelines string `json:"guidelines"`
 }
 
+type heldPersona struct {
+	persona  Persona
+	presetID string
+	custom   bool
+}
+
 // PresetStore 线程安全地管理本机 <dataDir>/prompt/ 预设存储与会话首句冻结缓存。
 type PresetStore struct {
 	mu      sync.Mutex
 	root    string
 	trashFn func(string) error
-	held    map[string]Persona
+	held    map[string]heldPersona
 }
 
 // NewPresetStore 在 dataDir/prompt 下构造身份预设存储（trashFn 可选，为空时退回 os.Remove）。
@@ -94,7 +100,7 @@ func NewPresetStore(dataDir string, trashFn func(string) error) *PresetStore {
 	return &PresetStore{
 		root:    filepath.Join(strings.TrimSpace(dataDir), "prompt"),
 		trashFn: trashFn,
-		held:    map[string]Persona{},
+		held:    map[string]heldPersona{},
 	}
 }
 

@@ -1,26 +1,33 @@
-// instructions.go 生成 MCP initialize 响应中的宿主工具桥说明，帮助外部引擎准确发现 Plume 提供的协作与宿主能力。
+// instructions.go 按活跃回合实际经差集过滤后暴露的工具与只读资源协议动态生成 MCP initialize 说明，
+// 不硬编码假定外部引擎必然具备或缺少任何原生工具组。
 package mcpbridge
 
 import (
 	"slices"
 	"strings"
+
+	"plume/internal/core/llm"
 )
 
-const defaultBridgeInstructions = "Plume host MCP bridge exposing host-side orchestration and workspace tools for the active Plume session (such as Plume sub-agents, sibling sessions, documents, memory, and UI integrations)."
+const minimalBridgeInstructions = "Plume host MCP bridge for the active session."
 
 func buildInitializeInstructions(rc requestContext) string {
 	if custom := strings.TrimSpace(rc.instructions); custom != "" {
 		return custom
 	}
-	if rc.active == nil || rc.reg == nil {
-		return defaultBridgeInstructions
+	if rc.active == nil {
+		return minimalBridgeInstructions
 	}
-	effectiveReadOnly := rc.active.readOnly || (rc.active.toolCtx != nil && rc.active.toolCtx.EffectiveReadOnly)
-	defs := CollectAllowedTools(rc.reg, rc.sessionID, rc.active.isTopLevel, resolveBaseFilter(rc.filterFn), effectiveReadOnly)
-	if len(defs) == 0 {
-		return defaultBridgeInstructions
+	var defs []llm.ToolDefinition
+	if rc.reg != nil {
+		opts := rc.active.filterOptions(resolveBaseFilter(rc.filterFn), rc.active.effectiveReadOnly())
+		defs = CollectAllowedToolsWithOptions(rc.reg, rc.sessionID, opts)
 	}
+	return BuildTurnInstructions(defs, activeResourceSchemes(rc))
+}
 
+// BuildTurnInstructions 依据实际通过差集过滤后暴露的工具定义与只读资源协议动态生成简洁说明。
+func BuildTurnInstructions(defs []llm.ToolDefinition, resourceSchemes []string) string {
 	have := make(map[string]bool, len(defs))
 	names := make([]string, 0, len(defs))
 	for _, def := range defs {
@@ -33,27 +40,62 @@ func buildInitializeInstructions(rc requestContext) string {
 	}
 	slices.Sort(names)
 
-	var lines []string
-	lines = append(lines, "Plume host tools available in this session:")
-	if have["task"] {
-		line := "- task: dispatch Plume role-based sub-agents (such as @explore, @review, @verify, @plan, or custom user/project roles) with Plume's Sub-agents side panel, per-role models, and structured handoffs."
-		if have["stop_subagent"] {
-			line += " Use stop_subagent to cancel a running Plume sub-agent."
-		}
-		lines = append(lines, line)
-	}
-	if have["spawn_session"] {
-		lines = append(lines, "- spawn_session: open or propose an independent sibling Plume conversation (optionally forked or in a git worktree) instead of a short-lived subtask.")
-	}
-	var others []string
-	for _, n := range names {
-		if n == "task" || n == "stop_subagent" || n == "spawn_session" {
+	var cleanSchemes []string
+	seenScheme := make(map[string]bool, len(resourceSchemes))
+	for _, raw := range resourceSchemes {
+		sch := strings.TrimSpace(raw)
+		if sch == "" || seenScheme[sch] {
 			continue
 		}
-		others = append(others, n)
+		seenScheme[sch] = true
+		cleanSchemes = append(cleanSchemes, sch)
 	}
-	if len(others) > 0 {
-		lines = append(lines, "- Additional host tools: "+strings.Join(others, ", ")+".")
+	slices.Sort(cleanSchemes)
+
+	if len(names) == 0 && len(cleanSchemes) == 0 {
+		return minimalBridgeInstructions
+	}
+
+	var lines []string
+	if len(names) > 0 {
+		lines = append(lines, "Plume host tools exposed in this session:")
+		handled := map[string]bool{}
+		if have["task"] {
+			line := "- task: dispatch Plume role-based sub-agents."
+			handled["task"] = true
+			if have["stop_subagent"] {
+				line += " Use stop_subagent to cancel a running Plume sub-agent."
+				handled["stop_subagent"] = true
+			}
+			lines = append(lines, line)
+		} else if have["stop_subagent"] {
+			lines = append(lines, "- stop_subagent: cancel a running Plume sub-agent.")
+			handled["stop_subagent"] = true
+		}
+		if have["yield"] {
+			lines = append(lines, "- yield: submit structured sub-agent output back to the parent session.")
+			handled["yield"] = true
+		}
+		if have["spawn_session"] {
+			lines = append(lines, "- spawn_session: open an independent sibling Plume session.")
+			handled["spawn_session"] = true
+		}
+		if have["submit_plan"] {
+			lines = append(lines, "- submit_plan: submit a structured implementation plan for user approval.")
+			handled["submit_plan"] = true
+		}
+		var others []string
+		for _, n := range names {
+			if !handled[n] {
+				others = append(others, n)
+			}
+		}
+		if len(others) > 0 {
+			lines = append(lines, "- Additional host tools: "+strings.Join(others, ", ")+".")
+		}
+	}
+	if len(cleanSchemes) > 0 {
+		lines = append(lines, "Plume host resources readable via resources/list and resources/read: "+strings.Join(cleanSchemes, ", ")+".")
 	}
 	return strings.Join(lines, "\n")
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/workspace/resources"
 )
 
@@ -64,6 +65,28 @@ func activeResourceRouter(rc requestContext) *resources.Router {
 		return nil
 	}
 	return rc.active.toolCtx.Resources
+}
+
+func hasReadableResources(tc *agent.ToolContext) bool {
+	return tc != nil && tc.Resources != nil && len(tc.Resources.Schemes()) > 0
+}
+
+func activeResourceSchemes(rc requestContext) []string {
+	router := activeResourceRouter(rc)
+	if router == nil {
+		return nil
+	}
+	infos := router.Schemes()
+	if len(infos) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(infos))
+	for _, info := range infos {
+		if sch := strings.TrimSpace(info.Scheme); sch != "" {
+			out = append(out, sch+"://")
+		}
+	}
+	return out
 }
 
 func (s *Server) handleResourcesList(w http.ResponseWriter, r *http.Request, rc requestContext, req rpcRequest) {

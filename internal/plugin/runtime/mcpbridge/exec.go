@@ -13,12 +13,34 @@ import (
 )
 
 type activeTurn struct {
-	turnID     string
-	isTopLevel bool
-	readOnly   bool
-	toolCtx    *agent.ToolContext
-	turnCtx    context.Context
-	turnCancel context.CancelFunc
+	turnID      string
+	isTopLevel  bool
+	readOnly    bool
+	planMode    bool
+	nativeTools []string
+	toolCtx     *agent.ToolContext
+	turnCtx     context.Context
+	turnCancel  context.CancelFunc
+}
+
+func (t *activeTurn) effectiveReadOnly() bool {
+	if t == nil {
+		return false
+	}
+	return t.readOnly || (t.toolCtx != nil && t.toolCtx.EffectiveReadOnly)
+}
+
+func (t *activeTurn) filterOptions(base agent.SessionToolFilter, readOnly bool) ToolFilterOptions {
+	if t == nil {
+		return ToolFilterOptions{Base: base, ReadOnly: readOnly}
+	}
+	return ToolFilterOptions{
+		Base:        base,
+		IsTopLevel:  t.isTopLevel,
+		ReadOnly:    readOnly,
+		PlanMode:    t.planMode,
+		NativeTools: t.nativeTools,
+	}
 }
 
 func (t *activeTurn) cancel() {
@@ -39,7 +61,7 @@ func deriveTurnExecContext(reqCtx, turnCtx context.Context) (context.Context, co
 	}
 }
 
-func executeDirectWithHooks(ctx context.Context, reg *agent.Registry, tool agent.Tool, tc *agent.ToolContext, name string, argsRaw json.RawMessage) agent.ToolOutput {
+func executeDirectWithHooks(ctx context.Context, reg *agent.Registry, tool agent.Tool, tc *agent.ToolContext, name string, argsRaw json.RawMessage, planSubmitAllowed bool) agent.ToolOutput {
 	if ctx.Err() != nil {
 		return agent.ToolOutput{Content: "tool execution cancelled", IsError: true, Status: "stopped"}
 	}
@@ -68,7 +90,7 @@ func executeDirectWithHooks(ctx context.Context, reg *agent.Registry, tool agent
 	if len(tc.UpdatedToolInput) > 0 {
 		in, call.Input, tc.CurrentToolInput = tc.UpdatedToolInput, tc.UpdatedToolInput, tc.UpdatedToolInput
 	}
-	if tc.EffectiveReadOnly && !isToolCallReadOnlyAllowed(tool, in) {
+	if tc.EffectiveReadOnly && !isToolCallReadOnlyAllowed(tool, in) && !planSubmitAllowed {
 		return agent.ToolOutput{Content: fmt.Sprintf("tool %q is denied in read-only mode", name), IsError: true, Status: "denied"}
 	}
 	out := tool.Execute(ctx, tc, in)

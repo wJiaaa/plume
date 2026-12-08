@@ -164,8 +164,8 @@ func (s *Server) handleToolsList(w http.ResponseWriter, rc requestContext, req r
 		writeRPCResult(w, rc.routeID, req.ID, mcpToolsListResult{Tools: []mcpTool{}})
 		return
 	}
-	effectiveReadOnly := rc.active.readOnly || (rc.active.toolCtx != nil && rc.active.toolCtx.EffectiveReadOnly)
-	defs := CollectAllowedTools(rc.reg, rc.sessionID, rc.active.isTopLevel, resolveBaseFilter(rc.filterFn), effectiveReadOnly)
+	opts := rc.active.filterOptions(resolveBaseFilter(rc.filterFn), rc.active.effectiveReadOnly())
+	defs := CollectAllowedToolsWithOptions(rc.reg, rc.sessionID, opts)
 	tools := make([]mcpTool, 0, len(defs))
 	for _, def := range defs {
 		schema := def.InputSchema
@@ -212,7 +212,8 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 		return
 	}
 
-	tool, found := rc.reg.LookupFor(rc.sessionID, name, BuildToolFilter(resolveBaseFilter(rc.filterFn), rc.active.readOnly))
+	callOpts := rc.active.filterOptions(resolveBaseFilter(rc.filterFn), rc.active.readOnly)
+	tool, found := rc.reg.LookupFor(rc.sessionID, name, BuildToolFilterWithOptions(callOpts))
 	if !found || tool == nil {
 		writeRPCError(w, rc.routeID, req.ID, rpcCodeInvalidParams, fmt.Sprintf("tool not available: %s", name))
 		return
@@ -224,8 +225,9 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 		}
 	}
 
-	effectiveReadOnly := rc.active.readOnly || (rc.active.toolCtx != nil && rc.active.toolCtx.EffectiveReadOnly)
-	if effectiveReadOnly && !isToolCallReadOnlyAllowed(tool, argsRaw) {
+	effectiveReadOnly := rc.active.effectiveReadOnly()
+	planSubmitAllowed := isPlanModeSubmitAllowed(name, rc.active.isTopLevel, rc.active.planMode)
+	if effectiveReadOnly && !isToolCallReadOnlyAllowed(tool, argsRaw) && !planSubmitAllowed {
 		writeRPCResult(w, rc.routeID, req.ID, mcpCallToolResult{
 			Content: []any{mcpTextContent{
 				Type: "text",
@@ -263,7 +265,7 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	if rc.execFn != nil {
 		out = rc.execFn(execCtx, &tcCopy, name, argsRaw)
 	} else {
-		out = executeDirectWithHooks(execCtx, rc.reg, tool, &tcCopy, name, argsRaw)
+		out = executeDirectWithHooks(execCtx, rc.reg, tool, &tcCopy, name, argsRaw, planSubmitAllowed)
 	}
 	writeRPCResult(w, rc.routeID, req.ID, toolOutputToMCPResult(out))
 }

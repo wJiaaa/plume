@@ -1,12 +1,63 @@
-// auth.go 提供 MCP 回环桥接的来源地址校验、路由路径解析、Bearer 令牌提取与加密随机串生成。
+// auth.go 提供 MCP 回环桥接的来源地址校验、路由路径解析、Bearer 令牌提取、加密随机串生成及按 (pluginID, instanceGen) 轮换的会话路由管理。
 package mcpbridge
 
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/netip"
 	"strings"
 )
+
+type sessionRoute struct {
+	sessionID   string
+	routeID     string
+	bearerToken string
+	pluginID    string
+	instanceGen uint64
+	active      *activeTurn
+}
+
+func (s *Server) getOrCreateRouteLocked(sessionID, pluginID string, instanceGen uint64) (*sessionRoute, error) {
+	if existing := s.bySession[sessionID]; existing != nil {
+		if existing.pluginID != pluginID || existing.instanceGen != instanceGen {
+			// 切换外部引擎插件或插件热重载换代时立即轮换 Bearer 令牌，令旧进程持有的令牌立刻 401 失效。
+			token, err := randomHex(bearerTokenBytes)
+			if err != nil {
+				return nil, fmt.Errorf("mcpbridge: rotate bearer token: %w", err)
+			}
+			existing.pluginID = pluginID
+			existing.instanceGen = instanceGen
+			existing.bearerToken = token
+		}
+		return existing, nil
+	}
+	var routeID string
+	for {
+		id, err := randomHex(routeIDRandomBytes)
+		if err != nil {
+			return nil, fmt.Errorf("mcpbridge: generate route id: %w", err)
+		}
+		if _, exists := s.byRouteID[id]; !exists {
+			routeID = id
+			break
+		}
+	}
+	token, err := randomHex(bearerTokenBytes)
+	if err != nil {
+		return nil, fmt.Errorf("mcpbridge: generate bearer token: %w", err)
+	}
+	route := &sessionRoute{
+		sessionID:   sessionID,
+		routeID:     routeID,
+		bearerToken: token,
+		pluginID:    pluginID,
+		instanceGen: instanceGen,
+	}
+	s.bySession[sessionID] = route
+	s.byRouteID[routeID] = route
+	return route, nil
+}
 
 func isLoopbackRemoteAddr(remoteAddr string) bool {
 	ap, err := netip.ParseAddrPort(strings.TrimSpace(remoteAddr))

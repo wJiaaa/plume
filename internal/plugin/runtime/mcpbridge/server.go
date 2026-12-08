@@ -27,13 +27,6 @@ const (
 	defaultCloseTimeout   = 2 * time.Second
 )
 
-type sessionRoute struct {
-	sessionID   string
-	routeID     string
-	bearerToken string
-	active      *activeTurn
-}
-
 type requestContext struct {
 	sessionID     string
 	routeID       string
@@ -110,7 +103,7 @@ func (s *Server) SetExecutor(execFn ToolExecutor) {
 	s.mu.Unlock()
 }
 
-// BindTurn 为指定会话回合绑定工具桥路由与活跃回合槽；若无允许暴露的工具或必填参数缺失，
+// BindTurn 为指定会话回合绑定工具桥路由与活跃回合槽；若既无允许暴露的工具也无可读资源协议，
 // 返回 (Endpoint{}, false, nil) 且不分配路由、不启动 HTTP 监听。
 func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	if s == nil {
@@ -120,6 +113,9 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	if sessionID == "" || turnID == "" {
 		return Endpoint{}, false, nil
 	}
+	pluginID := strings.TrimSpace(b.PluginID)
+	nativeTools := cloneNativeToolsSlice(b.NativeTools)
+	hasResources := hasReadableResources(b.ToolCtx)
 
 	s.mu.RLock()
 	closed, reg, filterFn := s.closed, s.reg, s.filterFn
@@ -127,12 +123,19 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	if closed {
 		return Endpoint{}, false, errors.New("mcpbridge: server is closed")
 	}
-	if reg == nil {
+	if reg == nil && !hasResources {
 		return Endpoint{}, false, nil
 	}
 
-	defs := CollectAllowedTools(reg, sessionID, b.IsTopLevel, resolveBaseFilter(filterFn), b.ReadOnly)
-	if len(defs) == 0 {
+	effectiveReadOnly := b.ReadOnly || (b.ToolCtx != nil && b.ToolCtx.EffectiveReadOnly)
+	defs := CollectAllowedToolsWithOptions(reg, sessionID, ToolFilterOptions{
+		Base:        resolveBaseFilter(filterFn),
+		IsTopLevel:  b.IsTopLevel,
+		ReadOnly:    effectiveReadOnly,
+		PlanMode:    b.PlanMode,
+		NativeTools: nativeTools,
+	})
+	if len(defs) == 0 && !hasResources {
 		return Endpoint{}, false, nil
 	}
 
@@ -141,7 +144,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		s.mu.Unlock()
 		return Endpoint{}, false, errors.New("mcpbridge: server is closed")
 	}
-	if s.reg == nil {
+	if s.reg == nil && !hasResources {
 		s.mu.Unlock()
 		return Endpoint{}, false, nil
 	}
@@ -149,7 +152,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		s.mu.Unlock()
 		return Endpoint{}, false, err
 	}
-	route, err := s.getOrCreateRouteLocked(sessionID)
+	route, err := s.getOrCreateRouteLocked(sessionID, pluginID, b.InstanceGen)
 	if err != nil {
 		s.mu.Unlock()
 		return Endpoint{}, false, err
@@ -158,12 +161,14 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	prev := route.active
 	// 替换不可变 activeTurn 指针，保证并发请求读取快照无数据竞争，并在解锁后取消被顶替的旧回合上下文。
 	route.active = &activeTurn{
-		turnID:     turnID,
-		isTopLevel: b.IsTopLevel,
-		readOnly:   b.ReadOnly,
-		toolCtx:    b.ToolCtx,
-		turnCtx:    turnCtx,
-		turnCancel: turnCancel,
+		turnID:      turnID,
+		isTopLevel:  b.IsTopLevel,
+		readOnly:    b.ReadOnly,
+		planMode:    b.PlanMode,
+		nativeTools: nativeTools,
+		toolCtx:     b.ToolCtx,
+		turnCtx:     turnCtx,
+		turnCancel:  turnCancel,
 	}
 	ep := Endpoint{
 		Name:      s.serverName,
@@ -286,31 +291,6 @@ func (s *Server) ensureStartedLocked() error {
 		}
 	}()
 	return nil
-}
-
-func (s *Server) getOrCreateRouteLocked(sessionID string) (*sessionRoute, error) {
-	if existing := s.bySession[sessionID]; existing != nil {
-		return existing, nil
-	}
-	var routeID string
-	for {
-		id, err := randomHex(routeIDRandomBytes)
-		if err != nil {
-			return nil, fmt.Errorf("mcpbridge: generate route id: %w", err)
-		}
-		if _, exists := s.byRouteID[id]; !exists {
-			routeID = id
-			break
-		}
-	}
-	token, err := randomHex(bearerTokenBytes)
-	if err != nil {
-		return nil, fmt.Errorf("mcpbridge: generate bearer token: %w", err)
-	}
-	route := &sessionRoute{sessionID: sessionID, routeID: routeID, bearerToken: token}
-	s.bySession[sessionID] = route
-	s.byRouteID[routeID] = route
-	return route, nil
 }
 
 func (s *Server) nextCallID() string {

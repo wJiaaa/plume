@@ -2,6 +2,7 @@
 package prompt
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -21,28 +22,33 @@ import (
 func (s *PresetStore) ForRequest(sessionID, parentID string, persist bool) Persona {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p, _ := s.resolveForRequestLocked(sessionID, parentID, persist)
+	return p
+}
 
+func (s *PresetStore) resolveForRequestLocked(sessionID, parentID string, persist bool) (Persona, bool) {
 	if sessionID != "" {
-		if p, ok := s.held[sessionID]; ok {
-			return p
+		if h, ok := s.held[sessionID]; ok {
+			return h.persona, h.custom
 		}
 		if IsSafePresetID(sessionID) {
-			if p, ok := s.readSessionPersonaLocked(sessionID); ok {
-				s.held[sessionID] = p
-				return p
+			if h, ok := s.readSessionPersonaLocked(sessionID); ok {
+				s.held[sessionID] = h
+				return h.persona, h.custom
 			}
 		}
 	}
 
 	var chosen Persona
 	var presetID string
+	var custom bool
 	inherited := false
 	if parentID != "" {
-		if p, ok := s.held[parentID]; ok {
-			chosen, presetID, inherited = p, "inherited", true
+		if h, ok := s.held[parentID]; ok {
+			chosen, presetID, custom, inherited = h.persona, cmp.Or(h.presetID, "inherited"), h.custom, true
 		} else if IsSafePresetID(parentID) {
-			if p, ok := s.readSessionPersonaLocked(parentID); ok {
-				chosen, presetID, inherited = p, "inherited", true
+			if h, ok := s.readSessionPersonaLocked(parentID); ok {
+				chosen, presetID, custom, inherited = h.persona, cmp.Or(h.presetID, "inherited"), h.custom, true
 			}
 		}
 	}
@@ -52,17 +58,19 @@ func (s *PresetStore) ForRequest(sessionID, parentID string, persist bool) Perso
 		for _, it := range v.Presets {
 			if it.ID == v.Selected {
 				chosen = Persona{Identity: it.Identity, Guidelines: it.Guidelines}
+				custom = !it.Builtin || it.Modified
 				break
 			}
 		}
 		if chosen.Identity == "" {
 			chosen, _ = BuiltinPersona("general")
 			presetID = "general"
+			custom = false
 		}
 	}
 
 	if persist && sessionID != "" && IsSafePresetID(sessionID) {
-		s.held[sessionID] = chosen
+		s.held[sessionID] = heldPersona{persona: chosen, presetID: presetID, custom: custom}
 		if err := writeJSONAtomic(s.sessionPath(sessionID), sessionPersonaFile{
 			PresetID:   presetID,
 			Identity:   chosen.Identity,
@@ -71,7 +79,7 @@ func (s *PresetStore) ForRequest(sessionID, parentID string, persist bool) Perso
 			log.Printf("plume: persist session persona %q failed: %v", sessionID, err)
 		}
 	}
-	return chosen
+	return chosen, custom
 }
 
 // Forget 在删除会话或撤回首条消息时清理对应的首句冻结身份文件与内存缓存。
@@ -275,19 +283,26 @@ func (s *PresetStore) readSelectedLocked() (string, bool) {
 	return strings.TrimSpace(sf.ID), false
 }
 
-func (s *PresetStore) readSessionPersonaLocked(sid string) (Persona, bool) {
+func (s *PresetStore) readSessionPersonaLocked(sid string) (heldPersona, bool) {
 	raw, err := os.ReadFile(s.sessionPath(sid))
 	if err != nil {
-		return Persona{}, false
+		return heldPersona{}, false
 	}
 	var sp sessionPersonaFile
 	if err := json.Unmarshal(raw, &sp); err != nil {
-		return Persona{}, false
+		return heldPersona{}, false
 	}
-	if strings.TrimSpace(sp.Identity) == "" {
-		return Persona{}, false
+	id := strings.TrimSpace(sp.Identity)
+	if id == "" {
+		return heldPersona{}, false
 	}
-	return Persona{Identity: strings.TrimSpace(sp.Identity), Guidelines: strings.TrimSpace(sp.Guidelines)}, true
+	p := Persona{Identity: id, Guidelines: strings.TrimSpace(sp.Guidelines)}
+	pid := strings.TrimSpace(sp.PresetID)
+	return heldPersona{
+		persona:  p,
+		presetID: pid,
+		custom:   isCustomOrOverriddenPersona(pid, p),
+	}, true
 }
 
 func newCustomPresetID() string {
