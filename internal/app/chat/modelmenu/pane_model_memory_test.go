@@ -179,3 +179,53 @@ func TestFastModelAndThinkingSwitchPersistsFinalSelectionInOrder(t *testing.T) {
 		t.Fatalf("快切模型/思考档位后磁盘结果发生回退：got model=%q effort=%q want magpie/company/b high", got.Model, got.ThinkingEffort)
 	}
 }
+
+func TestChooseModelSyncsPersistedHarnessID(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	s1, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store})
+	defer rt.Close(time.Second, nil, nil)
+
+	a := newTestModelApp()
+	a.Models = []state.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
+		{Id: "eng-codex/gpt-5.4", AgentID: "eng-codex", PluginID: "com.plumeai.codex", ProviderID: "eng-codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
+	}
+	a.RT = rt
+	a.CurrentID = s1.ID
+	a.Composer.Panes.Primary.SessionID = s1.ID
+	a.Sessions = []session.Summary{s1}
+
+	// 1. 切换到外部引擎模型 -> 同步写入持久化 HarnessID=eng-codex。
+	ChooseModel(a, nil, 1)
+	rt.FlushDB()
+	gotExt, err := store.Get(ctx, s1.ID)
+	if err != nil || gotExt.Model != "eng-codex/gpt-5.4" || gotExt.HarnessID != "eng-codex" {
+		t.Fatalf("切换到外部引擎应同步持久化 HarnessID=eng-codex，got=%+v err=%v", gotExt, err)
+	}
+
+	// 2. 仅切换思考档位 -> 不应清空已持久化的 HarnessID。
+	ChooseThinkingEffortForCurrent(a, nil, llm.ThinkingHigh)
+	rt.FlushDB()
+	gotEffort, err := store.Get(ctx, s1.ID)
+	if err != nil || gotEffort.HarnessID != "eng-codex" || gotEffort.ThinkingEffort != string(llm.ThinkingHigh) {
+		t.Fatalf("仅改思考档位不应清除 HarnessID，got=%+v err=%v", gotEffort, err)
+	}
+
+	// 3. 切回直连模型 -> 同步清空持久化 HarnessID。
+	ChooseModel(a, nil, 0)
+	rt.FlushDB()
+	gotDirect, err := store.Get(ctx, s1.ID)
+	if err != nil || gotDirect.Model != "openai/gpt-5" || gotDirect.HarnessID != "" {
+		t.Fatalf("切回直连模型应同步清空 HarnessID，got=%+v err=%v", gotDirect, err)
+	}
+}

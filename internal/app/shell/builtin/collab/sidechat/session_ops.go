@@ -290,19 +290,22 @@ func (p *Plugin) openSession(sessionID string) {
 	}
 }
 
-func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
+func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingAttachment, quotes []state.DraftQuote) bool {
 	a := p.app
 	if a == nil || strings.TrimSpace(sessionID) == "" {
-		return
+		return false
 	}
 	if err := p.validateSessionModelForSend(sessionID); err != nil {
 		p.notifyErrorToast(err.Error())
-		return
+		return false
 	}
 	v := p.ensureSessionView(sessionID)
+	if v == nil || v.Loading || v.Truncating || v.Compacting {
+		return false
+	}
 	if p.shellHost.SendMessageToViewWithDelivery != nil {
 		p.shellHost.SendMessageToViewWithDelivery(v, false, text, atts, quotes, commands.DeliveryDefault, false)
-		return
+		return true
 	}
 	v.Queue = append(v.Queue, session.QueueItem{
 		ID:          newUIID("q"),
@@ -311,6 +314,7 @@ func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingA
 		DisplayText: text,
 		CreatedAt:   time.Now().UnixMilli(),
 	})
+	return true
 }
 
 func (p *Plugin) cancelInFlightTasksOnParentTruncated(parentID string) {

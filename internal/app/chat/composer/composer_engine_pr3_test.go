@@ -191,6 +191,7 @@ func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
+		Sessions:  []session.Summary{{ID: "s1", CWD: "/ws/s1"}},
 		Models: []state.ComposerModel{
 			{
 				Id:         "eng-vendor-coder/pro",
@@ -226,12 +227,16 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
-	called := 0
+	type cmdCall struct{ agentID, cwd string }
+	var calls []cmdCall
 	host := &Host{
-		EngineSlashCommands: func(sessionID, providerID, managedBy string) []commands.Entry {
-			called++
-			if sessionID != "s1" || providerID != "eng-vendor-coder" || managedBy != "com.vendor.coder" {
-				t.Fatalf("unexpected EngineSlashCommands args: sessionID=%q providerID=%q managedBy=%q", sessionID, providerID, managedBy)
+		EngineSlashCommands: func(agentID, cwd string) []commands.Entry {
+			calls = append(calls, cmdCall{agentID: agentID, cwd: cwd})
+			if agentID == "minimal" {
+				return []commands.Entry{
+					{Name: "compact", Description: "should be ignored"},
+					{Name: "global-help", Description: "引擎全局命令"},
+				}
 			}
 			return []commands.Entry{
 				{Name: "compact", Description: "should be ignored"},
@@ -246,8 +251,8 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	m := locales.In("")
 	trig := state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: 0, EndRune: 1, Query: ""}
 	items := BuildAutocompleteItems(a, host, m, trig, time.Now())
-	if called != 1 {
-		t.Fatalf("外部引擎模型应调用 1 次 EngineSlashCommands，got=%d", called)
+	if len(calls) != 1 || calls[0].agentID != "coder" || calls[0].cwd != "/ws/s1" {
+		t.Fatalf("外部引擎模型应按 AgentID+CWD 调用 1 次 EngineSlashCommands，got=%+v", calls)
 	}
 
 	byCmd := map[string]state.AcItem{}
@@ -272,8 +277,8 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	// 切换回普通 API 模型后，绝不拉取也不显示任何外部引擎命令。
 	a.ModelIdx = 1
 	apiItems := BuildAutocompleteItems(a, host, m, trig, time.Now())
-	if called != 1 {
-		t.Fatalf("普通 API 模型不应调用 EngineSlashCommands，called=%d", called)
+	if len(calls) != 1 {
+		t.Fatalf("普通 API 模型不应调用 EngineSlashCommands，calls=%+v", calls)
 	}
 	for _, it := range apiItems {
 		if it.CommandName == "review" || it.CommandName == "audit" {
@@ -281,16 +286,23 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 		}
 	}
 
-	// 切换到不支持 CWDCommands 与 Compact 的外部引擎：不拉取外部斜杠命令，且隐藏 /compact 与 @compact。
+	// 切换到 CWDCommands=false 且 Compact=false 的外部引擎：仍应传入空 cwd 读取全局命令，同时隐藏 /compact 与 @compact。
 	a.ModelIdx = 2
 	minItems := BuildAutocompleteItems(a, host, m, trig, time.Now())
-	if called != 1 {
-		t.Fatalf("CWDCommands=false 的外部引擎不应调用 EngineSlashCommands，called=%d", called)
+	if len(calls) != 2 || calls[1].agentID != "minimal" || calls[1].cwd != "" {
+		t.Fatalf("CWDCommands=false 的外部引擎应以空 cwd 拉取全局命令，calls=%+v", calls)
 	}
+	hasGlobalHelp := false
 	for _, it := range minItems {
-		if it.CommandName == "compact" || it.CommandName == "review" || it.CommandName == "audit" {
-			t.Fatalf("不支持 CWDCommands/Compact 的引擎不应暴露对应命令：%+v", it)
+		if it.CommandName == "compact" {
+			t.Fatalf("不支持 Compact 的引擎不应暴露 /compact：%+v", it)
 		}
+		if it.CommandName == "global-help" {
+			hasGlobalHelp = true
+		}
+	}
+	if !hasGlobalHelp {
+		t.Fatalf("CWDCommands=false 的外部引擎应保留全局斜杠命令 /global-help，items=%+v", minItems)
 	}
 	atItems := BuildAutocompleteItems(a, host, m, state.ComposerTrigger{Kind: state.TriggerAt, StartRune: 0, EndRune: 1, Query: "compact"}, time.Now())
 	for _, it := range atItems {

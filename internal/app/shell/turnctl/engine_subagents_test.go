@@ -105,7 +105,7 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 	_, err := ctrl.runPluginEngineTurn(context.Background(), nil, turnAgent, agent.TurnRequest{
 		SessionID: "sess-parent",
 		Text:      "check repo",
-	}, state.ComposerModel{AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{
+	}, state.ComposerModel{AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", EngineCaps: pluginapi.EngineCapabilities{MCPBridge: true}}, agent.TurnCallbacks{
 		OnToolStart: func(c llm.Content) { seenStarts = append(seenStarts, c.Name) },
 	})
 	if err != nil {
@@ -158,7 +158,7 @@ func TestPluginEngineFinalizeConvergesUnfinishedNativeSubagents(t *testing.T) {
 	_, _ = ctrl.runPluginEngineTurn(context.Background(), nil, agent.NewKernel(nil, nil), agent.TurnRequest{
 		SessionID: "sess-abort",
 		Text:      "run task",
-	}, state.ComposerModel{AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{})
+	}, state.ComposerModel{AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", EngineCaps: pluginapi.EngineCapabilities{MCPBridge: true}}, agent.TurnCallbacks{})
 
 	tasks := subPlugin.Registry().Store().ListTasks("sess-abort")
 	if len(tasks) != 1 || tasks[0].State != domain.TaskStopped || tasks[0].StopReason != domain.StopAborted {

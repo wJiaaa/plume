@@ -196,3 +196,45 @@ func TestRuntimeEnsureInitCreatesWorkspaceDirtyTracker(t *testing.T) {
 		t.Fatal("Runtime.EnsureInit 应保持 WorkspaceDirty 幂等不覆写")
 	}
 }
+
+func TestWorkspaceDirtyTrackerPerSessionVersionedAckAndSamePathRemutation(t *testing.T) {
+	dir := t.TempDir()
+	tracker := NewWorkspaceDirtyTracker()
+
+	// 同 CWD 分屏下 Pane A 与 Pane B 应各自独立收到一次脏路径通知。
+	tracker.MarkDirty(dir, "a.go", "b.go")
+	snapA := tracker.PeekDirtyForSession(dir, "pane-a")
+	snapB := tracker.PeekDirtyForSession(dir, "pane-b")
+	if snapA.Version == 0 || !slices.Equal(snapA.Paths, []string{"a.go", "b.go"}) {
+		t.Fatalf("pane-a snapshot mismatch: %+v", snapA)
+	}
+	if snapB.Version != snapA.Version || !slices.Equal(snapB.Paths, []string{"a.go", "b.go"}) {
+		t.Fatalf("pane-b snapshot mismatch: %+v", snapB)
+	}
+
+	// Pane A 受理消费后，Pane A 不再重复收到，但 Pane B 仍完整保留未确认的脏路径。
+	if !tracker.ConsumeIfAcceptedForSession(dir, "pane-a", snapA) {
+		t.Fatal("pane-a consume should succeed")
+	}
+	if tracker.HasDirtyForSession(dir, "pane-a") {
+		t.Fatal("pane-a should be clean after ack")
+	}
+	if gotB := tracker.PeekDirtyForSession(dir, "pane-b"); !slices.Equal(gotB.Paths, []string{"a.go", "b.go"}) {
+		t.Fatalf("pane-b must still see dirty paths after pane-a consumed, got %+v", gotB)
+	}
+
+	// 在 Pane B 尚未消费期间，同一路径 a.go 再次发生撤回变更 -> 必须推进版本号，不被 Pane B 的旧快照误消。
+	tracker.MarkDirty(dir, "a.go")
+	if !tracker.ConsumeIfAcceptedForSession(dir, "pane-b", snapB) {
+		t.Fatal("pane-b consume old version should advance watermark")
+	}
+	remB := tracker.PeekDirtyForSession(dir, "pane-b")
+	if remB.Version <= snapB.Version || !slices.Equal(remB.Paths, []string{"a.go"}) {
+		t.Fatalf("same-path re-mutation must survive old snapshot ack: got %+v (old ver=%d)", remB, snapB.Version)
+	}
+	remA := tracker.PeekDirtyForSession(dir, "pane-a")
+	if !slices.Equal(remA.Paths, []string{"a.go"}) {
+		t.Fatalf("pane-a must also see re-mutated a.go, got %+v", remA)
+	}
+	tracker.ForgetSession("pane-a")
+}

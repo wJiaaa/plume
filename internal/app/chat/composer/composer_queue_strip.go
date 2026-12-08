@@ -57,7 +57,7 @@ type Host struct {
 	TogglePlanMode                                                            func()
 	MoveQueueItem                                                             func(v *state.SessionView, itemID string, delta int)
 	PromoteQueueItemToSteer, SendQueueItemNow, RemoveQueueItem, EditQueueItem func(v *state.SessionView, itemID string)
-	EngineSlashCommands                                                       func(sessionID, providerID, managedBy string) []commands.Entry
+	EngineSlashCommands                                                       func(agentID, cwd string) []commands.Entry
 	HandleGlobalKey                                                           func(mods ui.Modifiers, key ui.Key) bool
 }
 

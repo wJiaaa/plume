@@ -58,7 +58,7 @@ func TestAgentRegistryCommandsForCWDAndInvalidation(t *testing.T) {
 		}
 	})
 
-	if _, err := hub.SyncPluginEngines("com.plumeai.codex", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}}); err != nil {
+	if _, err := hub.SyncPlugin("com.plumeai.codex", EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	_ = hub.AllEngineModels()
@@ -75,13 +75,13 @@ func TestAgentRegistryCommandsForCWDAndInvalidation(t *testing.T) {
 		t.Fatal("timed out waiting for async cwd commands fetch")
 	}
 
-	cached := hub.CommandsForCWD(provID, "com.plumeai.codex", "/ws/proj-a")
+	cached := hub.SlashCommands(provID, "/ws/proj-a")
 	if len(cached) != 2 || cached[1].Name != "proj-a-skill" {
 		t.Fatalf("expected project-local command after async fetch, got %+v", cached)
 	}
 
 	hub.OnProviderChanged("com.plumeai.codex")
-	_ = hub.CommandsForCWD(provID, "com.plumeai.codex", "/ws/proj-a")
+	_ = hub.SlashCommands(provID, "/ws/proj-a")
 	select {
 	case <-notify:
 	case <-time.After(2 * time.Second):
@@ -120,11 +120,11 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 		known:             map[string]bool{"legacy.plug": true},
 	}
 	hub := NewAgentRegistry(AgentRegistryConfig{Invoker: fInv})
-	_, _ = hub.SyncPluginEngines("legacy.plug", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
+	_, _ = hub.SyncPlugin("legacy.plug", EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
 	_ = hub.AllEngineModels()
 	provID := AgentID("legacy.plug", "codex")
 	for range 5 {
-		got := hub.CommandsForCWD(provID, "legacy.plug", "/ws/p1")
+		got := hub.SlashCommands(provID, "/ws/p1")
 		if len(got) != 1 || got[0].Name != "global" {
 			t.Fatalf("expected global fallback, got %+v", got)
 		}
@@ -152,10 +152,10 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 		}, nil
 	}
 	hub2 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv2})
-	_, _ = hub2.SyncPluginEngines("old.plug", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
+	_, _ = hub2.SyncPlugin("old.plug", EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex"}})
 	_ = hub2.AllEngineModels()
 	prov2 := AgentID("old.plug", "codex")
-	_ = hub2.CommandsForCWD(prov2, "old.plug", "/ws/p2")
+	_ = hub2.SlashCommands(prov2, "/ws/p2")
 	<-invDone
 	// 等待 goroutine 落入负缓存。
 	deadline := time.Now().Add(time.Second)
@@ -169,7 +169,7 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 		time.Sleep(5 * time.Millisecond)
 	}
 	for range 10 {
-		_ = hub2.CommandsForCWD(prov2, "old.plug", "/ws/p2")
+		_ = hub2.SlashCommands(prov2, "/ws/p2")
 	}
 	if invalidCalls.Load() != 1 {
 		t.Fatalf("CodeInvalidArgument must stop retries after 1 attempt, got %d", invalidCalls.Load())
@@ -200,8 +200,8 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 		}, nil
 	}
 	hub3 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv3})
-	_, _ = hub3.SyncPluginEngines("plug.a", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "A"}})
-	_, _ = hub3.SyncPluginEngines("plug.b", []pluginapi.EngineDecl{{ID: "codex", DisplayName: "B"}})
+	_, _ = hub3.SyncPlugin("plug.a", EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "A"}})
+	_, _ = hub3.SyncPlugin("plug.b", EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "B"}})
 	provA := AgentID("plug.a", "codex")
 	provB := AgentID("plug.b", "codex")
 	bReady := make(chan struct{}, 2)
@@ -213,14 +213,14 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 			}
 		}
 	})
-	_ = hub3.CommandsForCWD(provB, "plug.b", "/ws/keep-b")
+	_ = hub3.SlashCommands(provB, "/ws/keep-b")
 	select {
 	case <-bReady:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for plug.b cwd cache")
 	}
 
-	_ = hub3.CommandsForCWD(provA, "plug.a", "/ws/aba")
+	_ = hub3.SlashCommands(provA, "/ws/aba")
 	<-inFlightEntered
 	hub3.OnProviderChanged("plug.a")
 	close(releaseInFlight)

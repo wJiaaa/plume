@@ -269,6 +269,7 @@ const (
 	CapSystemTrash        Capability = "system.trash"
 	CapUIPublish          Capability = "ui.publish"
 	CapUIHostAction       Capability = "ui.host_action"
+	CapEngineList         Capability = "engine.list"
 )
 
 // ValidCapability 报告 c 是否为 v2 支持的受控能力名称。
@@ -284,7 +285,7 @@ func ValidCapability(c Capability) bool {
 		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionObserveAll, CapSessionManage,
 		CapModelComplete, CapModelImage, CapUsageScan,
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
-		CapUIPublish, CapUIHostAction,
+		CapUIPublish, CapUIHostAction, CapEngineList,
 		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport:
 		return true
 	default:

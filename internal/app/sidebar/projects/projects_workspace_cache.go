@@ -225,6 +225,9 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 				a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 				return
 			}
+			if a.host.OnWorkspaceMutated != nil {
+				a.host.OnWorkspaceMutated(cwd, ".git/HEAD")
+			}
 			a.refreshGitStatusFor(cwd, true)
 			a.loadBranchesFor(cwd)
 			if a.host.SyncOpenPanelsWorkspace != nil {

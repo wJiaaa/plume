@@ -34,6 +34,7 @@ type ExternalEngineModel struct {
 // ExternalEngineSource 由壳层注入，解耦 AgentRegistry，提供非阻塞缓存快照与后台单飞预热。
 type ExternalEngineSource struct {
 	CatalogVersion func() uint64
+	RegistryGen    func() uint64
 	Snapshot       func() (models []ExternalEngineModel, hasUnloaded bool)
 	WarmupAll      func()
 
@@ -41,23 +42,19 @@ type ExternalEngineSource struct {
 	lastWarmedVer  atomic.Uint64
 }
 
-// defaultHostModelCapabilities 返回 Plume 内置默认 Harness（host_models，含直连 API 与 Magpie）的完整默认能力矩阵。
-func defaultHostModelCapabilities() pluginapi.EngineCapabilities {
-	return pluginapi.EngineCapabilities{
-		Compact:             true,
-		AutoTitle:           true,
-		OneshotText:         true,
-		Revert:              true,
-		Fork:                true,
-		Steer:               true,
-		CWDCommands:         true,
-		MCPBridge:           false,
-		NativeSubagents:     true,
-		ContextEstimate:     true,
-		IdleCompaction:      true,
-		SessionLock:         false,
-		ApprovalGranularity: pluginapi.EngineApprovalStep,
+func (s *ExternalEngineSource) warmupKey() uint64 {
+	var cat, gen uint64
+	if s.CatalogVersion != nil {
+		cat = s.CatalogVersion()
 	}
+	if s.RegistryGen != nil {
+		gen = s.RegistryGen()
+	}
+	key := (cat+1)*0x9e3779b97f4a7c15 ^ (gen+1)*0xbf58476d1ce4e5b9
+	if key == 0 {
+		return 1
+	}
+	return key
 }
 
 func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps pluginapi.EngineCapabilities, hostTools []string) []state.ComposerModel {
@@ -143,28 +140,29 @@ func buildMagpieComposerModels(gw magpie.Gateway, hostCaps pluginapi.EngineCapab
 	return out
 }
 
-func (a *view) collectExternalEngineModels() []state.ComposerModel {
+func (a *view) collectExternalEngineModels() (models []state.ComposerModel, pending bool) {
 	if a.host == nil || a.host.ExternalEngines == nil || a.host.ExternalEngines.Snapshot == nil {
-		return nil
+		return nil, true
 	}
 	src := a.host.ExternalEngines
 	raw, hasUnloaded := src.Snapshot()
+	pending = hasUnloaded || src.warmupInFlight.Load()
 	if hasUnloaded && src.WarmupAll != nil {
-		ver := uint64(1)
-		if src.CatalogVersion != nil {
-			ver = src.CatalogVersion() + 1
-		}
+		ver := src.warmupKey()
 		rt := a.RT
 		if rt != nil && rt.HasDispatch() {
 			if src.lastWarmedVer.Load() != ver && src.warmupInFlight.CompareAndSwap(false, true) {
 				src.lastWarmedVer.Store(ver)
+				pending = true
 				appPtr := a.App
 				hostPtr := a.host
 				warmupFn := src.WarmupAll
 				inFlight := &src.warmupInFlight
 				rt.Spawn(func() {
-					defer inFlight.Store(false)
-					warmupFn()
+					func() {
+						defer inFlight.Store(false)
+						warmupFn()
+					}()
 					rt.Dispatch(func() {
 						RebuildModels(appPtr, hostPtr)
 						appPtr.Signals.Notify(kit.DomainPlugins)
@@ -174,11 +172,12 @@ func (a *view) collectExternalEngineModels() []state.ComposerModel {
 		} else if src.lastWarmedVer.Load() != ver {
 			src.lastWarmedVer.Store(ver)
 			src.WarmupAll()
-			raw, _ = src.Snapshot()
+			raw, hasUnloaded = src.Snapshot()
+			pending = hasUnloaded
 		}
 	}
 	if len(raw) == 0 {
-		return nil
+		return nil, pending
 	}
 	out := make([]state.ComposerModel, 0, len(raw))
 	for _, em := range raw {
@@ -186,7 +185,7 @@ func (a *view) collectExternalEngineModels() []state.ComposerModel {
 			out = append(out, cm)
 		}
 	}
-	return out
+	return out, pending
 }
 
 func composerModelFromExternalEngine(em ExternalEngineModel) (state.ComposerModel, bool) {

@@ -87,7 +87,7 @@ func MetaFromComposerModels(models []pane.ComposerModel, provider string) (Engin
 		return EngineMeta{}, false
 	}
 	for _, m := range models {
-		managedPlugin := strings.TrimPrefix(strings.TrimSpace(m.ManagedBy), "engine:")
+		managedPlugin := strings.TrimSpace(m.ManagedBy)
 		if strings.EqualFold(strings.TrimSpace(m.AgentID), key) ||
 			strings.EqualFold(strings.TrimSpace(m.ProviderID), key) ||
 			strings.EqualFold(strings.TrimSpace(m.PluginID), key) ||
@@ -155,8 +155,10 @@ func IconForName(name string) *ui.SVG {
 		return icons.Terminal
 	case "square-terminal":
 		return icons.SquareTerminal
-	case "sparkles":
+	case "sparkles", "gemini":
 		return icons.Sparkles
+	case "openai":
+		return icons.Brain
 	case "bot":
 		return icons.Bot
 	case "code":

@@ -130,9 +130,13 @@ func (a *app) wireSettingsHosts() {
 		HasSkinStudioDialog:          bind0R(s, panelskinstudio.HasSkinStudioDialog),
 		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
-		NotifyPopoutWindows:          bind0(s, deskwin.NotifyPopoutWindows),
-		OpenFilePreviewAtLine:        func(p string, line int) { panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, p, line) },
-		OpenHookRunsModal:            bind1(s, turnhost.OpenHookRunsModal),
+		MemorySummarizeDisabledReason: func() string {
+			turnhost.ResolveMemorySummarizeCapability(s, &a.turnHost, "")
+			return s.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
+		},
+		NotifyPopoutWindows:   bind0(s, deskwin.NotifyPopoutWindows),
+		OpenFilePreviewAtLine: func(p string, line int) { panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, p, line) },
+		OpenHookRunsModal:     bind1(s, turnhost.OpenHookRunsModal),
 		OpenOnboarding: func() {
 			deskonboarding.Open(s, &a.onboarding, time.Now())
 			if a.screenHost != nil {
@@ -190,7 +194,6 @@ func (a *app) wirePanelHosts() {
 	}
 	a.panels.git = panelgit.Host{
 		CreateAndSwitchGitBranch: func(cwd, target string) {
-			a.notifyBranchWorkspaceMutated(cwd)
 			sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target)
 		},
 		CreateTurnModel:             bind1R(s, setproviders.CreateTurnModel),
@@ -203,7 +206,6 @@ func (a *app) wirePanelHosts() {
 		RunOneshotText:              a.runOneshotText,
 		SendDiffCommentsToAgent:     bind3(s, shellbuiltin.SendDiffCommentsToAgent),
 		SwitchGitBranch: func(cwd, target string) {
-			a.notifyBranchWorkspaceMutated(cwd)
 			sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target)
 		},
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
@@ -300,6 +302,7 @@ func (a *app) wireSidebarHosts() {
 		ShowSession:                       a.sessions.ShowSession,
 		SyncOpenPanelsWorkspace:           syncOpenPanels,
 		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
+		OnWorkspaceMutated:                func(cwd string, paths ...string) { a.notifyWorkspaceMutated(cwd, paths...) },
 	}
 	a.sidebar.rail = sidebarrail.Host{
 		Projects:                      &a.sidebar.projects,
@@ -346,12 +349,12 @@ func (a *app) runOneshotText(ctx context.Context, model state.ComposerModel, ses
 	return eng.RunOneshotText(ctx, sessionID, cwd, model.ModelID, systemPrompt, userPrompt)
 }
 
-func (a *app) engineSlashCommands(sessionID, providerID, managedBy string) []commands.Entry {
+func (a *app) engineSlashCommands(agentID, cwd string) []commands.Entry {
 	if a == nil {
 		return nil
 	}
 	if rt := a.pluginRT.Load(); rt != nil {
-		return mapEngineSlashCommands(rt.EngineSlashCommandsForCWD(providerID, managedBy, a.App.SessionCWD(cmp.Or(sessionID, a.App.CurrentID))))
+		return mapEngineSlashCommands(rt.EngineSlashCommandsForCWD(agentID, cwd))
 	}
 	return nil
 }
@@ -369,6 +372,7 @@ func (a *app) bindAgentRegistryModels(reg *extproviders.AgentRegistry, catalogVe
 	}
 	a.settings.providers.ExternalEngines = &setproviders.ExternalEngineSource{
 		CatalogVersion: catalogVersion,
+		RegistryGen:    reg.Generation,
 		WarmupAll:      func() { _ = reg.AllEngineModels() },
 		Snapshot: func() (out []setproviders.ExternalEngineModel, unloaded bool) {
 			for _, ag := range reg.ListAgents() {

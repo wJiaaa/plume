@@ -29,6 +29,7 @@ type Host struct {
 	HasSkinStudioDialog               func() bool
 	InvalidateAutocompleteCaches      func()
 	IsOpenAtLogin                     func() bool
+	MemorySummarizeDisabledReason     func() string
 	NotifyPopoutWindows               func()
 	OpenFilePreviewAtLine             func(filePath string, line int)
 	OpenHookRunsModal                 func(sessionID string)

@@ -54,15 +54,12 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	plain := pc.draft.ComposerField.PlainText()
 	n := utf8.RuneCountInString(plain)
-	start := min(max(trig.StartRune, 0), n)
-	end := min(max(trig.EndRune, start), n)
+	start, end := min(max(trig.StartRune, 0), n), min(max(trig.EndRune, min(max(trig.StartRune, 0), n)), n)
 	insert := item.Insert
-	if insert == "" {
-		if item.Kind == state.AcKindClear {
-			insert = "/clear"
-		} else if item.Kind == state.AcKindManage {
-			insert = "/commands"
-		}
+	if insert == "" && item.Kind == state.AcKindClear {
+		insert = "/clear"
+	} else if insert == "" && item.Kind == state.AcKindManage {
+		insert = "/commands"
 	}
 	rep := completionInsertReplacement(plain, end, insert)
 	cur := start + utf8.RuneCountInString(rep)
@@ -136,8 +133,12 @@ func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk
 			}
 		}
 	}
-	if a.host.EngineSlashCommands != nil && hasModel && enginecaps.IsExternalEngine(model) && enginecaps.SupportsCWDCommands(model) {
-		raw := a.host.EngineSlashCommands(targetSID, model.ProviderID, cmp.Or(model.PluginID, model.ManagedBy))
+	if a.host.EngineSlashCommands != nil && hasModel && enginecaps.IsExternalEngine(model) {
+		cwd := ""
+		if enginecaps.SupportsCWDCommands(model) {
+			cwd = a.SessionCWD(targetSID)
+		}
+		raw := a.host.EngineSlashCommands(cmp.Or(strings.TrimSpace(model.AgentID), strings.TrimSpace(model.ProviderID)), cwd)
 		specs := make([]kit.EngineSlashCommandSpec, len(raw))
 		for i, e := range raw {
 			specs[i] = kit.EngineSlashCommandSpec{Name: e.Name, Description: e.Description, ArgumentHint: e.ArgumentHint}
@@ -202,10 +203,7 @@ func (a *view) resolveAcAnchorEl(pc paneComposer) ui.Element {
 	if pc.compEl != nil && pc.compEl.Valid() {
 		return *pc.compEl
 	}
-	if a.Composer.ComposerHandle.Valid() {
-		return a.Composer.ComposerHandle
-	}
-	return ui.Element{}
+	return a.Composer.ComposerHandle
 }
 
 func (a *view) bindAcCardEscape(pc paneComposer, ac *state.ComposerAutocompleteState) func(ui.Element) {

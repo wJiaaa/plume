@@ -45,6 +45,10 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		if caller.Observe != pluginapi.StewardObserveAll {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.observe.all requires observe=all scope")
 		}
+	case pluginapi.CapEngineList:
+		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != "list" {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported engine.list action %q", action))
+		}
 	}
 	return nil
 }

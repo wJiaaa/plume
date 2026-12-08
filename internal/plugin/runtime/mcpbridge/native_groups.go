@@ -20,35 +20,20 @@ const (
 	GroupSchedule    = "schedule"
 )
 
-var (
-	canonicalNativeToolGroups = []string{
-		GroupFS,
-		GroupShell,
-		GroupSearch,
-		GroupMonitor,
-		GroupSubagents,
-		GroupWeb,
-		GroupInteraction,
-		GroupSchedule,
-	}
-
-	// defaultNativeToolGroups 在旧调用方未显式传入 NativeTools（nil）时维持基础 4 组（9 个工具）默认排除行为。
-	defaultNativeToolGroups = []string{
-		GroupFS,
-		GroupShell,
-		GroupSearch,
-		GroupMonitor,
-	}
-)
+var canonicalNativeToolGroups = []string{
+	GroupFS,
+	GroupShell,
+	GroupSearch,
+	GroupMonitor,
+	GroupSubagents,
+	GroupWeb,
+	GroupInteraction,
+	GroupSchedule,
+}
 
 // AllNativeToolGroups 按协议固定顺序返回 8 组原生工具白名单副本。
 func AllNativeToolGroups() []string {
 	return slices.Clone(canonicalNativeToolGroups)
-}
-
-// DefaultNativeToolGroups 返回未声明 NativeTools 时默认排除的基础 4 组副本。
-func DefaultNativeToolGroups() []string {
-	return slices.Clone(defaultNativeToolGroups)
 }
 
 // ToolGroup 返回工具名归属的 8 组原生工具组名（忽略首尾空白与大小写）；
@@ -81,15 +66,8 @@ func ToolGroup(toolName string) (string, bool) {
 }
 
 // ExcludedGroupsSet 将外部引擎声明的 NativeTools 规范化为待排除的工具组集合。
-// nativeTools == nil 时回退默认基础 4 组；非 nil 空切片表示引擎无原生工具（返回空集合，全量补齐 8 组）。
+// nil 与空切片统一表示未声明任何原生工具，返回空集合以通过 MCP 桥补齐全部 8 组。
 func ExcludedGroupsSet(nativeTools []string) map[string]bool {
-	if nativeTools == nil {
-		out := make(map[string]bool, len(defaultNativeToolGroups))
-		for _, g := range defaultNativeToolGroups {
-			out[g] = true
-		}
-		return out
-	}
 	out := make(map[string]bool, len(nativeTools))
 	for _, raw := range nativeTools {
 		g := strings.ToLower(strings.TrimSpace(raw))

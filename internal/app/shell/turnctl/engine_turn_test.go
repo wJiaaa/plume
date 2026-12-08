@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/runtime/extproviders"
 )
 
 type stubTitleModel struct{}
@@ -45,17 +46,31 @@ type mockEngineRunner struct {
 	onSteer      func(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (bool, string, error)
 	onCancel     func(pluginID, turnID, sessionID, reason string) error
 	cancelSignal chan string
+	agentReg     *extproviders.AgentRegistry
 }
 
 func newMockEngineRunner() *mockEngineRunner {
+	reg := extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{})
+	_, _ = reg.SyncPlugin("demo.engine.plugin", extproviders.EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{{
+		ID:          "runner-main",
+		DisplayName: "Coder Engine",
+		ModelMode:   pluginapi.EngineModelModeOwnModels,
+		Capabilities: pluginapi.EngineCapabilities{
+			Compact: true, AutoTitle: true, OneshotText: true, Revert: true, Fork: true,
+			Steer: true, CWDCommands: true, MCPBridge: true, ContextEstimate: true,
+		},
+	}})
 	return &mockEngineRunner{
 		pluginID:     "demo.engine.plugin",
 		engineID:     "runner-main",
 		bound:        map[string]*agent.ToolContext{},
 		unbound:      map[string]bool{},
 		cancelSignal: make(chan string, 4),
+		agentReg:     reg,
 	}
 }
+
+func (m *mockEngineRunner) AgentRegistry() *extproviders.AgentRegistry { return m.agentReg }
 
 func (m *mockEngineRunner) ResolveEngine(providerID, managedBy string) (string, string, bool) {
 	if providerID == "" && managedBy == "" {
@@ -86,6 +101,9 @@ func (m *mockEngineRunner) wasUnbound(turnID string) bool {
 }
 
 func (m *mockEngineRunner) RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+	if req.Action == "title" {
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+	}
 	m.mu.Lock()
 	m.runCalls = append(m.runCalls, req)
 	fn := m.onRun

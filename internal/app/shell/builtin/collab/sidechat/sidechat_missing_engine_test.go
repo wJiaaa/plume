@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 )
 
@@ -115,6 +116,38 @@ func TestSideChatRefusesSilentFallbackWhenExternalEngineRemoved(t *testing.T) {
 		}
 		if len(h.sent) != beforeSent {
 			t.Fatalf("dispatchDoHere must not send on removed engine, sent=%d", len(h.sent))
+		}
+	})
+
+	t.Run("transfer_queue_item_preserves_source_when_sidechat_rejects", func(t *testing.T) {
+		h := newSideChatHarness(t)
+		h.app.Models = []state.ComposerModel{
+			{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4"},
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
+		}
+		if err := h.plugin.SetDefaultModelID("codex/gpt-5.4"); err != nil {
+			t.Fatal(err)
+		}
+		// 预先创建 codex 侧聊标签页，再卸载 codex 插件。
+		tab, sideID, err := h.plugin.activateSidePanelTab(h.parent.ID, false, true, msgFor(locales.Messages{}))
+		if err != nil || tab == nil || sideID == "" {
+			t.Fatalf("activateSidePanelTab setup failed: tab=%+v sideID=%q err=%v", tab, sideID, err)
+		}
+		h.app.Models = []state.ComposerModel{
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
+		}
+		pv := h.app.Views[h.parent.ID]
+		pv.Queue = append(pv.Queue, session.QueueItem{ID: "q-keep-1", Text: "do not lose me", DisplayText: "do not lose me"})
+
+		beforeSent := len(h.sent)
+		if ok := h.plugin.TransferQueueItemToSideChat(h.parent.ID, "q-keep-1"); ok {
+			t.Fatal("TransferQueueItemToSideChat must return false when target sidechat engine is removed")
+		}
+		if len(h.sent) != beforeSent {
+			t.Fatalf("must not send when target sidechat engine is removed, sent=%d", len(h.sent))
+		}
+		if len(pv.Queue) != 1 || pv.Queue[0].ID != "q-keep-1" {
+			t.Fatalf("source queue item must be preserved on rejection, got %+v", pv.Queue)
 		}
 	})
 }

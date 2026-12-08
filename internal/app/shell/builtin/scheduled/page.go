@@ -183,11 +183,18 @@ func (p *Plugin) createTaskImmediately(t uiText) {
 		return
 	}
 	projectID, cwd := resolveNewTaskWorkspace(p.app)
+	agentID := ""
+	if p.app != nil {
+		if active, ok := p.app.ActiveModel(); ok {
+			agentID = scheduledModelHarnessID(active)
+		}
+	}
 	created, err := st.Create(domain.Task{
 		Name:            t.NewTaskName,
 		Prompt:          t.SamplePrompt,
 		ProjectID:       projectID,
 		CWD:             cwd,
+		AgentID:         agentID,
 		Enabled:         false,
 		Kind:            domain.ScheduleDaily,
 		DailyTime:       domain.DefaultDailyTime,

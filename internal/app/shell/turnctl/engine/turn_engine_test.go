@@ -289,12 +289,13 @@ func TestPluginTurnEnginePreExecutionOrderTurnIDHookCWDPermAndMCP(t *testing.T) 
 
 	var recomputedCWD string
 	eng := NewPluginTurnEngine(PluginEngineConfig{
-		Runner:      runner,
-		Model:       state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
-		NativeTools: []string{"fs", "shell"},
-		Store:       st,
-		FileChanges: fcMgr,
-		Resets:      &ResetTracker{},
+		Runner:       runner,
+		Model:        state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
+		Capabilities: pluginapi.EngineCapabilities{MCPBridge: true},
+		NativeTools:  []string{"fs", "shell"},
+		Store:        st,
+		FileChanges:  fcMgr,
+		Resets:       &ResetTracker{},
 		RecomputePerm: func(cwd string) (agent.PermissionMode, bool) {
 			order = append(order, "recompute_perm")
 			recomputedCWD = cwd
@@ -565,11 +566,12 @@ func TestExternalUserPresetFilteringAndDynamicMCPToolsPrompt(t *testing.T) {
 	runner := newTestRunner()
 	runner.enableMCP = true
 	eng := NewPluginTurnEngine(PluginEngineConfig{
-		Runner:      runner,
-		Store:       st,
-		Model:       state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1", NativeTools: []string{"fs"}},
-		NativeTools: []string{},
-		Resets:      &ResetTracker{},
+		Runner:       runner,
+		Store:        st,
+		Model:        state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1", NativeTools: []string{"fs"}},
+		Capabilities: pluginapi.EngineCapabilities{MCPBridge: true},
+		NativeTools:  []string{},
+		Resets:       &ResetTracker{},
 	})
 	if eng.cfg.NativeTools == nil || len(eng.cfg.NativeTools) != 0 {
 		t.Fatalf("explicit non-nil empty NativeTools must be preserved, got %#v", eng.cfg.NativeTools)

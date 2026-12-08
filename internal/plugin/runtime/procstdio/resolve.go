@@ -15,8 +15,9 @@ import (
 
 // ResolveRequest 描述探测白名单可执行文件位置的请求（对应 process.stdio/resolve）。
 type ResolveRequest struct {
-	Binary       string `json:"binary"`
-	OverridePath string `json:"overridePath,omitempty"`
+	Binary       string                       `json:"binary"`
+	OverridePath string                       `json:"overridePath,omitempty"`
+	SearchHints  []pluginapi.BinarySearchHint `json:"-"`
 }
 
 // ResolveResult 描述白名单可执行文件探测结果、版本指纹与宿主环境诊断信息。
@@ -60,6 +61,23 @@ func Resolve(req ResolveRequest) (ResolveResult, error) {
 	return resolveWithEnv(req, runtime.GOOS, runtime.GOARCH, detectWSL(), loadBaseEnv(), os.LookupEnv)
 }
 
+// DefaultSearchEnv 返回复用 sandbox.CommandEnv 单飞登录 Shell PATH 的消毒环境表，供 extproviders 与 procstdio 共享。
+func DefaultSearchEnv() map[string]string {
+	return loadBaseEnv()
+}
+
+// ResolveBinaryInEnv 在指定操作系统、环境变量与声明式 SearchHints 下探测可执行文件位置与指纹（零子进程）。
+func ResolveBinaryInEnv(binary, goos string, env map[string]string, hints []pluginapi.BinarySearchHint) (ResolveResult, error) {
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if env == nil {
+		env = DefaultSearchEnv()
+	}
+	inWSL := goos == runtime.GOOS && detectWSL()
+	return resolveWithEnv(ResolveRequest{Binary: binary, SearchHints: hints}, goos, runtime.GOARCH, inWSL, env, nil)
+}
+
 func resolveWithEnv(
 	req ResolveRequest,
 	goos, goarch string,
@@ -83,7 +101,7 @@ func resolveWithEnv(
 		return resolveOverridePath(req.Binary, req.OverridePath, goos, baseRes)
 	}
 
-	dirs := collectSearchDirs(req.Binary, goos, inWSL, sanitizedEnv)
+	dirs := collectSearchDirsWithHints(req.Binary, goos, inWSL, sanitizedEnv, req.SearchHints)
 	candidates := candidateBinaryNames(req.Binary, goos, envGetCaseAware(sanitizedEnv, "PATHEXT", goos == "windows"))
 	for _, dir := range dirs {
 		for _, name := range candidates {

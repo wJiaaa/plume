@@ -2,9 +2,12 @@
 package procstdio
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 func indexTriplet(args []string, flag, src, dst string) int {
@@ -121,13 +124,16 @@ func TestBuildPlatformExecCmdLinuxBranchAndFallback(t *testing.T) {
 		t.Fatalf("sandboxMode=none must not wrap bwrap, got %v", cmdNone.Args)
 	}
 
-	// 3. bwrap 不可用时对齐 Seatbelt 优雅回退直启。
+	// 3. bwrap 不可用时，受限模式（workspace-write / read-only）必须 fail-closed 返回明确错误，严禁静默降级无沙箱直启。
 	probeLinuxBwrap = func() (string, bool) { return "", false }
-	cmdFallback, err := buildPlatformExecCmdForOS("linux", "", "/usr/local/bin/demo-cli", []string{"run"}, SandboxModeWorkspaceWrite, "/home/tester/work", "/home/tester/.plume-mygo", nil)
-	if err != nil {
-		t.Fatalf("buildPlatformExecCmdForOS linux fallback failed: %v", err)
-	}
-	if cmdFallback.Args[0] != "/usr/local/bin/demo-cli" {
-		t.Fatalf("expected direct exec fallback when bwrap unavailable, got %v", cmdFallback.Args)
+	for _, restrictedMode := range []string{SandboxModeWorkspaceWrite, SandboxModeReadOnly} {
+		cmdFail, err := buildPlatformExecCmdForOS("linux", "", "/usr/local/bin/demo-cli", []string{"run"}, restrictedMode, "/home/tester/work", "/home/tester/.plume-mygo", nil)
+		if err == nil || cmdFail != nil {
+			t.Fatalf("linux %q must fail-closed when bwrap is unavailable, got cmd=%v err=%v", restrictedMode, cmdFail, err)
+		}
+		var perr *pluginapi.Error
+		if !errors.As(err, &perr) || perr.Code != pluginapi.CodeUnsupported {
+			t.Fatalf("expected pluginapi.CodeUnsupported for linux %q without bwrap, got %v", restrictedMode, err)
+		}
 	}
 }

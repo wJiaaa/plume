@@ -354,3 +354,22 @@ func DecodeEngineTurnEvent(raw json.RawMessage) (EngineTurnEvent, error) {
 	}
 	return ev, nil
 }
+
+// DefaultHarnessCapabilities 返回内置默认代理（host_models）的标准完整能力矩阵单一事实源。
+func DefaultHarnessCapabilities() EngineCapabilities {
+	return EngineCapabilities{
+		Compact:             true,
+		AutoTitle:           true,
+		OneshotText:         true,
+		Revert:              true,
+		Fork:                true,
+		Steer:               true,
+		CWDCommands:         true,
+		MCPBridge:           false,
+		NativeSubagents:     true,
+		ContextEstimate:     true,
+		IdleCompaction:      true,
+		SessionLock:         false,
+		ApprovalGranularity: EngineApprovalStep,
+	}
+}

@@ -214,6 +214,7 @@ func (a *app) wireRuntimeHosts() {
 		ClaimSteward:                  func(pluginID string) error { return a.claimStewardFn(pluginID) },
 		StopSteward:                   func() { a.stopStewardFn() },
 		OpenPluginSettings:            bind1(s, setdialog.OpenPluginSettings),
+		OnWorkspaceMutated:            func(cwd string, paths ...string) { a.notifyWorkspaceMutated(cwd, paths...) },
 	}
 	a.builtinHost = shellbuiltin.Host{
 		AllDisplayProviders:                bind0R(s, setproviders.AllDisplayProviders),

@@ -9,8 +9,6 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-const pluginEngineRoute = "plugin-engine"
-
 // allNativeToolGroups 按协议契约固定顺序列出全部 8 组原生工具分类。
 var allNativeToolGroups = [...]string{
 	"fs",
@@ -30,12 +28,14 @@ func AllNativeToolGroups() []string {
 	return out
 }
 
-// IsExternalEngine 报告模型条目是否由外部智能体引擎插件托管。
-// 显式携带 AgentID / PluginID 或标记 plugin-engine 路由均视为外部引擎。
+// DefaultHarnessCapabilities 返回内置 plume.default-harness 的标准完整能力矩阵单一事实源。
+func DefaultHarnessCapabilities() pluginapi.EngineCapabilities {
+	return pluginapi.DefaultHarnessCapabilities()
+}
+
+// IsExternalEngine 报告模型条目是否由外部智能体引擎插件托管（显式携带 AgentID 或 PluginID）。
 func IsExternalEngine(m pane.ComposerModel) bool {
-	return strings.TrimSpace(m.AgentID) != "" ||
-		strings.TrimSpace(m.PluginID) != "" ||
-		strings.TrimSpace(m.Route) == pluginEngineRoute
+	return strings.TrimSpace(m.AgentID) != "" || strings.TrimSpace(m.PluginID) != ""
 }
 
 // EffectiveModelMode 返回模型条目生效的模型目录来源模式：

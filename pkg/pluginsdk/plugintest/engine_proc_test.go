@@ -26,13 +26,15 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 	cancelCh := make(chan pluginapi.EngineTurnCancelBody, 1)
 
 	if err := srv.Engine("demo", pluginsdk.EngineHandler{
-		ListModels: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{
-				ModelID:          "demo-1",
-				Name:             "Demo 1",
-				SupportsThinking: true,
-				ThinkingOptions:  []pluginapi.EngineThinkingOption{{ID: "high", Label: "High", IsDefault: true}},
-			}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{
+				Models: []pluginapi.EngineModel{{
+					ModelID:          "demo-1",
+					Name:             "Demo 1",
+					SupportsThinking: true,
+					ThinkingOptions:  []pluginapi.EngineThinkingOption{{ID: "high", Label: "High", IsDefault: true}},
+				}},
+			}, nil
 		},
 		RunTurn: func(ctx context.Context, run pluginsdk.EngineTurnRun) (pluginapi.EngineTurnResult, error) {
 			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "step_start", Text: "boot"}); err != nil {
@@ -193,8 +195,8 @@ func TestHarnessProcessStdioDefaultAndCustomHandler(t *testing.T) {
 	spawnedCh := make(chan string, 1)
 
 	if err := srv.Engine("helper", pluginsdk.EngineHandler{
-		ListModels: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "h1", Name: "Helper"}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{ModelID: "h1", Name: "Helper"}}}, nil
 		},
 		RunTurn: func(ctx context.Context, run pluginsdk.EngineTurnRun) (pluginapi.EngineTurnResult, error) {
 			ps := run.ProcessStdio()
@@ -283,7 +285,9 @@ func TestHarnessProcessStdioDefaultAndCustomHandler(t *testing.T) {
 	// 3. 验证 WithProcessStdioHandler 自定义 stub。
 	srvCustom := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.customproc", Version: "1.0.0"})
 	if err := srvCustom.Engine("custom", pluginsdk.EngineHandler{
-		ListModels: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.EngineModel, error) { return nil, nil },
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{}, nil
+		},
 		RunTurn: func(ctx context.Context, run pluginsdk.EngineTurnRun) (pluginapi.EngineTurnResult, error) {
 			r, err := run.ProcessStdio().Resolve(ctx, pluginsdk.ProcessResolveRequest{Binary: "my-cli"})
 			if err != nil || r.Fingerprint != "custom-fp" {
@@ -324,12 +328,12 @@ func TestHarnessV21ExperienceRoundtrip(t *testing.T) {
 	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.exp", Version: "1.0.0"})
 	var seenReq pluginapi.EngineTurnRequest
 	if err := srv.Engine("demo", pluginsdk.EngineHandler{
-		ListModels: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "demo-1", Name: "Demo 1"}}, nil
-		},
-		ListCommands: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.EngineSlashCommand, error) {
-			return []pluginapi.EngineSlashCommand{
-				{Name: "compact", Description: "Compact conversation", ArgumentHint: "[hint]"},
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{
+				Models: []pluginapi.EngineModel{{ModelID: "demo-1", Name: "Demo 1"}},
+				Commands: []pluginapi.EngineSlashCommand{
+					{Name: "compact", Description: "Compact conversation", ArgumentHint: "[hint]"},
+				},
 			}, nil
 		},
 		RunTurn: func(ctx context.Context, run pluginsdk.EngineTurnRun) (pluginapi.EngineTurnResult, error) {

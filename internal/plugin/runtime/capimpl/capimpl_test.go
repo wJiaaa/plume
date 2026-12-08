@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -577,4 +578,78 @@ func TestHumanRequestActionURLAndLabelValidation(t *testing.T) {
 			t.Fatalf("invalid payload #%d must not reach HumanRequester", i)
 		}
 	}
+}
+
+func TestClearSessionStoreForPluginSharesLockAndIsolatesOtherPlugins(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	var notifiedMu sync.Mutex
+	var notified []string
+	r := New(Config{
+		DataDir: dataDir,
+		OnStateChanged: func(pluginID, scope, sessionID, _ string) {
+			notifiedMu.Lock()
+			notified = append(notified, pluginID+":"+scope+":"+sessionID)
+			notifiedMu.Unlock()
+		},
+	})
+
+	callerA := capgate.CallerIdentity{PluginID: "com.example.eng-a"}
+	callerB := capgate.CallerIdentity{PluginID: "com.example.notes"}
+	setKV := func(c capgate.CallerIdentity, sid, k, v string) {
+		t.Helper()
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller:     c,
+			Capability: pluginapi.CapSessionStoreWrite,
+			Action:     "set",
+			SessionID:  sid,
+			Payload:    mustRaw(t, map[string]any{"key": k, "value": v}),
+		})
+		if err != nil {
+			t.Fatalf("set %s/%s failed: %v", c.PluginID, k, err)
+		}
+	}
+	setKV(callerA, "sess-1", "thread", "t-1")
+	setKV(callerB, "sess-1", "note", "keep-me")
+
+	// 仅清理 com.example.eng-a，不得误删 com.example.notes 的 session_store。
+	removed, err := r.ClearSessionStoreForPlugin(ctx, callerA.PluginID, "sess-1")
+	if err != nil || !removed {
+		t.Fatalf("ClearSessionStoreForPlugin failed: removed=%v err=%v", removed, err)
+	}
+	getB, err := r.Invoke(ctx, capgate.Request{
+		Caller:     callerB,
+		Capability: pluginapi.CapSessionStoreRead,
+		Action:     "get",
+		SessionID:  "sess-1",
+		Payload:    mustRaw(t, map[string]any{"key": "note"}),
+	})
+	if err != nil || !strings.Contains(string(getB), "keep-me") {
+		t.Fatalf("other plugin session_store was damaged: %s err=%v", string(getB), err)
+	}
+
+	// 并发写入与定向删除共用文件锁，验证在 -race 下无竞态。
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			for j := 0; j < 15; j++ {
+				_, _ = r.Invoke(ctx, capgate.Request{
+					Caller:     callerA,
+					Capability: pluginapi.CapSessionStoreWrite,
+					Action:     "set",
+					SessionID:  "sess-race",
+					Payload:    mustRaw(t, map[string]any{"key": "k", "value": idx*100 + j}),
+				})
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 15; j++ {
+				_, _ = r.ClearSessionStoreForPlugin(ctx, callerA.PluginID, "sess-race")
+			}
+		}()
+	}
+	wg.Wait()
 }

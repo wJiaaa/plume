@@ -287,7 +287,7 @@ func (k *Kernel) sessionAlwaysMap(sessionID string) map[string]bool {
 }
 
 func (tc *ToolContext) hasAlwaysAllow(req ApprovalRequest) bool {
-	if !req.AllowAlways || req.Subject == "" {
+	if tc == nil || tc.DisableAlwaysAllow || !req.AllowAlways || req.Subject == "" {
 		return false
 	}
 	grant := AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}
@@ -305,7 +305,7 @@ func (tc *ToolContext) hasAlwaysAllow(req ApprovalRequest) bool {
 }
 
 func (tc *ToolContext) saveAlwaysAllow(req ApprovalRequest) {
-	if !req.AllowAlways || req.Subject == "" {
+	if tc == nil || tc.DisableAlwaysAllow || !req.AllowAlways || req.Subject == "" {
 		return
 	}
 	grant := AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}

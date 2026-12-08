@@ -68,32 +68,13 @@ func (r *AgentRegistry) recordAgentError(pid, engineID string, err error) {
 
 func (r *AgentRegistry) pluginFingerprint(pid string, meta EnginePluginMeta) engineCatalogFingerprint {
 	r.mu.RLock()
-	resolver := r.pathResolver
 	goos := cmp.Or(r.goosOverride, runtime.GOOS)
 	envOverride := r.envOverride
 	r.mu.RUnlock()
 
 	digest := "none"
 	if len(meta.Binaries) > 0 {
-		var env map[string]string
-		if envOverride != nil {
-			env = make(map[string]string, len(envOverride)+1)
-			for k, v := range envOverride {
-				env[k] = v
-			}
-			if resolver != nil {
-				if p := resolver.Resolve(); p != "" {
-					env["PATH"] = mergePathLists(p, env["PATH"], goos)
-				}
-			}
-		} else {
-			resolvedPath := ""
-			if resolver != nil {
-				resolvedPath = resolver.Resolve()
-			}
-			env = buildProcessEnvWithPath(resolvedPath, goos)
-		}
-		digest = computeCLIBinaryStatDigest(meta.Binaries, meta.SearchHints, goos, env)
+		digest = computeCLIBinaryStatDigest(meta.Binaries, meta.SearchHints, goos, envOverride)
 	}
 	return engineCatalogFingerprint{
 		PluginID:            pid,

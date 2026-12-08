@@ -65,6 +65,7 @@ type Host struct {
 	ClaimSteward                  func(pluginID string) error
 	StopSteward                   func()
 	OpenPluginSettings            func(pluginID string)
+	OnWorkspaceMutated            func(cwd string, paths ...string)
 }
 
 func (h *Host) orEmpty() *Host {

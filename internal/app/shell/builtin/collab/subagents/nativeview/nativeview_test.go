@@ -76,6 +76,12 @@ func TestMetaFromComposerModelsAndBuildActivityCardRender(t *testing.T) {
 	if IconForName(meta.Icon) != icons.Sparkles {
 		t.Fatalf("expected IconForName(sparkles) == icons.Sparkles")
 	}
+	if IconForName("openai") != icons.Brain || IconForName("openai") == icons.ListTodo {
+		t.Fatalf("expected IconForName(openai) mapped to crisp non-ListTodo icons.Brain")
+	}
+	if IconForName("gemini") != icons.Sparkles || IconForName("gemini") == icons.ListTodo {
+		t.Fatalf("expected IconForName(gemini) mapped to crisp non-ListTodo icons.Sparkles")
+	}
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true

@@ -11,6 +11,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -90,11 +91,6 @@ type PluginSessionResetter interface {
 	ClearPluginSessionStoreForPlugin(ctx context.Context, pluginID, sessionID string) error
 }
 
-// ActionRunner 由需要显式分离 action / resetSession 参数的运行器可选实现（如单测替身）。
-type ActionRunner interface {
-	RunEngineActionTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, action string, resetSession bool, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
-}
-
 // InstanceGenProvider 由支持查询插件活跃实例单调代际号的运行器可选实现。
 type InstanceGenProvider interface {
 	InstanceGen(pluginID string) uint64
@@ -105,33 +101,20 @@ type AgentRegistryProvider interface {
 	AgentRegistry() *extproviders.AgentRegistry
 }
 
-// DefaultHarnessCapabilities 返回内置 plume.default-harness 的标准能力矩阵。
+// DefaultHarnessCapabilities 返回内置 plume.default-harness 的标准能力矩阵（复用 enginecaps 单一事实源）。
 func DefaultHarnessCapabilities() pluginapi.EngineCapabilities {
-	return pluginapi.EngineCapabilities{
-		Compact:             true,
-		AutoTitle:           true,
-		OneshotText:         true,
-		Revert:              true,
-		Fork:                true,
-		Steer:               true,
-		CWDCommands:         true,
-		MCPBridge:           false,
-		NativeSubagents:     true,
-		ContextEstimate:     true,
-		IdleCompaction:      true,
-		SessionLock:         false,
-		ApprovalGranularity: pluginapi.EngineApprovalStep,
-	}
+	return enginecaps.DefaultHarnessCapabilities()
 }
 
 // DefaultHarnessEngine 将内置 plume.default-harness 适配为统一 TurnEngine 实现。
 // 费用统计完全由 DefaultHarness 内部按步调用 Kernel.RecordSpend 完成，本适配器绝不重复计费。
 type DefaultHarnessEngine struct {
-	kernel     *agent.Kernel
-	model      agent.Model
-	providerID string
-	modelID    string
-	pricing    *llm.ModelPricing
+	kernel        *agent.Kernel
+	model         agent.Model
+	providerID    string
+	modelID       string
+	pricing       *llm.ModelPricing
+	recomputePerm func(cwd string) (agent.PermissionMode, bool)
 }
 
 // NewDefaultHarnessEngine 构造内置默认代理执行引擎。
@@ -143,6 +126,14 @@ func NewDefaultHarnessEngine(k *agent.Kernel, model agent.Model, providerID, mod
 		modelID:    strings.TrimSpace(modelID),
 		pricing:    pricing,
 	}
+}
+
+// WithRecomputePerm 绑定 OverrideCWD 后的项目权限重算回调，确保内置引擎与外部引擎保持一致的目录级权限收紧。
+func (e *DefaultHarnessEngine) WithRecomputePerm(fn func(cwd string) (agent.PermissionMode, bool)) *DefaultHarnessEngine {
+	if e != nil {
+		e.recomputePerm = fn
+	}
+	return e
 }
 
 var _ TurnEngine = (*DefaultHarnessEngine)(nil)
@@ -163,6 +154,9 @@ func (e *DefaultHarnessEngine) RunTurn(ctx context.Context, k *agent.Kernel, req
 	target := k
 	if target == nil {
 		target = e.kernel
+	}
+	if req.RecomputePermission == nil && e.recomputePerm != nil {
+		req.RecomputePermission = e.recomputePerm
 	}
 	return harness.NewDefaultHarness(target).RunTurn(ctx, e.model, req, cb)
 }
@@ -295,7 +289,6 @@ var (
 	_ MCPBridge             = (*RuntimeRunner)(nil)
 	_ SessionResetter       = (*RuntimeRunner)(nil)
 	_ PluginSessionResetter = (*RuntimeRunner)(nil)
-	_ ActionRunner          = (*RuntimeRunner)(nil)
 	_ InstanceGenProvider   = (*RuntimeRunner)(nil)
 	_ AgentRegistryProvider = (*RuntimeRunner)(nil)
 )
@@ -346,10 +339,6 @@ func (r *RuntimeRunner) DeleteSessionMCPBridge(sid string)   { r.rt.DeleteSessio
 func (r *RuntimeRunner) InstanceGen(pid string) uint64       { return r.rt.InstanceGen(pid) }
 func (r *RuntimeRunner) AgentRegistry() *extproviders.AgentRegistry {
 	return r.rt.AgentRegistry()
-}
-func (r *RuntimeRunner) RunEngineActionTurn(ctx context.Context, pid string, req pluginapi.EngineTurnRequest, action string, resetSession bool, onEv func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
-	req.Action, req.ResetSession = action, resetSession
-	return r.rt.RunEngineTurn(ctx, pid, req, onEv)
 }
 func (r *RuntimeRunner) RunEngineTurn(ctx context.Context, pid string, req pluginapi.EngineTurnRequest, onEv func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 	return r.rt.RunEngineTurn(ctx, pid, req, onEv)

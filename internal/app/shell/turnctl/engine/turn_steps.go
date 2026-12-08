@@ -31,7 +31,22 @@ func (tc *engineToolAcc) callBlock() llm.Content {
 	if len(inp) == 0 && tc.partial.Len() > 0 {
 		inp = json.RawMessage(tc.partial.String())
 	}
-	return llm.Content{Type: "tool_use", ID: tc.id, Name: tc.name, Input: inp}
+	return llm.Content{Type: "tool_use", ID: tc.id, Name: tc.name, Input: sanitizeToolInputJSON(inp)}
+}
+
+func sanitizeToolInputJSON(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil
+	}
+	if json.Valid([]byte(trimmed)) {
+		return json.RawMessage(trimmed)
+	}
+	wrapped, err := json.Marshal(map[string]string{"_raw": trimmed})
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return json.RawMessage(wrapped)
 }
 
 type engineStepSnap struct {

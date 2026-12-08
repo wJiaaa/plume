@@ -14,8 +14,8 @@ import (
 	"plume/internal/plugin/runtime/extproviders"
 )
 
-// CapEngineList 是只读脱敏的已注册智能体引擎清单查询能力名。
-const CapEngineList pluginapi.Capability = "engine.list"
+// CapEngineList 直接复用公共契约 pluginapi.CapEngineList（"engine.list"）。
+const CapEngineList = pluginapi.CapEngineList
 
 // EngineLister 抽象只读智能体引擎注册表查询源（*extproviders.AgentRegistry 天然实现此接口）。
 type EngineLister interface {

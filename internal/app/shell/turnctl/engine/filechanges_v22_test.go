@@ -3,6 +3,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 )
@@ -154,4 +157,127 @@ func TestFileObserverV22PreImageStatesNonGit(t *testing.T) {
 			t.Fatalf("unknown pre-image in non-Git dir must record honest warning with 0 fabricated IDs, got %+v", ref)
 		}
 	})
+
+	t.Run("truncation_markers_and_post_write_user_edit_protection", func(t *testing.T) {
+		for _, suffix := range []string{"[truncated]", "... (truncated)", "...[truncated]", "[...diff truncated]"} {
+			if !hasDiffTruncationMarker("body\n" + suffix) {
+				t.Fatalf("hasDiffTruncationMarker must recognize suffix %q", suffix)
+			}
+		}
+
+		ws, dataDir := t.TempDir(), t.TempDir()
+		fcMgr := filechanges.NewManager(dataDir)
+		obs, err := BeginFileObservation(ctx, fcMgr, agent.TurnRequest{
+			SessionID: "s-guard", Scope: workspace.Scope{CWD: ws, DataDir: dataDir},
+		}, false, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obs.Close()
+
+		// 1. missing 分支：工具后用户在磁盘另存了不同内容 -> 磁盘与 DiffNew 不符，拒绝记录快照防止撤回误删用户编辑。
+		editedPath := filepath.Join(ws, "user_edited.txt")
+		if err := os.WriteFile(editedPath, []byte("user saved newer content\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-1", DiffPath: "user_edited.txt",
+			DiffNew: "tool original content\n", PreImageState: pluginapi.EngineFilePreImageMissing,
+		})
+
+		// 2. empty 分支：DiffNew 含截断标记 -> 拒绝记录快照。
+		truncPath := filepath.Join(ws, "trunc.txt")
+		if err := os.WriteFile(truncPath, []byte("huge file\n...[truncated]"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-2", DiffPath: "trunc.txt",
+			DiffNew: "huge file\n...[truncated]", PreImageState: pluginapi.EngineFilePreImageEmpty,
+		})
+
+		// 3. deleted 分支：DiffOld 含 Codex 截断后缀 -> 拒绝把残缺前像当完整原文保存。
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "tc-3", DiffPath: "big_deleted.txt",
+			DiffOld: "partial\n[...diff truncated]", PreImageState: pluginapi.EngineFilePreImageDeleted,
+		})
+
+		ref := obs.Finish(ctx)
+		obs.Close()
+		if ref == nil || len(ref.IDs) != 0 || !strings.Contains(ref.Warning, "不符") || !strings.Contains(ref.Warning, "截断") {
+			t.Fatalf("expected 0 snapshots with mismatch & truncation warnings, got %+v", ref)
+		}
+	})
+
+	t.Run("dedup_file_changed_and_tool_done_double_frame_allows_clean_undo", func(t *testing.T) {
+		ws, dataDir := t.TempDir(), t.TempDir()
+		fcMgr := filechanges.NewManager(dataDir)
+		obs, err := BeginFileObservation(ctx, fcMgr, agent.TurnRequest{
+			SessionID: "s-dedup", Scope: workspace.Scope{CWD: ws, DataDir: dataDir},
+		}, false, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obs.Close()
+
+		target := filepath.Join(ws, "created.txt")
+		if err := os.WriteFile(target, []byte("hello world\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		obs.RecordFileChanged(pluginapi.EngineTurnEvent{
+			Kind: "file_changed", ToolCallID: "call-dup-1", DiffPath: "created.txt",
+			DiffNew: "hello world\n", PreImageState: pluginapi.EngineFilePreImageMissing,
+		})
+		obs.RecordToolResultIfNeeded(llm.Content{
+			Type: "tool_result", ToolUseID: "call-dup-1", Name: "write_file",
+			DiffPath: "created.txt", DiffNew: "hello world\n",
+		}, pluginapi.EngineFilePreImageMissing)
+
+		ref := obs.Finish(ctx)
+		obs.Close()
+		if ref == nil || len(ref.IDs) != 1 {
+			t.Fatalf("file_changed + tool_done for same (toolCallID, path) must record exactly 1 snapshot, got %+v", ref)
+		}
+		if _, err := fcMgr.UndoFiles("s-dedup", ws, ref.IDs, nil); err != nil {
+			t.Fatalf("UndoFiles must succeed without ProblemInterleaved, got %v", err)
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("expected created.txt deleted on undo, err=%v", err)
+		}
+	})
+}
+
+func TestTurnAccInterruptedHalfJSONToolDeltaPersistsAtomically(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	sum, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := NewTurnAcc(nil, nil, st, "turn-halfjson", sum.ID, "eng-a", false, state.ComposerModel{ModelID: "m1"}, nil, agent.TurnCallbacks{}, nil, nil, nil)
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_use_start", ToolCallID: "tc-half", ToolName: "edit_file"})
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_use_delta", ToolCallID: "tc-half", Text: `{"path":"a.go","old":"incomp`})
+
+	res, finErr := acc.Finalize(ctx, agent.TurnResult{UserSeq: -1, ReplySeq: -1}, pluginapi.EngineTurnResult{StopReason: "aborted"}, context.Canceled)
+	if finErr != context.Canceled {
+		t.Fatalf("expected context.Canceled, got %v", finErr)
+	}
+	if res.ReplySeq < 0 {
+		t.Fatalf("interrupted half-JSON tool call must still persist atomically, got ReplySeq=%d", res.ReplySeq)
+	}
+	recs, err := st.Records(ctx, sum.ID)
+	if err != nil || len(recs) != 2 {
+		t.Fatalf("expected 2 paired records (assistant tool_use + synthetic interrupted tool_result), got len=%d err=%v", len(recs), err)
+	}
+	var callBlock llm.Content
+	for _, c := range recs[0].Message.Content {
+		if c.Type == "tool_use" {
+			callBlock = c
+		}
+	}
+	if callBlock.ID != "tc-half" || !json.Valid(callBlock.Input) || !strings.Contains(string(callBlock.Input), `"_raw"`) {
+		t.Fatalf("expected sanitized valid JSON _raw object, got %+v raw=%s", callBlock, string(callBlock.Input))
+	}
+	if len(recs[1].Message.Content) != 1 || recs[1].Message.Content[0].ToolUseID != "tc-half" || recs[1].Message.Content[0].Summary != "interrupted" {
+		t.Fatalf("expected paired interrupted tool_result, got %+v", recs[1].Message.Content)
+	}
 }

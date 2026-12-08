@@ -281,3 +281,63 @@ func TestCapextAuditLoggingRedactsSecretsAndResolvesTurnAndRootSessionID(t *test
 		t.Fatalf("unexpected failed session audit entry: %+v", failEntry)
 	}
 }
+
+func TestEngineListReachableViaProductionCapGateAndManifest(t *testing.T) {
+	manifestRaw := `{
+		"manifestVersion": 2,
+		"id": "com.example.engine-observer",
+		"version": "1.0.0",
+		"displayName": "Engine Observer",
+		"api": {"major": 2, "minMinor": 0, "maxMinor": 2},
+		"runtime": "native-bin",
+		"artifacts": {
+			"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + strings.Repeat("a", 64) + `"}
+		},
+		"capabilities": [
+			{"name": "engine.list"}
+		]
+	}`
+	m, err := pluginapi.ParseManifest([]byte(manifestRaw))
+	if err != nil {
+		t.Fatalf("ParseManifest with engine.list failed: %v", err)
+	}
+
+	ar := extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{})
+	_, _ = ar.SyncPlugin("com.vendor.demo", extproviders.EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{{
+		ID:          "demo",
+		DisplayName: "Demo Engine",
+	}})
+
+	r := capimpl.New(capimpl.Config{})
+	RegisterAll(r, Deps{Agents: ar})
+	gate := capgate.NewGate(r, capgate.QuotaConfig{})
+
+	caller := capgate.CallerIdentity{
+		PluginID:     m.ID,
+		Capabilities: m.Capabilities,
+	}
+	raw, err := gate.Invoke(context.Background(), capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapEngineList,
+		Action:     "list",
+		Payload:    json.RawMessage(`{"includeModels":false}`),
+	})
+	if err != nil {
+		t.Fatalf("production capgate.Gate Invoke(engine.list) failed: %v", err)
+	}
+	var resp struct {
+		Agents []EngineListItem `json:"agents"`
+		Total  int              `json:"total"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil || resp.Total != 2 {
+		t.Fatalf("unexpected gate engine.list response: %s err=%v", string(raw), err)
+	}
+
+	// 未在清单声明 engine.list 时，生产 Gate 在前置鉴权直接拒绝。
+	_, err = gate.Invoke(context.Background(), capgate.Request{
+		Caller:     capgate.CallerIdentity{PluginID: m.ID},
+		Capability: pluginapi.CapEngineList,
+		Action:     "list",
+	})
+	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
+}

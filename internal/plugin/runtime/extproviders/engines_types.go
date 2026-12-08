@@ -16,7 +16,6 @@ const (
 	DefaultHarnessID = "plume.default-harness"
 
 	defaultEngineModelsTimeout = 15 * time.Second
-	engineSourcePrefix         = "engine:"
 )
 
 // EngineInvoker 是外部执行引擎 RPC 的解耦后端接口（与 pluginhost.Host 签名精确对齐）。
@@ -144,30 +143,16 @@ type pluginFetchCall struct {
 
 func builtinDefaultAgent() AgentInfo {
 	return AgentInfo{
-		ID:          DefaultHarnessID,
-		PluginID:    DefaultHarnessID,
-		EngineID:    "default",
-		Builtin:     true,
-		DisplayName: "Plume",
-		Description: "Built-in Plume agent harness using host models",
-		Icon:        "sparkles",
-		ModelMode:   pluginapi.EngineModelModeHostModels,
-		Capabilities: pluginapi.EngineCapabilities{
-			Compact:             true,
-			AutoTitle:           true,
-			OneshotText:         true,
-			Revert:              true,
-			Fork:                true,
-			Steer:               true,
-			CWDCommands:         true,
-			MCPBridge:           false,
-			NativeSubagents:     true,
-			ContextEstimate:     true,
-			IdleCompaction:      true,
-			SessionLock:         false,
-			ApprovalGranularity: pluginapi.EngineApprovalStep,
-		},
-		NativeTools: []string{"fs", "shell", "search", "monitor", "subagents", "web", "interaction", "schedule"},
-		Status:      AgentStatusReady,
+		ID:           DefaultHarnessID,
+		PluginID:     DefaultHarnessID,
+		EngineID:     "default",
+		Builtin:      true,
+		DisplayName:  "Plume",
+		Description:  "Built-in Plume agent harness using host models",
+		Icon:         "sparkles",
+		ModelMode:    pluginapi.EngineModelModeHostModels,
+		Capabilities: pluginapi.DefaultHarnessCapabilities(),
+		NativeTools:  []string{"fs", "shell", "search", "monitor", "subagents", "web", "interaction", "schedule"},
+		Status:       AgentStatusReady,
 	}
 }

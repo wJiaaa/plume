@@ -39,9 +39,8 @@ func isPluginSettingsSection(sec state.SettingsSectionID) bool {
 	switch sec {
 	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func (a *view) hasExtSettingsChildOverlay() bool {
@@ -148,8 +147,7 @@ func (a *view) indexSettingsHost() searchset.IndexHost {
 		},
 	}
 	if a.RT != nil {
-		h.LifeCtx = a.RT.LifeCtx
-		h.Update = a.RT.DispatchFn()
+		h.LifeCtx, h.Update = a.RT.LifeCtx, a.RT.DispatchFn()
 		if b := a.RT.ExtBundle; b != nil {
 			h.Indexer = b.Symbols
 			if b.LSP != nil {
@@ -165,10 +163,15 @@ func (a *view) memorySettingsHost() memset.Host {
 	for _, pr := range a.Projects {
 		projects = append(projects, memset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
+	disabledReason := ""
+	if a.host != nil && a.host.MemorySummarizeDisabledReason != nil {
+		disabledReason = a.host.MemorySummarizeDisabledReason()
+	} else if a.AgentRuntime.MemoryPreview.SummarizeCap.Tier != "" {
+		disabledReason = a.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
+	}
 	h := memset.Host{
-		WorkspaceDir: a.CurrentSessionCWD(),
-		Projects:     projects,
-		Reduced:      a.ReduceMotion(),
+		WorkspaceDir: a.CurrentSessionCWD(), Projects: projects, Reduced: a.ReduceMotion(),
+		AutoSummarizeDisabledReason: disabledReason,
 		OnOpenPath: func(path string) {
 			if err := mygo.Shell.OpenPath(path); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -389,11 +392,7 @@ func (a *view) buildPluginDrivenSettingsPage(p theme.Palette, m locales.Messages
 		).Children(func() {
 			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(p.InkFaint), s.NoShrink(true))
 			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
-			action.Button(p, action.ButtonSpec{
-				Key: "plugin-open-plugins-" + pluginID, Label: m.SettingsAgentsOpenPlugins(),
-				Tone: action.ToneOutline, Size: action.SizeSM,
-				OnClick: func() { a.switchSettingsSection(state.SecPlugins) },
-			})
+			action.Button(p, action.ButtonSpec{Key: "plugin-open-plugins-" + pluginID, Label: m.SettingsAgentsOpenPlugins(), Tone: action.ToneOutline, Size: action.SizeSM, OnClick: func() { a.switchSettingsSection(state.SecPlugins) }})
 		})
 	})
 }

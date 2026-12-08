@@ -130,4 +130,33 @@ func TestSubagentFixedExternalEngineRefusesSilentFallbackOnUninstall(t *testing.
 	if gotChild.HarnessID != "codex" || gotChild.Model != "codex/gpt-5.4" {
 		t.Fatalf("expected child session HarnessID=codex & Model=codex/gpt-5.4, got %+v", gotChild)
 	}
+
+	// 6. 父会话使用外部引擎的次选模型（codex/gpt-5.4-mini）时，未指定固定模型的子智能体必须优先继承父会话同引擎的完整模型 ID。
+	a.Models = append(a.Models, state.ComposerModel{
+		Id: "codex/gpt-5.4-mini", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4-mini",
+	})
+	codexParent, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		CWD:       t.TempDir(),
+		Title:     "Codex Mini Parent",
+		Model:     "codex/gpt-5.4-mini",
+		HarnessID: "codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Sessions = append(a.Sessions, codexParent)
+	inheritedID, err := runner.CreateChildSession(ctx, domain.CreateChildReq{
+		ParentID: codexParent.ID,
+		Title:    "@explore · inherit exact parent model",
+	})
+	if err != nil || inheritedID == "" {
+		t.Fatalf("expected child session inheriting codex/gpt-5.4-mini to succeed, got id=%q err=%v", inheritedID, err)
+	}
+	gotInherited, err := store.Get(ctx, inheritedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotInherited.HarnessID != "codex" || gotInherited.Model != "codex/gpt-5.4-mini" {
+		t.Fatalf("child must inherit parent exact model codex/gpt-5.4-mini on same engine, got %+v", gotInherited)
+	}
 }

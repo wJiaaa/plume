@@ -275,12 +275,12 @@ func TestAgentRegistryBuiltinExternalLifecycleAndNoFakeProviderInjection(t *test
 	if len(revModels) != 1 || revModels[0].Model.MaxOutputTokens != 4096 {
 		t.Fatalf("expected reviewer maxOutputTokens clamped to 4096, got %+v", revModels)
 	}
-	// ResolveProvider 精确解析 + 单引擎 managedBy 兜底 + 多引擎不误兜底。
+	// ResolveProvider 仅按规范 AgentID 精确解析，绝不通过 managedBy 猜测。
 	if pid, eid, ok := ar.ResolveProvider(coderID, ""); !ok || pid != dualPluginID || eid != "coder" {
 		t.Fatalf("ResolveProvider(coderID) = (%q, %q, %v)", pid, eid, ok)
 	}
-	if pid, eid, ok := ar.ResolveProvider("unknown", engineSourcePrefix+hostModePluginID); !ok || pid != hostModePluginID || eid != "host-runner" {
-		t.Fatalf("ResolveProvider(managedBy=single) = (%q, %q, %v)", pid, eid, ok)
+	if _, _, ok := ar.ResolveProvider("unknown", hostModePluginID); ok {
+		t.Fatal("ResolveProvider must not guess by managedBy when AgentID is unknown")
 	}
 	if _, _, ok := ar.ResolveProvider("unknown", dualPluginID); ok {
 		t.Fatal("multi-engine plugin must not ambiguously resolve by managedBy alone")
@@ -353,8 +353,8 @@ func TestAgentRegistryMultiPluginErrorAndTimeoutIsolation(t *testing.T) {
 		{"com.vendor.slow", "hang"},
 		{"com.vendor.ok", "fast"},
 	} {
-		if _, err := ar.SyncPluginEngines(item.pid, []pluginapi.EngineDecl{{ID: item.eid, DisplayName: item.eid}}); err != nil {
-			t.Fatalf("SyncPluginEngines(%s) failed: %v", item.pid, err)
+		if _, err := ar.SyncPlugin(item.pid, EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: item.eid, DisplayName: item.eid}}); err != nil {
+			t.Fatalf("SyncPlugin(%s) failed: %v", item.pid, err)
 		}
 	}
 
@@ -436,8 +436,8 @@ func TestAgentRegistryRefreshAllRecoversAfterInitialFailure(t *testing.T) {
 	var events []string
 	ar.OnChanged(func(id string) { events = append(events, id) })
 
-	if changed, err := ar.SyncPluginEngines(pid, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex CLI"}}); err != nil || !changed {
-		t.Fatalf("SyncPluginEngines = (%v, %v)", changed, err)
+	if changed, err := ar.SyncPlugin(pid, EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "codex", DisplayName: "Codex CLI"}}); err != nil || !changed {
+		t.Fatalf("SyncPlugin = (%v, %v)", changed, err)
 	}
 	if got := ar.AllEngineModels(); len(got) != 0 {
 		t.Fatalf("expected 0 models while initial ListEngineModels failed, got %+v", got)
@@ -490,10 +490,10 @@ func TestAgentRegistrySlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
 	}
 
 	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
-	if _, err := ar.SyncPluginEngines(singlePID, []pluginapi.EngineDecl{{ID: "solo", DisplayName: "Solo"}}); err != nil {
+	if _, err := ar.SyncPlugin(singlePID, EnginePluginMeta{}, []pluginapi.EngineDecl{{ID: "solo", DisplayName: "Solo"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ar.SyncPluginEngines(multiPID, []pluginapi.EngineDecl{
+	if _, err := ar.SyncPlugin(multiPID, EnginePluginMeta{}, []pluginapi.EngineDecl{
 		{ID: "alpha", DisplayName: "Alpha"},
 		{ID: "beta", DisplayName: "Beta"},
 		{ID: "gamma", DisplayName: "Gamma"},
@@ -518,8 +518,8 @@ func TestAgentRegistrySlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
 	}
 
 	gotSolo[0].Name = "mutated"
-	if check := ar.Commands("unknown", engineSourcePrefix+singlePID); len(check) == 0 || check[0].Name != "review" {
-		t.Fatalf("单引擎 managedBy 兜底与防御拷贝失败：%+v", check)
+	if check := ar.SlashCommands(soloID, ""); len(check) == 0 || check[0].Name != "review" {
+		t.Fatalf("防御拷贝失败：%+v", check)
 	}
 	if gotAlpha := ar.SlashCommands(alphaID, ""); len(gotAlpha) != 1 || gotAlpha[0].Name != "lint" {
 		t.Fatalf("alpha 引擎命令异常：%+v", gotAlpha)
@@ -527,11 +527,11 @@ func TestAgentRegistrySlashCommandsCacheDedupCapAndCleanup(t *testing.T) {
 	if gotBeta := ar.SlashCommands(betaID, ""); len(gotBeta) != 1 || gotBeta[0].Name != "test" {
 		t.Fatalf("beta 引擎命令异常：%+v", gotBeta)
 	}
-	if ambiguous := ar.Commands("unknown", multiPID); len(ambiguous) != 0 {
-		t.Fatalf("多引擎插件不应通过 managedBy 模糊命中命令：%+v", ambiguous)
+	if unknown := ar.SlashCommands("unknown", ""); len(unknown) != 0 {
+		t.Fatalf("未知 AgentID 不应命中命令：%+v", unknown)
 	}
 
-	if _, err := ar.SyncPluginEngines(multiPID, []pluginapi.EngineDecl{
+	if _, err := ar.SyncPlugin(multiPID, EnginePluginMeta{}, []pluginapi.EngineDecl{
 		{ID: "alpha", DisplayName: "Alpha"},
 		{ID: "gamma", DisplayName: "Gamma"},
 	}); err != nil {

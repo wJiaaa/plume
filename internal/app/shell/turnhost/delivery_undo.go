@@ -84,6 +84,9 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 				a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(err.Error()), Type: "error"})
 				return
 			}
+			if h != nil && h.OnWorkspaceMutated != nil {
+				h.OnWorkspaceMutated(cwd, restored...)
+			}
 			refreshOpenReviewPanelsAsync(a, mgr, sid, cwd, turnKey)
 			refreshAfterDiskChange(a, h, cwd)
 			a.PushToast(ui.Toast{Title: locales.FileUndoSuccessToast(len(restored)), Type: "success"})

@@ -12,7 +12,7 @@ import (
 
 func TestV22CapabilitiesSettingsNavGroupAndShortcutScope(t *testing.T) {
 	for _, cap := range []Capability{
-		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport,
+		CapEngineList, CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport,
 	} {
 		if !ValidCapability(cap) {
 			t.Fatalf("expected v2.2 capability %q to be valid", cap)
@@ -31,6 +31,7 @@ func TestV22CapabilitiesSettingsNavGroupAndShortcutScope(t *testing.T) {
 		},
 		"activation": {"mode": "onStartup", "reason": "global hotkey"},
 		"capabilities": [
+			{"name": "engine.list"},
 			{"name": "global.shortcut"},
 			{"name": "screen.capture"},
 			{"name": "screen.pin"},
@@ -320,5 +321,8 @@ func TestManifestV2SchemaJSONValidAndHasV22Defs(t *testing.T) {
 		if defs.Get(key) == nil {
 			t.Fatalf("missing $defs.%s in manifest-v2.schema.json", key)
 		}
+	}
+	if !strings.Contains(string(raw), `"engine.list"`) {
+		t.Fatal("manifest-v2.schema.json missing engine.list capability enum")
 	}
 }

@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,7 +54,6 @@ func TestAgentRegistryDiskCacheHitSpawnsZeroPluginRPCsAndInvalidatesOnFingerprin
 
 	ar1 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv1, DataDir: dataDir})
 	ar1.envOverride = map[string]string{"HOME": homeDir, "PATH": ""}
-	ar1.pathResolver = newLoginPathResolver(func() bool { return false }, nil, func() string { return "" }, runtime.GOOS)
 	if _, err := ar1.SyncPlugin(pid, meta, decl); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +71,6 @@ func TestAgentRegistryDiskCacheHitSpawnsZeroPluginRPCsAndInvalidatesOnFingerprin
 	inv2.listErr[pid] = errors.New("must not be invoked on disk cache hit")
 	ar2 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv2, DataDir: dataDir})
 	ar2.envOverride = map[string]string{"HOME": homeDir, "PATH": ""}
-	ar2.pathResolver = newLoginPathResolver(func() bool { return false }, nil, func() string { return "" }, runtime.GOOS)
 	if _, err := ar2.SyncPlugin(pid, meta, decl); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +98,6 @@ func TestAgentRegistryDiskCacheHitSpawnsZeroPluginRPCsAndInvalidatesOnFingerprin
 	inv3.models[pid] = []pluginapi.EngineModel{{EngineID: "runner", ModelID: "demo-2", Name: "Demo 2"}}
 	ar3 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv3, DataDir: dataDir})
 	ar3.envOverride = map[string]string{"HOME": homeDir, "PATH": ""}
-	ar3.pathResolver = newLoginPathResolver(func() bool { return false }, nil, func() string { return "" }, runtime.GOOS)
 	if _, err := ar3.SyncPlugin(pid, meta, decl); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +113,6 @@ func TestAgentRegistryDiskCacheHitSpawnsZeroPluginRPCsAndInvalidatesOnFingerprin
 	inv4.models[pid] = []pluginapi.EngineModel{{EngineID: "runner", ModelID: "demo-3", Name: "Demo 3"}}
 	ar4 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv4, DataDir: dataDir})
 	ar4.envOverride = map[string]string{"HOME": homeDir, "PATH": ""}
-	ar4.pathResolver = newLoginPathResolver(func() bool { return false }, nil, func() string { return "" }, runtime.GOOS)
 	if _, err := ar4.SyncPlugin(pid, metaV2, decl); err != nil {
 		t.Fatal(err)
 	}
@@ -128,89 +122,46 @@ func TestAgentRegistryDiskCacheHitSpawnsZeroPluginRPCsAndInvalidatesOnFingerprin
 	}
 }
 
-func TestSingleflightLoginPathProbedAtMostOnceUnderConcurrency(t *testing.T) {
-	dataDir := t.TempDir()
-	binDir := t.TempDir()
-	binName := "sf-cli"
+func TestAgentRegistrySharedProcstdioResolverTracksNvmUpgrade(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		binName = "sf-cli.exe"
+		t.Skip("POSIX nvm layout test")
 	}
-	writeFakeExecutable(t, binDir, binName, []byte("#!/bin/sh\necho ok\n"))
+	dataDir := t.TempDir()
+	homeDir := t.TempDir()
+	nvmOld := filepath.Join(homeDir, ".nvm", "versions", "node", "v20.9.0", "bin")
+	nvmNew := filepath.Join(homeDir, ".nvm", "versions", "node", "v20.12.0", "bin")
+	writeFakeExecutable(t, nvmOld, "nvm-demo-cli", []byte("#!/bin/sh\necho v1\n"))
 
-	var probeCalls atomic.Int32
-	probeStarted := make(chan struct{}, 1)
-	releaseProbe := make(chan struct{})
-	resolver := newLoginPathResolver(
-		func() bool { return true },
-		func() string {
-			probeCalls.Add(1)
-			select {
-			case probeStarted <- struct{}{}:
-			default:
-			}
-			<-releaseProbe
-			return binDir
-		},
-		func() string { return "/usr/bin:/bin" },
-		"darwin",
-	)
+	const pid = "com.example.nvm"
+	agentID := AgentID(pid, "runner")
+	decl := []pluginapi.EngineDecl{{ID: "runner", DisplayName: "NVM Runner"}}
+	meta := EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha-nvm-v1", Binaries: []string{"nvm-demo-cli"}}
 
-	// 直接并发 32 协程查询 Resolve()，验证登录 Shell PATH 最多探测 1 次。
-	const workers = 32
-	results := make([]string, workers)
-	var wg sync.WaitGroup
-	for i := range workers {
-		wg.Go(func() { results[i] = resolver.Resolve() })
+	// 1. 首次冷启动解析到 nvm v20.9.0 并写入磁盘缓存。
+	inv1 := newFakeEngineInvoker()
+	inv1.models[pid] = []pluginapi.EngineModel{{EngineID: "runner", ModelID: "m-v1", Name: "M v1"}}
+	ar1 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv1, DataDir: dataDir})
+	ar1.goosOverride = "linux"
+	ar1.envOverride = map[string]string{"HOME": homeDir, "PATH": ""}
+	if _, err := ar1.SyncPlugin(pid, meta, decl); err != nil {
+		t.Fatal(err)
 	}
-	<-probeStarted
-	close(releaseProbe)
-	wg.Wait()
-
-	if got := probeCalls.Load(); got != 1 {
-		t.Fatalf("concurrent login PATH probe count = %d, want 1", got)
-	}
-	for i, res := range results {
-		if res == "" || res != results[0] {
-			t.Fatalf("worker %d got inconsistent PATH %q vs %q", i, res, results[0])
-		}
+	if got := ar1.ModelsForAgent(agentID); len(got) != 1 || got[0].Model.ModelID != "m-v1" {
+		t.Fatalf("cold start mismatch: %+v", got)
 	}
 
-	// 进一步验证多插件并发 ModelsForAgent 复用同一个单飞登录 PATH 解析器，探测次数仍严格 <= 1。
-	var regProbeCalls atomic.Int32
-	regResolver := newLoginPathResolver(
-		func() bool { return true },
-		func() string {
-			regProbeCalls.Add(1)
-			return binDir
-		},
-		func() string { return "/usr/bin" },
-		"darwin",
-	)
-	inv := newFakeEngineInvoker()
-	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv, DataDir: dataDir})
-	ar.pathResolver = regResolver
-	ar.goosOverride = "darwin"
-	ar.envOverride = map[string]string{"PATH": "/usr/bin"}
-
-	for i := range 6 {
-		pid := "com.example.p" + string(rune('a'+i))
-		inv.models[pid] = []pluginapi.EngineModel{{EngineID: "eng", ModelID: "m-" + pid, Name: "M"}}
-		meta := EnginePluginMeta{Version: "1.0.0", ManifestSHA256: "sha", Binaries: []string{"sf-cli"}}
-		if _, err := ar.SyncPlugin(pid, meta, []pluginapi.EngineDecl{{ID: "eng", DisplayName: pid}}); err != nil {
-			t.Fatal(err)
-		}
+	// 2. 安装更高版本 nvm v20.12.0 的同名 CLI：共享 procstdio 解析器应优先命中新版路径并触发缓存失效重探。
+	writeFakeExecutable(t, nvmNew, "nvm-demo-cli", []byte("#!/bin/sh\necho v2-new-nvm\n"))
+	inv2 := newFakeEngineInvoker()
+	inv2.models[pid] = []pluginapi.EngineModel{{EngineID: "runner", ModelID: "m-v2", Name: "M v2"}}
+	ar2 := NewAgentRegistry(AgentRegistryConfig{Invoker: inv2, DataDir: dataDir})
+	ar2.goosOverride = "linux"
+	ar2.envOverride = map[string]string{"HOME": homeDir, "PATH": ""}
+	if _, err := ar2.SyncPlugin(pid, meta, decl); err != nil {
+		t.Fatal(err)
 	}
-	var qwg sync.WaitGroup
-	for range 12 {
-		qwg.Go(func() {
-			if models := ar.AllEngineModels(); len(models) != 6 {
-				t.Errorf("expected 6 models across plugins, got %d", len(models))
-			}
-		})
-	}
-	qwg.Wait()
-	if got := regProbeCalls.Load(); got > 1 {
-		t.Fatalf("concurrent AgentRegistry model queries probed login PATH %d times, want <= 1", got)
+	if got := ar2.ModelsForAgent(agentID); inv2.callCount(pid) != 1 || len(got) != 1 || got[0].Model.ModelID != "m-v2" {
+		t.Fatalf("nvm version upgrade must invalidate disk cache via shared procstdio resolver: calls=%d got=%+v", inv2.callCount(pid), got)
 	}
 }
 

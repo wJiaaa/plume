@@ -382,17 +382,23 @@ func TestBridgeHTTPSecurityAndLimits(t *testing.T) {
 }
 
 func TestBridgeNativeToolExclusionAndFilters(t *testing.T) {
-	if len(NativeBaseToolNames) != 9 {
-		t.Fatalf("NativeBaseToolNames len=%d want 9", len(NativeBaseToolNames))
+	baseTools := []string{"read", "write", "edit", "bash", "bash_output", "glob", "grep", "ls", "monitor"}
+	if got := ExcludedGroupsSet(nil); len(got) != 0 {
+		t.Fatalf("nil NativeTools must expose all 8 groups without compat exclusion, got %v", got)
 	}
+	if got := ExcludedGroupsSet([]string{}); len(got) != 0 {
+		t.Fatalf("empty NativeTools must expose all 8 groups, got %v", got)
+	}
+	fourGroups := []string{GroupFS, GroupShell, GroupSearch, GroupMonitor}
 	for _, name := range []string{"read", " WRITE ", "Edit", "bash", "BASH_OUTPUT", "glob", "grep", "ls", "Monitor"} {
-		if !IsNativeBaseTool(name) {
-			t.Fatalf("IsNativeBaseTool(%q) = false, want true", name)
+		grp, ok := ToolGroup(name)
+		if !ok || !ExcludedGroupsSet(fourGroups)[grp] {
+			t.Fatalf("ToolGroup(%q) = (%q, %v), want in base 4 groups", name, grp, ok)
 		}
 	}
 
 	reg := agent.NewRegistry()
-	for name := range NativeBaseToolNames {
+	for _, name := range baseTools {
 		reg.RegisterTool(&stubTool{name: name, readOnly: true})
 	}
 	reg.RegisterTool(&stubTool{name: "collab_send", readOnly: false})
@@ -408,7 +414,7 @@ func TestBridgeNativeToolExclusionAndFilters(t *testing.T) {
 		}
 	})
 
-	epTop, ok, err := srv.BindTurn(TurnBinding{SessionID: "s-top", TurnID: "t1", IsTopLevel: true})
+	epTop, ok, err := srv.BindTurn(TurnBinding{SessionID: "s-top", TurnID: "t1", IsTopLevel: true, NativeTools: fourGroups})
 	if err != nil || !ok {
 		t.Fatalf("BindTurn top failed: ok=%v err=%v", ok, err)
 	}
@@ -416,8 +422,9 @@ func TestBridgeNativeToolExclusionAndFilters(t *testing.T) {
 
 	_, body := postJSONRPC(t, client, epTop, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var gotTop []string
+	excl := ExcludedGroupsSet(fourGroups)
 	for _, tl := range decodeToolList(t, body) {
-		if IsNativeBaseTool(tl.Name) {
+		if grp, isGrouped := ToolGroup(tl.Name); isGrouped && excl[grp] {
 			t.Fatalf("native tool leaked: %s", tl.Name)
 		}
 		gotTop = append(gotTop, tl.Name)
@@ -435,7 +442,7 @@ func TestBridgeNativeToolExclusionAndFilters(t *testing.T) {
 		t.Fatalf("expected -32602 for native tool bash, got %s", body)
 	}
 
-	epChild, ok, err := srv.BindTurn(TurnBinding{SessionID: "s-child", TurnID: "t1", IsTopLevel: false})
+	epChild, ok, err := srv.BindTurn(TurnBinding{SessionID: "s-child", TurnID: "t1", IsTopLevel: false, NativeTools: fourGroups})
 	if err != nil || !ok {
 		t.Fatalf("BindTurn child failed: ok=%v err=%v", ok, err)
 	}
@@ -459,17 +466,18 @@ func TestBridgeNativeToolExclusionAndFilters(t *testing.T) {
 
 func TestBridgeReadOnlyAndZeroToolShortCircuit(t *testing.T) {
 	onlyNative := agent.NewRegistry()
-	for name := range NativeBaseToolNames {
+	for _, name := range []string{"read", "write", "edit", "bash", "bash_output", "glob", "grep", "ls", "monitor"} {
 		onlyNative.RegisterTool(&stubTool{name: name, readOnly: true})
 	}
 	onlyNative.RegisterTool(&stubTool{name: "custom_write", readOnly: false})
+	fourGroups := []string{GroupFS, GroupShell, GroupSearch, GroupMonitor}
 
 	idleSrv := NewServer(ServerConfig{Registry: onlyNative})
 	t.Cleanup(func() { _ = idleSrv.Close(context.Background()) })
 	for _, b := range []TurnBinding{
-		{SessionID: "", TurnID: "t1", IsTopLevel: true},
-		{SessionID: "s1", TurnID: "", IsTopLevel: true},
-		{SessionID: "s1", TurnID: "t1", IsTopLevel: true, ReadOnly: true},
+		{SessionID: "", TurnID: "t1", IsTopLevel: true, NativeTools: fourGroups},
+		{SessionID: "s1", TurnID: "", IsTopLevel: true, NativeTools: fourGroups},
+		{SessionID: "s1", TurnID: "t1", IsTopLevel: true, ReadOnly: true, NativeTools: fourGroups},
 	} {
 		if ep, ok, err := idleSrv.BindTurn(b); err != nil || ok || ep.URL != "" {
 			t.Fatalf("binding=%+v expected (empty, false, nil), got (%+v, %v, %v)", b, ep, ok, err)

@@ -171,10 +171,6 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 		},
 	}
 	var runner turnengine.Runner = turnengine.NewRuntimeRunnerFromBackend(backend)
-	actionRunner, ok := runner.(turnengine.ActionRunner)
-	if !ok {
-		t.Fatal("pluginEngineRunner 必须实现 turnengine.ActionRunner")
-	}
 	resetter, ok := runner.(turnengine.SessionResetter)
 	if !ok {
 		t.Fatal("pluginEngineRunner 必须实现 turnengine.SessionResetter")
@@ -185,16 +181,16 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	}
 
 	var gotEvents []pluginapi.EngineTurnEvent
-	res, err := actionRunner.RunEngineActionTurn(context.Background(), "demo.plug", pluginapi.EngineTurnRequest{
+	res, err := runner.RunEngineTurn(context.Background(), "demo.plug", pluginapi.EngineTurnRequest{
 		TurnID: "t1", SessionID: "s1", EngineID: "e1", ModelID: "m1",
-		Text: "/compact", SystemPromptAppend: "sys", Briefing: "brief",
+		Text: "/compact", Action: "compact", ResetSession: true, SystemPromptAppend: "sys", Briefing: "brief",
 		Attachments: []pluginapi.MediaRef{{URI: "/tmp/a.png", MediaURI: "media://_session/a.png"}},
 		MCPServers:  []pluginapi.EngineMCPServer{{Name: "host", URL: "http://127.0.0.1:9999"}},
-	}, "compact", true, func(ev pluginapi.EngineTurnEvent) {
+	}, func(ev pluginapi.EngineTurnEvent) {
 		gotEvents = append(gotEvents, ev)
 	})
 	if err != nil || res.Text != "forwarded" {
-		t.Fatalf("RunEngineActionTurn 转发失败: res=%+v err=%v", res, err)
+		t.Fatalf("RunEngineTurn 转发失败: res=%+v err=%v", res, err)
 	}
 	if backend.lastPluginID != "demo.plug" || backend.lastInput.Action != "compact" || !backend.lastInput.ResetSession {
 		t.Fatalf("Action 或 ResetSession 未正确透传: pid=%q in=%+v", backend.lastPluginID, backend.lastInput)
@@ -225,7 +221,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	if a.chat.composer.EngineSlashCommands == nil {
 		t.Fatal("composer.Host.EngineSlashCommands 未装配")
 	}
-	if got := a.chat.composer.EngineSlashCommands("s1", "prov", "plug"); len(got) != 0 {
+	if got := a.chat.composer.EngineSlashCommands("prov", "/ws"); len(got) != 0 {
 		t.Fatalf("无 pluginRT 时 EngineSlashCommands 应返回空切片，got=%+v", got)
 	}
 	mapped := mapEngineSlashCommands([]pluginapi.EngineSlashCommand{

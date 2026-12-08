@@ -41,13 +41,11 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 		}
 	}
 	// 严格校验固定外部引擎/模型绑定：外部插件已卸载或缺失时立刻报错，严禁创建子会话或静默回退到其他收费模型。
-	var resolvedModel state.ComposerModel
-	var modelErr error
-	checkModel := func() { resolvedModel, modelErr = r.resolveChildModel(req.Model, req.ParentID, parentHarness) }
+	resolvedModel, modelErr := state.ComposerModel{}, error(nil)
 	if a.RT != nil && a.RT.HasDispatch() {
-		a.RT.CallUI(ctx, checkModel)
+		a.RT.CallUI(ctx, func() { resolvedModel, modelErr = r.resolveChildModel(req.Model, req.ParentID, parentHarness) })
 	} else {
-		checkModel()
+		resolvedModel, modelErr = r.resolveChildModel(req.Model, req.ParentID, parentHarness)
 	}
 	if modelErr != nil && (strings.TrimSpace(req.Model) != "" || parentHarness != "") {
 		return "", modelErr
@@ -171,13 +169,20 @@ func (r *appRunner) resolveChildModel(pinnedID, parentID, parentHarness string) 
 		}
 		return state.ComposerModel{}, fmt.Errorf("subagents: bound model/engine %q is unavailable; refusing silent fallback", id)
 	}
-	wantHarness := strings.TrimSpace(parentHarness)
-	if wantHarness == "" && parentID != "" {
+	wantHarness, parentModel := strings.TrimSpace(parentHarness), ""
+	if parentID != "" {
 		if parent, ok := a.FindSession(parentID); ok {
-			wantHarness = strings.TrimSpace(parent.HarnessID)
+			wantHarness, parentModel = cmp.Or(wantHarness, strings.TrimSpace(parent.HarnessID)), strings.TrimSpace(parent.Model)
 		}
 	}
 	if wantHarness != "" {
+		if parentModel != "" {
+			for _, m := range a.Models {
+				if childModelHarnessID(m) == wantHarness && (m.Id == parentModel || m.ModelID == parentModel) {
+					return m, nil
+				}
+			}
+		}
 		for _, m := range a.Models {
 			if childModelHarnessID(m) == wantHarness {
 				return m, nil
@@ -319,7 +324,6 @@ func (p *Plugin) hookStoreTruncation() {
 func (p *Plugin) lookupTaskForCard(parentID, callID, taskID string) (domain.TaskRecord, bool) {
 	return p.lookupTaskByRef(parentID, "", callID, taskID)
 }
-
 func (p *Plugin) lookupTaskForDelivery(req stateplugins.DeliveryRowReq, taskID string) (domain.TaskRecord, bool) {
 	return p.lookupTaskByRef(req.SessionID, req.SourceSession, req.ToolCallID, taskID)
 }
@@ -336,11 +340,9 @@ func (p *Plugin) lookupTaskByRef(parentID, sourceSess, callID, taskID string) (d
 			return t, true
 		}
 	}
-	if callID != "" {
-		for _, t := range st.ListTasks(parentID) {
-			if t.ToolCallID == callID {
-				return t, true
-			}
+	for _, t := range st.ListTasks(parentID) {
+		if callID != "" && t.ToolCallID == callID {
+			return t, true
 		}
 	}
 	return domain.TaskRecord{}, false
@@ -382,10 +384,7 @@ func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
 	if waiting || st == domain.TaskQueued {
 		return display.AvatarMoodWaiting
 	}
-	if mood, ok := taskMoodByState[st]; ok {
-		return mood
-	}
-	return display.AvatarMoodIdle
+	return cmp.Or(taskMoodByState[st], display.AvatarMoodIdle)
 }
 
 func (p *Plugin) taskAvatar(parentID, taskID, agent string, avatars map[string]display.Avatar) display.Avatar {

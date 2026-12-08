@@ -18,10 +18,39 @@ var switchTrackMotion = motion.Spec{
 
 // Switch 渲染 38×22 拨动开关（用于立即生效的布尔设置），遵循主题平滑过渡与减少动态效果降级。
 func Switch(p theme.Palette, key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) ui.Element {
+	return SwitchDisabled(p, key, label, checked, false, reduced, onChange)
+}
+
+// SwitchDisabled 渲染支持禁用态的 38×22 拨动开关；disabled=true 时呈现置灰不可点击态且不触发 onChange。
+func SwitchDisabled(p theme.Palette, key, label string, checked *ui.Signal[bool], disabled, reduced bool, onChange func(bool)) ui.Element {
 	if checked == nil {
 		checked = ui.NewSignal(false)
 	}
 	isReduced := reduced || p.Reduced
+
+	knobBorder := s.RGBA(0, 0, 0, theme.Lerp(0.14, 0.32, p.DarkMix))
+	shadowBlur := theme.Lerp(2.5, 3, p.DarkMix)
+	shadowAlpha := theme.Lerp(0.16, 0.55, p.DarkMix)
+	if disabled {
+		sw := ui.Box().Key(key).Style(
+			s.Width(38), s.Height(22),
+			s.Radius(11),
+			s.Cursor(s.CursorDefault),
+			s.Background(p.Line),
+			s.Opacity(0.45),
+		).Label(label)
+		sw.Children(func() {
+			ui.Box().Key(key+"-knob").Style(
+				s.Position(s.Absolute), s.Left(3), s.Top(3),
+				s.Width(16), s.Height(16),
+				s.Radius(8),
+				s.Background(s.RGB(255, 255, 255)),
+				s.BorderWidth(1), s.BorderColor(knobBorder),
+				s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: shadowBlur, Spread: 0, Color: s.RGBA(0, 0, 0, shadowAlpha)}),
+			)
+		})
+		return sw
+	}
 
 	sw := ui.SwitchBase(checked).Key(key).Style(
 		s.Width(38), s.Height(22),
@@ -42,9 +71,6 @@ func Switch(p theme.Palette, key, label string, checked *ui.Signal[bool], reduce
 		return 0
 	}, motion.SwitchOvershootAnim(), func() bool { return isReduced })
 
-	knobBorder := s.RGBA(0, 0, 0, theme.Lerp(0.14, 0.32, p.DarkMix))
-	shadowBlur := theme.Lerp(2.5, 3, p.DarkMix)
-	shadowAlpha := theme.Lerp(0.16, 0.55, p.DarkMix)
 	sw.Children(func() {
 		ui.Box().Key(key+"-knob").Style(
 			s.Position(s.Absolute), s.Left(3), s.Top(3),

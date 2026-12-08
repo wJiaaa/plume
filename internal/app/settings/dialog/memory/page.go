@@ -93,21 +93,25 @@ func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 }
 
 func buildSwitchesCard(p theme.Palette, st *State, host Host, lbl Labels, reduced bool) {
+	autoSumDisabledReason := strings.TrimSpace(host.AutoSummarizeDisabledReason)
 	ui.Column().Key("memory-switches-card").Style(
 		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
 		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
 	).Children(func() {
-		buildSwitchRow(p, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, st.userEnabledSig, reduced, false, func(on bool) {
+		buildSwitchRow(p, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, "", st.userEnabledSig, reduced, false, func(on bool) {
 			next := st.Settings
 			next.UserEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(p, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, st.projectEnabledSig, reduced, true, func(on bool) {
+		buildSwitchRow(p, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, "", st.projectEnabledSig, reduced, true, func(on bool) {
 			next := st.Settings
 			next.ProjectEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(p, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, st.autoSumEnabledSig, reduced, true, func(on bool) {
+		buildSwitchRow(p, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, reduced, true, func(on bool) {
+			if autoSumDisabledReason != "" {
+				return
+			}
 			next := st.Settings
 			next.AutoSummarizeEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
@@ -115,17 +119,30 @@ func buildSwitchesCard(p theme.Palette, st *State, host Host, lbl Labels, reduce
 	})
 }
 
-func buildSwitchRow(p theme.Palette, key, title, detail string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+func buildSwitchRow(p theme.Palette, key, title, detail, disabledReason string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+	disabled := strings.TrimSpace(disabledReason) != ""
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
 		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 	}
+	titleCol := p.Ink
+	if disabled {
+		titleCol = p.InkMuted
+	}
 	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(titleCol))
 			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+			if disabled {
+				ui.Text(disabledReason).Key(key+"-disabled-reason").Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Warning),
+				)
+			}
 		})
-		form.Switch(p, key, "开关："+title, checked, reduced, onChange)
+		sw := form.SwitchDisabled(p, key, "开关："+title, checked, disabled, reduced, onChange)
+		if disabled {
+			sw.Tooltip(disabledReason)
+		}
 	})
 }
 

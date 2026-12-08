@@ -138,10 +138,24 @@ func readVerifiedDiskContent(canon, expected string, strictMatch bool) (string, 
 	return content, ""
 }
 
+func readVerifiedAfter(canon, diffNew string) (string, string) {
+	if diffNew != "" {
+		if warn := validateDiffText(diffNew); warn != "" {
+			return "", warn
+		}
+	}
+	return readVerifiedDiskContent(canon, diffNew, diffNew != "")
+}
+
 func hasDiffTruncationMarker(s string) bool {
+	trimmed := strings.TrimSpace(s)
 	return strings.Contains(s, "内容超出") || strings.Contains(s, "已截断") ||
-		strings.Contains(s, "已安全截断") || strings.HasSuffix(s, "... (truncated)") ||
-		strings.HasSuffix(s, "... (output truncated)")
+		strings.Contains(s, "已安全截断") ||
+		strings.HasSuffix(trimmed, "[truncated]") ||
+		strings.HasSuffix(trimmed, "...[truncated]") ||
+		strings.HasSuffix(trimmed, "... (truncated)") ||
+		strings.HasSuffix(trimmed, "... (output truncated)") ||
+		strings.HasSuffix(trimmed, "[...diff truncated]")
 }
 
 // RecordNonGitEngineDiffWithStats 为非 Git 目录下的单条工具 DiffPath 变更记录可撤回快照。

@@ -167,26 +167,6 @@ func (r *AgentRegistry) SlashCommands(agentID, cwd string) []pluginapi.EngineSla
 	return r.commandsForTarget(pid, decl.ID, cwd)
 }
 
-// Commands 返回指定外部引擎最近一次同步缓存的全局斜杠命令快照。
-func (r *AgentRegistry) Commands(providerID, managedBy string) []pluginapi.EngineSlashCommand {
-	if pid, eid, ok := r.ResolveProvider(providerID, managedBy); ok {
-		return r.globalCommandsForTarget(pid, eid)
-	}
-	return nil
-}
-
-// CommandsForCWD 返回指定外部引擎在目标工作目录下的斜杠命令快照（过渡包装，供 W3 迁净前衔接）。
-func (r *AgentRegistry) CommandsForCWD(providerID, managedBy, cwd string) []pluginapi.EngineSlashCommand {
-	if r == nil {
-		return nil
-	}
-	pid, eid, ok := r.ResolveProvider(providerID, managedBy)
-	if !ok {
-		return nil
-	}
-	return r.commandsForTarget(pid, eid, cwd)
-}
-
 func (r *AgentRegistry) globalCommandsForTarget(pid, eid string) []pluginapi.EngineSlashCommand {
 	aid := AgentID(pid, eid)
 	if !r.isAgentLoaded(aid) {

@@ -22,6 +22,11 @@ type persistedPayload struct {
 
 // RecordRunStarted 记录任务开始新一轮运行并绑定新会话 ID，随后原子落盘。
 func (s *Store) RecordRunStarted(id, sessionID string, at time.Time) (Task, error) {
+	return s.RecordRunStartedWithAgent(id, sessionID, "", at)
+}
+
+// RecordRunStartedWithAgent 记录任务开始新一轮运行、绑定新会话 ID，并在首次/显式传入非空 agentID 时持久化到任务本身（独立于 LastSessionID 清理）。
+func (s *Store) RecordRunStartedWithAgent(id, sessionID, agentID string, at time.Time) (Task, error) {
 	key := strings.TrimSpace(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -34,6 +39,9 @@ func (s *Store) RecordRunStarted(id, sessionID string, at time.Time) (Task, erro
 	updated := prev
 	updated.LastRunAt = ts
 	updated.LastSessionID = strings.TrimSpace(sessionID)
+	if aid := strings.TrimSpace(agentID); aid != "" {
+		updated.AgentID = aid
+	}
 	updated.LastStatus = StatusRunning
 	updated.LastError = ""
 	updated.UpdatedAt = ts

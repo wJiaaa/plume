@@ -66,11 +66,8 @@ func (b *SessionSyncBarrier) store() *session.Store {
 	if b.deps.Store != nil {
 		return b.deps.Store
 	}
-	if b.deps.Runtime != nil {
-		return b.deps.Runtime.Store
-	}
-	if b.deps.App != nil && b.deps.App.RT != nil {
-		return b.deps.App.RT.Store
+	if rt := b.runtime(); rt != nil {
+		return rt.Store
 	}
 	return nil
 }
@@ -88,7 +85,23 @@ func (b *SessionSyncBarrier) runtime() *state.Runtime {
 	return nil
 }
 
-// OnSessionDeleted 在会话删除时清理全部插件 session_store（并推送 state.sync）、通知 TurnEngine.OnSessionDeleted 并销毁会话 MCP 桥。
+func (b *SessionSyncBarrier) syncAppDirty(fn func(*statewf.WorkspaceDirtyTracker) bool) bool {
+	if b == nil || b.deps.App == nil {
+		return false
+	}
+	app := b.deps.App
+	if rt := b.runtime(); rt != nil && rt.HasDispatch() {
+		rt.Dispatch(func() {
+			if app.AgentRuntime.Workflow.WorkspaceDirty != nil {
+				fn(app.AgentRuntime.Workflow.WorkspaceDirty)
+			}
+		})
+		return false
+	}
+	return app.AgentRuntime.Workflow.WorkspaceDirty != nil && fn(app.AgentRuntime.Workflow.WorkspaceDirty)
+}
+
+// OnSessionDeleted 在会话删除时清理全部插件 session_store（并推送 state.sync）、清除消费水位并销毁会话 MCP 桥。
 func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if b == nil || sid == "" {
@@ -96,6 +109,8 @@ func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID str
 	}
 	ctx = cmp.Or(ctx, context.Background())
 	b.deps.Resets.Clear(sid)
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) { m.ForgetSession(sid) })
+	b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool { t.ForgetSession(sid); return false })
 	runner := b.runner()
 	if runner == nil {
 		return
@@ -104,14 +119,12 @@ func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID str
 		if err := resetter.ClearPluginSessionStore(ctx, sid); err != nil {
 			log.Printf("plume: clear plugin session store on delete %q failed: %v", sid, err)
 		}
-	}
-	if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
+	} else if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
 		for _, info := range regProv.AgentRegistry().ListAgents() {
 			if info.Builtin {
 				continue
 			}
-			eng := b.resolveEngine(info.ID, info.PluginID, info.EngineID, runner)
-			if err := eng.OnSessionDeleted(ctx, sid); err != nil {
+			if err := b.resolveEngine(info.ID, info.PluginID, info.EngineID, runner).OnSessionDeleted(ctx, sid); err != nil {
 				log.Printf("plume: engine %q OnSessionDeleted(%q) failed: %v", info.ID, sid, err)
 			}
 		}
@@ -122,9 +135,10 @@ func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID str
 }
 
 // OnWorkspaceMutated 在 UI 主线程无锁将规范化 CWD 的脏路径记入 state/workflow.WorkspaceDirtyTracker，
-// 同时镜像至屏障内部快照以供后台引擎回合无阻塞读取并在回合受理成功后精准消标。
+// 同时镜像至屏障内部快照以供后台引擎回合无阻塞读取并在回合受理成功后按会话版本确认。
 func (b *SessionSyncBarrier) OnWorkspaceMutated(cwd string, paths ...string) {
-	if b == nil || strings.TrimSpace(cwd) == "" {
+	key := statewf.CanonicalDirtyCWD(cwd)
+	if b == nil || key == "" {
 		return
 	}
 	if len(paths) == 0 {
@@ -132,60 +146,57 @@ func (b *SessionSyncBarrier) OnWorkspaceMutated(cwd string, paths ...string) {
 	}
 	if b.deps.App != nil {
 		b.deps.App.AgentRuntime.Workflow.EnsureInit()
-		b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.MarkDirty(cwd, paths...)
+		b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.MarkDirtyKey(key, paths...)
 	}
-	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
-		m.MarkDirty(cwd, paths...)
-	})
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) { m.MarkDirtyKey(key, paths...) })
 }
 
 // PeekDirty 线程安全地返回目标规范化 CWD 当前待同步的脏路径副本（不消标）。
 func (b *SessionSyncBarrier) PeekDirty(cwd string) []string {
-	if b == nil || strings.TrimSpace(cwd) == "" {
-		return nil
+	return b.PeekDirtyForSession(cwd, "").Paths
+}
+
+// PeekDirtyForSession 线程安全地返回目标会话在指定 CWD 中尚未确认的带版本脏路径快照（不消标）。
+func (b *SessionSyncBarrier) PeekDirtyForSession(cwd, sessionID string) statewf.DirtySnapshot {
+	key := statewf.CanonicalDirtyCWD(cwd)
+	if b == nil || key == "" {
+		return statewf.DirtySnapshot{}
 	}
-	var snap []string
-	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
-		snap = m.PeekDirty(cwd)
-	})
-	if len(snap) > 0 {
+	var snap statewf.DirtySnapshot
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) { snap = m.PeekDirtyForSessionKey(key, sessionID) })
+	if len(snap.Paths) > 0 {
 		return snap
 	}
 	if b.deps.App != nil && b.deps.App.AgentRuntime.Workflow.WorkspaceDirty != nil {
-		rt := b.runtime()
-		if rt == nil || !rt.HasDispatch() {
-			return b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.PeekDirty(cwd)
+		if rt := b.runtime(); rt == nil || !rt.HasDispatch() {
+			return b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.PeekDirtyForSessionKey(key, sessionID)
 		}
 	}
-	return nil
+	return statewf.DirtySnapshot{}
 }
 
 // ConsumeDirtyIfAccepted 仅在外部引擎回合成功启动受理后按启动前快照精准消标，并同步回主线程 WorkspaceDirtyTracker。
 func (b *SessionSyncBarrier) ConsumeDirtyIfAccepted(cwd string, snapshot []string) bool {
-	if b == nil || strings.TrimSpace(cwd) == "" || len(snapshot) == 0 {
+	if b == nil || len(snapshot) == 0 {
+		return false
+	}
+	return b.ConsumeDirtyIfAcceptedForSession(cwd, "", statewf.DirtySnapshot{Version: 1, Paths: snapshot})
+}
+
+// ConsumeDirtyIfAcceptedForSession 仅在外部引擎回合成功启动受理后推进目标会话消费水位，并同步回主线程 WorkspaceDirtyTracker。
+func (b *SessionSyncBarrier) ConsumeDirtyIfAcceptedForSession(cwd, sessionID string, snap statewf.DirtySnapshot) bool {
+	key := statewf.CanonicalDirtyCWD(cwd)
+	if b == nil || key == "" || snap.Version == 0 {
 		return false
 	}
 	var consumed bool
 	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
-		consumed = m.ConsumeIfAccepted(cwd, snapshot)
+		consumed = m.ConsumeIfAcceptedForSessionKey(key, sessionID, snap)
 	})
-	if b.deps.App != nil {
-		app := b.deps.App
-		rt := b.runtime()
-		if rt != nil && rt.HasDispatch() {
-			copied := append([]string(nil), snapshot...)
-			rt.Dispatch(func() {
-				if app.AgentRuntime.Workflow.WorkspaceDirty != nil {
-					app.AgentRuntime.Workflow.WorkspaceDirty.ConsumeIfAccepted(cwd, copied)
-				}
-			})
-		} else if app.AgentRuntime.Workflow.WorkspaceDirty != nil {
-			if app.AgentRuntime.Workflow.WorkspaceDirty.ConsumeIfAccepted(cwd, snapshot) {
-				consumed = true
-			}
-		}
-	}
-	return consumed
+	copied := statewf.DirtySnapshot{Version: snap.Version, Paths: append([]string(nil), snap.Paths...)}
+	return b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool {
+		return t.ConsumeIfAcceptedForSessionKey(key, sessionID, copied)
+	}) || consumed
 }
 
 // OnSessionTruncated 核验截断后保留回合的 AgentID 单一连续性：
@@ -203,39 +214,29 @@ func (b *SessionSyncBarrier) OnSessionTruncated(ctx context.Context, sessionID s
 		return
 	}
 	store := b.store()
-	var (
-		records []session.Record
-		sum     session.Summary
-	)
+	var records []session.Record
+	var sum session.Summary
 	if store != nil {
 		sum, _ = store.Get(ctx, sid)
 		records, _ = store.Records(ctx, sid)
 	}
 	cont := InspectRetainedAgentContinuity(runner, records)
 	if cont.SingleExternal && cont.KeepTurns > 0 {
-		if caps, ok := b.lookupCapabilities(runner, cont.AgentID); ok && caps.Revert {
-			eng := b.resolveEngine(cont.AgentID, cont.PluginID, cont.EngineID, runner)
-			if err := eng.OnSessionTruncated(ctx, sid, cont.KeepTurns); err == nil {
+		if caps, ok := b.lookupCapabilities(runner, cont.AgentID, cont.PluginID, cont.EngineID); ok && caps.Revert {
+			if err := b.resolveEngine(cont.AgentID, cont.PluginID, cont.EngineID, runner).OnSessionTruncated(ctx, sid, cont.KeepTurns); err == nil {
 				return
 			} else {
 				log.Printf("plume: engine revert for %q fell back to reset: %v", sid, err)
 			}
 		}
 	}
-	// 仅清目标引擎的 session_store 绑定（按保留历史最后外部引擎或会话当前 Harness/Model 定位）并置 ResetSession=true 走 Briefing 交接。
+	// 仅清该会话涉及/注册的外部引擎插件 session_store（严禁退回无差别全局清库误伤非引擎插件），并置 ResetSession=true 走 Briefing 交接。
 	b.deps.Resets.Mark(sid)
-	targetPluginID := b.resolveResetTargetPluginID(runner, cont, sum)
-	if targetPluginID != "" {
-		if scoped, ok := runner.(PluginSessionResetter); ok && scoped != nil {
-			if err := scoped.ClearPluginSessionStoreForPlugin(ctx, targetPluginID, sid); err != nil {
-				log.Printf("plume: clear plugin %q session store for %q failed: %v", targetPluginID, sid, err)
+	if scoped, ok := runner.(PluginSessionResetter); ok && scoped != nil {
+		for _, pid := range b.collectResetTargetPluginIDs(runner, cont, sum) {
+			if err := scoped.ClearPluginSessionStoreForPlugin(ctx, pid, sid); err != nil {
+				log.Printf("plume: clear plugin %q session store for %q failed: %v", pid, sid, err)
 			}
-			return
-		}
-	}
-	if resetter, ok := runner.(SessionResetter); ok && resetter != nil {
-		if err := resetter.ClearPluginSessionStore(ctx, sid); err != nil {
-			log.Printf("plume: clear plugin session store for %q failed: %v", sid, err)
 		}
 	}
 }
@@ -247,8 +248,7 @@ func (b *SessionSyncBarrier) OnSessionForked(ctx context.Context, srcSessionID, 
 		return
 	}
 	ctx = cmp.Or(ctx, context.Background())
-	runner := b.runner()
-	store := b.store()
+	runner, store := b.runner(), b.store()
 	if runner == nil || store == nil {
 		return
 	}
@@ -260,12 +260,10 @@ func (b *SessionSyncBarrier) OnSessionForked(ctx context.Context, srcSessionID, 
 	if !cont.SingleExternal || cont.KeepTurns <= 0 {
 		return
 	}
-	caps, ok := b.lookupCapabilities(runner, cont.AgentID)
-	if !ok || !caps.Fork {
+	if caps, ok := b.lookupCapabilities(runner, cont.AgentID, cont.PluginID, cont.EngineID); !ok || !caps.Fork {
 		return
 	}
-	eng := b.resolveEngine(cont.AgentID, cont.PluginID, cont.EngineID, runner)
-	if err := eng.OnSessionForked(ctx, srcID, dstID, cont.KeepTurns); err != nil {
+	if err := b.resolveEngine(cont.AgentID, cont.PluginID, cont.EngineID, runner).OnSessionForked(ctx, srcID, dstID, cont.KeepTurns); err != nil {
 		log.Printf("plume: engine fork for %q fell back to briefing: %v", dstID, err)
 	}
 }
@@ -278,6 +276,7 @@ type RetainedAgentContinuity struct {
 	EngineID           string
 	KeepTurns          int
 	LastExternalPlugin string
+	ExternalPlugins    []string
 }
 
 // InspectRetainedAgentContinuity 核验保留历史是否由单一连续外部 AgentID 按 1:1 完成回合构成；
@@ -289,6 +288,7 @@ func InspectRetainedAgentContinuity(runner Runner, records []session.Record) Ret
 	}
 	var inTurn, turnHasAssistant, prevWasAssistant bool
 	validSequence := true
+	seenPlugins := map[string]struct{}{}
 	for _, rec := range records {
 		m := rec.Message
 		switch m.Role {
@@ -306,19 +306,22 @@ func InspectRetainedAgentContinuity(runner Runner, records []session.Record) Ret
 				validSequence = false
 			}
 			aid := cmp.Or(strings.TrimSpace(rec.FromPlugin), strings.TrimSpace(m.Provider))
-			if aid == "" || aid == extproviders.DefaultHarnessID {
+			mpid, meid, mok := "", "", false
+			if aid != "" && aid != extproviders.DefaultHarnessID {
+				mpid, meid, mok = runner.ResolveEngine(aid, "")
+			}
+			if !mok {
 				validSequence = false
 			} else {
-				mpid, meid, mok := runner.ResolveEngine(aid, "")
-				if !mok {
+				out.LastExternalPlugin = mpid
+				if _, dup := seenPlugins[mpid]; !dup {
+					seenPlugins[mpid] = struct{}{}
+					out.ExternalPlugins = append(out.ExternalPlugins, mpid)
+				}
+				if out.PluginID == "" {
+					out.AgentID, out.PluginID, out.EngineID = aid, mpid, meid
+				} else if out.PluginID != mpid || out.EngineID != meid {
 					validSequence = false
-				} else {
-					out.LastExternalPlugin = mpid
-					if out.PluginID == "" {
-						out.AgentID, out.PluginID, out.EngineID = aid, mpid, meid
-					} else if out.PluginID != mpid || out.EngineID != meid {
-						validSequence = false
-					}
 				}
 			}
 			turnHasAssistant, prevWasAssistant = true, true
@@ -337,53 +340,59 @@ func (b *SessionSyncBarrier) resolveEngine(agentID, pluginID, engineID string, r
 		}
 	}
 	return NewPluginTurnEngine(PluginEngineConfig{
-		Runner:   runner,
-		AgentID:  agentID,
-		PluginID: pluginID,
-		EngineID: engineID,
-		Store:    b.store(),
-		Runtime:  b.runtime(),
-		Resets:   b.deps.Resets,
-		Barrier:  b,
+		Runner: runner, AgentID: agentID, PluginID: pluginID, EngineID: engineID,
+		Store: b.store(), Runtime: b.runtime(), Resets: b.deps.Resets, Barrier: b,
 	})
 }
 
-func (b *SessionSyncBarrier) lookupCapabilities(runner Runner, agentID string) (pluginapi.EngineCapabilities, bool) {
+func (b *SessionSyncBarrier) lookupCapabilities(runner Runner, agentID, pluginID, engineID string) (pluginapi.EngineCapabilities, bool) {
 	if b.deps.CapsLookupFn != nil {
 		if caps, ok := b.deps.CapsLookupFn(agentID); ok {
 			return caps, true
 		}
 	}
-	if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
-		if info, found := regProv.AgentRegistry().FindAgent(agentID); found {
-			return info.Capabilities, true
-		}
+	regProv, ok := runner.(AgentRegistryProvider)
+	if !ok || regProv == nil || regProv.AgentRegistry() == nil {
+		return pluginapi.EngineCapabilities{}, false
 	}
-	if b.deps.App != nil {
-		for _, m := range b.deps.App.Models {
-			if m.AgentID == agentID || m.ProviderID == agentID {
-				return m.EngineCaps, true
-			}
+	reg := regProv.AgentRegistry()
+	if info, found := reg.FindAgent(agentID); found {
+		return info.Capabilities, true
+	}
+	if pluginID != "" && engineID != "" {
+		if info, found := reg.FindAgent(extproviders.AgentID(pluginID, engineID)); found {
+			return info.Capabilities, true
 		}
 	}
 	return pluginapi.EngineCapabilities{}, false
 }
 
-func (b *SessionSyncBarrier) resolveResetTargetPluginID(runner Runner, cont RetainedAgentContinuity, sum session.Summary) string {
-	if cont.LastExternalPlugin != "" {
-		return cont.LastExternalPlugin
-	}
-	if hid := strings.TrimSpace(sum.HarnessID); hid != "" && hid != extproviders.DefaultHarnessID {
-		if pid, _, ok := runner.ResolveEngine(hid, ""); ok {
-			return pid
-		}
-	}
-	if sum.Model != "" {
-		if prov, _, found := strings.Cut(sum.Model, "/"); found {
-			if pid, _, ok := runner.ResolveEngine(prov, ""); ok {
-				return pid
+func (b *SessionSyncBarrier) collectResetTargetPluginIDs(runner Runner, cont RetainedAgentContinuity, sum session.Summary) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	add := func(pid string) {
+		if pid = strings.TrimSpace(pid); pid != "" {
+			if _, dup := seen[pid]; !dup {
+				seen[pid], out = struct{}{}, append(out, pid)
 			}
 		}
 	}
-	return ""
+	for _, pid := range cont.ExternalPlugins {
+		add(pid)
+	}
+	for _, candidate := range []string{strings.TrimSpace(sum.HarnessID), func() string { p, _, _ := strings.Cut(sum.Model, "/"); return p }()} {
+		if candidate != "" && candidate != extproviders.DefaultHarnessID {
+			if pid, _, ok := runner.ResolveEngine(candidate, ""); ok {
+				add(pid)
+			}
+		}
+	}
+	if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
+		for _, info := range regProv.AgentRegistry().ListAgents() {
+			if !info.Builtin {
+				add(info.PluginID)
+			}
+		}
+	}
+	return out
 }

@@ -106,6 +106,11 @@ func ModelForSession(a *state.App, h *Host, sessionID string) (state.ComposerMod
 	return (&view{App: a, host: h.orEmpty()}).modelForSession(sessionID)
 }
 
+// ValidateSessionEngineAvailable 校验目标会话已绑定的外部执行引擎是否仍可用，防止卸载后静默偷换默认模型。
+func ValidateSessionEngineAvailable(a *state.App, sessionID string) error {
+	return (&view{App: a}).validateSessionEngineAvailable(sessionID)
+}
+
 // ModelForPane 返回指定 ChatPane 当前生效的模型。
 func ModelForPane(a *state.App, h *Host, cp *state.ChatPane) (state.ComposerModel, bool) {
 	return (&view{App: a, host: h.orEmpty()}).modelForPane(cp)

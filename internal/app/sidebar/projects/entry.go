@@ -37,6 +37,7 @@ type Host struct {
 	ShowSession                       func(sessionID string)
 	SyncOpenPanelsWorkspace           func(force bool)
 	SyncSessionModelAndEffortOnSwitch func()
+	OnWorkspaceMutated                func(cwd string, paths ...string)
 }
 
 func (h *Host) orEmpty() *Host {

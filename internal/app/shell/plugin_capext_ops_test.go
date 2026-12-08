@@ -2,8 +2,10 @@
 package shell
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -291,5 +293,37 @@ func TestBindPluginExtendedCapabilitiesEnrichesCatalogEnginesAndSurfacesErrors(t
 	}
 	if len(a.PendingToasts) == 0 || a.PendingToasts[0].Type != "error" {
 		t.Fatalf("强刷探测失败应弹出 error Toast，实际 %+v", a.PendingToasts)
+	}
+}
+
+func TestBuildCapextDepsInjectsSanitizedAuditLog(t *testing.T) {
+	a := &app{
+		App: state.App{
+			RT:      &state.Runtime{},
+			DataDir: t.TempDir(),
+		},
+	}
+	deps := a.buildCapextDeps(nil)
+	if deps.AuditLog == nil {
+		t.Fatal("production capext.Deps.AuditLog must be non-nil")
+	}
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	entry := capext.AuditEntry{
+		PluginID:   "com.vendor.audit",
+		Capability: string(pluginapi.CapEngineList),
+		Action:     "list",
+		SessionID:  "sess-audit-1",
+		TurnID:     "turn-1",
+		OK:         true,
+	}
+	deps.AuditLog(entry)
+	got := buf.String()
+	want := capext.FormatAuditEntry(entry)
+	if !strings.Contains(got, want) {
+		t.Fatalf("AuditLog must emit sanitized FormatAuditEntry %q, got %q", want, got)
 	}
 }

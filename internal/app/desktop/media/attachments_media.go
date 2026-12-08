@@ -157,15 +157,27 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 			}
 		}
 	}
+	addFileRefs := func(refs []llm.FileAttachment) {
+		for _, ref := range refs {
+			raw := strings.TrimSpace(ref.Path)
+			if strings.HasPrefix(raw, SessionMediaURIPrefix) {
+				addPath(strings.TrimPrefix(raw, SessionMediaURIPrefix))
+			} else if strings.Contains(strings.ReplaceAll(raw, `\`, "/"), "/session-media/") {
+				addPath(raw)
+			}
+		}
+	}
 	addView := func(v *state.SessionView) {
 		if v == nil {
 			return
 		}
 		for _, q := range v.Queue {
 			addBlocks(q.Attachments)
+			addFileRefs(q.FileRefs)
 		}
 		if v.PendingSendNow != nil {
 			addBlocks(v.PendingSendNow.Attachments)
+			addFileRefs(v.PendingSendNow.FileRefs)
 		}
 		if v.PendingResend != nil {
 			addBlocks(v.PendingResend.Images)

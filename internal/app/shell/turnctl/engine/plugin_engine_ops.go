@@ -82,13 +82,13 @@ func (e *PluginTurnEngine) CompactSession(ctx context.Context, req CompactReques
 	turnReq := pluginapi.EngineTurnRequest{
 		TurnID: turnID, SessionID: sid, EngineID: engineID,
 		ModelID: cmp.Or(strings.TrimSpace(req.ModelID), e.cfg.Model.ModelID),
-		Text:    promptText, CWD: cwd, Continue: true,
+		Text:    promptText, CWD: cwd, Continue: true, Action: "compact",
 	}
 	sem := make(chan struct{}, 1)
 	var usedTokens, windowTokens int
 	var compactErr string
 	stopCancelWatch := WatchCancel(ctx, e.cfg.Runner, pluginID, turnID, sid)
-	res, runErr := RunActionTurn(ctx, e.cfg.Runner, pluginID, turnReq, "compact", false, func(ev pluginapi.EngineTurnEvent) {
+	res, runErr := e.cfg.Runner.RunEngineTurn(ctx, pluginID, turnReq, func(ev pluginapi.EngineTurnEvent) {
 		sem <- struct{}{}
 		defer func() { <-sem }()
 		if ev.Kind == "compaction" && ev.IsError {
@@ -141,16 +141,20 @@ func (e *PluginTurnEngine) RunOneshotText(ctx context.Context, sessionID, cwd, m
 	}
 	ctx = cmp.Or(ctx, context.Background())
 	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		// 脱离会话场景（如从项目菜单直接打开 Git 生成提交说明）分配临时隔离协议 ID，绝不写入会话库。
+		sid = NextTurnID("oneshot", "ephemeral")
+	}
 	turnID := NextTurnID("eng-oneshot", sid)
 	sem := make(chan struct{}, 1)
 	var textBuf strings.Builder
 	stopCancelWatch := WatchCancel(ctx, e.cfg.Runner, pluginID, turnID, sid)
-	res, runErr := RunActionTurn(ctx, e.cfg.Runner, pluginID, pluginapi.EngineTurnRequest{
+	res, runErr := e.cfg.Runner.RunEngineTurn(ctx, pluginID, pluginapi.EngineTurnRequest{
 		TurnID: turnID, SessionID: sid, EngineID: engineID,
 		ModelID: cmp.Or(strings.TrimSpace(modelID), e.cfg.Model.ModelID),
 		Text:    userPrompt, CWD: strings.TrimSpace(cwd),
 		ReadOnly: true, Action: "oneshot", SystemPromptAppend: systemPrompt,
-	}, "oneshot", false, func(ev pluginapi.EngineTurnEvent) {
+	}, func(ev pluginapi.EngineTurnEvent) {
 		if ev.Kind == "text" && ev.Text != "" {
 			sem <- struct{}{}
 			textBuf.WriteString(ev.Text)
@@ -165,8 +169,9 @@ func (e *PluginTurnEngine) RunOneshotText(ctx context.Context, sessionID, cwd, m
 	if ctx.Err() != nil || res.StopReason == "aborted" {
 		return "", usage, cmp.Or(ctx.Err(), context.Canceled)
 	}
-	if res.StopReason == "error" {
-		return "", usage, errors.New(cmp.Or(strings.TrimSpace(res.ErrorMessage), "plugin engine oneshot failed"))
+	if res.StopReason != "done" {
+		msg := cmp.Or(strings.TrimSpace(res.ErrorMessage), fmt.Sprintf("plugin engine oneshot did not complete (stopReason=%q)", res.StopReason))
+		return "", usage, errors.New(msg)
 	}
 	return strings.TrimSpace(cmp.Or(textBuf.String(), res.Text)), usage, nil
 }
@@ -223,10 +228,10 @@ func (e *PluginTurnEngine) runLifecycleAction(ctx context.Context, targetSession
 	}
 	actCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := RunActionTurn(actCtx, e.cfg.Runner, pluginID, pluginapi.EngineTurnRequest{
+	res, err := e.cfg.Runner.RunEngineTurn(actCtx, pluginID, pluginapi.EngineTurnRequest{
 		TurnID: NextTurnID("eng-"+action, targetSessionID), SessionID: targetSessionID, EngineID: engineID,
 		CWD: cwd, Action: action, KeepTurns: keptTurns, SourceSessionID: strings.TrimSpace(sourceSessionID),
-	}, action, false, nil)
+	}, nil)
 	if err != nil {
 		return err
 	}

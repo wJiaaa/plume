@@ -88,7 +88,7 @@ func (a *view) allDisplayProviders() []llm.ProviderConfig {
 func (a *view) rebuildModels() {
 	a.Models = nil
 	seen := make(map[string]struct{})
-	hostCaps := defaultHostModelCapabilities()
+	hostCaps := enginecaps.DefaultHarnessCapabilities()
 	hostTools := enginecaps.AllNativeToolGroups()
 	appendAll := func(items []state.ComposerModel) {
 		for _, m := range items {
@@ -107,7 +107,8 @@ func (a *view) rebuildModels() {
 	appendAll(buildDirectProviderComposerModels(chatgptList, hostCaps, hostTools))
 	appendAll(buildDirectProviderComposerModels(a.uniquePluginProviders(chatgptList), hostCaps, hostTools))
 	appendAll(buildMagpieComposerModels(a.Gateway, hostCaps, hostTools))
-	appendAll(a.collectExternalEngineModels())
+	extModels, extPending := a.collectExternalEngineModels()
+	appendAll(extModels)
 
 	a.ModelIdx = a.ModelIndexByID(a.Prefs.Model)
 	if a.ModelIdx < 0 && a.Gateway.DefaultModel != "" && a.Gateway.IsEnabled() {
@@ -116,7 +117,7 @@ func (a *view) rebuildModels() {
 	if a.ModelIdx < 0 {
 		a.ModelIdx = 0
 	}
-	if len(a.Models) > 0 && a.Prefs.Model != "" && a.Prefs.Model != a.Models[a.ModelIdx].Id {
+	if !extPending && len(a.Models) > 0 && a.Prefs.Model != "" && a.Prefs.Model != a.Models[a.ModelIdx].Id {
 		a.Prefs.Model = a.Models[a.ModelIdx].Id
 	}
 	a.Overlays.ModelsGen++

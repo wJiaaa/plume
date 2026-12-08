@@ -233,6 +233,7 @@ func ExecuteRevertWithFiles(
 			return
 		}
 		var undoErr, truncErr error
+		var restored []string
 		var updated session.Summary
 		var ctxRec session.ContextRecord
 		commitTrunc := func() error {
@@ -250,7 +251,8 @@ func ExecuteRevertWithFiles(
 		}
 		if undoFiles && mgr != nil && len(liveIDs) > 0 {
 			// 在单次独占撤销锁保护内完成「磁盘回滚 -> 截断数据库 -> 失败则同锁逆序补偿」，彻底消除无锁窗口与静默吞错。
-			if _, err := mgr.UndoFilesWithCommit(sid, cwd, liveIDs, runningCWDs, commitTrunc); err != nil {
+			var err error
+			if restored, err = mgr.UndoFilesWithCommit(sid, cwd, liveIDs, runningCWDs, commitTrunc); err != nil {
 				if truncErr != nil {
 					truncErr = err
 					log.Printf("plume: revert truncate+rollback error for session %q: %v", sid, err)
@@ -258,10 +260,8 @@ func ExecuteRevertWithFiles(
 					undoErr = err
 				}
 			}
-		} else {
-			if err := commitTrunc(); err != nil {
-				log.Printf("plume: revert truncate error for session %q: %v", sid, err)
-			}
+		} else if err := commitTrunc(); err != nil {
+			log.Printf("plume: revert truncate error for session %q: %v", sid, err)
 		}
 		if undoErr == nil && truncErr == nil && onTruncated != nil && sid != "" {
 			onTruncated(sid)
@@ -314,6 +314,9 @@ func ExecuteRevertWithFiles(
 			a.AgentRuntime.Workflow.EnsureInit()
 			a.AgentRuntime.Workflow.Delivery.Bump()
 			if undoFiles {
+				if h != nil && h.OnWorkspaceMutated != nil {
+					h.OnWorkspaceMutated(cwd, restored...)
+				}
 				refreshAfterDiskChange(a, h, cwd)
 			}
 			if isEdit {

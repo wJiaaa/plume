@@ -32,18 +32,19 @@ const (
 
 // SpawnRequest 描述拉起受控长生命周期子进程的请求（与 v2.1 process.stdio/spawn 契约 1:1 对齐）。
 type SpawnRequest struct {
-	Binary           string            `json:"binary"`
-	OverridePath     string            `json:"overridePath,omitempty"`
-	Args             []string          `json:"args,omitempty"`
-	CWD              string            `json:"cwd,omitempty"`
-	CWDMode          string            `json:"cwdMode,omitempty"`
-	Env              map[string]string `json:"env,omitempty"`
-	StripEnv         []string          `json:"stripEnv,omitempty"`
-	SandboxMode      string            `json:"sandboxMode,omitempty"`
-	AllowWriteDirs   []string          `json:"allowWriteDirs,omitempty"`
-	TempDir          bool              `json:"tempDir,omitempty"`
-	TempDirEnvKey    string            `json:"tempDirEnvKey,omitempty"`
-	TempDirSeedFiles []TempDirSeedFile `json:"tempDirSeedFiles,omitempty"`
+	Binary           string                       `json:"binary"`
+	OverridePath     string                       `json:"overridePath,omitempty"`
+	Args             []string                     `json:"args,omitempty"`
+	CWD              string                       `json:"cwd,omitempty"`
+	CWDMode          string                       `json:"cwdMode,omitempty"`
+	Env              map[string]string            `json:"env,omitempty"`
+	StripEnv         []string                     `json:"stripEnv,omitempty"`
+	SandboxMode      string                       `json:"sandboxMode,omitempty"`
+	AllowWriteDirs   []string                     `json:"allowWriteDirs,omitempty"`
+	TempDir          bool                         `json:"tempDir,omitempty"`
+	TempDirEnvKey    string                       `json:"tempDirEnvKey,omitempty"`
+	TempDirSeedFiles []TempDirSeedFile            `json:"tempDirSeedFiles,omitempty"`
+	SearchHints      []pluginapi.BinarySearchHint `json:"-"`
 }
 
 // SpawnResult 描述受控子进程拉起后的标识、PID、规范工作目录与可选私有临时目录。
@@ -99,7 +100,7 @@ func prepareSpawn(req SpawnRequest, dataDir string) (*preparedSpawn, error) {
 	if err := validateSpawnArgsAndModes(req); err != nil {
 		return nil, err
 	}
-	resolved, err := Resolve(ResolveRequest{Binary: req.Binary, OverridePath: req.OverridePath})
+	resolved, err := Resolve(ResolveRequest{Binary: req.Binary, OverridePath: req.OverridePath, SearchHints: req.SearchHints})
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +259,7 @@ func buildPlatformExecCmdForOS(goos, systemRoot, binaryPath string, args []strin
 		return exec.Command(binaryPath, args...), nil
 	}
 	if goos == "linux" {
-		return buildLinuxBwrapExecCmd(binaryPath, args, mode, resolvedCwd, dataDir, scratchDirs), nil
+		return buildLinuxBwrapExecCmd(binaryPath, args, mode, resolvedCwd, dataDir, scratchDirs)
 	}
 	if goos != "darwin" {
 		return exec.Command(binaryPath, args...), nil

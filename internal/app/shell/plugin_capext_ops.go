@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"slices"
 	"strings"
@@ -43,32 +44,37 @@ func (a *app) bindPluginExtendedCapabilities(pluginRT *pluginruntime.Runtime, st
 		a.RT.Plugins.SetExternalEngineEnricher(func(pluginID string) (out []stateplugins.PluginEngineOverview) {
 			cwd := a.CurrentSessionCWD()
 			for _, ag := range reg.ListAgents() {
-				if !ag.Builtin && ag.PluginID == pluginID {
-					aid := ag.ID
-					out = append(out, stateplugins.PluginEngineOverview{
-						AgentID: aid, EngineID: ag.EngineID, DisplayName: ag.DisplayName, ModelMode: string(ag.ModelMode),
-						Status: string(ag.Status), ModelCount: ag.ModelCount, CommandCount: len(reg.SlashCommands(aid, cwd)),
-						FromCache: ag.FromCache, LastError: ag.LastError,
-						Refresh: setproviders.NewExternalEngineProbeAction(&a.App, &a.settings.providers, ag.DisplayName, func(ctx context.Context, pCWD string) (int, error) {
-							m, err := reg.RefreshAgent(ctx, aid, pCWD)
-							return len(m), err
-						}),
-					})
+				if ag.Builtin || ag.PluginID != pluginID {
+					continue
 				}
+				out = append(out, stateplugins.PluginEngineOverview{
+					AgentID: ag.ID, EngineID: ag.EngineID, DisplayName: ag.DisplayName, ModelMode: string(ag.ModelMode),
+					Status: string(ag.Status), ModelCount: ag.ModelCount, CommandCount: len(reg.SlashCommands(ag.ID, cwd)),
+					FromCache: ag.FromCache, LastError: ag.LastError,
+					Refresh: setproviders.NewExternalEngineProbeAction(&a.App, &a.settings.providers, ag.DisplayName, func(ctx context.Context, pCWD string) (int, error) {
+						m, err := reg.RefreshAgent(ctx, ag.ID, pCWD)
+						return len(m), err
+					}),
+				})
 			}
 			return out
 		})
 	}
+	pluginRT.BindExtendedCapabilities(a.buildCapextDeps(store))
+}
+
+func (a *app) buildCapextDeps(store *session.Store) capext.Deps {
 	h := &capextHost{app: a, rt: a.RT, store: store, dataDir: a.DataDir}
 	deps := capext.Deps{
 		Store: store, DataDir: a.DataDir, SessionOps: h, StewardOps: capextStewardOps{h}, ModelOps: h,
 		MediaOps: sessionops.PluginMediaStore{DataDir: a.DataDir}, GitOps: capextGitOps{}, ChangesOps: h,
 		DesktopOps: a.screenHost, TrashFn: func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) },
+		AuditLog: func(entry capext.AuditEntry) { log.Printf("plume: capext %s", capext.FormatAuditEntry(entry)) },
 	}
-	if a.RT.Agent != nil {
+	if a.RT != nil && a.RT.Agent != nil {
 		deps.Resources = a.RT.Agent.ResourceRouter()
 	}
-	pluginRT.BindExtendedCapabilities(deps)
+	return deps
 }
 
 type capextHost struct {
@@ -181,8 +187,7 @@ func (h *capextHost) LaunchSession(ctx context.Context, params json.RawMessage) 
 	if len(params) > 0 && json.Unmarshal(params, &in) != nil {
 		return nil, errors.New("invalid launch session params")
 	}
-	in.Title, in.Steward, in.AllowReportWithoutToolCall = strings.TrimSpace(in.Title), "", false
-	in.TitleEdited = in.Title != ""
+	in.Title, in.TitleEdited, in.Steward, in.AllowReportWithoutToolCall = strings.TrimSpace(in.Title), strings.TrimSpace(in.Title) != "", "", false
 	sum, err := h.store.CreateWithOptions(ctx, in.CreateOptions)
 	if err != nil {
 		return nil, err
@@ -257,28 +262,20 @@ func (h *capextHost) PendingApproval(ctx context.Context, sid string) (any, erro
 }
 func (h *capextHost) Complete(ctx context.Context, req capext.ModelCompleteRequest) (capext.ModelCompleteResponse, error) {
 	model, modelID := agent.Model(nil), ""
-	if err := h.ui(ctx, func() error {
-		if model, modelID = setproviders.ResolveTurnModel(&h.app.App, req.Model); model == nil {
-			return errors.New("no available model configured")
-		}
-		return nil
-	}); err != nil {
-		return capext.ModelCompleteResponse{}, err
+	if err := h.runUI(ctx, func() { model, modelID = setproviders.ResolveTurnModel(&h.app.App, req.Model) }); err != nil || model == nil {
+		return capext.ModelCompleteResponse{}, cmp.Or(err, errors.New("no available model configured"))
 	}
 	text, inTok, outTok, err := setproviders.RunTextCompletion(ctx, model, req.System, req.Messages, req.MaxTokens)
 	return capext.ModelCompleteResponse{Text: text, Model: modelID, InputTokens: inTok, OutputTokens: outTok}, err
 }
 func (h *capextHost) GenerateImage(ctx context.Context, req capext.ModelImageRequest) (capext.ModelImageResponse, error) {
 	client, cfg := (*images.Client)(nil), images.Request{}
-	if err := h.ui(ctx, func() error {
-		baseURL, apiKey, modelID := setproviders.ResolveImageModelEndpoint(&h.app.App, &h.app.settings.providers, req.Model)
-		if baseURL == "" || modelID == "" {
-			return errors.New("no image generation model configured")
+	if err := h.runUI(ctx, func() {
+		if baseURL, apiKey, modelID := setproviders.ResolveImageModelEndpoint(&h.app.App, &h.app.settings.providers, req.Model); baseURL != "" && modelID != "" {
+			client, cfg = images.NewClient(h.app.ProviderHTTPClient), images.Request{BaseURL: baseURL, APIKey: apiKey, ModelID: modelID, Prompt: req.Prompt, Count: 1, AspectRatio: req.Size}
 		}
-		client, cfg = images.NewClient(h.app.ProviderHTTPClient), images.Request{BaseURL: baseURL, APIKey: apiKey, ModelID: modelID, Prompt: req.Prompt, Count: 1, AspectRatio: req.Size}
-		return nil
-	}); err != nil {
-		return capext.ModelImageResponse{}, err
+	}); err != nil || client == nil {
+		return capext.ModelImageResponse{}, cmp.Or(err, errors.New("no image generation model configured"))
 	}
 	res, err := client.Generate(ctx, cfg)
 	if err != nil || len(res.Images) == 0 {
@@ -367,11 +364,9 @@ func (a *app) handleDraftInSessionHostAction(sid, text string, act uischema.Host
 		}
 	}
 	a.applyComposerDraft(sid, text, act.Payload["append"] == true, attachPaths)
-	if act.Payload["focusWindow"] == true {
-		if win := a.mainWin.Load(); win != nil {
-			win.Show()
-			win.Focus()
-		}
+	if win := a.mainWin.Load(); act.Payload["focusWindow"] == true && win != nil {
+		win.Show()
+		win.Focus()
 	}
 }
 func (b *externalCommandMentionBridge) executeExternalCommand(sessionID, fullName, args string) bool {

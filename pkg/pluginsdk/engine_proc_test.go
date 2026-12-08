@@ -43,8 +43,10 @@ func (h *pipeHarness) handshakeAPI(id, version string, api pluginapi.VersionRang
 
 func noopEngineHandler() EngineHandler {
 	return EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "m1", Name: "Model 1"}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{
+				Models: []pluginapi.EngineModel{{ModelID: "m1", Name: "Model 1"}},
+			}, nil
 		},
 		RunTurn: func(_ context.Context, _ EngineTurnRun) (pluginapi.EngineTurnResult, error) {
 			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
@@ -93,20 +95,20 @@ func TestEngineRegistrationValidation(t *testing.T) {
 func TestEngineModelsFilterAggregateAndErrors(t *testing.T) {
 	srv := New(pluginapi.Identity{ID: "fixture.models", Version: "1.0.0"})
 	mustNoErr(t, srv.Engine("beta", EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "beta-v1", Name: "Beta V1", ContextWindow: 64000}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{ModelID: "beta-v1", Name: "Beta V1", ContextWindow: 64000}}}, nil
 		},
 		RunTurn: noopEngineHandler().RunTurn,
 	}))
 	mustNoErr(t, srv.Engine("alpha", EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{EngineID: "alpha", ModelID: "alpha-v1", Name: "Alpha V1", SupportsTools: true}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{EngineID: "alpha", ModelID: "alpha-v1", Name: "Alpha V1", SupportsTools: true}}}, nil
 		},
 		RunTurn: noopEngineHandler().RunTurn,
 	}))
 	mustNoErr(t, srv.Engine("bad-out", EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{EngineID: "BAD_ID", ModelID: "x", Name: "X"}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{EngineID: "BAD_ID", ModelID: "x", Name: "X"}}}, nil
 		},
 		RunTurn: noopEngineHandler().RunTurn,
 	}))
@@ -149,14 +151,14 @@ func TestEngineModelsFilterAggregateAndErrors(t *testing.T) {
 	// 独立服务器验证全量按引擎名排序汇总。
 	srvAll := New(pluginapi.Identity{ID: "fixture.allmodels", Version: "1.0.0"})
 	mustNoErr(t, srvAll.Engine("zeta", EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "z1", Name: "Z1"}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{ModelID: "z1", Name: "Z1"}}}, nil
 		},
 		RunTurn: noopEngineHandler().RunTurn,
 	}))
 	mustNoErr(t, srvAll.Engine("alpha", EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "a1", Name: "A1"}}, nil
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{ModelID: "a1", Name: "A1"}}}, nil
 		},
 		RunTurn: noopEngineHandler().RunTurn,
 	}))
@@ -586,13 +588,13 @@ func TestEngineModelsCommandsTurnActionResetAndDiffEvents(t *testing.T) {
 	var gotAction string
 	var gotReset bool
 	mustNoErr(t, srv.Engine("ext", EngineHandler{
-		ListModels: func(_ context.Context, _ *Host) ([]pluginapi.EngineModel, error) {
-			return []pluginapi.EngineModel{{ModelID: "m-ext", Name: "Ext Model"}}, nil
-		},
-		ListCommands: func(_ context.Context, _ *Host) ([]pluginapi.EngineSlashCommand, error) {
-			return []pluginapi.EngineSlashCommand{
-				{Name: "compact", Description: "Compact session history", ArgumentHint: "[focus]"},
-				{EngineID: "ext", Name: "review", Description: "Review changes"},
+		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *Host) (pluginapi.EngineModelsResponse, error) {
+			return pluginapi.EngineModelsResponse{
+				Models: []pluginapi.EngineModel{{ModelID: "m-ext", Name: "Ext Model"}},
+				Commands: []pluginapi.EngineSlashCommand{
+					{Name: "compact", Description: "Compact session history", ArgumentHint: "[focus]"},
+					{EngineID: "ext", Name: "review", Description: "Review changes"},
+				},
 			}, nil
 		},
 		RunTurn: func(ctx context.Context, run EngineTurnRun) (pluginapi.EngineTurnResult, error) {

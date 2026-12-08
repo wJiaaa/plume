@@ -3,6 +3,7 @@ package procstdio
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 var (
@@ -52,15 +55,15 @@ func defaultProbeLinuxBwrap() (string, bool) {
 }
 
 // buildLinuxBwrapExecCmd 在 Linux 上对 workspace-write / read-only 模式套用 bwrap 写保护，
-// 保留联网与 $HOME 只读凭据；当宿主未安装 bwrap 或内核禁 userns 时对齐 Seatbelt 优雅回退直启。
-func buildLinuxBwrapExecCmd(binaryPath string, args []string, mode, resolvedCwd, dataDir string, scratchDirs []string) *exec.Cmd {
+// 保留联网与 $HOME 只读凭据；受限模式下若 bwrap 不可用或探测失败必须 fail-closed 报错，严禁静默降级无沙箱直启。
+func buildLinuxBwrapExecCmd(binaryPath string, args []string, mode, resolvedCwd, dataDir string, scratchDirs []string) (*exec.Cmd, error) {
 	bwPath, ok := probeLinuxBwrap()
 	if !ok || strings.TrimSpace(bwPath) == "" {
-		return exec.Command(binaryPath, args...)
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, fmt.Sprintf("linux sandbox mode %q requires bubblewrap (bwrap), which is unavailable", mode))
 	}
 	homeDir, _ := spawnUserHomeDir()
 	bwrapArgs := buildLinuxBwrapArgs(binaryPath, args, mode, resolvedCwd, dataDir, homeDir, os.TempDir(), scratchDirs)
-	return exec.Command(bwPath, bwrapArgs...)
+	return exec.Command(bwPath, bwrapArgs...), nil
 }
 
 // buildLinuxBwrapArgs 构造对齐 macOS Seatbelt 语义的纯函数 bwrap 参数列表，便于跨平台单测验证。

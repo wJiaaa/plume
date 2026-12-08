@@ -124,6 +124,59 @@ func (r *Router) ClearSessionStore(ctx context.Context, sessionID string) ([]str
 	return affected, err
 }
 
+// ClearSessionStoreForPlugin 在与正常 KV 写入共用同一文件锁的保护下，仅清理指定插件对应会话的 session-store 文件，
+// 并在释放文件锁后向该插件推送 onStateChanged(pluginID, "sessionStore", sessionID, "")。
+func (r *Router) ClearSessionStoreForPlugin(ctx context.Context, pluginID, sessionID string) (bool, error) {
+	if err := contextError(ctx); err != nil {
+		return false, err
+	}
+	if r == nil || r.dataDir == "" {
+		return false, nil
+	}
+	pid, sid := strings.TrimSpace(pluginID), strings.TrimSpace(sessionID)
+	if !isSafePluginID(pid) || !isSafeSessionID(sid) {
+		return false, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid pluginId or sessionId")
+	}
+	sessDir := filepath.Join(r.dataDir, pluginDataDirName, pid, sessionStoreDirName)
+	for _, dir := range []string{filepath.Join(r.dataDir, pluginDataDirName), filepath.Join(r.dataDir, pluginDataDirName, pid), sessDir} {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return false, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin session store path is not a regular directory")
+		}
+	}
+	removed, err := r.removeSinglePluginSessionFile(sessDir, sid)
+	if err == nil && removed && r.onStateChanged != nil {
+		r.onStateChanged(pid, "sessionStore", sid, "")
+	}
+	return removed, err
+}
+
+func (r *Router) removeSinglePluginSessionFile(sessDir, sessionID string) (bool, error) {
+	target := filepath.Join(sessDir, sessionID+".json")
+	unlock := r.lockStore(target)
+	defer unlock()
+	tInfo, tErr := os.Lstat(target)
+	if errors.Is(tErr, os.ErrNotExist) {
+		return false, nil
+	}
+	if tErr != nil {
+		return false, tErr
+	}
+	if tInfo.Mode()&os.ModeSymlink != 0 {
+		return false, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target")
+	}
+	if rErr := os.Remove(target); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+		return false, rErr
+	}
+	return true, nil
+}
+
 func (r *Router) removeSessionStoreFiles(ctx context.Context, sessionID string) ([]string, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, err
@@ -172,25 +225,11 @@ func (r *Router) removeSessionStoreFiles(ctx context.Context, sessionID string) 
 		if sInfo.Mode()&os.ModeSymlink != 0 || !sInfo.IsDir() {
 			continue
 		}
-		target := filepath.Join(sessDir, sessionID+".json")
-		unlock := r.lockStore(target)
-		tInfo, tErr := os.Lstat(target)
-		switch {
-		case errors.Is(tErr, os.ErrNotExist):
-		case tErr != nil:
-			errs = append(errs, tErr)
-		case tInfo.Mode()&os.ModeSymlink != 0:
-			errs = append(errs, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target"))
-		default:
-			if rErr := os.Remove(target); rErr != nil {
-				if !errors.Is(rErr, os.ErrNotExist) {
-					errs = append(errs, rErr)
-				}
-			} else {
-				affected = append(affected, name)
-			}
+		if removed, rErr := r.removeSinglePluginSessionFile(sessDir, sessionID); rErr != nil {
+			errs = append(errs, rErr)
+		} else if removed {
+			affected = append(affected, name)
 		}
-		unlock()
 	}
 	return affected, errors.Join(errs...)
 }

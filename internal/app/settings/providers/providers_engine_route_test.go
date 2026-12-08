@@ -280,6 +280,86 @@ func TestRebuildModelsExternalWarmupSyncAndAsyncSingleflight(t *testing.T) {
 	}
 }
 
+func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *testing.T) {
+	// 1. pluginRT 未就绪（ExternalEngines == nil）时，Prefs.Model 指向外部引擎不得被覆写为直连模型。
+	aNil, hostNil, _ := newSynthesisTestApp(t, nil)
+	aNil.Prefs.Model = "codex/gpt-5.4"
+	setproviders.RebuildModels(aNil, hostNil)
+	if aNil.ModelIdx != 0 {
+		t.Fatalf("未就绪冷启动临时展示下标应为 0，got=%d", aNil.ModelIdx)
+	}
+	if aNil.Prefs.Model != "codex/gpt-5.4" {
+		t.Fatalf("pluginRT 未就绪时严禁覆写 Prefs.Model，got=%q", aNil.Prefs.Model)
+	}
+
+	// 2. 存在未预热外部引擎期间同样保活 Prefs.Model；预热完成后自动恢复选中；随后 RegistryGen 递增（CatalogVersion 不变）必触发重新预热。
+	var regGen atomic.Uint64
+	regGen.Store(1)
+	var warmups atomic.Int32
+	var loaded atomic.Bool
+	var modelID atomic.Value
+	modelID.Store("gpt-5.4")
+
+	ext := &setproviders.ExternalEngineSource{
+		CatalogVersion: func() uint64 { return 7 },
+		RegistryGen:    func() uint64 { return regGen.Load() },
+		WarmupAll: func() {
+			warmups.Add(1)
+			loaded.Store(true)
+		},
+		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
+			if !loaded.Load() {
+				return nil, true
+			}
+			mid := modelID.Load().(string)
+			return []setproviders.ExternalEngineModel{{
+				AgentID: "codex", PluginID: "com.plume.codex", AgentName: "Codex",
+				ModelMode: pluginapi.EngineModelModeOwnModels,
+				Model:     llm.ProviderModel{ModelID: mid, Name: mid},
+			}}, false
+		},
+	}
+	a, host, _ := newSynthesisTestApp(t, ext)
+	a.Prefs.Model = "codex/gpt-5.4"
+	var pendingFn func()
+	doneCh := make(chan struct{}, 2)
+	a.RT.BindDispatch(func(fn func()) {
+		pendingFn = fn
+		doneCh <- struct{}{}
+	})
+
+	// 首次异步触发预热：本帧尚未拿到 codex 模型，但 Prefs.Model 必须保持原值。
+	setproviders.RebuildModels(a, host)
+	if a.Prefs.Model != "codex/gpt-5.4" {
+		t.Fatalf("预热期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model)
+	}
+	<-doneCh
+	pendingFn()
+	if warmups.Load() != 1 || a.Models[a.ModelIdx].Id != "codex/gpt-5.4" {
+		t.Fatalf("预热完成后应自动恢复命中 codex/gpt-5.4，warmups=%d active=%+v", warmups.Load(), a.Models[a.ModelIdx])
+	}
+
+	// 模拟 provider.changed：CatalogVersion 仍为 7，但 RegistryGen 递增且缓存失效，必须重新预热加载新模型。
+	loaded.Store(false)
+	modelID.Store("gpt-5.5")
+	regGen.Store(2)
+	setproviders.RebuildModels(a, host)
+	<-doneCh
+	pendingFn()
+	if warmups.Load() != 2 {
+		t.Fatalf("RegistryGen 递增后必须触发第 2 次预热，got=%d", warmups.Load())
+	}
+	foundNew := false
+	for _, m := range a.Models {
+		if m.Id == "codex/gpt-5.5" {
+			foundNew = true
+		}
+	}
+	if !foundNew {
+		t.Fatalf("失效代际重预热后应看到新模型 codex/gpt-5.5，got=%+v", a.Models)
+	}
+}
+
 func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 	ext := &setproviders.ExternalEngineSource{
 		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {

@@ -18,14 +18,14 @@ func TestLookupAndListEngineDisplayMetaFromAgentRegistry(t *testing.T) {
 	}
 
 	reg := extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{})
-	if _, err := reg.SyncPluginEngines("vendor.alpha", []pluginapi.EngineDecl{
+	if _, err := reg.SyncPlugin("vendor.alpha", extproviders.EnginePluginMeta{}, []pluginapi.EngineDecl{
 		{
 			ID:          "alpha-cli",
 			DisplayName: "Alpha Agent CLI",
 			Icon:        "terminal",
 		},
 	}); err != nil {
-		t.Fatalf("SyncPluginEngines failed: %v", err)
+		t.Fatalf("SyncPlugin failed: %v", err)
 	}
 
 	aid := extproviders.AgentID("vendor.alpha", "alpha-cli")
@@ -71,10 +71,10 @@ func TestLookupAndListEngineDisplayMetaFromAgentRegistry(t *testing.T) {
 }
 
 func TestExternalEngineToolsPromptDynamicAndTruthful(t *testing.T) {
-	if got := ExternalEngineCollabPrompt(false, false); got != "" {
+	if got := ExternalEngineToolsPrompt(nil); got != "" {
 		t.Fatalf("expected empty prompt when no tools exposed, got %q", got)
 	}
-	got := ExternalEngineCollabPrompt(true, true)
+	got := ExternalEngineToolsPrompt([]string{"task", "spawn_session"})
 	if !strings.Contains(got, "<plume_orchestration_routing>") ||
 		!strings.Contains(got, "`task`") ||
 		!strings.Contains(got, "`spawn_session`") {

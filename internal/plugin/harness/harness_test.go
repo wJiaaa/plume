@@ -3,6 +3,7 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/filechanges"
 )
 
 // fakeModel 把收到的历史条数说出来，按 parts 一段段吐。
@@ -134,5 +137,115 @@ func TestContinueTurn(t *testing.T) {
 	msgsAfter, _ := store.Messages(ctx, summary.ID)
 	if len(msgsAfter) != 4 || msgsAfter[3].Role != llm.RoleAssistant {
 		t.Fatalf("自定义合成续跑不应额外落盘用户气泡：%+v", msgsAfter)
+	}
+}
+
+type probePermTool struct {
+	seenCWD  string
+	seenPerm agent.PermissionMode
+}
+
+func (p *probePermTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{
+		Name:        "probe_perm",
+		Description: "probe perm",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+	}
+}
+func (p *probePermTool) ReadOnly() bool { return true }
+func (p *probePermTool) Execute(_ context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+	p.seenCWD = tc.Scope.CWD
+	p.seenPerm = tc.Permission
+	return agent.ToolOutput{Content: "ok"}
+}
+
+type oneToolThenDoneModel struct {
+	calls int
+}
+
+func (m *oneToolThenDoneModel) Stream(_ context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+	m.calls++
+	if m.calls == 1 {
+		return llm.Message{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{{
+				Type: "tool_use", ID: "c1", Name: "probe_perm", Input: json.RawMessage(`{}`),
+			}},
+			StopReason: llm.StopToolUse,
+		}, nil
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "done"}},
+		StopReason: llm.StopDone,
+	}, nil
+}
+
+func TestDefaultHarnessRunTurnOverrideCWDRecomputesPermAndLocksFinalCWD(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	dirA, dirB, dataDir := t.TempDir(), t.TempDir(), t.TempDir()
+	fcMgr := filechanges.NewManager(dataDir)
+	reg := agent.NewRegistry()
+	probe := &probePermTool{}
+	reg.RegisterTool(probe)
+
+	k := agent.NewKernel(store, reg)
+	k.SetFileChangesManager(fcMgr)
+	var seenTurnIDInHook string
+	reg.RegisterPluginHook("test.override", agent.Hook{
+		Name: "override-cwd",
+		BeforePromptSubmit: func(_ context.Context, in agent.PromptSubmitInput) (agent.PromptSubmitResult, error) {
+			seenTurnIDInHook = in.TurnID
+			return agent.PromptSubmitResult{OverrideCWD: dirB}, nil
+		},
+	})
+	h := NewDefaultHarness(k)
+
+	// 1. 当目标目录 dirB 正处于撤销锁占用中，BeginPromptFor 必须在 OverrideCWD 之后拦截 dirB（而非错锁 dirA）。
+	releaseUndo, err := fcMgr.Lock.BeginUndoFor(dirB)
+	if err != nil {
+		t.Fatalf("BeginUndoFor(dirB) failed: %v", err)
+	}
+	_, lockErr := h.RunTurn(ctx, &oneToolThenDoneModel{}, agent.TurnRequest{
+		SessionID:  summary.ID,
+		Text:       "hello",
+		Scope:      workspace.Scope{CWD: dirA},
+		Permission: agent.PermissionFull,
+		RecomputePermission: func(cwd string) (agent.PermissionMode, bool) {
+			if cwd == dirB {
+				return agent.PermissionAsk, true
+			}
+			return agent.PermissionFull, false
+		},
+	}, agent.TurnCallbacks{})
+	releaseUndo()
+	if lockErr == nil {
+		t.Fatal("expected BeginPromptFor(dirB) to fail while dirB undo lock is held")
+	}
+	if seenTurnIDInHook == "" {
+		t.Fatal("EnsureTurnID must run before BeforePromptSubmit hook")
+	}
+
+	// 2. 释放 dirB 撤销锁后重跑：工具执行上下文必须看到 dirB 以及按 dirB 重算后的 PermissionAsk。
+	var recomputedFor string
+	res, err := h.RunTurn(ctx, &oneToolThenDoneModel{}, agent.TurnRequest{
+		SessionID:  summary.ID,
+		Text:       "hello again",
+		Scope:      workspace.Scope{CWD: dirA},
+		Permission: agent.PermissionFull,
+		RecomputePermission: func(cwd string) (agent.PermissionMode, bool) {
+			recomputedFor = cwd
+			if cwd == dirB {
+				return agent.PermissionAsk, true
+			}
+			return agent.PermissionFull, false
+		},
+	}, agent.TurnCallbacks{})
+	if err != nil || res.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("RunTurn after undo release failed: res=%+v err=%v", res, err)
+	}
+	if recomputedFor != dirB || probe.seenCWD != dirB || probe.seenPerm != agent.PermissionAsk {
+		t.Fatalf("expected recomputed dirB+ask, got recomputedFor=%q seenCWD=%q seenPerm=%q", recomputedFor, probe.seenCWD, probe.seenPerm)
 	}
 }

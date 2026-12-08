@@ -124,39 +124,23 @@ func (p *Plugin) watchUI() uint64 {
 	return v
 }
 
-func (p *Plugin) watchOverlay() uint64 {
-	p.ensureUISignals()
-	return p.overlayRev.Get()
-}
+func (p *Plugin) watchOverlay() uint64 { p.ensureUISignals(); return p.overlayRev.Get() }
 
-func (p *Plugin) notifyUI() {
+func (p *Plugin) notifySignal(sig *ui.Signal[uint64], dom kit.UIDomain) {
 	if p == nil {
 		return
 	}
-	if p.uiRev != nil {
-		p.uiRev.Set(p.uiRev.Peek() + 1)
+	if sig != nil {
+		sig.Set(sig.Peek() + 1)
 	}
 	if p.app != nil {
-		p.app.Signals.Notify(kit.DomainPlugins)
+		p.app.Signals.Notify(dom)
 	}
 }
 
-func (p *Plugin) notifyOverlay() {
-	if p == nil {
-		return
-	}
-	if p.overlayRev != nil {
-		p.overlayRev.Set(p.overlayRev.Peek() + 1)
-	}
-	if p.app != nil {
-		p.app.Signals.Notify(kit.DomainOverlays)
-	}
-}
-
-func (p *Plugin) notifyAllUI() {
-	p.notifyUI()
-	p.notifyOverlay()
-}
+func (p *Plugin) notifyUI()      { p.notifySignal(p.uiRev, kit.DomainPlugins) }
+func (p *Plugin) notifyOverlay() { p.notifySignal(p.overlayRev, kit.DomainOverlays) }
+func (p *Plugin) notifyAllUI()   { p.notifyUI(); p.notifyOverlay() }
 
 func (p *Plugin) requestRepaint() {
 	p.mu.RLock()
@@ -353,16 +337,29 @@ func findScheduledBoundModel(a *state.App, wantModel, wantHarness string) (state
 	return state.ComposerModel{}, false
 }
 
-// resolveScheduledModelForTask 严格校验定时任务所绑定的外部引擎/模型；一旦插件卸载或停用导致缺失，明确报错拒绝静默回退到其他收费模型。
-func resolveScheduledModelForTask(a *state.App, lastSum session.Summary, hasLastSum bool) (state.ComposerModel, error) {
+// resolveScheduledModelForTask 严格校验定时任务所绑定的外部引擎/模型；任务自身 AgentID 独立于 LastSessionID 清理长期生效，缺失时拒绝静默回退。
+func resolveScheduledModelForTask(a *state.App, task domain.Task, lastSum session.Summary, hasLastSum bool) (state.ComposerModel, error) {
 	if a == nil {
 		return state.ComposerModel{}, errors.New("no available model configured")
 	}
-	if hasLastSum && strings.TrimSpace(lastSum.HarnessID) != "" {
-		if m, ok := findScheduledBoundModel(a, lastSum.Model, lastSum.HarnessID); ok {
+	wantHarness := strings.TrimSpace(task.AgentID)
+	wantModel := ""
+	if hasLastSum {
+		if wantHarness == "" {
+			wantHarness = strings.TrimSpace(lastSum.HarnessID)
+		}
+		wantModel = strings.TrimSpace(lastSum.Model)
+	}
+	if wantHarness != "" {
+		if m, ok := findScheduledBoundModel(a, wantModel, wantHarness); ok {
 			return m, nil
 		}
-		return state.ComposerModel{}, fmt.Errorf("%w: harness=%q model=%q", errBoundEngineMissing, lastSum.HarnessID, lastSum.Model)
+		if wantModel != "" {
+			if m, ok := findScheduledBoundModel(a, "", wantHarness); ok {
+				return m, nil
+			}
+		}
+		return state.ComposerModel{}, fmt.Errorf("%w: harness=%q model=%q", errBoundEngineMissing, wantHarness, wantModel)
 	}
 	if prefModel := strings.TrimSpace(a.Prefs.Model); prefModel != "" {
 		if m, ok := findScheduledBoundModel(a, prefModel, ""); ok {
@@ -370,11 +367,11 @@ func resolveScheduledModelForTask(a *state.App, lastSum session.Summary, hasLast
 		}
 		return state.ComposerModel{}, fmt.Errorf("%w: model=%q", errBoundEngineMissing, prefModel)
 	}
-	if hasLastSum && strings.TrimSpace(lastSum.Model) != "" {
-		if m, ok := findScheduledBoundModel(a, lastSum.Model, ""); ok {
+	if hasLastSum && wantModel != "" {
+		if m, ok := findScheduledBoundModel(a, wantModel, ""); ok {
 			return m, nil
 		}
-		return state.ComposerModel{}, fmt.Errorf("%w: model=%q", errBoundEngineMissing, lastSum.Model)
+		return state.ComposerModel{}, fmt.Errorf("%w: model=%q", errBoundEngineMissing, wantModel)
 	}
 	if m, ok := a.ActiveModel(); ok {
 		return m, nil

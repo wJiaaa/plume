@@ -529,3 +529,31 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMemoryPageDisablesAutoSummarizeWhenUnavailable(t *testing.T) {
+	store := corememory.NewStore(t.TempDir(), nil)
+	st := &State{Settings: corememory.DefaultSettings()}
+	const reason = "当前外部引擎不支持单次纯文本整理（oneshot），且未配置可用的直连模型"
+	host := Host{
+		Store:                       store,
+		Reduced:                     true,
+		AutoSummarizeDisabledReason: reason,
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		BuildMemoryPage(p, st, host)
+	}, 720, 900)
+	tester.Frame()
+
+	if !tester.HasText(reason) {
+		t.Fatalf("记忆设置页应展示自动总结不可用原因，texts=%q", tester.Texts())
+	}
+	before := st.Settings.AutoSummarizeEnabled
+	_ = tester.Click("开关：" + DefaultLabels().SwitchAutoSumTitle)
+	tester.Frame()
+	if st.Settings.AutoSummarizeEnabled != before {
+		t.Fatalf("置灰态点击自动总结开关不得改写 AutoSummarizeEnabled: before=%v after=%v", before, st.Settings.AutoSummarizeEnabled)
+	}
+	assertNoReactiveIssues(t, tester)
+}

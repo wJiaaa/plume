@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/enginecaps"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -200,18 +201,23 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 
 	runner := e.cfg.Runner
 	tc := BuildToolContext(ctx, turnID, store, k, e.cfg.Runtime, req, effReadOnly)
+	tc.DisableAlwaysAllow = ShouldDisableAlwaysAllow(e.cfg.Capabilities, req.PermissionTightened)
 	runner.BindTurnToolContext(turnID, tc)
 	defer runner.UnbindTurnToolContext(turnID)
-	mcpServers, unbindMCP := BindTurnMCP(runner, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
+	var mcpServers []pluginapi.EngineMCPServer
+	unbindMCP := func() {}
+	if e.Capabilities().MCPBridge {
+		mcpServers, unbindMCP = BindTurnMCP(runner, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
+	}
 	defer unbindMCP()
 
-	var dirtySnap []string
+	var dirtySnap statewf.DirtySnapshot
 	if e.cfg.Barrier != nil && finalCWD != "" {
-		dirtySnap = e.cfg.Barrier.PeekDirty(finalCWD)
+		dirtySnap = e.cfg.Barrier.PeekDirtyForSession(finalCWD, req.SessionID)
 	}
 	sysAppend := BuildSystemPromptAppend(k, req, effReadOnly)
 	sysAppend = AppendSystemPromptBlock(sysAppend, promptAppendCtx)
-	sysAppend = AppendSystemPromptBlock(sysAppend, BuildWorkspaceRevertedNotice(dirtySnap))
+	sysAppend = AppendSystemPromptBlock(sysAppend, BuildWorkspaceRevertedNotice(dirtySnap.Paths))
 	sysAppend = AppendMCPToolsPrompt(sysAppend, k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools)
 	briefing := BuildBriefing(TrimContinueDuplicateUserMsg(priorMsgs, req), MaxBriefingBytes)
 
@@ -254,10 +260,12 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	stopCancelWatch()
 	watcher.Close()
 
-	accepted := runErr == nil || acc.SawAnyEvent() || engRes.Text != "" || engRes.Thinking != ""
+	hasProgress := acc.SawAnyEvent() || engRes.Text != "" || engRes.Thinking != ""
+	preStartErr := engRes.StopReason == "error" && !hasProgress
+	accepted := (runErr == nil && !preStartErr) || hasProgress
 	e.cfg.Resets.RestoreIfUnaccepted(req.SessionID, resetSession, accepted)
-	if accepted && len(dirtySnap) > 0 && e.cfg.Barrier != nil {
-		e.cfg.Barrier.ConsumeDirtyIfAccepted(finalCWD, dirtySnap)
+	if accepted && dirtySnap.Version > 0 && e.cfg.Barrier != nil {
+		e.cfg.Barrier.ConsumeDirtyIfAcceptedForSession(finalCWD, req.SessionID, dirtySnap)
 	}
 	return acc.Finalize(ctx, result, engRes, runErr)
 }

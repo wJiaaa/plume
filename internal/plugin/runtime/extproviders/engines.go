@@ -34,7 +34,6 @@ type AgentRegistry struct {
 	listTimeout      time.Duration
 	cwdCache         *cwdCommandCache
 	diskStore        *catalogDiskStore
-	pathResolver     *loginPathResolver
 	goosOverride     string
 	envOverride      map[string]string
 
@@ -61,7 +60,6 @@ func NewAgentRegistry(cfg AgentRegistryConfig) *AgentRegistry {
 		listTimeout:      timeout,
 		cwdCache:         newCWDCommandCache(),
 		diskStore:        newCatalogDiskStore(cfg.DataDir),
-		pathResolver:     defaultLoginPathCache,
 		inflightFetch:    make(map[string]*pluginFetchCall),
 	}
 }
@@ -82,9 +80,14 @@ func (r *AgentRegistry) SetListTimeout(d time.Duration) {
 	}
 }
 
-// SyncPluginEngines 同步单个已启用插件声明的引擎列表（不携带缓存指纹元数据时使用空元数据）。
-func (r *AgentRegistry) SyncPluginEngines(pluginID string, decls []pluginapi.EngineDecl) (bool, error) {
-	return r.SyncPlugin(pluginID, EnginePluginMeta{}, decls)
+// Generation 返回目录变更与失效的单调递增代际号（每次 SyncPlugin/RemovePlugin/OnProviderChanged/RefreshAll 递增）。
+func (r *AgentRegistry) Generation() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.nextGen
 }
 
 // SyncPlugin 同步单个外部插件的引擎声明与缓存指纹元数据；声明与元数据均未变化时返回 changed=false。
@@ -251,8 +254,8 @@ func (r *AgentRegistry) buildExternalAgentInfoLocked(pid, version string, d plug
 	}
 }
 
-// ResolveProvider 将外部引擎标识（及可选 ManagedBy 提示）解析为精确的 (pluginID, engineID)。
-func (r *AgentRegistry) ResolveProvider(providerID, managedBy string) (pluginID, engineID string, ok bool) {
+// ResolveProvider 按规范 AgentID 将外部引擎解析为精确的 (pluginID, engineID)。
+func (r *AgentRegistry) ResolveProvider(providerID, _ string) (pluginID, engineID string, ok bool) {
 	if r == nil {
 		return "", "", false
 	}
@@ -260,11 +263,6 @@ func (r *AgentRegistry) ResolveProvider(providerID, managedBy string) (pluginID,
 	defer r.mu.RUnlock()
 	if tgt, exists := r.byAgent[strings.TrimSpace(providerID)]; exists {
 		return tgt.pluginID, tgt.engineID, true
-	}
-	if mb := strings.TrimPrefix(strings.TrimSpace(managedBy), engineSourcePrefix); mb != "" {
-		if plug := r.plugins[mb]; plug != nil && len(plug.decls) == 1 {
-			return mb, plug.decls[0].ID, true
-		}
 	}
 	return "", "", false
 }

@@ -82,7 +82,7 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 				lastSum, hasLastSum = got, true
 			}
 		}
-		model, modelErr = resolveScheduledModelForTask(a, lastSum, hasLastSum)
+		model, modelErr = resolveScheduledModelForTask(a, task, lastSum, hasLastSum)
 		hasTurnFn = h.p.shellHost.StartTurn != nil
 	}) {
 		if err := ctx.Err(); err != nil {
@@ -116,9 +116,9 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 		})
 	}
 
-	// 4. 启动 Turn 前先落盘 RecordRunStarted（消除快失败竞态与落盘失败 15s 雪崩），失败则回收孤儿会话。
+	// 4. 启动 Turn 前先落盘 RecordRunStartedWithAgent（持久化任务自身 AgentID，独立于 LastSessionID 历史清理），失败则回收孤儿会话。
 	if st := h.p.Store(); st != nil {
-		if _, recErr := st.RecordRunStarted(task.ID, sum.ID, h.p.now()); recErr != nil {
+		if _, recErr := st.RecordRunStartedWithAgent(task.ID, sum.ID, scheduledModelHarnessID(model), h.p.now()); recErr != nil {
 			_ = a.RT.Store.Delete(context.WithoutCancel(ctx), sum.ID)
 			return "", fmt.Errorf("record scheduled run start: %w", recErr)
 		}

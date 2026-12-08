@@ -2,13 +2,18 @@
 package procstdio
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/plugin/host/capgate"
 )
 
 func createStubFile(t *testing.T, p string) {
@@ -291,4 +296,103 @@ func TestResolveWindowsGenericFallbacksAndQuotedPATH(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestManagerHandleCapabilityForwardsSearchHintsOnResolveAndSpawn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	const binName = "plume-hint-only-cli-9f4a"
+	hintDir := filepath.Join(home, ".custom-hint-tools", "bin")
+	binPath := filepath.Join(hintDir, binName)
+	if err := os.MkdirAll(hintDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\necho hint-spawn-ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := New(Config{})
+	t.Cleanup(mgr.CloseAll)
+
+	callerWithoutHints := capgate.CallerIdentity{
+		PluginID:    "com.example.hint",
+		InstanceGen: 1,
+		Capabilities: []pluginapi.CapabilityGrant{{
+			Name:     pluginapi.CapProcessStdio,
+			Binaries: []string{binName},
+		}},
+	}
+	rawNoHint, err := mgr.HandleCapability(context.Background(), capgate.Request{
+		Caller:  callerWithoutHints,
+		Action:  "resolve",
+		Payload: json.RawMessage(`{"binary":"` + binName + `"}`),
+	})
+	if err != nil {
+		t.Fatalf("resolve without hints error: %v", err)
+	}
+	var noHintRes ResolveResult
+	if err := json.Unmarshal(rawNoHint, &noHintRes); err != nil {
+		t.Fatal(err)
+	}
+	if noHintRes.Found {
+		t.Fatalf("expected binary hidden without SearchHints, got %+v", noHintRes)
+	}
+
+	callerWithHints := capgate.CallerIdentity{
+		PluginID:    "com.example.hint",
+		InstanceGen: 1,
+		Capabilities: []pluginapi.CapabilityGrant{{
+			Name:     pluginapi.CapProcessStdio,
+			Binaries: []string{binName},
+			SearchHints: []pluginapi.BinarySearchHint{{
+				Root:    pluginapi.SearchHintRootHome,
+				Subpath: ".custom-hint-tools/bin",
+			}},
+		}},
+	}
+	rawWithHint, err := mgr.HandleCapability(context.Background(), capgate.Request{
+		Caller:  callerWithHints,
+		Action:  "resolve",
+		Payload: json.RawMessage(`{"binary":"` + binName + `"}`),
+	})
+	if err != nil {
+		t.Fatalf("resolve with hints error: %v", err)
+	}
+	var withHintRes ResolveResult
+	if err := json.Unmarshal(rawWithHint, &withHintRes); err != nil {
+		t.Fatal(err)
+	}
+	if !withHintRes.Found || withHintRes.Path != binPath {
+		t.Fatalf("expected resolve to find %q via SearchHints, got %+v", binPath, withHintRes)
+	}
+
+	// 验证 spawn 同样转发 SearchHints 并成功启动目标二进制。
+	workDir := t.TempDir()
+	rawSpawn, err := mgr.HandleCapability(context.Background(), capgate.Request{
+		Caller:  callerWithHints,
+		Action:  "spawn",
+		Payload: json.RawMessage(`{"binary":"` + binName + `","cwd":` + mustJSONString(t, workDir) + `,"sandbox":"none"}`),
+	})
+	if err != nil {
+		t.Fatalf("spawn with hints error: %v", err)
+	}
+	var spawnRes SpawnResult
+	if err := json.Unmarshal(rawSpawn, &spawnRes); err != nil {
+		t.Fatal(err)
+	}
+	if spawnRes.ProcID == "" {
+		t.Fatalf("expected non-empty procId from hinted spawn, got %+v", spawnRes)
+	}
+}
+
+func mustJSONString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

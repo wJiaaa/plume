@@ -18,6 +18,27 @@ import (
 
 const defaultMediaGCGrace = 60 * time.Second
 
+func extractSessionMediaName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if rest, ok := strings.CutPrefix(trimmed, "media://_session/"); ok {
+		if rest != "" && rest != "." && rest != ".." && !strings.ContainsAny(rest, `/\`) {
+			return rest
+		}
+		return ""
+	}
+	norm := strings.ReplaceAll(trimmed, `\`, "/")
+	rest := ""
+	if idx := strings.LastIndex(norm, "/session-media/"); idx >= 0 {
+		rest = norm[idx+len("/session-media/"):]
+	} else if after, ok := strings.CutPrefix(norm, "session-media/"); ok {
+		rest = after
+	}
+	if rest != "" && rest != "." && rest != ".." && !strings.Contains(rest, "/") {
+		return rest
+	}
+	return ""
+}
+
 func extractMediaPaths(msg llm.Message) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -42,6 +63,11 @@ func extractMediaPaths(msg llm.Message) []string {
 			}
 		}
 	}
+	for _, att := range msg.Attachments {
+		if name := extractSessionMediaName(att.Path); name != "" {
+			add(name)
+		}
+	}
 	return out
 }
 
@@ -54,22 +80,15 @@ func (s *Store) rebuildSessionMediaRefsLocked(ctx context.Context, sessionID str
 	for _, row := range rows.Values {
 		body, _ := row[0].(string)
 		var msg llm.Message
-		if json.Unmarshal([]byte(body), &msg) != nil {
-			continue
-		}
-		for _, p := range extractMediaPaths(msg) {
-			seen[p] = true
+		if json.Unmarshal([]byte(body), &msg) == nil {
+			for _, p := range extractMediaPaths(msg) {
+				seen[p] = true
+			}
 		}
 	}
-	stmts := []sqlite.Statement{{
-		SQL:  "DELETE FROM media_refs WHERE session_id = ?",
-		Args: []any{sessionID},
-	}}
+	stmts := []sqlite.Statement{{SQL: "DELETE FROM media_refs WHERE session_id = ?", Args: []any{sessionID}}}
 	for p := range seen {
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-			Args: []any{sessionID, p},
-		})
+		stmts = append(stmts, sqlite.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, p}})
 	}
 	_, err = s.db.Transaction(ctx, stmts)
 	return err
@@ -89,9 +108,8 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 			refs[filepath.Base(p)] = true
 		}
 	}
-	// 同时保留排队队列里待发消息引用的图片，防止用户刚排队就被误删。
-	qRows, err := s.db.Query(ctx, "SELECT body FROM queue")
-	if err == nil {
+	// 同时保留排队队列里待发消息引用的图片与 session-media 附件副本，防止刚排队就被误删。
+	if qRows, qErr := s.db.Query(ctx, "SELECT body FROM queue"); qErr == nil {
 		for _, row := range qRows.Values {
 			body, _ := row[0].(string)
 			var item QueueItem
@@ -101,6 +119,11 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 			for _, att := range item.Attachments {
 				if att.Type == "image" && strings.TrimSpace(att.Path) != "" {
 					refs[filepath.Base(strings.TrimSpace(att.Path))] = true
+				}
+			}
+			for _, ref := range item.FileRefs {
+				if name := extractSessionMediaName(ref.Path); name != "" {
+					refs[name] = true
 				}
 			}
 		}
@@ -182,40 +205,31 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 		}
 	}
 
-	thumbsDir := filepath.Join(mediaDir, "thumbs")
-	if thumbEntries, tErr := os.ReadDir(thumbsDir); tErr == nil {
-		for _, entry := range thumbEntries {
-			if entry.IsDir() || isFreshOrTemp(entry) {
+	removeOrphans := func(dir string, keep func(string) bool) {
+		dirEntries, dErr := os.ReadDir(dir)
+		if dErr != nil {
+			return
+		}
+		for _, entry := range dirEntries {
+			if entry.IsDir() || isFreshOrTemp(entry) || keep(entry.Name()) {
 				continue
 			}
-			stem := thumbOwnerStem(entry.Name())
-			if stem != "" && liveStems[stem] {
-				continue
-			}
-			if rmErr := os.Remove(filepath.Join(thumbsDir, entry.Name())); rmErr == nil {
+			if os.Remove(filepath.Join(dir, entry.Name())) == nil {
 				removed++
 			}
 		}
 	}
-	wireDir := filepath.Join(mediaDir, "wire")
-	if wireEntries, wErr := os.ReadDir(wireDir); wErr == nil {
-		for _, entry := range wireEntries {
-			if entry.IsDir() || isFreshOrTemp(entry) {
-				continue
-			}
-			stem, _, _ := strings.Cut(entry.Name(), "-")
-			if stem != "" && liveStems[stem] {
-				continue
-			}
-			if rmErr := os.Remove(filepath.Join(wireDir, entry.Name())); rmErr == nil {
-				removed++
-			}
-		}
-	}
+	removeOrphans(filepath.Join(mediaDir, "thumbs"), func(name string) bool {
+		stem := thumbOwnerStem(name)
+		return stem != "" && liveStems[stem]
+	})
+	removeOrphans(filepath.Join(mediaDir, "wire"), func(name string) bool {
+		stem, _, _ := strings.Cut(name, "-")
+		return stem != "" && liveStems[stem]
+	})
 	return removed, nil
 }
 
-// OnDeleted 注册会话永久删除成功后的生命周期回调（在释放内部锁后触发，可安全重入读库）。
 func (s *Store) OnDeleted(fn func(sessionID string)) {
 	if s == nil || fn == nil {
 		return
@@ -261,11 +275,7 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 }
 
 func (s *Store) listLocked(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
-		FROM sessions s
-		ORDER BY s.updated_at DESC, s.rowid DESC
-	`)
+	rows, err := s.db.Query(ctx, `SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id) FROM sessions s ORDER BY s.updated_at DESC, s.rowid DESC`)
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
 	}
@@ -293,12 +303,7 @@ func scanSummaryRows(values [][]any) []Summary {
 		var summary Summary
 		if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
 			// 单条损坏摘要降级为只读占位，不拖垮整个会话列表加载。
-			summary = Summary{
-				ID:        id,
-				Title:     locales.SessionRecordCorrupted(),
-				UpdatedAt: updatedAt,
-				CreatedAt: updatedAt,
-			}
+			summary = Summary{ID: id, Title: locales.SessionRecordCorrupted(), UpdatedAt: updatedAt, CreatedAt: updatedAt}
 		}
 		if summary.ID == "" {
 			summary.ID = id
@@ -375,17 +380,13 @@ func (s *Store) collectRemovedToolCallIDsLocked(ctx context.Context, sessionID s
 	seen := make(map[string]bool)
 	for _, row := range rows.Values {
 		raw, _ := row[0].(string)
-		if raw == "" {
-			continue
-		}
 		var msg llm.Message
-		if json.Unmarshal([]byte(raw), &msg) != nil {
+		if raw == "" || json.Unmarshal([]byte(raw), &msg) != nil {
 			continue
 		}
 		for _, part := range msg.Content {
 			if part.Type == "tool_use" && part.ID != "" && !seen[part.ID] {
-				seen[part.ID] = true
-				ids = append(ids, part.ID)
+				seen[part.ID], ids = true, append(ids, part.ID)
 			}
 		}
 	}

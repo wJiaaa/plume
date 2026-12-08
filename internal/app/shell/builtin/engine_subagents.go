@@ -173,18 +173,6 @@ func ExternalEngineToolsPrompt(exposedTools []string) string {
 	return strings.Join(lines, "\n")
 }
 
-// ExternalEngineCollabPrompt 按实际可见的 task / spawn_session 生成简洁的协作工具路由指引（无虚构引擎能力假设）。
-func ExternalEngineCollabPrompt(hasTask, hasSpawnSession bool) string {
-	var tools []string
-	if hasTask {
-		tools = append(tools, "task")
-	}
-	if hasSpawnSession {
-		tools = append(tools, "spawn_session")
-	}
-	return ExternalEngineToolsPrompt(tools)
-}
-
 // ReportEngineSubagentEvent 线程安全地将外部引擎原生 subagent 事件投影写入已启用的 plume.subagents 插件。
 func ReportEngineSubagentEvent(rt *state.Runtime, ev EngineSubagentEvent) {
 	sp, ok := enabledSubagentsPlugin(rt)

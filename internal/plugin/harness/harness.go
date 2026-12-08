@@ -5,6 +5,7 @@ package harness
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"plume/internal/core/agent"
@@ -61,14 +62,8 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	}
 	k := h.kernel
 	store := k.Store()
-	if fcMgr := k.FileChangesManager(); fcMgr != nil {
-		releasePrompt, lockErr := fcMgr.Lock.BeginPromptFor(req.Scope.CWD)
-		if lockErr != nil {
-			return result, lockErr
-		}
-		defer releasePrompt()
-	}
 	req.TurnID = agent.EnsureTurnID(req.TurnID)
+	origCWD := strings.TrimSpace(req.Scope.CWD)
 	perm := agent.NormalizePermissionMode(req.Permission)
 	lc := k.TurnLifecycle()
 	if lc.OnSessionStart != nil {
@@ -78,6 +73,24 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	if blocked {
 		result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, blockedReason)
 		return result, nil
+	}
+	finalCWD := strings.TrimSpace(req.Scope.CWD)
+	if req.RecomputePermission != nil && finalCWD != "" && finalCWD != origCWD {
+		rePerm, reTight := req.RecomputePermission(finalCWD)
+		if rePerm != "" {
+			perm = agent.NormalizePermissionMode(rePerm)
+		}
+		if reTight || perm != agent.NormalizePermissionMode(req.Permission) {
+			req.PermissionTightened = true
+		}
+		req.Permission = perm
+	}
+	if fcMgr := k.FileChangesManager(); fcMgr != nil {
+		releasePrompt, lockErr := fcMgr.Lock.BeginPromptFor(req.Scope.CWD)
+		if lockErr != nil {
+			return result, lockErr
+		}
+		defer releasePrompt()
 	}
 	if !req.Continue {
 		h.drainHeldCollabIntoSession(ctx, req.SessionID, cb)

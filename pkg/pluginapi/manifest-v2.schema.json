@@ -352,7 +352,7 @@
             "sessions.read", "sessions.write", "sessions.subsession", "session.observe.all", "session.manage",
             "model.complete", "model.image", "usage.scan",
             "media.rw", "resources.register", "net.fetch", "system.trash",
-            "ui.publish", "ui.host_action",
+            "ui.publish", "ui.host_action", "engine.list",
             "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export"
           ]
         },

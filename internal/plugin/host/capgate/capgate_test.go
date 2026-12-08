@@ -137,6 +137,20 @@ func TestCheckAccessCapabilitiesAndScopes(t *testing.T) {
 	}, pluginapi.CapSessionObserveAll, "subscribe", json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("expected observe=all to pass, got %v", err)
 	}
+
+	// engine.list：已授权且 action 为空或 list 放行，未授权或非法 action 拒绝。
+	engCaller := CallerIdentity{
+		PluginID:     "com.example.inspector",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapEngineList}},
+	}
+	if err := CheckAccess(engCaller, pluginapi.CapEngineList, "list", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("expected engine.list(list) to pass, got %v", err)
+	}
+	if err := CheckAccess(engCaller, pluginapi.CapEngineList, "", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("expected engine.list('') to pass, got %v", err)
+	}
+	assertPluginCode(t, CheckAccess(engCaller, pluginapi.CapEngineList, "delete", json.RawMessage(`{}`)), pluginapi.CodeInvalidArgument)
+	assertPluginCode(t, CheckAccess(baseCaller, pluginapi.CapEngineList, "list", json.RawMessage(`{}`)), pluginapi.CodePermissionDenied)
 }
 
 func TestCheckAccessCapProcessStdio(t *testing.T) {

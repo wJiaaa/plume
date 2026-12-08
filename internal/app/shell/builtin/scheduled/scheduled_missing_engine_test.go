@@ -144,4 +144,47 @@ func TestScheduledTaskRefusesSilentFallbackWhenBoundExternalEngineRemoved(t *tes
 			t.Fatalf("expected missing previous model to fail without fallback: err=%v started=%d", err, started.Load())
 		}
 	})
+
+	t.Run("task_agent_id_survives_last_session_cleanup", func(t *testing.T) {
+		h := newUIHarness(t)
+		var started atomic.Int32
+		h.plugin.shellHost.StartTurn = func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+			started.Add(1)
+		}
+		h.app.Models = []state.ComposerModel{
+			{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4"},
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
+		}
+		h.app.ModelIdx = 0
+		h.app.Prefs.Model = ""
+
+		task, err := h.plugin.Store().Create(domain.Task{
+			Name: "Persist AgentID Task", Prompt: "check", ProjectID: "proj-alpha", CWD: h.alphaDir,
+			Kind: domain.ScheduleInterval, IntervalMinutes: 30, Enabled: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran1, err := h.plugin.RunNow(ctx, task.ID)
+		if err != nil || ran1.AgentID != "codex" {
+			t.Fatalf("expected AgentID=codex persisted on task struct, got task=%+v err=%v", ran1, err)
+		}
+		_, _, _ = h.plugin.Store().RecordTurnFinished(ran1.LastSessionID, false, "", h.clock.Now())
+		// 模拟历史会话清理：删除 LastSessionID 并清掉任务对历史会话的引用。
+		_ = h.store.Delete(ctx, ran1.LastSessionID)
+		if _, err := h.plugin.Store().ClearSessionRef(ran1.LastSessionID); err != nil {
+			t.Fatal(err)
+		}
+		cleaned, ok := h.plugin.Store().Get(task.ID)
+		if !ok || cleaned.LastSessionID != "" || cleaned.AgentID != "codex" {
+			t.Fatalf("ClearSessionRef must clear LastSessionID while preserving task.AgentID, got %+v", cleaned)
+		}
+		// 卸载 codex 插件后即使 LastSessionID 已清空，依然必须拒绝偷换 openai/gpt-5。
+		h.app.Models = []state.ComposerModel{
+			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
+		}
+		if _, err := h.plugin.RunNow(ctx, task.ID); err == nil || !strings.Contains(err.Error(), "codex") || started.Load() != 1 {
+			t.Fatalf("expected task.AgentID to block silent fallback after LastSessionID cleared, err=%v started=%d", err, started.Load())
+		}
+	})
 }

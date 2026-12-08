@@ -95,7 +95,7 @@ func (t *Controller) TurnEngineFor(
 			RecomputePerm: recomputePerm,
 		})
 	}
-	return turnengine.NewDefaultHarnessEngine(turnAgent, turnModel, model.ProviderID, model.ModelID, pricing)
+	return turnengine.NewDefaultHarnessEngine(turnAgent, turnModel, model.ProviderID, model.ModelID, pricing).WithRecomputePerm(recomputePerm)
 }
 
 func (t *Controller) executeTurn(
@@ -196,9 +196,6 @@ func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainMode
 	if t == nil || t.App == nil || t.EngineRunner == nil || !enginecaps.IsExternalEngine(mainModel) || !enginecaps.SupportsAutoTitle(mainModel) {
 		return false
 	}
-	if _, ok := t.EngineRunner.(turnengine.ActionRunner); !ok {
-		return false
-	}
 	a, trimmed := t.App, strings.TrimSpace(text)
 	if strings.TrimSpace(a.Prefs.TitleModel) != "" || !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
 		return false
@@ -264,12 +261,12 @@ func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, fir
 			return
 		}
 		turnID := turnengine.NextTurnID("eng-title", sid)
-		req := pluginapi.EngineTurnRequest{TurnID: turnID, SessionID: sid, EngineID: engineID, ModelID: model.ModelID, Text: trimmedText, ReadOnly: true}
+		req := pluginapi.EngineTurnRequest{TurnID: turnID, SessionID: sid, EngineID: engineID, ModelID: model.ModelID, Text: trimmedText, ReadOnly: true, Action: "title"}
 		sem := make(chan struct{}, 1)
 		var eventTitle string
 		var textBuf strings.Builder
 		stopCancelWatch := turnengine.WatchCancel(titleCtx, runner, pluginID, turnID, sid)
-		res, runErr := turnengine.RunActionTurn(titleCtx, runner, pluginID, req, "title", false, func(ev pluginapi.EngineTurnEvent) {
+		res, runErr := runner.RunEngineTurn(titleCtx, pluginID, req, func(ev pluginapi.EngineTurnEvent) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			if ev.Kind == "session_title" {

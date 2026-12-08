@@ -54,25 +54,30 @@ func (m *mockActionResetEngineRunner) ClearPluginSessionStore(_ context.Context,
 	return err
 }
 
-func (m *mockActionResetEngineRunner) RunEngineActionTurn(
+func (m *mockActionResetEngineRunner) ClearPluginSessionStoreForPlugin(_ context.Context, _ string, sessionID string) error {
+	return m.ClearPluginSessionStore(context.Background(), sessionID)
+}
+
+func (m *mockActionResetEngineRunner) RunEngineTurn(
 	ctx context.Context,
 	pluginID string,
 	req pluginapi.EngineTurnRequest,
-	action string,
-	resetSession bool,
 	onEvent func(pluginapi.EngineTurnEvent),
 ) (pluginapi.EngineTurnResult, error) {
+	if req.Action == "" && m.onAction == nil {
+		return m.mockEngineRunner.RunEngineTurn(ctx, pluginID, req, onEvent)
+	}
 	m.actionMu.Lock()
 	m.actionCalls = append(m.actionCalls, actionEngineCall{
 		pluginID:     pluginID,
 		req:          req,
-		action:       action,
-		resetSession: resetSession,
+		action:       req.Action,
+		resetSession: req.ResetSession,
 	})
 	fn := m.onAction
 	m.actionMu.Unlock()
 	if fn != nil {
-		return fn(ctx, pluginID, req, action, resetSession, onEvent)
+		return fn(ctx, pluginID, req, req.Action, req.ResetSession, onEvent)
 	}
 	return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 }
@@ -705,4 +710,50 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 			t.Fatalf("TruncateAndRunTurn 在 Runtime 已装配 OnSessionTruncated 时不得重复触发清理，got=%v", cleared)
 		}
 	})
+}
+
+func TestSharedSendAndDequeueRefuseFallbackOnRemovedExternalEngine(t *testing.T) {
+	runner := newMockActionResetEngineRunner()
+	tc, _, a, st, _, _ := newEngineTestHarness(t, runner)
+	ctx := context.Background()
+
+	// 会话绑定外部引擎 eng-codex，随后卸载该外部引擎，a.Models 仅剩收费直连模型 openai/gpt-5。
+	sum, err := st.CreateWithOptions(ctx, session.CreateOptions{
+		Title:     "Sidechat Codex",
+		Owner:     "plume.side-chat",
+		Model:     "eng-codex/gpt-5.4",
+		HarnessID: "eng-codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Sessions = []session.Summary{sum}
+	a.CurrentID = sum.ID
+	a.Models = []state.ComposerModel{
+		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
+	}
+	a.ModelIdx = 0
+	view := &state.SessionView{
+		Id:    sum.ID,
+		Queue: []session.QueueItem{{ID: "q-1", Text: "queued follow-up"}},
+	}
+	a.Views[sum.ID] = view
+
+	// 1. 共享出队入口 PumpIdleQueueHead 必须拒绝消费且保留队列项，绝不回退 openai/gpt-5。
+	if id, started := tc.PumpIdleQueueHead(view); started || id != "" {
+		t.Fatalf("PumpIdleQueueHead must refuse dequeuing when bound external engine is uninstalled: id=%q started=%v", id, started)
+	}
+	if len(view.Queue) != 1 || view.Queue[0].ID != "q-1" || view.Cancel != nil {
+		t.Fatalf("blocked PumpIdleQueueHead must preserve queue item and not start turn: queue=%+v cancel=%v", view.Queue, view.Cancel != nil)
+	}
+
+	// 2. 共享发送入口 SendMessageToViewWithDelivery 同样必须拦截并提示错误 Toast，绝不入队或启动回合。
+	beforeToasts := len(a.PendingToasts)
+	tc.SendMessageToViewWithDelivery(view, false, "direct send on uninstalled engine", nil, nil, "", false)
+	if view.Cancel != nil || len(view.Queue) != 1 {
+		t.Fatalf("SendMessageToViewWithDelivery must not send/enqueue on uninstalled external engine: cancel=%v queue=%+v", view.Cancel != nil, view.Queue)
+	}
+	if len(a.PendingToasts) <= beforeToasts {
+		t.Fatal("expected error toast notifying user of unavailable external engine")
+	}
 }

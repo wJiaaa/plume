@@ -281,8 +281,9 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	origReason, origDetail := req.Reason, req.Detail
 	isEsc, isDataWrite := IsProtectedApproval(tc.Scope, req)
 	protected := isEsc || isDataWrite
+	noAlways := protected || tc.DisableAlwaysAllow
 	req.IsEscalation = isEsc
-	if protected {
+	if noAlways {
 		req.AllowAlways = false
 	}
 
@@ -350,7 +351,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 
 	approved, dec, source, appErr := false, DecisionDeny, "", error(nil)
 	switch {
-	case !protected && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
+	case !noAlways && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
 		approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
 	case !protected && preDec == ToolApproveAllow:
 		approved, dec, source = true, DecisionAllowOnce, "hook"
@@ -361,7 +362,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		if appErr != nil {
 			dec, source = DecisionDeny, "error"
 		} else if dec == DecisionAlwaysAllow || dec == DecisionAllowOnce {
-			if dec == DecisionAlwaysAllow && (protected || !req.AllowAlways || strings.TrimSpace(req.Subject) == "") {
+			if dec == DecisionAlwaysAllow && (noAlways || !req.AllowAlways || strings.TrimSpace(req.Subject) == "") {
 				dec = DecisionAllowOnce
 			}
 			approved, source = true, "human"
@@ -382,7 +383,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 			approved, dec, source = false, DecisionDeny, "hook"
 		}
 	}
-	if approved && dec == DecisionAlwaysAllow && !protected && source == "human" {
+	if approved && dec == DecisionAlwaysAllow && !noAlways && source == "human" {
 		tc.saveAlwaysAllow(req)
 	}
 	return finish(approved, dec, source, appErr)

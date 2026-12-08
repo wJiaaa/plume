@@ -178,6 +178,9 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 	if view == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || view.PendingSendNow != nil || len(view.Queue) == 0 {
 		return "", false
 	}
+	if err := chatmodelmenu.ValidateSessionEngineAvailable(a, view.Id); err != nil {
+		return "", false
+	}
 	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
 	if !ok || a.RT == nil || a.RT.Agent == nil {
 		return "", false
@@ -218,6 +221,10 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, 
 	targetSessionID := a.CurrentID
 	if view != nil {
 		targetSessionID = view.Id
+	}
+	if err := chatmodelmenu.ValidateSessionEngineAvailable(a, targetSessionID); err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		return
 	}
 	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, targetSessionID)
 	if !ok || a.RT == nil || a.RT.Agent == nil {

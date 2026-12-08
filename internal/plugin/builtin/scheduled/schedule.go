@@ -56,6 +56,7 @@ type Task struct {
 	Prompt          string       `json:"prompt"`
 	ProjectID       string       `json:"projectId,omitempty"`
 	CWD             string       `json:"cwd,omitempty"`
+	AgentID         string       `json:"agentId,omitempty"`
 	Enabled         bool         `json:"enabled"`
 	Kind            ScheduleKind `json:"kind"`
 	DailyTime       string       `json:"dailyTime,omitempty"`
@@ -122,6 +123,7 @@ func ValidateTask(task *Task) error {
 	task.Prompt = strings.TrimSpace(task.Prompt)
 	task.ProjectID = strings.TrimSpace(task.ProjectID)
 	task.CWD = strings.TrimSpace(task.CWD)
+	task.AgentID = strings.TrimSpace(task.AgentID)
 	task.DailyTime = strings.TrimSpace(task.DailyTime)
 	task.LastSessionID = strings.TrimSpace(task.LastSessionID)
 	task.LastError = strings.TrimSpace(task.LastError)

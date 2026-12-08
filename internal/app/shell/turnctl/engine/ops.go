@@ -86,27 +86,6 @@ func (r *ResetTracker) RestoreIfUnaccepted(sessionID string, consumed bool, acce
 	r.Mark(sessionID)
 }
 
-// RunActionTurn 兼容执行带 action / resetSession 的外部引擎回合请求。
-func RunActionTurn(
-	ctx context.Context,
-	runner Runner,
-	pluginID string,
-	req pluginapi.EngineTurnRequest,
-	action string,
-	resetSession bool,
-	onEvent func(pluginapi.EngineTurnEvent),
-) (pluginapi.EngineTurnResult, error) {
-	if runner == nil {
-		return pluginapi.EngineTurnResult{}, errors.New("plugin engine runner unavailable")
-	}
-	if ar, ok := runner.(ActionRunner); ok && ar != nil {
-		return ar.RunEngineActionTurn(ctx, pluginID, req, action, resetSession, onEvent)
-	}
-	req.Action = cmp.Or(req.Action, action)
-	req.ResetSession = req.ResetSession || resetSession
-	return runner.RunEngineTurn(ctx, pluginID, req, onEvent)
-}
-
 // WatchCancel 在 ctx 取消时向外部引擎异步发送一次取消通知，并在回合收尾后立即停止监听。
 func WatchCancel(ctx context.Context, runner Runner, pluginID, turnID, sessionID string) func() {
 	if runner == nil {
@@ -146,6 +125,11 @@ func EnforceTurnOnlyPermission(caps pluginapi.EngineCapabilities, perm agent.Per
 		return agent.PermissionAsk
 	}
 	return norm
+}
+
+// ShouldDisableAlwaysAllow 报告本轮是否应在统一审批入口禁用永久授权复用与新增（turn_only 收紧态强制生效）。
+func ShouldDisableAlwaysAllow(caps pluginapi.EngineCapabilities, tightened bool) bool {
+	return tightened && caps.EffectiveApprovalGranularity() == pluginapi.EngineApprovalTurnOnly
 }
 
 // WrapTurnOnlyApprover 在 turn_only 审批粒度下（尤其收紧态）强制关闭会话级「始终允许」，

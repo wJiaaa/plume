@@ -2,13 +2,16 @@
 package modelmenu
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/llm"
 )
 
@@ -191,14 +194,65 @@ func (a *view) sessionIsConnectingOrRetrying(sessionID string) bool {
 	return last.Retry != nil || (last.Text == "" && last.Thinking == "" && len(last.ToolCalls) == 0)
 }
 
+func modelHarnessID(m state.ComposerModel) string {
+	if !enginecaps.IsExternalEngine(m) {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
+}
+
+func (a *view) validateSessionEngineAvailable(sessionID string) error {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || a.App == nil || sid == "" {
+		return nil
+	}
+	sum, ok := a.FindSession(sid)
+	if !ok {
+		return nil
+	}
+	wantHarness := strings.TrimSpace(sum.HarnessID)
+	if wantHarness == "plume.default-harness" {
+		wantHarness = ""
+	}
+	if wantHarness != "" {
+		for _, m := range a.Models {
+			if modelHarnessID(m) == wantHarness {
+				return nil
+			}
+		}
+		return fmt.Errorf("bound external engine %q is unavailable; refusing silent fallback", wantHarness)
+	}
+	// 侧聊等已显式绑定外部引擎模型 ID（eng-...）但插件已卸载时，同样严禁回退到全局默认模型。
+	if strings.TrimSpace(sum.Owner) == "plume.side-chat" {
+		wantModel := strings.TrimSpace(sum.Model)
+		if wantModel != "" && a.ModelIndexByID(wantModel) < 0 {
+			for _, m := range a.Models {
+				if m.ModelID == wantModel {
+					return nil
+				}
+			}
+			return fmt.Errorf("sidechat bound model/engine %q is unavailable; refusing silent fallback", wantModel)
+		}
+	}
+	return nil
+}
+
 func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 	if sessionID == "" {
 		return
+	}
+	updateHarness := modelID != ""
+	harnessID := ""
+	if updateHarness {
+		if idx := a.ModelIndexByID(modelID); idx >= 0 && idx < len(a.Models) {
+			harnessID = modelHarnessID(a.Models[idx])
+		}
 	}
 	for i := range a.Sessions {
 		if a.Sessions[i].ID == sessionID {
 			if modelID != "" {
 				a.Sessions[i].Model = modelID
+				a.Sessions[i].HarnessID = harnessID
 			}
 			if effort != "" {
 				a.Sessions[i].ThinkingEffort = effort
@@ -216,7 +270,7 @@ func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 	gen := a.Composer.SessionModelPersistGen[sessionID]
 	store, update := a.RT.Store, a.RT.DispatchFn()
 	run := func() {
-		updated, err := store.SetModelAndThinking(context.Background(), sessionID, modelID, effort)
+		updated, err := store.SetModelThinkingAndHarness(context.Background(), sessionID, modelID, effort, harnessID, updateHarness)
 		if update == nil {
 			return
 		}

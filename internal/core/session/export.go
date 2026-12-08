@@ -98,13 +98,16 @@ func (s *Store) SetArchived(ctx context.Context, sessionID string, archived bool
 
 // SetUnread 设置或清除手动未读标记；不改变 updatedAt。
 func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.Unread = unread
-	})
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) { summary.Unread = unread })
 }
 
 // SetModelAndThinking 持久化单个会话独立记忆的模型 ID 与思考档位（不改变 updatedAt）。
 func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effort string) (Summary, error) {
+	return s.SetModelThinkingAndHarness(ctx, sessionID, model, effort, "", false)
+}
+
+// SetModelThinkingAndHarness 原子持久化会话的模型 ID、思考档位以及（在 updateHarness 为 true 时）绑定的执行引擎 ID。
+func (s *Store) SetModelThinkingAndHarness(ctx context.Context, sessionID, model, effort, harnessID string, updateHarness bool) (Summary, error) {
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
 		if model != "" {
 			summary.Model = model
@@ -112,14 +115,15 @@ func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effor
 		if effort != "" {
 			summary.ThinkingEffort = effort
 		}
+		if updateHarness {
+			summary.HarnessID = strings.TrimSpace(harnessID)
+		}
 	})
 }
 
 // SetHarnessID 持久化会话绑定的执行引擎插件 ID（不改变 updatedAt）。
 func (s *Store) SetHarnessID(ctx context.Context, sessionID, harnessID string) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.HarnessID = strings.TrimSpace(harnessID)
-	})
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) { summary.HarnessID = strings.TrimSpace(harnessID) })
 }
 
 // Delete 永久删除单个会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
@@ -329,13 +333,7 @@ func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, e
 		s.mu.Unlock()
 		return nil, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
 	}
-	roots := make([]string, 0, len(rows.Values))
-	for _, r := range rows.Values {
-		if id, ok := r[0].(string); ok && id != "" {
-			roots = append(roots, id)
-		}
-	}
-	ids, err := s.deleteSessionsWithChildrenLocked(ctx, roots)
+	ids, err := s.deleteSessionsWithChildrenLocked(ctx, scanSessionIDs(rows.Values))
 	s.mu.Unlock()
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
@@ -346,6 +344,16 @@ func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, e
 	return ids, nil
 }
 
+func scanSessionIDs(rows [][]any) []string {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if id, ok := row[0].(string); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的会话及其子会话，返回被删 ID 列表并触发 OnDeleted。
 func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
 	s.mu.Lock()
@@ -354,13 +362,7 @@ func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]st
 		s.mu.Unlock()
 		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
 	}
-	roots := make([]string, 0, len(rows.Values))
-	for _, row := range rows.Values {
-		if id, ok := row[0].(string); ok && id != "" {
-			roots = append(roots, id)
-		}
-	}
-	ids, err := s.deleteSessionsWithChildrenLocked(ctx, roots)
+	ids, err := s.deleteSessionsWithChildrenLocked(ctx, scanSessionIDs(rows.Values))
 	s.mu.Unlock()
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)

@@ -356,41 +356,19 @@ func (a *app) makeSyncOpenPanelsWithBarrier() func(bool) {
 }
 
 func (a *app) executeDeliveryUndoWithBarrier() {
-	s := &a.App
-	if req := s.AgentRuntime.Workflow.UndoConfirm; req != nil && strings.TrimSpace(req.CWD) != "" && a.turns != nil {
-		var paths []string
-		if p := strings.TrimSpace(req.Single); p != "" {
-			paths = []string{p}
-		} else if mgr := s.AgentRuntime.Workflow.FileChanges; mgr != nil && mgr.Store != nil {
-			for _, id := range req.ChangeIDs {
-				if rec, err := mgr.Store.Load(req.SessionID, id); err == nil && rec.Path != "" {
-					paths = append(paths, rec.Path)
-				}
-			}
-		}
-		a.turns.SyncBarrier().OnWorkspaceMutated(req.CWD, paths...)
-	}
-	turnhost.ExecuteDeliveryUndo(s, &a.turnHost)
+	turnhost.ExecuteDeliveryUndo(&a.App, &a.turnHost)
 }
 
 func (a *app) executeRevertWithFilesWithBarrier(undoFiles bool) {
-	s := &a.App
-	if undoFiles && a.turns != nil {
-		if st := s.AgentRuntime.Workflow.RevertModal; st != nil && !st.Checking && !st.Submitting && strings.TrimSpace(st.CWD) != "" {
-			var paths []string
-			for _, f := range st.Plan.Files {
-				if p := strings.TrimSpace(f.Path); p != "" {
-					paths = append(paths, p)
-				}
-			}
-			a.turns.SyncBarrier().OnWorkspaceMutated(st.CWD, paths...)
-		}
+	turnhost.ExecuteRevertWithFiles(&a.App, &a.turnHost, undoFiles, a.turns.StartTurn)
+}
+
+func (a *app) notifyWorkspaceMutated(cwd string, paths ...string) {
+	if a != nil && a.turns != nil && strings.TrimSpace(cwd) != "" {
+		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
 	}
-	turnhost.ExecuteRevertWithFiles(s, &a.turnHost, undoFiles, a.turns.StartTurn)
 }
 
 func (a *app) notifyBranchWorkspaceMutated(cwd string) {
-	if a != nil && a.turns != nil && strings.TrimSpace(cwd) != "" {
-		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, ".git/HEAD")
-	}
+	a.notifyWorkspaceMutated(cwd, ".git/HEAD")
 }

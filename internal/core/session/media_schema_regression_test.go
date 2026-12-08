@@ -244,3 +244,80 @@ func TestExportMarkdownIncludesToolSummaryAndNonImageAttachment(t *testing.T) {
 		t.Fatalf("Markdown 导出应包含工具调用摘要，got:\n%s", md)
 	}
 }
+
+func TestGarbageCollectMediaProtectsImportedFileAttachmentsAndQueueFileRefs(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	store, err := Open(ctx, filepath.Join(tmp, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	mediaDir := filepath.Join(tmp, "session-media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-5 * time.Minute)
+	msgCopy := filepath.Join(mediaDir, "imported-msg.pdf")
+	queuePathCopy := filepath.Join(mediaDir, "imported-queue.txt")
+	queueURICopy := filepath.Join(mediaDir, "imported-uri.log")
+	orphanFile := filepath.Join(mediaDir, "orphan-doc.txt")
+	for _, f := range []string{msgCopy, queuePathCopy, queueURICopy, orphanFile} {
+		if err := os.WriteFile(f, []byte("payload"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(f, oldTime, oldTime)
+	}
+
+	s1, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, s1.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "check doc"}},
+		Attachments: []llm.FileAttachment{
+			{Name: "doc.pdf", Path: msgCopy, Kind: "file"},
+			{Name: "ws.txt", Path: "/workspace/ws.txt", Kind: "text"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	qItem, err := store.Enqueue(ctx, s1.ID, QueueItem{
+		Text: "follow up",
+		FileRefs: []llm.FileAttachment{
+			{Name: "note.txt", Path: queuePathCopy, Kind: "text"},
+			{Name: "app.log", Path: "media://_session/imported-uri.log", Kind: "text"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// GC 必须保留消息 Attachments 与队列 FileRefs 指向的 session-media 副本，仅清理孤儿文件。
+	removed, err := store.GarbageCollectMedia(ctx, mediaDir, nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("应仅删除 1 个孤儿文件，got removed=%d err=%v", removed, err)
+	}
+	for _, mustKeep := range []string{msgCopy, queuePathCopy, queueURICopy} {
+		if _, err := os.Stat(mustKeep); err != nil {
+			t.Fatalf("仍在引用中的导入普通附件副本不得被 GC 误删：%s err=%v", mustKeep, err)
+		}
+	}
+	if _, err := os.Stat(orphanFile); !os.IsNotExist(err) {
+		t.Fatalf("孤儿文件应被清理：%s", orphanFile)
+	}
+
+	// 移除队列项并删除会话后，三份副本全部释放并被 GC 清理。
+	if err := store.RemoveQueueItem(ctx, s1.ID, qItem.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, s1.ID); err != nil {
+		t.Fatal(err)
+	}
+	removed2, err := store.GarbageCollectMedia(ctx, mediaDir, nil)
+	if err != nil || removed2 != 3 {
+		t.Fatalf("引用全部移除后应回收 3 份导入副本，got removed=%d err=%v", removed2, err)
+	}
+}

@@ -26,6 +26,11 @@ type pendingFileWrite struct {
 	unknown bool
 }
 
+type toolPathKey struct {
+	toolCallID string
+	canonPath  string
+}
+
 // FileObserver 管理单轮外部引擎执行的并发锁占位、Git 脏区对比、非 Git 工具采样与 v2.2 标准文件事件快照。
 type FileObserver struct {
 	fcMgr                   *filechanges.Manager
@@ -37,6 +42,7 @@ type FileObserver struct {
 	lastAfterStatByPath     map[string]*filechanges.FileIdentity
 	pendingPreSnaps         map[string][]filechanges.PreWriteSnapshot
 	pendingFileWrites       map[string]pendingFileWrite
+	recordedToolPaths       map[toolPathKey]struct{}
 	pendingPreCount         int
 	pendingPreBytes         int64
 }
@@ -82,7 +88,32 @@ func (o *FileObserver) Close() {
 		o.releasePrompt()
 		o.releasePrompt = nil
 	}
-	o.pendingPreSnaps, o.pendingFileWrites, o.pendingPreCount, o.pendingPreBytes = nil, nil, 0, 0
+	o.pendingPreSnaps, o.pendingFileWrites, o.recordedToolPaths, o.pendingPreCount, o.pendingPreBytes = nil, nil, nil, 0, 0
+}
+
+func (o *FileObserver) claimToolPath(toolCallID, statKey string) bool {
+	cid := strings.TrimSpace(toolCallID)
+	if cid == "" || statKey == "" {
+		return true
+	}
+	if o.recordedToolPaths == nil {
+		o.recordedToolPaths = map[toolPathKey]struct{}{}
+	}
+	k := toolPathKey{toolCallID: cid, canonPath: statKey}
+	if _, dup := o.recordedToolPaths[k]; dup {
+		return false
+	}
+	o.recordedToolPaths[k] = struct{}{}
+	return true
+}
+
+func (o *FileObserver) hasClaimedToolPath(toolCallID, statKey string) bool {
+	cid := strings.TrimSpace(toolCallID)
+	if cid == "" || statKey == "" || o.recordedToolPaths == nil {
+		return false
+	}
+	_, ok := o.recordedToolPaths[toolPathKey{toolCallID: cid, canonPath: statKey}]
+	return ok
 }
 
 // RecordToolStartIfNeeded 在非 Git 目录下为 edit/write 类工具提前采样写前磁盘状态。
@@ -180,6 +211,9 @@ func (o *FileObserver) RecordFileChanged(ev pluginapi.EngineTurnEvent) {
 	}
 	canon := workspace.ExpandAndAbs(o.cwd, rawPath)
 	statKey := cmp.Or(workspace.Canonical(canon), canon)
+	if !o.claimToolPath(ev.ToolCallID, statKey) {
+		return
+	}
 	pending, hasPending := o.pendingFileWrites[statKey]
 	if hasPending {
 		delete(o.pendingFileWrites, statKey)
@@ -206,21 +240,26 @@ func (o *FileObserver) RecordToolResultIfNeeded(tr llm.Content, preState plugina
 		o.lastAfterStatByPath = map[string]*filechanges.FileIdentity{}
 	}
 	var explicitCanon string
+	callID := strings.TrimSpace(tr.ToolUseID)
 	if rawPath := strings.TrimSpace(tr.DiffPath); rawPath != "" && (preState != "" || tr.DiffOld != "" || tr.DiffNew != "") {
 		explicitCanon = workspace.ExpandAndAbs(o.cwd, rawPath)
 		statKey := cmp.Or(workspace.Canonical(explicitCanon), explicitCanon)
-		pending, hasPending := o.pendingFileWrites[statKey]
-		if hasPending {
-			delete(o.pendingFileWrites, statKey)
-		}
-		if ref := o.recordEventChange(rawPath, explicitCanon, statKey, tr.DiffOld, tr.DiffNew, preState, pending, hasPending); ref != nil {
-			o.nonGitRefs = append(o.nonGitRefs, ref)
+		if o.claimToolPath(callID, statKey) {
+			pending, hasPending := o.pendingFileWrites[statKey]
+			if hasPending {
+				delete(o.pendingFileWrites, statKey)
+			}
+			if ref := o.recordEventChange(rawPath, explicitCanon, statKey, tr.DiffOld, tr.DiffNew, preState, pending, hasPending); ref != nil {
+				o.nonGitRefs = append(o.nonGitRefs, ref)
+			}
 		}
 	}
 	for _, pre := range preSnaps {
-		if explicitCanon != "" && pre.CanonPath == explicitCanon {
+		preKey := cmp.Or(workspace.Canonical(pre.CanonPath), pre.CanonPath)
+		if (explicitCanon != "" && pre.CanonPath == explicitCanon) || o.hasClaimedToolPath(callID, preKey) {
 			continue
 		}
+		o.claimToolPath(callID, preKey)
 		if ref := filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pre, o.lastAfterStatByPath); ref != nil {
 			o.nonGitRefs = append(o.nonGitRefs, ref)
 		}
@@ -252,13 +291,13 @@ func (o *FileObserver) recordEventChange(
 
 	switch state {
 	case pluginapi.EngineFilePreImageMissing:
-		after, warn := readVerifiedDiskContent(canon, diffNew, false)
+		after, warn := readVerifiedAfter(canon, diffNew)
 		if warn != "" {
 			return &llm.FileChangeRef{Warning: warn}
 		}
 		return o.commitNonGitWrite(canon, statKey, nil, nil, after)
 	case pluginapi.EngineFilePreImageEmpty:
-		after, warn := readVerifiedDiskContent(canon, diffNew, false)
+		after, warn := readVerifiedAfter(canon, diffNew)
 		if warn != "" {
 			return &llm.FileChangeRef{Warning: warn}
 		}
@@ -268,6 +307,11 @@ func (o *FileObserver) recordEventChange(
 		return o.recordDeletedOrEmptiedChange(canon, statKey, disp, diffOld, diffNew, beforeStat, pending, hasPending)
 	case pluginapi.EngineFilePreImagePresent:
 		if hasPending && !pending.unknown {
+			if diffNew != "" {
+				if _, warn := readVerifiedAfter(canon, diffNew); warn != "" {
+					return &llm.FileChangeRef{Warning: warn}
+				}
+			}
 			return filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pending.snap, o.lastAfterStatByPath)
 		}
 		if diffOld == "" {
@@ -276,7 +320,7 @@ func (o *FileObserver) recordEventChange(
 		if warn := validateDiffText(diffOld); warn != "" {
 			return &llm.FileChangeRef{Warning: warn}
 		}
-		after, warn := readVerifiedDiskContent(canon, diffNew, diffNew != "")
+		after, warn := readVerifiedAfter(canon, diffNew)
 		if warn != "" {
 			return &llm.FileChangeRef{Warning: warn}
 		}
@@ -316,7 +360,7 @@ func (o *FileObserver) recordDeletedOrEmptiedChange(
 		}
 		return ref
 	}
-	after, warn := readVerifiedDiskContent(canon, diffNew, false)
+	after, warn := readVerifiedAfter(canon, diffNew)
 	if warn != "" {
 		return &llm.FileChangeRef{Warning: warn}
 	}
@@ -349,7 +393,7 @@ func (o *FileObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 			refs = append(refs, promoted)
 		}
 	}
-	o.pendingPreSnaps, o.pendingFileWrites, o.pendingPreCount, o.pendingPreBytes = nil, nil, 0, 0
+	o.pendingPreSnaps, o.pendingFileWrites, o.recordedToolPaths, o.pendingPreCount, o.pendingPreBytes = nil, nil, nil, 0, 0
 	refs = append(refs, o.nonGitRefs...)
 	return mergeFileChangeRefs(refs...)
 }

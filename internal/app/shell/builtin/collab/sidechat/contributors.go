@@ -215,16 +215,14 @@ func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) boo
 	}
 
 	var picked *session.QueueItem
+	var srcView *state.SessionView
+	fromStoreOnly := false
 	if v := p.app.Views[pid]; v != nil {
-		for i, it := range v.Queue {
+		for _, it := range v.Queue {
 			if it.ID == itemID {
 				cp := it
 				picked = &cp
-				if p.shellHost.RemoveQueueItem != nil {
-					p.shellHost.RemoveQueueItem(v, itemID)
-				} else {
-					v.Queue = append(v.Queue[:i], v.Queue[i+1:]...)
-				}
+				srcView = v
 				break
 			}
 		}
@@ -235,7 +233,7 @@ func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) boo
 				if it.ID == itemID {
 					cp := it
 					picked = &cp
-					_ = p.app.RT.Store.RemoveQueueItem(context.Background(), pid, itemID)
+					fromStoreOnly = true
 					break
 				}
 			}
@@ -248,6 +246,9 @@ func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) boo
 	tr := msgFor(locales.Messages{})
 	tab, targetSideID, err := p.activateSidePanelTab(pid, false, true, tr)
 	if err != nil || targetSideID == "" {
+		if err != nil {
+			p.notifyErrorToast(err.Error())
+		}
 		return false
 	}
 
@@ -256,7 +257,24 @@ func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) boo
 	if text == "" {
 		text = picked.Text
 	}
-	p.sendToSessionView(targetSideID, text, atts, nil)
+	if !p.sendToSessionView(targetSideID, text, atts, nil) {
+		return false
+	}
+	// 仅在目标侧聊确认受理后再移除源队列项，防止目标侧聊拒发（如外部引擎已卸载）时永久丢消息。
+	if srcView != nil {
+		if p.shellHost.RemoveQueueItem != nil {
+			p.shellHost.RemoveQueueItem(srcView, itemID)
+		} else {
+			for i, it := range srcView.Queue {
+				if it.ID == itemID {
+					srcView.Queue = append(srcView.Queue[:i], srcView.Queue[i+1:]...)
+					break
+				}
+			}
+		}
+	} else if fromStoreOnly && p.app.RT.Store != nil {
+		_ = p.app.RT.Store.RemoveQueueItem(context.Background(), pid, itemID)
+	}
 	if tab != nil {
 		p.childPane.FocusComposer(sideChatPaneID(tab.Id))
 	}

@@ -191,6 +191,9 @@ func (s *Store) Update(task Task) (Task, error) {
 	updated.Prompt = task.Prompt
 	updated.ProjectID = task.ProjectID
 	updated.CWD = task.CWD
+	if task.AgentID != "" {
+		updated.AgentID = task.AgentID
+	}
 	updated.Enabled = task.Enabled
 	updated.Kind = task.Kind
 	updated.DailyTime = task.DailyTime

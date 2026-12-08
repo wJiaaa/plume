@@ -281,16 +281,20 @@ func (m *Manager) HandleCapability(ctx context.Context, req capgate.Request) (js
 	switch req.Action {
 	case "resolve":
 		return runJSONAction(req.Payload, func(in ResolveRequest) (ResolveResult, error) {
-			if err := checkCallerBinaryGrant(req.Caller, in.Binary); err != nil {
+			hints, err := checkCallerBinaryGrant(req.Caller, in.Binary)
+			if err != nil {
 				return ResolveResult{}, err
 			}
+			in.SearchHints = hints
 			return m.Resolve(in)
 		})
 	case "spawn":
 		return runJSONAction(req.Payload, func(in SpawnRequest) (SpawnResult, error) {
-			if err := checkCallerBinaryGrant(req.Caller, in.Binary); err != nil {
+			hints, err := checkCallerBinaryGrant(req.Caller, in.Binary)
+			if err != nil {
 				return SpawnResult{}, err
 			}
+			in.SearchHints = hints
 			return m.Spawn(ctx, pluginID, in)
 		})
 	case "write":
@@ -359,20 +363,20 @@ func (m *Manager) requireOwnedProc(ctx context.Context, pluginID, procID, action
 	return entry.proc, nil
 }
 
-func checkCallerBinaryGrant(caller capgate.CallerIdentity, binary string) error {
+func checkCallerBinaryGrant(caller capgate.CallerIdentity, binary string) ([]pluginapi.BinarySearchHint, error) {
 	if !pluginapi.IsValidAllowedBinaryName(binary) {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid or disallowed binary name %q", binary))
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid or disallowed binary name %q", binary))
 	}
 	for _, g := range caller.Capabilities {
 		if g.Name != pluginapi.CapProcessStdio {
 			continue
 		}
 		if slices.ContainsFunc(g.Binaries, func(a string) bool { return strings.EqualFold(a, binary) }) {
-			return nil
+			return slices.Clone(g.SearchHints), nil
 		}
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("binary %q is not in process.stdio allowlist", binary))
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("binary %q is not in process.stdio allowlist", binary))
 	}
-	return pluginapi.NewError(pluginapi.CodePermissionDenied, "capability process.stdio is not granted")
+	return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "capability process.stdio is not granted")
 }
 
 func runJSONAction[Req any, Res any](raw json.RawMessage, fn func(Req) (Res, error)) (json.RawMessage, error) {

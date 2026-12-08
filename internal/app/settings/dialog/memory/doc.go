@@ -306,15 +306,16 @@ func (l Labels) Resolve() Labels {
 
 // Host 注入记忆存储、项目工作区与外部动作回调（零 *state.App 耦合）。
 type Host struct {
-	Store             *corememory.Store
-	WorkspaceDir      string
-	Projects          []ProjectChoice
-	Reduced           bool
-	Labels            Labels
-	Icons             Icons
-	OnOpenPath        func(path string)
-	OnSettingsChanged func(cfg corememory.Settings)
-	OnChanged         func()
+	Store                       *corememory.Store
+	WorkspaceDir                string
+	Projects                    []ProjectChoice
+	Reduced                     bool
+	AutoSummarizeDisabledReason string
+	Labels                      Labels
+	Icons                       Icons
+	OnOpenPath                  func(path string)
+	OnSettingsChanged           func(cfg corememory.Settings)
+	OnChanged                   func()
 }
 
 // CommandDiagnosticsHost 注入命令增强只读诊断片段所需的数据源、缓存 TTL 与可选目录打开回调。
