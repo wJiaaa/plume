@@ -6,7 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"unicode"
 
 	s "github.com/egoist/mygo/style"
@@ -31,16 +31,15 @@ type EngineMeta struct {
 // MetaResolver 按外部引擎标识（AgentID / EngineID / PluginID）动态解析其展示元数据。
 type MetaResolver func(provider string) (EngineMeta, bool)
 
-var (
-	metaResolverMu sync.RWMutex
-	metaResolver   MetaResolver
-)
+var metaResolver atomic.Pointer[MetaResolver]
 
 // SetMetaResolver 线程安全地注入外部引擎展示元数据解析器（传 nil 清空为纯通用回退）。
 func SetMetaResolver(fn MetaResolver) {
-	metaResolverMu.Lock()
-	metaResolver = fn
-	metaResolverMu.Unlock()
+	if fn == nil {
+		metaResolver.Store(nil)
+		return
+	}
+	metaResolver.Store(&fn)
 }
 
 // StaticMetaResolver 基于给定的引擎元数据快照构造大小写不敏感查找器，匹配优先级为 AgentID > EngineID > PluginID。
@@ -108,11 +107,8 @@ func MetaFromComposerModels(models []pane.ComposerModel, provider string) (Engin
 
 // ResolveMeta 查询已注入的元数据解析器，未命中时对原始标识执行通用人类可读化回退。
 func ResolveMeta(provider string) EngineMeta {
-	metaResolverMu.RLock()
-	fn := metaResolver
-	metaResolverMu.RUnlock()
-	if fn != nil {
-		if meta, ok := fn(provider); ok {
+	if ptr := metaResolver.Load(); ptr != nil && *ptr != nil {
+		if meta, ok := (*ptr)(provider); ok {
 			meta.DisplayName = cmp.Or(strings.TrimSpace(meta.DisplayName), humanizeProviderSlug(provider))
 			meta.Icon = strings.TrimSpace(meta.Icon)
 			return meta

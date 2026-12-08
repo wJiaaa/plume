@@ -73,12 +73,9 @@ func (t *Controller) TurnEngineFor(
 		)
 		if t != nil && t.App != nil {
 			rt = t.App.RT
-			dataDir = t.App.DataDir
 			if rt != nil {
 				fcMgr = rt.FileChanges
-				if dataDir == "" {
-					dataDir = rt.DataDir
-				}
+				dataDir = rt.DataDir
 			}
 		}
 		return turnengine.NewPluginTurnEngine(turnengine.PluginEngineConfig{

@@ -288,6 +288,65 @@ func TestBudgetWatcherAsyncNonDeadlockingSteerWithTimeout(t *testing.T) {
 	w2.Wait()
 }
 
+func TestBudgetWatcherConcurrentObserveCloseWaitRace(t *testing.T) {
+	for range 32 {
+		var steerCalls atomic.Int32
+		w := NewBudgetWatcher(BudgetWatcherConfig{
+			ParentCtx:    context.Background(),
+			SoftLimit:    2,
+			SteerTimeout: 50 * time.Millisecond,
+			SteerFn: func(ctx context.Context, _ string) error {
+				steerCalls.Add(1)
+				return ctx.Err()
+			},
+		})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				w.ObserveStep()
+				_ = w.Triggered()
+				_ = w.Steps()
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.Close()
+			w.Close()
+		}()
+		wg.Wait()
+		w.Wait()
+		if got := steerCalls.Load(); got > 1 {
+			t.Fatalf("expected steer to fire at most once, got %d", got)
+		}
+	}
+}
+
+func TestSessionSyncBarrierDirtyMirrorConcurrentRace(t *testing.T) {
+	ws := t.TempDir()
+	barrier := NewSessionSyncBarrier(SyncBarrierDeps{})
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 40 {
+				if id%2 == 0 {
+					barrier.OnWorkspaceMutated(ws, "a.go", "b.go")
+				} else {
+					snap := barrier.PeekDirty(ws)
+					if len(snap) > 0 && i%2 == 0 {
+						barrier.ConsumeDirtyIfAccepted(ws, snap)
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
 type runnerWithRegistry struct {
 	*testRunner
 	reg *extproviders.AgentRegistry

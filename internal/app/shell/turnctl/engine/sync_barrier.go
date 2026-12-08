@@ -6,7 +6,6 @@ import (
 	"context"
 	"log"
 	"strings"
-	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -31,7 +30,7 @@ type SyncBarrierDeps struct {
 // SessionSyncBarrier 统一协调会话删除、工作区变更、截断与分叉四类外部引擎同步屏障。
 type SessionSyncBarrier struct {
 	deps        SyncBarrierDeps
-	dirtyMu     sync.Mutex
+	dirtyGate   chan struct{}
 	dirtyMirror *statewf.WorkspaceDirtyTracker
 }
 
@@ -39,8 +38,18 @@ type SessionSyncBarrier struct {
 func NewSessionSyncBarrier(deps SyncBarrierDeps) *SessionSyncBarrier {
 	return &SessionSyncBarrier{
 		deps:        deps,
+		dirtyGate:   make(chan struct{}, 1),
 		dirtyMirror: statewf.NewWorkspaceDirtyTracker(),
 	}
+}
+
+func (b *SessionSyncBarrier) withDirtyMirror(fn func(*statewf.WorkspaceDirtyTracker)) {
+	if b == nil || b.dirtyGate == nil || b.dirtyMirror == nil {
+		return
+	}
+	b.dirtyGate <- struct{}{}
+	defer func() { <-b.dirtyGate }()
+	fn(b.dirtyMirror)
 }
 
 func (b *SessionSyncBarrier) runner() Runner {
@@ -125,9 +134,9 @@ func (b *SessionSyncBarrier) OnWorkspaceMutated(cwd string, paths ...string) {
 		b.deps.App.AgentRuntime.Workflow.EnsureInit()
 		b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.MarkDirty(cwd, paths...)
 	}
-	b.dirtyMu.Lock()
-	b.dirtyMirror.MarkDirty(cwd, paths...)
-	b.dirtyMu.Unlock()
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
+		m.MarkDirty(cwd, paths...)
+	})
 }
 
 // PeekDirty 线程安全地返回目标规范化 CWD 当前待同步的脏路径副本（不消标）。
@@ -135,9 +144,10 @@ func (b *SessionSyncBarrier) PeekDirty(cwd string) []string {
 	if b == nil || strings.TrimSpace(cwd) == "" {
 		return nil
 	}
-	b.dirtyMu.Lock()
-	snap := b.dirtyMirror.PeekDirty(cwd)
-	b.dirtyMu.Unlock()
+	var snap []string
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
+		snap = m.PeekDirty(cwd)
+	})
 	if len(snap) > 0 {
 		return snap
 	}
@@ -155,9 +165,10 @@ func (b *SessionSyncBarrier) ConsumeDirtyIfAccepted(cwd string, snapshot []strin
 	if b == nil || strings.TrimSpace(cwd) == "" || len(snapshot) == 0 {
 		return false
 	}
-	b.dirtyMu.Lock()
-	consumed := b.dirtyMirror.ConsumeIfAccepted(cwd, snapshot)
-	b.dirtyMu.Unlock()
+	var consumed bool
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
+		consumed = m.ConsumeIfAccepted(cwd, snapshot)
+	})
 	if b.deps.App != nil {
 		app := b.deps.App
 		rt := b.runtime()

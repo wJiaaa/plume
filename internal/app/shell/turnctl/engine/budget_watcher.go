@@ -4,7 +4,6 @@ package engine
 import (
 	"cmp"
 	"context"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +13,12 @@ import (
 const (
 	defaultBudgetSteerTimeout = 5 * time.Second
 	defaultBudgetSteerPrompt  = "You are approaching the step budget limit for this turn. Wrap up remaining work and summarize your final response concisely."
+)
+
+const (
+	budgetStateIdle int32 = iota
+	budgetStateTriggered
+	budgetStateClosed
 )
 
 // BudgetWatcherConfig 配置单轮步数软上限守卫的阈值、异步超时与插话回调。
@@ -34,10 +39,9 @@ type BudgetWatcher struct {
 	prompt    string
 	steerFn   func(ctx context.Context, prompt string) error
 	steps     atomic.Int64
-	triggered atomic.Bool
+	state     atomic.Int32
 	closed    atomic.Bool
-	mu        sync.Mutex
-	wg        sync.WaitGroup
+	done      chan struct{}
 }
 
 // NewBudgetWatcher 构造步数软上限守卫；当 SoftLimit <= 0 或 SteerFn == nil 时返回 nil（安全空操作）。
@@ -58,6 +62,7 @@ func NewBudgetWatcher(cfg BudgetWatcherConfig) *BudgetWatcher {
 		timeout:   timeout,
 		prompt:    cmp.Or(cfg.Prompt, defaultBudgetSteerPrompt),
 		steerFn:   cfg.SteerFn,
+		done:      make(chan struct{}),
 	}
 }
 
@@ -80,19 +85,12 @@ func (w *BudgetWatcher) ObserveStep() {
 	if int(w.steps.Add(1)) < w.softLimit {
 		return
 	}
-	if !w.triggered.CompareAndSwap(false, true) {
+	if !w.state.CompareAndSwap(budgetStateIdle, budgetStateTriggered) {
 		return
 	}
-	w.mu.Lock()
-	if w.closed.Load() {
-		w.mu.Unlock()
-		return
-	}
-	w.wg.Add(1)
-	w.mu.Unlock()
 
 	go func() {
-		defer w.wg.Done()
+		defer close(w.done)
 		steerCtx, cancel := context.WithTimeout(w.ctx, w.timeout)
 		defer cancel()
 		// 预算提示插话属尽力软引导；拒绝或超时不影响主回合继续收尾。
@@ -102,7 +100,7 @@ func (w *BudgetWatcher) ObserveStep() {
 
 // Triggered 报告本轮是否已触发过软上限异步插话。
 func (w *BudgetWatcher) Triggered() bool {
-	return w != nil && w.triggered.Load()
+	return w != nil && w.state.Load() == budgetStateTriggered
 }
 
 // Steps 返回目前已观测到的步数计数。
@@ -118,16 +116,17 @@ func (w *BudgetWatcher) Close() {
 	if w == nil {
 		return
 	}
-	w.mu.Lock()
+	if w.state.CompareAndSwap(budgetStateIdle, budgetStateClosed) {
+		close(w.done)
+	}
 	w.closed.Store(true)
-	w.mu.Unlock()
 	w.cancel()
 }
 
 // Wait 等待已派发的异步 SteerTurn 协程退出（用于测试确定性收敛）。
 func (w *BudgetWatcher) Wait() {
-	if w == nil {
+	if w == nil || w.state.Load() != budgetStateTriggered {
 		return
 	}
-	w.wg.Wait()
+	<-w.done
 }
