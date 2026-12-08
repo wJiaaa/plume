@@ -19,6 +19,7 @@ type Host struct {
 	NotifyPopoutWindows               func()
 	SetGateway                        func(gateway magpie.Gateway)
 	SyncSessionModelAndEffortOnSwitch func()
+	ExternalEngines                   *ExternalEngineSource
 }
 
 func (h *Host) orEmpty() *Host {

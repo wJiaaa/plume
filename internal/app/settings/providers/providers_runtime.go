@@ -2,10 +2,11 @@
 package providers
 
 import (
-	"plume/internal/app/state/kit"
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
@@ -83,82 +84,30 @@ func (a *view) allDisplayProviders() []llm.ProviderConfig {
 	return out
 }
 
-// rebuildModels 合并已启用的用户供应商模型、ChatGPT 订阅通道模型与已连接且启用的 Magpie 网关模型到全局 a.models。
+// rebuildModels 单向合成直连真 API 供应商模型（含 ChatGPT、真 API 插件与 Magpie 网关）及 AgentRegistry 外部引擎模型到全局 a.Models。
 func (a *view) rebuildModels() {
 	a.Models = nil
-	appendProviderModels := func(list []llm.ProviderConfig) {
-		for _, p := range list {
-			if !p.Enabled {
+	seen := make(map[string]struct{})
+	hostCaps := defaultHostModelCapabilities()
+	hostTools := enginecaps.AllNativeToolGroups()
+	appendAll := func(items []state.ComposerModel) {
+		for _, m := range items {
+			if m.Id == "" {
 				continue
 			}
-			for _, m := range p.Models {
-				if llm.IsImageModel(m) {
-					continue
-				}
-				display := m.Name
-				if display == "" {
-					display = m.ModelID
-				}
-				a.Models = append(a.Models, state.ComposerModel{
-					Id:               p.ID + "/" + m.ModelID,
-					ProviderID:       p.ID,
-					ModelID:          m.ModelID,
-					Name:             display,
-					Provider:         p.Name,
-					Window:           kit.FormatWindow(m.ContextWindow),
-					ContextTokens:    m.ContextWindow,
-					Api:              p.API,
-					BaseURL:          p.BaseURL,
-					ApiKey:           p.APIKey,
-					MaxOutputTokens:  m.MaxOutputTokens,
-					SupportsThinking: m.SupportsThinking,
-					ThinkingOptions:  llm.ModelThinkingOptions(m.SupportsThinking, m.ThinkingOptions),
-					SupportsImages:   m.SupportsImages,
-					SupportsTools:    m.SupportsTools,
-					Route:            p.Route,
-					ManagedBy:        p.ManagedBy,
-				})
+			if _, dup := seen[m.Id]; dup {
+				continue
 			}
+			seen[m.Id] = struct{}{}
+			a.Models = append(a.Models, m)
 		}
 	}
 	chatgptList := a.chatgptDisplayProviders()
-	appendProviderModels(a.Providers)
-	appendProviderModels(chatgptList)
-	appendProviderModels(a.uniquePluginProviders(chatgptList))
-
-	if a.Gateway.Connected && a.Gateway.IsEnabled() {
-		name := strings.TrimSpace(a.Gateway.Name)
-		if name == "" {
-			name = "Magpie"
-		}
-		magpieAPI := llm.APIFormat(strings.TrimSpace(a.Gateway.API))
-		if !llm.IsValidAPIFormat(magpieAPI) {
-			magpieAPI = llm.APIAnthropicMessages
-		}
-		for _, model := range a.Gateway.Models {
-			if llm.IsImageModel(llm.ProviderModel{ModelID: model.ID}) {
-				continue
-			}
-			a.Models = append(a.Models, state.ComposerModel{
-				Id:               "magpie/" + model.ID,
-				ProviderID:       MagpieVirtualProviderID,
-				ModelID:          model.ID,
-				Name:             model.Name,
-				Provider:         name,
-				Window:           kit.FormatWindow(model.Context),
-				ContextTokens:    model.Context,
-				Api:              magpieAPI,
-				BaseURL:          a.Gateway.BaseURL,
-				ApiKey:           a.Gateway.APIKey,
-				MaxOutputTokens:  llm.DefaultMaxOutputTokens,
-				SupportsThinking: true,
-				ThinkingOptions:  llm.DefaultThinkingOptions(),
-				SupportsImages:   true,
-				SupportsTools:    true,
-				ManagedBy:        "Magpie",
-			})
-		}
-	}
+	appendAll(buildDirectProviderComposerModels(a.Providers, hostCaps, hostTools))
+	appendAll(buildDirectProviderComposerModels(chatgptList, hostCaps, hostTools))
+	appendAll(buildDirectProviderComposerModels(a.uniquePluginProviders(chatgptList), hostCaps, hostTools))
+	appendAll(buildMagpieComposerModels(a.Gateway, hostCaps, hostTools))
+	appendAll(a.collectExternalEngineModels())
 
 	a.ModelIdx = a.ModelIndexByID(a.Prefs.Model)
 	if a.ModelIdx < 0 && a.Gateway.DefaultModel != "" && a.Gateway.IsEnabled() {
@@ -175,13 +124,16 @@ func (a *view) rebuildModels() {
 	a.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 }
 
-// createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。
-// Magpie 网关模型继续走 a.newModel，保证已有测试替身与行为完全兼容。
+// createTurnModel 根据当前模型所属供应商与协议构造对应的直连真 API agent.Model 客户端。
+// 非直连模型（如外部 own_models CLI 引擎）直接返回 nil，绝不误建 HTTP 客户端。
 func (a *view) createTurnModel(model state.ComposerModel) agent.Model {
-	if model.Route == llm.ProviderRoutePluginEngine {
+	if !enginecaps.CanDirectAPI(model) {
 		return nil
 	}
 	if model.ProviderID == MagpieVirtualProviderID || model.ManagedBy == "Magpie" {
+		if a.NewModel == nil {
+			return nil
+		}
 		return a.NewModel(a.Gateway, model.ModelID)
 	}
 	if a.NewProviderModel != nil {

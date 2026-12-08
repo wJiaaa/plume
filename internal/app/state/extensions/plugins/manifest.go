@@ -110,6 +110,21 @@ func IsValidBuiltinID(id string) bool {
 	return true
 }
 
+// PluginEngineOverview 描述外部智能体引擎插件在设置页展示的探测摘要与强制重探回调。
+type PluginEngineOverview struct {
+	AgentID      string
+	EngineID     string
+	DisplayName  string
+	ModelMode    string // "own_models" | "host_models"
+	Status       string // "ready" | "idle" | "error"
+	ModelCount   int
+	CommandCount int
+	FromCache    bool
+	LastError    string
+	// Refresh 触发跳过缓存的强制 CLI 与模型探测（Force:true），完成后在主线程回调 onDone。
+	Refresh func(onDone func(err error))
+}
+
 // PluginOverview 是设置页与诊断面板消费的统一只读插件目录条目（覆盖内置与外部插件）。
 type PluginOverview struct {
 	ID                string
@@ -129,6 +144,7 @@ type PluginOverview struct {
 	ToolCount         int
 	SoftDeps          []string
 	Capabilities      []string
+	Engines           []PluginEngineOverview
 }
 
 // PluginPrefStore 为单个内置插件提供隔离的 JSON 配置读写句柄。

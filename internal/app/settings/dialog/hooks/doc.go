@@ -40,6 +40,7 @@ type Icons struct {
 	Approve *ui.SVG
 	Reject  *ui.SVG
 	Alert   *ui.SVG
+	Info    *ui.SVG
 	Shield  *ui.SVG
 	Refresh *ui.SVG
 }
@@ -63,6 +64,7 @@ func (ic Icons) Resolve() Icons {
 		Approve: pick(ic.Approve, icons.CheckCircle),
 		Reject:  pick(ic.Reject, icons.XCircle),
 		Alert:   pick(ic.Alert, icons.CircleAlert),
+		Info:    pick(ic.Info, icons.Info),
 		Shield:  pick(ic.Shield, icons.ShieldAlert),
 		Refresh: pick(ic.Refresh, icons.RefreshCw),
 	}
@@ -85,14 +87,16 @@ type Labels struct {
 	ShowAllEvents      string
 	ShowConfiguredOnly string
 
-	PendingBannerTitle  func(count int) string
-	PendingBannerDetail string
-	LoadErrorTitle      string
-	EmptyGlobalTitle    string
-	EmptyGlobalDetail   string
-	EmptyProjectTitle   string
-	EmptyProjectDetail  string
-	EmptyEventHint      string
+	BoundaryBannerTitle  string
+	BoundaryBannerDetail string
+	PendingBannerTitle   func(count int) string
+	PendingBannerDetail  string
+	LoadErrorTitle       string
+	EmptyGlobalTitle     string
+	EmptyGlobalDetail    string
+	EmptyProjectTitle    string
+	EmptyProjectDetail   string
+	EmptyEventHint       string
 
 	MatcherAll     string
 	ModeShell      string
@@ -166,6 +170,8 @@ func DefaultLabels() Labels {
 		ShowAllEvents:      "显示全部 9 个事件",
 		ShowConfiguredOnly: "仅看已配置",
 
+		BoundaryBannerTitle:  "内置引擎与外部引擎的钩子物理边界",
+		BoundaryBannerDetail: "Plume 内置默认引擎全链路支持 6 大洋葱拦截钩子（prompt.submit、model.context、tool.approve、tool.execute、step.end、context.compact）与全部 9 类生命周期事件。使用外部智能体引擎（如 Codex、AGY 等 CLI）时，仅在宿主可控边界触发：发送前入口的 UserPromptSubmit（prompt.submit），以及外部引擎调用宿主经 mcpbridge 暴露工具时的 PreToolUse / PermissionRequest / PostToolUse / PostToolUseFailure（tool.approve / tool.execute）；外部 CLI 内部工具调用、上下文整理与压缩由外部引擎自行管理。",
 		PendingBannerTitle: func(count int) string {
 			return fmt.Sprintf("当前项目有 %d 条待审核钩子指纹", count)
 		},
@@ -249,6 +255,12 @@ func (l Labels) Resolve() Labels {
 	d := DefaultLabels()
 	if l.Title == "" {
 		return d
+	}
+	if l.BoundaryBannerTitle == "" {
+		l.BoundaryBannerTitle = d.BoundaryBannerTitle
+	}
+	if l.BoundaryBannerDetail == "" {
+		l.BoundaryBannerDetail = d.BoundaryBannerDetail
 	}
 	if l.PendingBannerTitle == nil {
 		l.PendingBannerTitle = d.PendingBannerTitle

@@ -17,10 +17,12 @@ type State struct {
 	SelectedPluginID string
 	Error            string
 
-	// 内部 MyGo 1.0 响应式信号（惰性初始化，仅在主 UI 线程读写）。
-	pageRev     *ui.Signal[uint64]
-	errSig      *ui.Signal[string]
-	selectedSig *ui.Signal[string]
+	// 内部 MyGo 1.0 响应式信号与外部引擎探测瞬态（惰性初始化，仅在主 UI 线程读写）。
+	pageRev       *ui.Signal[uint64]
+	errSig        *ui.Signal[string]
+	selectedSig   *ui.Signal[string]
+	probingAgents map[string]bool
+	probeErrors   map[string]string
 }
 
 // Host 由 settings/dialog 注入的宿主能力契约，使本包保持零 *state.App 依赖并支持纯无头测试。
@@ -142,4 +144,45 @@ func (s *State) ResetTransient() {
 	}
 	s.setSelected("")
 	s.setError("")
+	s.probeErrors = nil
+}
+
+func (s *State) isProbing(agentID string) bool {
+	return s != nil && s.probingAgents[agentID]
+}
+
+func (s *State) setProbing(agentID string, on bool) {
+	if s == nil || agentID == "" {
+		return
+	}
+	if on {
+		if s.probingAgents == nil {
+			s.probingAgents = make(map[string]bool)
+		}
+		s.probingAgents[agentID] = true
+		return
+	}
+	delete(s.probingAgents, agentID)
+}
+
+func (s *State) probeError(agentID string) string {
+	if s == nil {
+		return ""
+	}
+	return s.probeErrors[agentID]
+}
+
+func (s *State) setProbeError(agentID, msg string) {
+	if s == nil || agentID == "" {
+		return
+	}
+	trimmed := strings.TrimSpace(msg)
+	if trimmed == "" {
+		delete(s.probeErrors, agentID)
+		return
+	}
+	if s.probeErrors == nil {
+		s.probeErrors = make(map[string]string)
+	}
+	s.probeErrors[agentID] = trimmed
 }

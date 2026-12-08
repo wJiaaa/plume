@@ -22837,6 +22837,156 @@ func (msgs Messages) SettingsPluginsToggleLabel(name string) string {
 	return Catalog.Format(msgs.locale, "settingsPluginsToggleLabel", map[string]any{"name": name})
 }
 
+// SettingsPluginsEngineTitle says "执行引擎探测"
+// in the language the app shows.
+func SettingsPluginsEngineTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineTitle() })
+}
+
+// SettingsPluginsEngineTitle says "执行引擎探测"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineTitle() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineTitle", nil)
+}
+
+// SettingsPluginsEngineModelCount says "{count} 个模型"
+// in the language the app shows.
+//
+// Probed model count badge for an external engine plugin.
+func SettingsPluginsEngineModelCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineModelCount(count) })
+}
+
+// SettingsPluginsEngineModelCount says "{count} 个模型"
+// in the language of msgs.
+//
+// Probed model count badge for an external engine plugin.
+func (msgs Messages) SettingsPluginsEngineModelCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineModelCount", map[string]any{"count": count})
+}
+
+// SettingsPluginsEngineCommandCount says "{count} 条斜杠命令"
+// in the language the app shows.
+//
+// Probed slash command count badge for an external engine plugin.
+func SettingsPluginsEngineCommandCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineCommandCount(count) })
+}
+
+// SettingsPluginsEngineCommandCount says "{count} 条斜杠命令"
+// in the language of msgs.
+//
+// Probed slash command count badge for an external engine plugin.
+func (msgs Messages) SettingsPluginsEngineCommandCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineCommandCount", map[string]any{"count": count})
+}
+
+// SettingsPluginsEngineStatusReady says "CLI 就绪"
+// in the language the app shows.
+func SettingsPluginsEngineStatusReady() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineStatusReady() })
+}
+
+// SettingsPluginsEngineStatusReady says "CLI 就绪"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineStatusReady() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineStatusReady", nil)
+}
+
+// SettingsPluginsEngineStatusIdle says "待探测"
+// in the language the app shows.
+func SettingsPluginsEngineStatusIdle() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineStatusIdle() })
+}
+
+// SettingsPluginsEngineStatusIdle says "待探测"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineStatusIdle() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineStatusIdle", nil)
+}
+
+// SettingsPluginsEngineStatusError says "探测异常"
+// in the language the app shows.
+func SettingsPluginsEngineStatusError() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineStatusError() })
+}
+
+// SettingsPluginsEngineStatusError says "探测异常"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineStatusError() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineStatusError", nil)
+}
+
+// SettingsPluginsEngineCachedBadge says "缓存"
+// in the language the app shows.
+func SettingsPluginsEngineCachedBadge() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineCachedBadge() })
+}
+
+// SettingsPluginsEngineCachedBadge says "缓存"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineCachedBadge() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineCachedBadge", nil)
+}
+
+// SettingsPluginsEngineProbe says "重新探测 CLI 与模型"
+// in the language the app shows.
+func SettingsPluginsEngineProbe() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineProbe() })
+}
+
+// SettingsPluginsEngineProbe says "重新探测 CLI 与模型"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineProbe() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineProbe", nil)
+}
+
+// SettingsPluginsEngineProbing says "正在探测…"
+// in the language the app shows.
+func SettingsPluginsEngineProbing() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineProbing() })
+}
+
+// SettingsPluginsEngineProbing says "正在探测…"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsEngineProbing() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineProbing", nil)
+}
+
+// SettingsPluginsEngineProbeSuccess says "{name}：已探测 {count} 个模型"
+// in the language the app shows.
+//
+// Toast title after force-probing an external engine plugin.
+func SettingsPluginsEngineProbeSuccess(name string, count int) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineProbeSuccess(name, count) })
+}
+
+// SettingsPluginsEngineProbeSuccess says "{name}：已探测 {count} 个模型"
+// in the language of msgs.
+//
+// Toast title after force-probing an external engine plugin.
+func (msgs Messages) SettingsPluginsEngineProbeSuccess(name string, count int) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineProbeSuccess", map[string]any{"name": name, "count": count})
+}
+
+// SettingsPluginsEngineProbeFailed says "{name} 探测失败：{reason}"
+// in the language the app shows.
+//
+// Toast and inline error message when force-probing an external engine
+// fails.
+func SettingsPluginsEngineProbeFailed(name string, reason string) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsPluginsEngineProbeFailed(name, reason) })
+}
+
+// SettingsPluginsEngineProbeFailed says "{name} 探测失败：{reason}"
+// in the language of msgs.
+//
+// Toast and inline error message when force-probing an external engine
+// fails.
+func (msgs Messages) SettingsPluginsEngineProbeFailed(name string, reason string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsEngineProbeFailed", map[string]any{"name": name, "reason": reason})
+}
+
 // SplitPluginName says "双会话分屏"
 // in the language the app shows.
 func SplitPluginName() string {

@@ -337,23 +337,21 @@ func ParseModelRefString(fullID string) providers.ModelRef {
 	return providers.ModelRef{ProviderID: providerID, ModelID: modelID}
 }
 
-// ResolveTurnModel 按指定模型 ID/ModelID（留空回落当前激活模型）解析并构造可执行对话模型实例。
+// ResolveTurnModel 严格限定仅从直连真 API 模型（EngineModelMode == host_models，即 enginecaps.CanDirectAPI，含 Magpie）
+// 解析并构造可执行对话模型实例；绝不匹配或误调无 HTTP 端点的外部 CLI 引擎。
 func ResolveTurnModel(a *state.App, want string) (agent.Model, string) {
 	if a == nil {
 		return nil, ""
 	}
-	picked, _ := a.ActiveModel()
-	w := strings.TrimSpace(want)
-	for _, c := range a.Models {
-		if w != "" && (c.Id == w || c.ModelID == w) {
-			picked = c
-			break
-		}
-	}
-	if picked.Id == "" {
+	picked, ok := pickDirectAPITurnModel(a, want)
+	if !ok {
 		return nil, ""
 	}
-	return (&view{App: a}).createTurnModel(picked), picked.Id
+	model := (&view{App: a}).createTurnModel(picked)
+	if model == nil {
+		return nil, ""
+	}
+	return model, picked.Id
 }
 
 // RunTextCompletion 以禁重试非思考模式执行一次纯文本模型补全并返回文本与 token 用量。
@@ -382,7 +380,7 @@ func ResolveImageModelEndpoint(a *state.App, h *Host, want string) (baseURL, api
 		w = v.effectiveImageModelID()
 	}
 	for _, p := range v.allDisplayProviders() {
-		if !p.Enabled || p.Route == llm.ProviderRoutePluginEngine {
+		if !p.Enabled {
 			continue
 		}
 		for _, md := range p.Models {

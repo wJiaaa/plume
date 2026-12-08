@@ -344,12 +344,11 @@ func (a *view) pluginsHost() pluginsview.Host {
 			if a.RT == nil || a.RT.Plugins == nil {
 				return false
 			}
-			sc := a.RT.Plugins.SettingsContributorFor(pluginID)
-			if sc == nil {
-				return false
+			if sc := a.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
+				sc.BuildSettingsBody(p, m)
+				return true
 			}
-			sc.BuildSettingsBody(p, m)
-			return true
+			return false
 		},
 		OnOpenDetail: func(string) {
 			kit.EnsureScroll(&a.Settings.SettingsScroll).ScrollTo(0, 0)
@@ -366,6 +365,7 @@ func (a *view) buildPluginsSettingsPage(p theme.Palette, m locales.Messages) {
 		a.AgentRuntime.SettingsPluginsActive = true
 		st.ResetTransient()
 	}
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainPlugins) }, func(_, _ uint64) { st.Notify() })
 	pluginsview.BuildPage(p, m, st, a.pluginsHost())
 }
 

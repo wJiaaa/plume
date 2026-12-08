@@ -25,18 +25,19 @@ type pluginEntry struct {
 // Registry 管理所有进程内原生内置插件的注册、生命周期热启停、外部目录合并与按优先级派发。
 // 锁顺序约定：opMu（串行化 Activate/Deactivate 生命周期变更）→ mu（短持保护内存表，调用插件回调前必释放 mu）。
 type Registry struct {
-	opMu              sync.Mutex
-	mu                sync.RWMutex
-	entries           map[string]*pluginEntry
-	sorted            []*pluginEntry
-	externalProvider  func() []PluginOverview
-	externalEventHook func(ev SessionEvent)
-	externalToggle    func(id string, enabled bool) error
-	nextSubID         uint64
-	eventSubs         []eventSubEntry
-	extContribToken   uint64
-	extContribs       []externalContributorEntry
-	onStateChange     func(pluginID string, enabled bool)
+	opMu                   sync.Mutex
+	mu                     sync.RWMutex
+	entries                map[string]*pluginEntry
+	sorted                 []*pluginEntry
+	externalProvider       func() []PluginOverview
+	externalEngineEnricher func(pluginID string) []PluginEngineOverview
+	externalEventHook      func(ev SessionEvent)
+	externalToggle         func(id string, enabled bool) error
+	nextSubID              uint64
+	eventSubs              []eventSubEntry
+	extContribToken        uint64
+	extContribs            []externalContributorEntry
+	onStateChange          func(pluginID string, enabled bool)
 }
 
 type eventSubEntry struct {

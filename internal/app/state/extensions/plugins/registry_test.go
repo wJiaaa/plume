@@ -792,3 +792,54 @@ func TestRegistryStandardSlotsConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRegistryExternalEngineEnricherInCatalog(t *testing.T) {
+	reg := NewRegistry()
+	reg.SetExternalProvider(func() []PluginOverview {
+		return []PluginOverview{
+			{ID: "vendor.codex", Name: "Codex", Status: StatusEnabled},
+			{ID: "vendor.plain", Name: "Plain Tool", Status: StatusEnabled},
+		}
+	})
+	called := false
+	reg.SetExternalEngineEnricher(func(pluginID string) []PluginEngineOverview {
+		if pluginID != "vendor.codex" {
+			return nil
+		}
+		return []PluginEngineOverview{{
+			AgentID:      "codex",
+			EngineID:     "codex",
+			DisplayName:  "Codex CLI",
+			ModelMode:    "own_models",
+			Status:       "ready",
+			ModelCount:   3,
+			CommandCount: 5,
+			FromCache:    true,
+			Refresh: func(onDone func(error)) {
+				called = true
+				if onDone != nil {
+					onDone(nil)
+				}
+			},
+		}}
+	})
+
+	cat := reg.Catalog(locales.Messages{})
+	if len(cat) != 2 {
+		t.Fatalf("expected 2 external plugins, got %d", len(cat))
+	}
+	if cat[0].ID != "vendor.codex" || len(cat[0].Engines) != 1 {
+		t.Fatalf("expected enriched engine overview on vendor.codex, got %+v", cat[0])
+	}
+	eng := cat[0].Engines[0]
+	if eng.AgentID != "codex" || eng.ModelCount != 3 || eng.CommandCount != 5 || !eng.FromCache || eng.Refresh == nil {
+		t.Fatalf("unexpected enriched engine fields: %+v", eng)
+	}
+	if len(cat[1].Engines) != 0 {
+		t.Fatalf("non-engine plugin should have empty Engines, got %+v", cat[1].Engines)
+	}
+	eng.Refresh(nil)
+	if !called {
+		t.Fatal("expected Refresh callback to execute")
+	}
+}

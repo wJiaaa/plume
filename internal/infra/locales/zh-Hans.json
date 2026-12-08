@@ -5236,6 +5236,58 @@
       }
     }
   },
+  "settingsPluginsEngineTitle": "执行引擎探测",
+  "settingsPluginsEngineModelCount": "{count} 个模型",
+  "@settingsPluginsEngineModelCount": {
+    "description": "Probed model count badge for an external engine plugin.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "settingsPluginsEngineCommandCount": "{count} 条斜杠命令",
+  "@settingsPluginsEngineCommandCount": {
+    "description": "Probed slash command count badge for an external engine plugin.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "6"
+      }
+    }
+  },
+  "settingsPluginsEngineStatusReady": "CLI 就绪",
+  "settingsPluginsEngineStatusIdle": "待探测",
+  "settingsPluginsEngineStatusError": "探测异常",
+  "settingsPluginsEngineCachedBadge": "缓存",
+  "settingsPluginsEngineProbe": "重新探测 CLI 与模型",
+  "settingsPluginsEngineProbing": "正在探测…",
+  "settingsPluginsEngineProbeSuccess": "{name}：已探测 {count} 个模型",
+  "@settingsPluginsEngineProbeSuccess": {
+    "description": "Toast title after force-probing an external engine plugin.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "settingsPluginsEngineProbeFailed": "{name} 探测失败：{reason}",
+  "@settingsPluginsEngineProbeFailed": {
+    "description": "Toast and inline error message when force-probing an external engine fails.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "splitPluginName": "双会话分屏",
   "splitPluginDesc": "在主窗口并排打开两个独立会话，支持自由拖拽比例与一键切焦。",
   "splitMenuOpenIn": "分屏",

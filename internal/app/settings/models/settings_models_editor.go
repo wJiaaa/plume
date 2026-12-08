@@ -15,7 +15,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -75,11 +74,7 @@ func (a *view) buildProviderEditor(providerID string, p theme.Palette, m locales
 					if prov == nil {
 						return
 					}
-					if prov.Route == llm.ProviderRoutePluginEngine {
-						a.buildPluginEngineModelsSection(*prov, p, m)
-					} else {
-						setcatalog.BuildProviderModelsSection(a.App, a.host.catalogHost(), *prov, p, m)
-					}
+					setcatalog.BuildProviderModelsSection(a.App, a.host.catalogHost(), *prov, p, m)
 				})
 			})
 		})
@@ -88,14 +83,13 @@ func (a *view) buildProviderEditor(providerID string, p theme.Palette, m locales
 
 func (a *view) buildProviderHeading(prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
 	st := &a.Settings.SettingsModels
-	isEngine := prov.Route == llm.ProviderRoutePluginEngine
 	ui.Row().Key("provider-heading-"+prov.ID).Style(
 		s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Align(s.Center),
 	).Children(func() {
 		buildProviderAvatar(prov.Name, 36, !prov.Enabled, p)
 
 		ui.Column().Style(s.Grow(1), s.Basis(160), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space2)).Children(func() {
-			if !isEngine && st.Renaming {
+			if st.Renaming {
 				nameSig := ui.NewSignal(st.DraftName)
 				commit := func() {
 					st.Renaming = false
@@ -126,8 +120,6 @@ func (a *view) buildProviderHeading(prov llm.ProviderConfig, p theme.Palette, m 
 						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink),
 					).
 					Label(m.ProviderRename()).Ref(&st.RenameH).AutoFocus()
-			} else if isEngine {
-				ui.Text(prov.Name).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			} else {
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 					nameBtn := ui.ButtonBase().Key("provider-name-btn-"+prov.ID).Style(
@@ -146,21 +138,8 @@ func (a *view) buildProviderHeading(prov llm.ProviderConfig, p theme.Palette, m 
 					})
 				})
 			}
-			summaryLabel := llm.APIFormatLabel(prov.API)
-			if isEngine {
-				summaryLabel = "插件引擎"
-			}
-			ui.Text(m.ProviderSummary(summaryLabel, len(prov.Models))).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true))
+			ui.Text(m.ProviderSummary(llm.APIFormatLabel(prov.API), len(prov.Models))).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true))
 		})
-
-		if isEngine {
-			badgeTone := display.BadgeInfo
-			if !prov.Enabled {
-				badgeTone = display.BadgeNeutral
-			}
-			display.Badge(p, display.BadgeSpec{Text: m.ModelSettingsPluginTag(), Tone: badgeTone, Outlined: true, FontSize: theme.FontCaption})
-			return
-		}
 
 		enabledSig := ui.NewSignal(prov.Enabled)
 		kit.SettingsSwitch("provider-enable-"+prov.ID, m.ProviderEnable(), enabledSig, a.ReduceMotion(), p, func(on bool) {

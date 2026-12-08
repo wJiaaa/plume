@@ -99,6 +99,8 @@ func buildPluginDetailPage(p theme.Palette, m locales.Messages, st *State, host 
 			})
 		})
 
+		buildPluginEnginesSection(p, m, st, item, true)
+
 		// 3. 插件配置主体（与独立设置页共享完整 720px 容器宽度，不再嵌套在列表卡片内部）
 		ui.Column().Key("plugin-settings-"+item.ID).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {

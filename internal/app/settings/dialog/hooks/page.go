@@ -33,6 +33,15 @@ func BuildPage(p theme.Palette, st *State, host Host) {
 	ui.Column().Key("hooks-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		buildHeader(p, host, lbl, ic)
 		buildScopeBar(p, st, host, lbl, ic, reduced)
+		if lbl.BoundaryBannerTitle != "" || lbl.BoundaryBannerDetail != "" {
+			feedback.Banner(p, feedback.BannerSpec{
+				Key:    "hooks-engine-boundary-banner",
+				Tone:   feedback.BannerInfo,
+				Icon:   ic.Info,
+				Title:  lbl.BoundaryBannerTitle,
+				Detail: lbl.BoundaryBannerDetail,
+			})
+		}
 
 		ui.Dynamic(func() {
 			_ = st.pageRev.Get()

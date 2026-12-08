@@ -50,6 +50,7 @@ func buildExternalPluginRow(p theme.Palette, m locales.Messages, st *State, host
 	buildPluginItemShell(p, m, st, host, item, topDivider, "plugin-ext-", s.Start, func() {
 		buildCapabilityBadges(p, item.ID, item.Capabilities, maxCapabilityBadges)
 		buildExternalDiagnosticLine(p, m, item)
+		buildPluginEnginesSection(p, m, st, item, false)
 	}, false)
 }
 

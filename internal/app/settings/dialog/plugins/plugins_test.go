@@ -508,3 +508,170 @@ func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
+	st := StateFor(new(any))
+	m := locales.In("zh-Hans")
+	dark := ui.NewSignal(false)
+
+	status := "idle"
+	modelCount := 0
+	cmdCount := 0
+	fromCache := true
+	lastErr := ""
+	probeCalls := 0
+	var nextErr error
+	var pendingDone func(error)
+	deferMode := false
+
+	host := Host{
+		Reduced: true,
+		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+			return []stateplugins.PluginOverview{{
+				ID:          "com.plume.codex",
+				Name:        "Codex Plugin",
+				Version:     "1.0.0",
+				Source:      stateplugins.SourceExternal,
+				Origin:      "local",
+				Runtime:     "node",
+				Status:      stateplugins.StatusEnabled,
+				CanDisable:  true,
+				HasSettings: true,
+				Engines: []stateplugins.PluginEngineOverview{{
+					AgentID:      "codex",
+					EngineID:     "codex",
+					DisplayName:  "Codex CLI",
+					ModelMode:    "own_models",
+					Status:       status,
+					ModelCount:   modelCount,
+					CommandCount: cmdCount,
+					FromCache:    fromCache,
+					LastError:    lastErr,
+					Refresh: func(onDone func(error)) {
+						probeCalls++
+						if deferMode {
+							pendingDone = onDone
+							return
+						}
+						err := nextErr
+						if err != nil {
+							status = "error"
+							lastErr = err.Error()
+						} else {
+							status = "ready"
+							modelCount = 3
+							cmdCount = 4
+							fromCache = false
+							lastErr = ""
+						}
+						if onDone != nil {
+							onDone(err)
+						}
+					},
+				}},
+			}}
+		},
+		BuildSettingsBody: func(pluginID string, pal theme.Palette, _ locales.Messages) bool {
+			ui.Text("Codex 插件配置区").Key("codex-cfg-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+			return true
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(dark.Get, func(isDark bool) {
+			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
+			ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildPage(p, m, st, host)
+			})
+		})
+	}, 780, 860)
+
+	// 1. 列表页首帧渲染引擎摘要与「重新探测 CLI 与模型」按钮。
+	tester.Frame()
+	for _, want := range []string{
+		m.SettingsPluginsEngineStatusIdle(),
+		m.SettingsPluginsEngineModelCount(0),
+		m.SettingsPluginsEngineCommandCount(0),
+		m.SettingsPluginsEngineCachedBadge(),
+		m.SettingsPluginsEngineProbe(),
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("外部引擎插件行缺少预期文本 %q，实际：%q", want, tester.Texts())
+		}
+	}
+
+	// 2. 点击强刷探测且后端报错：真实错误直接展示在 UI 横幅，绝不吞错。
+	nextErr = errors.New("codex binary not found in PATH")
+	if err := tester.Click(m.SettingsPluginsEngineProbe()); err != nil {
+		t.Fatalf("点击列表行强刷探测按钮失败：%v", err)
+	}
+	tester.Frame()
+	if probeCalls != 1 {
+		t.Fatalf("期望调用 1 次 Refresh，实际 %d", probeCalls)
+	}
+	if !tester.HasText(m.SettingsPluginsEngineStatusError()) || !tester.HasText("codex binary not found in PATH") {
+		t.Fatalf("探测报错必须直接展示失败状态与真实错误信息，实际：%q", tester.Texts())
+	}
+
+	// 3. 异步探测进行中按钮切换为「正在探测…」，完成后刷新模型/命令数并清除错误。
+	deferMode = true
+	nextErr = nil
+	if err := tester.Click(m.SettingsPluginsEngineProbe()); err != nil {
+		t.Fatalf("再次点击强刷探测按钮失败：%v", err)
+	}
+	tester.Frame()
+	if !tester.HasText(m.SettingsPluginsEngineProbing()) {
+		t.Fatalf("异步探测进行中应显示 %q，实际：%q", m.SettingsPluginsEngineProbing(), tester.Texts())
+	}
+	status = "ready"
+	modelCount = 3
+	cmdCount = 4
+	fromCache = false
+	lastErr = ""
+	pendingDone(nil)
+	tester.Frame()
+	for _, want := range []string{
+		m.SettingsPluginsEngineStatusReady(),
+		m.SettingsPluginsEngineModelCount(3),
+		m.SettingsPluginsEngineCommandCount(4),
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("探测成功后缺少预期更新文本 %q，实际：%q", want, tester.Texts())
+		}
+	}
+	if tester.HasText("codex binary not found in PATH") {
+		t.Fatalf("探测成功后旧错误应清除，实际：%q", tester.Texts())
+	}
+
+	// 4. 进入插件二级详情页，校验引擎探测区块、错误回显与暗黑主题切换无响应式缺陷。
+	deferMode = false
+	if err := tester.Click(m.SettingsPluginsConfigure()); err != nil {
+		t.Fatalf("进入外部引擎插件详情页失败：%v", err)
+	}
+	tester.Frame()
+	for _, want := range []string{
+		m.SettingsPluginsEngineTitle(),
+		"Codex CLI",
+		m.SettingsPluginsEngineModelCount(3),
+		m.SettingsPluginsEngineCommandCount(4),
+		m.SettingsPluginsEngineProbe(),
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("插件详情页缺少引擎摘要文本 %q，实际：%q", want, tester.Texts())
+		}
+	}
+	nextErr = errors.New("cli handshake timeout")
+	if err := tester.Click(m.SettingsPluginsEngineProbe()); err != nil {
+		t.Fatalf("点击详情页强刷探测按钮失败：%v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("cli handshake timeout") {
+		t.Fatalf("详情页探测失败应直接展示真实错误，实际：%q", tester.Texts())
+	}
+
+	dark.Set(true)
+	tester.Frame()
+	dark.Set(false)
+	tester.Frame()
+	assertNoReactiveIssues(t, tester)
+}

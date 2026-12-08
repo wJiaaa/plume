@@ -22,6 +22,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -32,10 +33,31 @@ import (
 	"plume/internal/plugin/runtime/capext"
 )
 
-// bindPluginExtendedCapabilities 将高阶会话、代管、模型、媒体、只读 Git、变更追踪与废纸篓处理器装配至 pluginRT。
+// bindPluginExtendedCapabilities 将高阶会话、代管、模型、媒体、只读 Git、变更追踪、废纸篓与 AgentRegistry 模型/强刷桥接装配至 pluginRT。
 func (a *app) bindPluginExtendedCapabilities(pluginRT *pluginruntime.Runtime, store *session.Store) {
 	if a == nil || a.RT == nil || pluginRT == nil {
 		return
+	}
+	a.bindExternalEngineModels(pluginRT)
+	if reg := pluginRT.AgentRegistry(); reg != nil && a.RT.Plugins != nil {
+		a.RT.Plugins.SetExternalEngineEnricher(func(pluginID string) (out []stateplugins.PluginEngineOverview) {
+			cwd := a.CurrentSessionCWD()
+			for _, ag := range reg.ListAgents() {
+				if !ag.Builtin && ag.PluginID == pluginID {
+					aid := ag.ID
+					out = append(out, stateplugins.PluginEngineOverview{
+						AgentID: aid, EngineID: ag.EngineID, DisplayName: ag.DisplayName, ModelMode: string(ag.ModelMode),
+						Status: string(ag.Status), ModelCount: ag.ModelCount, CommandCount: len(reg.SlashCommands(aid, cwd)),
+						FromCache: ag.FromCache, LastError: ag.LastError,
+						Refresh: setproviders.NewExternalEngineProbeAction(&a.App, &a.settings.providers, ag.DisplayName, func(ctx context.Context, pCWD string) (int, error) {
+							m, err := reg.RefreshAgent(ctx, aid, pCWD)
+							return len(m), err
+						}),
+					})
+				}
+			}
+			return out
+		})
 	}
 	h := &capextHost{app: a, rt: a.RT, store: store, dataDir: a.DataDir}
 	deps := capext.Deps{
@@ -63,10 +85,13 @@ func (h *capextHost) ui(ctx context.Context, fn func() error) (err error) {
 	return err
 }
 func (h *capextHost) runUI(ctx context.Context, fn func()) error {
-	if !h.rt.CallUI(ctx, fn) {
-		return uiDispatchErr(ctx)
+	return h.ui(ctx, func() error { fn(); return nil })
+}
+func formatOptionalUTC(t time.Time) string {
+	if t.IsZero() {
+		return ""
 	}
-	return nil
+	return t.UTC().Format(time.RFC3339)
 }
 func (h *capextHost) ListJobs(_ context.Context, sid string) (any, error) {
 	if h.rt.BgJobs == nil {
@@ -103,24 +128,19 @@ func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupSchedule
 	if h.rt.Wakeups == nil {
 		return capext.WakeupInfo{}, errors.New("wakeups manager unavailable")
 	}
-	reason, fmtUTC := cmp.Or(strings.TrimSpace(req.Reason), "plugin wakeup"), func(t time.Time) string {
-		if t.IsZero() {
-			return ""
+	reason, cron := cmp.Or(strings.TrimSpace(req.Reason), "plugin wakeup"), strings.TrimSpace(req.CronExpr)
+	if cron != "" {
+		e, err := h.rt.Wakeups.CreateCron(req.SessionID, req.CallID, cron, req.Prompt, reason, req.Recurring)
+		if err != nil {
+			return capext.WakeupInfo{}, err
 		}
-		return t.UTC().Format(time.RFC3339)
-	}
-	if cron := strings.TrimSpace(req.CronExpr); cron != "" {
-		e, cerr := h.rt.Wakeups.CreateCron(req.SessionID, req.CallID, cron, req.Prompt, reason, req.Recurring)
-		if cerr != nil {
-			return capext.WakeupInfo{}, cerr
-		}
-		return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), CronExpr: e.CronExpr, Recurring: e.Recurring, Prompt: e.Prompt, Reason: e.Reason, NextAt: fmtUTC(e.NextAt), ExpiresAt: fmtUTC(e.ExpiresAt)}, nil
+		return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), CronExpr: e.CronExpr, Recurring: e.Recurring, Prompt: e.Prompt, Reason: e.Reason, NextAt: formatOptionalUTC(e.NextAt), ExpiresAt: formatOptionalUTC(e.ExpiresAt)}, nil
 	}
 	e, clamped, err := h.rt.Wakeups.ScheduleWakeup(req.SessionID, req.CallID, req.DelaySeconds, req.Prompt, reason)
 	if err != nil {
 		return capext.WakeupInfo{}, err
 	}
-	return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), Prompt: e.Prompt, Reason: e.Reason, NextAt: fmtUTC(e.NextAt), ExpiresAt: fmtUTC(e.ExpiresAt), Clamped: clamped}, nil
+	return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), Prompt: e.Prompt, Reason: e.Reason, NextAt: formatOptionalUTC(e.NextAt), ExpiresAt: formatOptionalUTC(e.ExpiresAt), Clamped: clamped}, nil
 }
 func (h *capextHost) CancelWakeup(_ context.Context, sid, wid string) error {
 	if h.rt.Wakeups == nil {
@@ -137,13 +157,8 @@ func (h *capextHost) SteerSession(ctx context.Context, sid, text string) error {
 func (h *capextHost) DraftSession(ctx context.Context, sid, text string) error {
 	return h.runUI(ctx, func() { h.app.applyComposerDraft(sid, text, false, nil) })
 }
-func (h *capextHost) SendSession(ctx context.Context, sid, text string) (string, error) {
-	var turnID string
-	err := h.ui(ctx, func() (serr error) {
-		turnID, serr = h.app.sendToSessionOnUI(sid, text, commands.DeliveryFollowUp)
-		return serr
-	})
-	return turnID, err
+func (h *capextHost) SendSession(ctx context.Context, sid, text string) (turnID string, err error) {
+	return turnID, h.ui(ctx, func() error { turnID, err = h.app.sendToSessionOnUI(sid, text, commands.DeliveryFollowUp); return err })
 }
 func (h *capextHost) StopSession(ctx context.Context, sid string) error {
 	return h.runUI(ctx, func() { h.app.turns.StopSession(sid) })
@@ -152,8 +167,7 @@ func (h *capextHost) CompactSession(ctx context.Context, sid, inst string) (any,
 	err := h.runUI(ctx, func() { h.app.turns.ExecuteCompactForSession(sid, inst, nil, nil) })
 	return map[string]any{"scheduled": err == nil, "sessionId": sid}, err
 }
-func (h *capextHost) ListProjects(ctx context.Context) (any, error) {
-	var out any
+func (h *capextHost) ListProjects(ctx context.Context) (out any, err error) {
 	return out, h.runUI(ctx, func() { out = slices.Clone(h.app.Projects) })
 }
 func (h *capextHost) LaunchSession(ctx context.Context, params json.RawMessage) (any, error) {
@@ -228,13 +242,8 @@ func (h *capextHost) ReportSession(ctx context.Context, sid string) (any, error)
 	}
 	return map[string]any{"sessionId": sum.ID, "title": sum.Title, "status": status, "messageCount": len(msgs), "lastReply": lastReply}, nil
 }
-func (h *capextHost) ListModels(ctx context.Context) (any, error) {
-	out := make([]map[string]any, 0)
-	return out, h.runUI(ctx, func() {
-		for _, m := range h.app.Models {
-			out = append(out, map[string]any{"id": m.Id, "providerId": m.ProviderID, "modelId": m.ModelID, "name": m.Name, "provider": m.Provider, "window": m.Window, "contextTokens": m.ContextTokens, "supportsThinking": m.SupportsThinking, "supportsImages": m.SupportsImages, "supportsTools": m.SupportsTools})
-		}
-	})
+func (h *capextHost) ListModels(ctx context.Context) (out any, err error) {
+	return out, h.runUI(ctx, func() { out = setproviders.FormatCapextModels(h.app.Models) })
 }
 func (h *capextHost) PendingApproval(ctx context.Context, sid string) (any, error) {
 	out := make([]map[string]any, 0)
@@ -246,10 +255,8 @@ func (h *capextHost) PendingApproval(ctx context.Context, sid string) (any, erro
 		}
 	})
 }
-
 func (h *capextHost) Complete(ctx context.Context, req capext.ModelCompleteRequest) (capext.ModelCompleteResponse, error) {
-	var model agent.Model
-	var modelID string
+	model, modelID := agent.Model(nil), ""
 	if err := h.ui(ctx, func() error {
 		if model, modelID = setproviders.ResolveTurnModel(&h.app.App, req.Model); model == nil {
 			return errors.New("no available model configured")
@@ -262,8 +269,7 @@ func (h *capextHost) Complete(ctx context.Context, req capext.ModelCompleteReque
 	return capext.ModelCompleteResponse{Text: text, Model: modelID, InputTokens: inTok, OutputTokens: outTok}, err
 }
 func (h *capextHost) GenerateImage(ctx context.Context, req capext.ModelImageRequest) (capext.ModelImageResponse, error) {
-	var cfg images.Request
-	var client *images.Client
+	client, cfg := (*images.Client)(nil), images.Request{}
 	if err := h.ui(ctx, func() error {
 		baseURL, apiKey, modelID := setproviders.ResolveImageModelEndpoint(&h.app.App, &h.app.settings.providers, req.Model)
 		if baseURL == "" || modelID == "" {
@@ -352,12 +358,11 @@ func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.P
 }
 func (a *app) handleDraftInSessionHostAction(sid, text string, act uischema.HostAction) {
 	var attachPaths []string
-	if rawRefs, ok := act.Payload["attachMediaRefs"].([]any); ok && len(rawRefs) > 0 {
-		for _, item := range rawRefs {
-			if ref, _ := item.(string); strings.TrimSpace(ref) != "" {
-				if absPath, _, err := (sessionops.PluginMediaStore{DataDir: a.DataDir}).ResolveMediaFile(ref); err == nil {
-					attachPaths = append(attachPaths, absPath)
-				}
+	rawRefs, _ := act.Payload["attachMediaRefs"].([]any)
+	for _, item := range rawRefs {
+		if ref, _ := item.(string); strings.TrimSpace(ref) != "" {
+			if absPath, _, err := (sessionops.PluginMediaStore{DataDir: a.DataDir}).ResolveMediaFile(ref); err == nil {
+				attachPaths = append(attachPaths, absPath)
 			}
 		}
 	}

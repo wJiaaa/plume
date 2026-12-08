@@ -19,6 +19,16 @@ func (r *Registry) SetExternalProvider(fn func() []PluginOverview) {
 	r.mu.Unlock()
 }
 
+// SetExternalEngineEnricher 绑定外部智能体引擎探测摘要与强刷回调注入器（由 shell 桥接 AgentRegistry）。
+func (r *Registry) SetExternalEngineEnricher(fn func(pluginID string) []PluginEngineOverview) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.externalEngineEnricher = fn
+	r.mu.Unlock()
+}
+
 // SetExternalEventHook 绑定面向外部插件微内核的单槽只读事件转发回调，重复调用以最新回调覆盖。
 func (r *Registry) SetExternalEventHook(fn func(ev SessionEvent)) {
 	if r == nil {
@@ -100,6 +110,7 @@ func (r *Registry) Catalog(m locales.Messages) []PluginOverview {
 		seen[e.manifest.ID] = struct{}{}
 	}
 	extFn := r.externalProvider
+	enrichFn := r.externalEngineEnricher
 	r.mu.RUnlock()
 
 	if extFn == nil {
@@ -126,6 +137,11 @@ func (r *Registry) Catalog(m locales.Messages) []PluginOverview {
 		}
 		if item.Status == "" {
 			item.Status = StatusUnavailable
+		}
+		if enrichFn != nil {
+			if engines := enrichFn(item.ID); len(engines) > 0 {
+				item.Engines = engines
+			}
 		}
 		filtered = append(filtered, item)
 	}

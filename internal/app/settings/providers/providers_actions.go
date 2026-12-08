@@ -147,13 +147,6 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 	if p == nil {
 		return
 	}
-	if p.Route == llm.ProviderRoutePluginEngine {
-		a.PushToast(ui.Toast{
-			Title: "该外部执行引擎由插件托管，请在对应插件设置页检查连接状态",
-			Type:  "info",
-		})
-		return
-	}
 	st := &a.Settings.SettingsModels
 	key := providerTestKey(providerID, targetModelID)
 	if targetModelID == "" {
@@ -252,7 +245,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 
 func (a *view) runProviderFetchModels(providerID string) {
 	p := a.findDisplayProvider(providerID)
-	if p == nil || p.ManagedBy != "" || p.Route == llm.ProviderRoutePluginEngine {
+	if p == nil || p.ManagedBy != "" {
 		return
 	}
 	st := &a.Settings.SettingsModels

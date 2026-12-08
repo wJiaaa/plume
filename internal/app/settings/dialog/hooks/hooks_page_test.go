@@ -360,3 +360,39 @@ func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
 		t.Fatalf("期望 StaticEffects() 为空，实际=%v", got)
 	}
 }
+
+func TestHooksPageDisplaysEnginePhysicalBoundaryBanner(t *testing.T) {
+	store := corehooks.NewStore(t.TempDir())
+	st := StateFor(nil)
+	host := Host{Store: store, Reduced: true}
+
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildPage(p, st, host)
+	}, 900, 960)
+
+	tester.Frame()
+	joined := ""
+	for _, txt := range tester.Texts() {
+		joined += txt + "\n"
+	}
+	for _, want := range []string{
+		"内置引擎与外部引擎的钩子物理边界",
+		"prompt.submit",
+		"model.context",
+		"tool.approve",
+		"tool.execute",
+		"step.end",
+		"context.compact",
+		"UserPromptSubmit",
+		"mcpbridge",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("Hooks 设置页物理边界说明缺少关键词 %q，实际文本：\n%s", want, joined)
+		}
+	}
+	assertNoReactiveIssues(t, tester)
+}

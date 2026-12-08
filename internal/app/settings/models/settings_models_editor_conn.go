@@ -1,9 +1,7 @@
-// settings_models_editor_conn.go 渲染普通供应商连接配置卡片（Base URL、API 格式、API Key 与测速）及外部插件引擎模型列表。
+// settings_models_editor_conn.go 渲染 LLM API 供应商连接配置卡片（Base URL、API 格式、API Key 与测速）。
 package models
 
 import (
-	"cmp"
-	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -15,8 +13,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -25,17 +21,6 @@ import (
 func (a *view) buildProviderConnectionCard(providerID string, reduced bool, p theme.Palette, m locales.Messages) {
 	prov := setproviders.FindDisplayProvider(a.App, providerID)
 	if prov == nil {
-		return
-	}
-	if prov.Route == llm.ProviderRoutePluginEngine {
-		pluginLabel := cmp.Or(strings.TrimSpace(prov.ManagedBy), prov.Name)
-		feedback.Banner(p, feedback.BannerSpec{
-			Key:    "provider-plugin-engine-banner-" + prov.ID,
-			Tone:   feedback.BannerInfo,
-			Icon:   icons.Info,
-			Title:  "外部插件执行引擎托管",
-			Detail: fmt.Sprintf("该模型组由外部插件（%s）作为执行引擎托管，认证、版本检查与模型刷新请在「扩展 / 插件市场」中打开对应插件的设置页操作。", pluginLabel),
-		})
 		return
 	}
 	st := &a.Settings.SettingsModels
@@ -234,79 +219,6 @@ func (a *view) buildProviderConnectionCard(providerID string, reduced bool, p th
 			testing := st.TestingProviders[providerID]
 			testRes, hasTestRes := st.ProviderTestResults[providerID]
 			setproviders.BuildProviderTestFeedback(a.App, providerID, testing, hasTestRes, testRes, p, m)
-		})
-	})
-}
-
-func (a *view) buildPluginEngineModelsSection(prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	activeModel, hasActive := a.ActiveModel()
-	ui.Column().Key("engine-models-sec-"+prov.ID).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(m.ProviderModelsTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-			if len(prov.Models) > 0 {
-				ui.Text(fmt.Sprintf("%d", len(prov.Models))).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
-			}
-		})
-		ui.Column().Key("engine-models-card-"+prov.ID).Style(
-			s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-		).Children(func() {
-			if len(prov.Models) == 0 {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(24, theme.Space16), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(m.ProviderModelsEmpty()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkFaint))
-				})
-				return
-			}
-			for i, mod := range prov.Models {
-				fullID := prov.ID + "/" + mod.ModelID
-				isDefault := hasActive && activeModel.Id == fullID
-				baseBg := s.Transparent
-				if isDefault {
-					baseBg = p.Accent.Alpha(0.06)
-				}
-				rowAttrs := []s.Attr{
-					s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center),
-					s.Background(baseBg), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-				}
-				if i > 0 {
-					rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
-				}
-				ui.Row().Key("engrow-" + prov.ID + "-" + mod.ModelID).Style(rowAttrs...).Children(func() {
-					btnAttrs := []s.Attr{
-						s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Padding(theme.Space2, 0),
-						s.Gap(theme.Space10), s.Align(s.Center), s.Justify(s.Start),
-					}
-					if prov.Enabled {
-						btnAttrs = append(btnAttrs, s.Cursor(s.CursorPointer))
-					}
-					btn := ui.ButtonBase().Key("engbtn-" + prov.ID + "-" + mod.ModelID).Style(btnAttrs...).
-						Label(m.SettingsModelsSelectRowLabel(mod.ModelID)).Tooltip(mod.ModelID).Disabled(!prov.Enabled)
-					btn.Children(func() {
-						ui.Box().Style(
-							s.Width(24), s.Height(24), s.Radius(p.RSM), s.Background(p.Shell),
-							s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-						).Children(func() {
-							kit.BuildModelBrandIcon(kit.BrandOfModel(mod.ModelID, mod.Name), 13, p)
-						})
-						ui.Text(mod.ModelID).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-						if mod.Name != "" && mod.Name != mod.ModelID {
-							ui.Text(mod.Name).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-						}
-						if isDefault {
-							display.Badge(p, display.BadgeSpec{Text: m.ProviderModelsDefaultBadge(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})
-						}
-					})
-					targetID := fullID
-					btn.OnClick(func() { setproviders.SetDefaultModelID(a.App, a.host.Providers, targetID) })
-					if winText := kit.FormatWindow(mod.ContextWindow); winText != "" {
-						ui.Row().Style(
-							s.Width(48), s.Height(20), s.NoShrink(true), s.Radius(p.RXS), s.Background(p.Shell),
-							s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center),
-						).Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
-							ui.Text(winText).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted), s.SingleLine(true))
-						})
-					}
-				})
-			}
 		})
 	})
 }
