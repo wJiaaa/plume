@@ -13,12 +13,24 @@ import (
 
 // EngineHandler 汇总单个外部智能体引擎的生命周期回调（模型与斜杠命令列举、回合执行、运行中引导与中止通知）。
 type EngineHandler struct {
-	ListModels         func(context.Context, *Host) ([]pluginapi.EngineModel, error)
-	ListCommands       func(context.Context, *Host) ([]pluginapi.EngineSlashCommand, error)
-	ListCommandsForCWD func(context.Context, string, *Host) ([]pluginapi.EngineSlashCommand, error)
-	RunTurn            func(context.Context, EngineTurnRun) (pluginapi.EngineTurnResult, error)
-	SteerTurn          func(context.Context, pluginapi.EngineTurnSteerRequest, *Host) (pluginapi.EngineTurnSteerResponse, error)
-	CancelTurn         func(context.Context, pluginapi.EngineTurnCancelBody, *Host) error
+	ListModels           func(context.Context, *Host) ([]pluginapi.EngineModel, error)
+	ListModelsForRequest func(context.Context, pluginapi.EngineModelsRequest, *Host) (pluginapi.EngineModelsResponse, error)
+	ListCommands         func(context.Context, *Host) ([]pluginapi.EngineSlashCommand, error)
+	ListCommandsForCWD   func(context.Context, string, *Host) ([]pluginapi.EngineSlashCommand, error)
+	RunTurn              func(context.Context, EngineTurnRun) (pluginapi.EngineTurnResult, error)
+	SteerTurn            func(context.Context, pluginapi.EngineTurnSteerRequest, *Host) (pluginapi.EngineTurnSteerResponse, error)
+	CancelTurn           func(context.Context, pluginapi.EngineTurnCancelBody, *Host) error
+}
+
+type engineModelsForceKey struct{}
+
+// EngineModelsForceFromContext 返回当前 engine.models 请求是否要求强制刷新模型列表，缺省为 false。
+func EngineModelsForceFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	force, _ := ctx.Value(engineModelsForceKey{}).(bool)
+	return force
 }
 
 // EngineTurnRun 封装单次外部引擎回合执行请求与宿主通信客户端，自动绑定 turnId 与 sessionId。
@@ -88,9 +100,9 @@ func (r EngineTurnRun) ProcessStdio() *ProcessStdioClient {
 	return &ProcessStdioClient{host: r.Host, callID: r.Request.TurnID, sessionID: r.Request.SessionID}
 }
 
-// Engine 注册一个 v2.1 外部智能体引擎处理器（需提供非空的 ListModels 与 RunTurn）。
+// Engine 注册一个外部智能体引擎处理器（需提供 RunTurn 以及 ListModels 或 ListModelsForRequest 之一）。
 func (s *Server) Engine(engineID string, h EngineHandler) error {
-	if len(engineID) == 0 || engineID[0] == '/' || engineID[0] == '$' || !isValidCommandKey(engineID) || h.ListModels == nil || h.RunTurn == nil {
+	if len(engineID) == 0 || engineID[0] == '/' || engineID[0] == '$' || !isValidCommandKey(engineID) || (h.ListModels == nil && h.ListModelsForRequest == nil) || h.RunTurn == nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid engine id %q or missing required callbacks", engineID))
 	}
 	s.mu.Lock()
@@ -165,8 +177,7 @@ func (p *peer) execEngineModels(reqCtx context.Context, env pluginapi.Envelope) 
 	scope := &callScope{requestID: env.ID}
 	scope.active.Store(true)
 	defer scope.active.Store(false)
-	ctx := withCallScope(reqCtx, scope)
-
+	ctx := context.WithValue(withCallScope(reqCtx, scope), engineModelsForceKey{}, req.Force)
 	models := make([]pluginapi.EngineModel, 0)
 	var commands []pluginapi.EngineSlashCommand
 	for _, id := range ids {
@@ -174,26 +185,28 @@ func (p *peer) execEngineModels(reqCtx context.Context, env pluginapi.Envelope) 
 		if !ok {
 			continue
 		}
-		list, err := h.ListModels(ctx, p.host)
+		var resp pluginapi.EngineModelsResponse
+		if h.ListModelsForRequest != nil {
+			perReq := req
+			perReq.EngineID = id
+			resp, err = h.ListModelsForRequest(ctx, perReq, p.host)
+		} else if resp.Models, err = h.ListModels(ctx, p.host); err == nil {
+			if h.ListCommandsForCWD != nil {
+				resp.Commands, err = h.ListCommandsForCWD(ctx, req.CWD, p.host)
+			} else if h.ListCommands != nil {
+				resp.Commands, err = h.ListCommands(ctx, p.host)
+			}
+		}
 		if err != nil {
 			return nil, mapHandlerError(reqCtx, err)
 		}
-		for _, m := range list {
+		for _, m := range resp.Models {
 			if m.EngineID == "" {
 				m.EngineID = id
 			}
 			models = append(models, m)
 		}
-		var cmds []pluginapi.EngineSlashCommand
-		if h.ListCommandsForCWD != nil {
-			cmds, err = h.ListCommandsForCWD(ctx, req.CWD, p.host)
-		} else if h.ListCommands != nil {
-			cmds, err = h.ListCommands(ctx, p.host)
-		}
-		if err != nil {
-			return nil, mapHandlerError(reqCtx, err)
-		}
-		for _, cmd := range cmds {
+		for _, cmd := range resp.Commands {
 			if cmd.EngineID == "" {
 				cmd.EngineID = id
 			}
