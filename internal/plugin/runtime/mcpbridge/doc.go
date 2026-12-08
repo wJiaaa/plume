@@ -29,6 +29,7 @@ type ServerConfig struct {
 	ToolExecutor      ToolExecutor
 	ServerName        string
 	ServerVersion     string
+	Instructions      string
 }
 
 // TurnBinding 描述单个会话活跃回合在工具桥中的执行上下文与访问边界。

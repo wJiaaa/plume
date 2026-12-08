@@ -45,7 +45,7 @@ func (r *Registry) StopTask(parentID, taskID string) (TaskRecord, error) {
 		delete(r.runBySession, run.sessionID)
 	}
 	r.queue = slices.DeleteFunc(r.queue, func(x string) bool { return x == id })
-	if wasRunning && r.runningByPar[rec.ParentID] > 0 {
+	if wasRunning && !rec.IsProviderNative() && r.runningByPar[rec.ParentID] > 0 {
 		r.runningByPar[rec.ParentID]--
 	}
 	runner := r.runner
@@ -354,7 +354,7 @@ func (r *Registry) PendingSummary(parentID string) (int, string) {
 	var labels []string
 	count := 0
 	for _, t := range r.store.ListTasks(parentID) {
-		if !t.State.IsActive() {
+		if !t.State.IsActive() || t.IsProviderNative() {
 			continue
 		}
 		count++

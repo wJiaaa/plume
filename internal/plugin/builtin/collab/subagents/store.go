@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const storeSchemaVersion = 1
+const (
+	storeSchemaVersion       = 1
+	TaskOriginProviderNative = "provider_native" // 外部执行引擎原生派发、经 Plume 面板只读观测的子智能体
+)
 
 // TaskState 表示单个子智能体任务的五态生命周期。
 type TaskState string
@@ -49,31 +52,41 @@ const (
 
 // TaskRecord 是落盘持久化的单个子智能体任务完整状态与结果快照。
 type TaskRecord struct {
-	ID            string          `json:"id"`
-	ParentID      string          `json:"parentId"`
-	SessionID     string          `json:"sessionId"`
-	ToolCallID    string          `json:"toolCallId,omitempty"`
-	Agent         string          `json:"agent"`
-	Description   string          `json:"description"`
-	Prompt        string          `json:"prompt"`
-	CWD           string          `json:"cwd,omitempty"`
-	Model         string          `json:"model,omitempty"`
-	Thinking      string          `json:"thinking,omitempty"`
-	PinModel      bool            `json:"pinModel,omitempty"`
-	State         TaskState       `json:"state"`
-	StopReason    StopReason      `json:"stopReason,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	Resumable     bool            `json:"resumable"`
-	Reported      *bool           `json:"reported,omitempty"`
-	ResultText    string          `json:"resultText,omitempty"`
-	Yielded       json.RawMessage `json:"yielded,omitempty"`
-	YieldWarnings []string        `json:"yieldWarnings,omitempty"`
-	ResumedCount  int             `json:"resumedCount,omitempty"`
-	CreatedAt     int64           `json:"createdAt"`
-	StartedAt     int64           `json:"startedAt,omitempty"`
-	UpdatedAt     int64           `json:"updatedAt"`
-	FinishedAt    int64           `json:"finishedAt,omitempty"`
+	ID              string          `json:"id"`
+	ParentID        string          `json:"parentId"`
+	SessionID       string          `json:"sessionId"`
+	ToolCallID      string          `json:"toolCallId,omitempty"`
+	Agent           string          `json:"agent"`
+	Description     string          `json:"description"`
+	Prompt          string          `json:"prompt"`
+	CWD             string          `json:"cwd,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	Thinking        string          `json:"thinking,omitempty"`
+	PinModel        bool            `json:"pinModel,omitempty"`
+	State           TaskState       `json:"state"`
+	StopReason      StopReason      `json:"stopReason,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	Resumable       bool            `json:"resumable"`
+	Reported        *bool           `json:"reported,omitempty"`
+	ResultText      string          `json:"resultText,omitempty"`
+	Yielded         json.RawMessage `json:"yielded,omitempty"`
+	YieldWarnings   []string        `json:"yieldWarnings,omitempty"`
+	ResumedCount    int             `json:"resumedCount,omitempty"`
+	Origin          string          `json:"origin,omitempty"`
+	Provider        string          `json:"provider,omitempty"`
+	NativeID        string          `json:"nativeId,omitempty"`
+	NativeTurnID    string          `json:"nativeTurnId,omitempty"`
+	CurrentActivity string          `json:"currentActivity,omitempty"`
+	ToolCallCount   int             `json:"toolCallCount,omitempty"`
+	ActivityLog     []string        `json:"activityLog,omitempty"`
+	CreatedAt       int64           `json:"createdAt"`
+	StartedAt       int64           `json:"startedAt,omitempty"`
+	UpdatedAt       int64           `json:"updatedAt"`
+	FinishedAt      int64           `json:"finishedAt,omitempty"`
 }
+
+// IsProviderNative 报告任务是否由外部执行引擎原生运行（非 Plume 自托管子会话）。
+func (t TaskRecord) IsProviderNative() bool { return t.Origin == TaskOriginProviderNative }
 
 // IsReported 报告任务最终结果是否已送达父会话；未显式记录的历史条目按非中止/中断推断。
 func (t TaskRecord) IsReported() bool {
@@ -90,12 +103,9 @@ func (t TaskRecord) Clone() TaskRecord {
 		v := *t.Reported
 		cp.Reported = &v
 	}
-	if len(t.Yielded) > 0 {
-		cp.Yielded = append(json.RawMessage(nil), t.Yielded...)
-	}
-	if len(t.YieldWarnings) > 0 {
-		cp.YieldWarnings = slices.Clone(t.YieldWarnings)
-	}
+	cp.Yielded = slices.Clone(t.Yielded)
+	cp.YieldWarnings = slices.Clone(t.YieldWarnings)
+	cp.ActivityLog = slices.Clone(t.ActivityLog)
 	return cp
 }
 
@@ -141,20 +151,15 @@ func StorePath(dataDir string) string {
 
 // NewMemoryStore 创建纯内存存储（不写盘）。
 func NewMemoryStore() *Store {
-	return &Store{
-		clock:    time.Now,
-		tasks:    map[string]TaskRecord{},
-		choices:  map[string]AgentChoice{},
-		disabled: map[string]bool{},
-	}
+	return &Store{clock: time.Now, tasks: map[string]TaskRecord{}, choices: map[string]AgentChoice{}, disabled: map[string]bool{}}
 }
 
 // Path 返回底层持久化文件路径（纯内存模式为空）。
 func (s *Store) Path() string {
-	if s == nil {
-		return ""
+	if s != nil {
+		return s.path
 	}
-	return s.path
+	return ""
 }
 
 // SetClock 注入自定义时钟（仅用于确定性测试）。
@@ -178,7 +183,12 @@ func (s *Store) nowMsLocked() int64 {
 }
 
 // SaveTask 原子保存或更新单条任务记录并落盘。
-func (s *Store) SaveTask(rec TaskRecord) error {
+func (s *Store) SaveTask(rec TaskRecord) error { return s.saveTask(rec, true) }
+
+// SaveTaskMemory 仅更新内存任务快照而不触发磁盘 fsync，供流式进度增量高频更新使用。
+func (s *Store) SaveTaskMemory(rec TaskRecord) error { return s.saveTask(rec, false) }
+
+func (s *Store) saveTask(rec TaskRecord, flush bool) error {
 	if s == nil || strings.TrimSpace(rec.ID) == "" {
 		return errors.New("subagents store: empty task id")
 	}
@@ -197,6 +207,9 @@ func (s *Store) SaveTask(rec TaskRecord) error {
 		s.order = append(s.order, rec.ID)
 	}
 	s.tasks[rec.ID] = rec.Clone()
+	if !flush {
+		return nil
+	}
 	return s.flushLocked()
 }
 
@@ -287,14 +300,13 @@ func (s *Store) DeleteByParent(sessionID string) ([]TaskRecord, error) {
 
 // Choice 查询角色已保存的模型与思考档位覆盖。
 func (s *Store) Choice(agent string) (AgentChoice, bool) {
-	norm := normalizeRoleName(agent)
-	if s == nil || norm == "" {
-		return AgentChoice{}, false
+	if norm := normalizeRoleName(agent); s != nil && norm != "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ch, ok := s.choices[norm]
+		return ch, ok
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ch, ok := s.choices[norm]
-	return ch, ok
+	return AgentChoice{}, false
 }
 
 // Choices 返回所有角色模型/思考覆盖的浅拷贝。
@@ -326,13 +338,12 @@ func (s *Store) SetChoice(ch AgentChoice) error {
 
 // IsDisabled 报告指定角色是否被用户禁用。
 func (s *Store) IsDisabled(agent string) bool {
-	norm := normalizeRoleName(agent)
-	if s == nil || norm == "" {
-		return false
+	if norm := normalizeRoleName(agent); s != nil && norm != "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.disabled[norm]
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.disabled[norm]
+	return false
 }
 
 // DisabledSet 返回当前禁用角色集合的副本。
@@ -368,11 +379,11 @@ func randomHex(nBytes int) string {
 }
 
 func defaultRoleTag(name string) string {
-	upper := strings.ToUpper(strings.ReplaceAll(name, "-", ""))
-	if len(upper) > 3 {
+	if upper := strings.ToUpper(strings.ReplaceAll(name, "-", "")); len(upper) > 3 {
 		return upper[:3]
+	} else {
+		return firstNonEmpty(upper, "AGT")
 	}
-	return firstNonEmpty(upper, "AGT")
 }
 
 func firstNonEmpty(vals ...string) string {

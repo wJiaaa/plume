@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -35,16 +36,14 @@ type EngineMCPServer struct {
 
 // EngineTurnRequest 描述向外部执行引擎发起单轮执行的纯 Go 请求载荷。
 type EngineTurnRequest struct {
-	TurnID, SessionID, EngineID, ModelID string
-	Text, DisplayText, CWD               string
-	ExtraRoots                           []string
-	PermissionMode, ThinkingEffort       string
-	ReadOnly, Continue, ResetSession     bool
-	KeepTurns                            int
-	SourceSessionID                      string
-	Action, SystemPromptAppend, Briefing string
-	Attachments                          []EngineMediaRef
-	MCPServers                           []EngineMCPServer
+	TurnID, SessionID, EngineID, ModelID, Text, DisplayText, CWD string
+	ExtraRoots                                                   []string
+	PermissionMode, ThinkingEffort, SourceSessionID              string
+	ReadOnly, Continue, ResetSession                             bool
+	KeepTurns                                                    int
+	Action, SystemPromptAppend, Briefing                         string
+	Attachments                                                  []EngineMediaRef
+	MCPServers                                                   []EngineMCPServer
 }
 
 // EngineTurnSteerRequest 描述向运行中外部引擎轮次注入实时插话的请求载荷。
@@ -55,15 +54,11 @@ type EngineTurnSteerRequest struct {
 
 // EngineTurnEvent 描述外部执行引擎在轮次期间推送的单条流式事件。
 type EngineTurnEvent struct {
-	TurnID, SessionID, Kind, Text string
-	ToolCallID, ToolName          string
-	ToolInput                     json.RawMessage
-	ToolOutput                    string
-	DiffPath, DiffOld, DiffNew    string
-	IsError                       bool
-	Attempt, MaxAttempts          int
-	RetryAfterMs                  int
-	UsedTokens, WindowTokens      int
+	TurnID, SessionID, Kind, Text, ToolCallID, ToolName, ToolOutput string
+	ToolInput                                                       json.RawMessage
+	DiffPath, DiffOld, DiffNew                                      string
+	IsError                                                         bool
+	Attempt, MaxAttempts, RetryAfterMs, UsedTokens, WindowTokens    int
 }
 
 // EngineTurnResult 描述外部执行引擎单轮结束后的终态结果与用量汇总。
@@ -137,18 +132,22 @@ func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Sto
 	defer runner.UnbindTurnToolContext(turnID)
 	mcpServers, unbindMCP := bindEngineTurnMCP(runner, req, turnID, effReadOnly, tc)
 	defer unbindMCP()
-
-	acc := &engineTurnAcc{sem: make(chan struct{}, 1), ctrl: t, store: store, sessionID: req.SessionID, model: model, cb: cb, fileObs: fileObs, startedAt: time.Now().UnixMilli(), lastReplySeq: -1}
-	activeRun := activeEngineRun{turnID: turnID, pluginID: pluginID, engineID: engineID, sessionID: req.SessionID, acc: acc}
+	sysAppend = appendEngineMCPCollabPrompt(sysAppend, turnAgent, req, effReadOnly, len(mcpServers) > 0)
+	var rt *state.Runtime
+	if t.App != nil {
+		rt = t.App.RT
+	}
+	acc := &engineTurnAcc{sem: make(chan struct{}, 1), ctrl: t, rt: rt, store: store, turnID: turnID, sessionID: req.SessionID, hasMCPBridge: len(mcpServers) > 0, model: model, cb: cb, fileObs: fileObs, startedAt: time.Now().UnixMilli(), lastReplySeq: -1}
+	permMode := string(agent.NormalizePermissionMode(req.Permission))
+	activeRun := activeEngineRun{turnID: turnID, pluginID: pluginID, engineID: engineID, sessionID: req.SessionID, permissionMode: permMode, readOnly: effReadOnly, acc: acc}
 	t.registerActiveEngine(activeRun)
 	defer t.unregisterActiveEngine(activeRun)
-
 	stopCancelWatch := watchEngineCancel(ctx, runner, pluginID, turnID, req.SessionID)
 	resetSession := t.TakeEngineSessionReset(req.SessionID)
 	engRes, runErr := runner.RunEngineTurn(ctx, pluginID, EngineTurnRequest{
 		TurnID: turnID, SessionID: req.SessionID, EngineID: engineID, ModelID: cmp.Or(req.ModelID, model.ModelID),
 		Text: req.Text, DisplayText: req.DisplayText, CWD: req.Scope.CWD, ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
-		PermissionMode: string(agent.NormalizePermissionMode(req.Permission)), ThinkingEffort: string(req.Options.Thinking),
+		PermissionMode: permMode, ThinkingEffort: string(req.Options.Thinking),
 		ReadOnly: effReadOnly, Continue: req.Continue, ResetSession: resetSession,
 		Attachments:        resolveEngineMediaRefs(req.Options.MediaDir, req.Attachments, req.FileRefs),
 		SystemPromptAppend: sysAppend, Briefing: briefing, MCPServers: mcpServers,
@@ -160,10 +159,11 @@ func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Sto
 
 type engineTurnAcc struct {
 	sem                                     chan struct{}
-	finished                                bool
+	finished, hasMCPBridge                  bool
 	ctrl                                    *Controller
+	rt                                      *state.Runtime
 	store                                   *session.Store
-	sessionID                               string
+	turnID, sessionID                       string
 	model                                   state.ComposerModel
 	cb                                      agent.TurnCallbacks
 	fileObs                                 *engineFileObserver
@@ -266,6 +266,9 @@ func (acc *engineTurnAcc) applyEventLocked(ctx context.Context, ev EngineTurnEve
 }
 
 func (acc *engineTurnAcc) applyToolEventLocked(ctx context.Context, ev EngineTurnEvent) func() {
+	if acc.hasMCPBridge && ev.ToolName != "" {
+		ev.ToolName, _ = shellbuiltin.NormalizePlumeMCPToolName(ev.ToolName)
+	}
 	var tc *engineToolAcc
 	inPending := false
 	if pending := acc.findPendingToolLocked(ev.ToolCallID); pending != nil {
@@ -281,7 +284,7 @@ func (acc *engineTurnAcc) applyToolEventLocked(ctx context.Context, ev EngineTur
 	switch ev.Kind {
 	case "tool_use_start":
 		name := tc.name
-		return func() { callIf2(acc.cb.OnToolUseStart, id, name) }
+		return combinePostFns(engineSubagentPostFn(acc.rt, acc.sessionID, acc.turnID, ev.Kind, id, name, tc.input, "", false), func() { callIf2(acc.cb.OnToolUseStart, id, name) })
 	case "tool_use_delta":
 		tc.partial.WriteString(ev.Text)
 		if ev.Text != "" {
@@ -293,22 +296,21 @@ func (acc *engineTurnAcc) applyToolEventLocked(ctx context.Context, ev EngineTur
 		}
 		call := tc.callBlock()
 		acc.fileObs.recordToolStartIfNeeded(call)
-		return func() { callIf(acc.cb.OnToolStart, call) }
+		return combinePostFns(engineSubagentPostFn(acc.rt, acc.sessionID, acc.turnID, ev.Kind, id, tc.name, tc.input, "", false), func() { callIf(acc.cb.OnToolStart, call) })
 	case "tool_output_delta":
 		if chunk := cmp.Or(ev.ToolOutput, ev.Text); chunk != "" {
 			tc.liveOutput.WriteString(chunk)
-			return func() { callIf2(acc.cb.OnToolOutputDelta, id, chunk) }
+			return combinePostFns(engineSubagentPostFn(acc.rt, acc.sessionID, acc.turnID, ev.Kind, id, tc.name, ev.ToolInput, chunk, false), func() { callIf2(acc.cb.OnToolOutputDelta, id, chunk) })
 		}
 	default: // "tool_done"
 		out := cmp.Or(ev.ToolOutput, tc.liveOutput.String())
-		durMs := int64(0)
+		var durMs int64
 		if !tc.startedAt.IsZero() {
 			durMs = max(int64(0), time.Since(tc.startedAt).Milliseconds())
 		}
 		tr := llm.Content{
 			Type: "tool_result", ToolUseID: id, Name: tc.name, Result: out,
-			DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew,
-			IsError: ev.IsError, DurationMs: durMs,
+			DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError, DurationMs: durMs,
 		}
 		if !ev.IsError && out == "" {
 			tr.Summary = "ok"
@@ -320,7 +322,8 @@ func (acc *engineTurnAcc) applyToolEventLocked(ctx context.Context, ev EngineTur
 			flushPost = acc.flushCompletedPendingStepsLocked(ctx)
 		}
 		call := tc.callBlock()
-		return combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) })
+		subPost := engineSubagentPostFn(acc.rt, acc.sessionID, acc.turnID, "tool_done", id, tc.name, tc.input, out, ev.IsError)
+		return combinePostFns(subPost, combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) }))
 	}
 	return nil
 }
@@ -368,6 +371,7 @@ func (acc *engineTurnAcc) finalize(ctx context.Context, result agent.TurnResult,
 	}
 	lastSeq := acc.lastReplySeq
 	<-acc.sem
+	shellbuiltin.FinishEngineSubagents(acc.rt, acc.sessionID, acc.turnID, stopReason != session.StopReasonDone)
 
 	if fbStepPost != nil {
 		fbStepPost()

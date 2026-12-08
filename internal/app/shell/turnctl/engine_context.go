@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -371,4 +372,26 @@ func isToolResultOnlyMessage(m llm.Message) bool {
 		}
 	}
 	return true
+}
+
+// appendEngineMCPCollabPrompt 在顶层外部引擎回合绑定了 Plume MCP 桥接时追加简明协作工具路由指引。
+func appendEngineMCPCollabPrompt(base string, turnAgent *agent.Agent, req agent.TurnRequest, effReadOnly, hasMCPBridge bool) string {
+	if !hasMCPBridge || req.Prompt.IsSubsession || req.Prompt.IsSidechat || turnAgent == nil || turnAgent.Registry() == nil {
+		return base
+	}
+	reg := turnAgent.Registry()
+	taskTool, hasTask := reg.LookupFor(req.SessionID, "task", nil)
+	spawnTool, hasSpawn := reg.LookupFor(req.SessionID, "spawn_session", nil)
+	if effReadOnly {
+		hasTask = hasTask && taskTool != nil && taskTool.ReadOnly()
+		hasSpawn = hasSpawn && spawnTool != nil && spawnTool.ReadOnly()
+	}
+	note := strings.TrimSpace(shellbuiltin.ExternalEngineCollabPrompt(hasTask, hasSpawn))
+	if note == "" {
+		return base
+	}
+	if strings.TrimSpace(base) == "" {
+		return truncateUTF8ByBytes(note, maxEngineSystemPromptAppendBytes, "\n...[truncated]")
+	}
+	return truncateUTF8ByBytes(base+"\n\n"+note, maxEngineSystemPromptAppendBytes, "\n...[truncated]")
 }

@@ -117,7 +117,7 @@ func (t *taskTool) Execute(ctx context.Context, tc *agent.ToolContext, input jso
 		Summary: fmt.Sprintf("@%s · %s", rec.Agent, rec.Description),
 		Details: det,
 		Content: fmt.Sprintf(
-			"Dispatched subagent task %s (@%s, state=%s, resource=agent://%s). Results will be delivered automatically in <subagent_result> when complete.",
+			"Dispatched subagent task %s (@%s, state=%s, resource=agent://%s). Results will be delivered automatically in <subagent_result> when complete — do not sleep or poll waiting for it; either continue independent work or finish your turn to await the automatic delivery.",
 			rec.ID, rec.Agent, rec.State, rec.ID,
 		),
 	}

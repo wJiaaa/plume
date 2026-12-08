@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/childchat"
+	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
@@ -22,9 +23,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func panelPaneID(tabID int) string {
-	return fmt.Sprintf("subagents-tab-%d", tabID)
-}
+func panelPaneID(tabID int) string { return fmt.Sprintf("subagents-tab-%d", tabID) }
 
 // PanelSpecs 声明右侧「子 Agent / Subagents」单实例面板规格（使用 Bot 图标，对齐 Electron）。
 func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
@@ -117,18 +116,21 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		// 1. 单行紧凑顶栏（单任务头像 / 多任务 AvatarPile + 向下 RosterMenu Popover + 停止）。
 		p.buildCompactPanelHeader(c, pal, msg, req, tasks, selected, avatars, waiting, metrics)
 
-		// 2. 子会话消息流：仅 TaskRunning 允许插话（queued 与终态均禁用），空消息时提供可滚动 EmptySlot。
-		canSteer := selected.State == domain.TaskRunning
+		// 2. 子会话消息流：仅宿主托管 TaskRunning 允许插话（原生只读、queued 与终态均禁用），空消息时提供可滚动 EmptySlot。
+		isNative := selected.IsProviderNative()
+		canSteer := selected.State == domain.TaskRunning && !isNative
 		placeholder := msg.SteerPlaceholderFinished
-		switch selected.State {
-		case domain.TaskRunning:
+		switch {
+		case isNative:
+			placeholder = nativeview.ComposerPlaceholder(msg.en, selected.Provider)
+		case selected.State == domain.TaskRunning:
 			placeholder = msg.SteerPlaceholderRunning
-		case domain.TaskQueued:
+		case selected.State == domain.TaskQueued:
 			placeholder = msg.SteerPlaceholderQueued
 		}
 		hasOutput := strings.TrimSpace(selected.ResultText) != "" || len(selected.Yielded) > 0 ||
 			len(selected.YieldWarnings) > 0 || strings.TrimSpace(selected.Error) != ""
-		needWayBack := !selected.State.IsActive() && (metrics.Incomplete || selected.State == domain.TaskFailed || selected.State == domain.TaskStopped)
+		needWayBack := !isNative && !selected.State.IsActive() && (metrics.Incomplete || selected.State == domain.TaskFailed || selected.State == domain.TaskStopped)
 		hasFooter := hasOutput || needWayBack
 		renderBrief := func(bc *ui.Context, bp theme.Palette, prompt string, msgID int, _ float32) bool {
 			text := strings.TrimSpace(prompt)
@@ -149,18 +151,20 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		}
 		emptyKey := fmt.Sprintf("subagents-empty-flow-%d-%s", req.TabID, selected.ID)
 		emptySlot := func(ec *ui.Context, ep theme.Palette) {
-			if strings.TrimSpace(selected.Prompt) == "" && !selected.State.IsActive() && !hasFooter {
+			if strings.TrimSpace(selected.Prompt) == "" && !selected.State.IsActive() && !hasFooter && !nativeview.HasBodyContent(selected) {
 				ui.Column(ec).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
 					feedback.EmptyState(ec, ep, feedback.EmptySpec{Key: emptyKey + "-noout", Icon: icons.Bot, Title: msg.NoOutputTitle})
 				})
 				return
 			}
-			scrollWrap := ui.Column(ec.Key(emptyKey + "-wrap")).Grow(1).MinHeight(0).FillWidth()
-			scrollWrap.Children(func() {
+			ui.Column(ec.Key(emptyKey + "-wrap")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				layout.NativeScroll(ec, ep, emptyKey+"-scroll", p.ui.emptyScrollFor(emptyKey), layout.NativeScrollOptions{}, func() {
 					ui.Column(ec.Key(emptyKey)).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space10).Children(func() {
 						if strings.TrimSpace(selected.Prompt) != "" {
 							p.buildTaskBrief(ec, ep, msg, fmt.Sprintf("%d-%s-empty", req.TabID, selected.ID), selected.Prompt)
+						}
+						if isNative {
+							nativeview.BuildActivityCard(ec, ep, emptyKey+"-act", selected, msg.en)
 						}
 						if hasFooter {
 							p.buildTurnReportAndWayBack(ec, ep, msg, req.TabID, req.SessionID, selected, metrics)
@@ -169,11 +173,10 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 				})
 			})
 		}
-
-		if p.app != nil && p.childPane != nil && selected.SessionID != "" {
+		if p.app != nil && p.childPane != nil && (selected.SessionID != "" || isNative) {
 			p.childPane.Build(p.app, c, pal, childchat.Options{
 				PaneID: panelPaneID(req.TabID), SessionID: selected.SessionID, Width: req.PanelW, Popout: req.Popout,
-				SteerMode: true, ComposerDisabled: !canSteer, ReadOnlyModelBadge: true, ModelBadgeTip: msg.ModelBadgeTip,
+				SteerMode: true, ComposerDisabled: !canSteer, ReadOnlyModelBadge: !isNative, ModelBadgeTip: msg.ModelBadgeTip,
 				Placeholder: placeholder, EmptySlot: emptySlot,
 				RenderFirstUserMsg: renderBrief, RenderTurnFooter: renderFooter,
 				FilterReplyText: func(_ int, isLastReply bool, text string) string {
@@ -294,7 +297,7 @@ func (p *Plugin) buildCompactPanelHeader(
 			})
 		}
 
-		if selected.State.IsActive() {
+		if selected.State.IsActive() && !selected.IsProviderNative() {
 			tid := selected.ID
 			action.IconButton(c, pal, action.IconSpec{
 				Key: "subagents-stop-" + tid, Icon: icons.CircleStop,
@@ -354,12 +357,10 @@ func avatarFor(avatars map[string]display.Avatar, name string) display.Avatar {
 }
 
 func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
-	if waiting {
+	if waiting || st == domain.TaskQueued {
 		return display.AvatarMoodWaiting
 	}
 	switch st {
-	case domain.TaskQueued:
-		return display.AvatarMoodWaiting
 	case domain.TaskRunning:
 		return display.AvatarMoodWorking
 	case domain.TaskDone:
@@ -368,9 +369,8 @@ func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
 		return display.AvatarMoodFailed
 	case domain.TaskStopped:
 		return display.AvatarMoodStopped
-	default:
-		return display.AvatarMoodIdle
 	}
+	return display.AvatarMoodIdle
 }
 
 func (p *Plugin) buildWayBackRow(c *ui.Context, pal theme.Palette, msg msgBundle, key, parentID string, t domain.TaskRecord) {

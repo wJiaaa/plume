@@ -9,9 +9,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
+	subnative "plume/internal/plugin/builtin/collab/subagents/native"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
@@ -19,9 +21,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// MatchToolCard 仅接管 task 工具调用卡片；stop_subagent 与 yield 按普通工具行渲染（对齐 Electron ui.tsx）。
+// MatchToolCard 接管 task（含 Plume MCP 别名）与外部引擎原生 subagent 工具卡片；stop_subagent 与 yield 按普通工具行渲染。
 func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
-	return p.enabled.Load() && req.ToolName == "task"
+	return p.enabled.Load() && nativeview.MatchesTaskCardTool(req.ToolName)
 }
 
 // BuildToolCard 在对话流内渲染单行紧凑 TaskCard（18px 头像 + 描述 + @agent + 静默数字状态 + 外跳图标，无内部 ID 与停止按钮）。
@@ -31,18 +33,26 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	}
 	msg := bundleFor(c, m)
 	meta := parseCardMeta(req)
-	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, meta.TaskID)
+	lookupID := meta.TaskID
+	if lookupID == "" && nativeview.IsNativeSubagentTool(req.ToolName) && (req.CallID != "" || meta.NativeID != "") {
+		lookupID = subnative.TaskID(req.SessionID, req.CallID, meta.NativeID)
+	}
+	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, lookupID)
 	if hasLive {
 		meta.TaskID, meta.SessionID, meta.Agent = liveTask.ID, liveTask.SessionID, liveTask.Agent
 		meta.Description, meta.State = liveTask.Description, string(liveTask.State)
 	}
 	// 非真正派发出的错误调用（如参数非法/角色禁用）回退标准工具行，不画 @general 空壳卡。
-	if req.IsError && !hasLive && meta.TaskID == "" && req.BuildFallback != nil {
+	if req.IsError && !hasLive && meta.TaskID == "" && !nativeview.IsNativeSubagentTool(req.ToolName) && req.BuildFallback != nil {
 		req.BuildFallback()
 		return
 	}
 	if meta.Agent == "" {
-		meta.Agent = "general"
+		if nativeview.IsNativeSubagentTool(req.ToolName) {
+			meta.Agent = "subagent"
+		} else {
+			meta.Agent = "general"
+		}
 	}
 	if meta.Description == "" {
 		meta.Description = strings.TrimSpace(req.Summary)

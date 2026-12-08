@@ -43,6 +43,7 @@ type requestContext struct {
 	execFn        ToolExecutor
 	serverName    string
 	serverVersion string
+	instructions  string
 }
 
 // Server 管理本地回环 Streamable HTTP MCP 监听、会话路由令牌与各会话当前活跃回合槽。
@@ -53,6 +54,7 @@ type Server struct {
 	execFn        ToolExecutor
 	serverName    string
 	serverVersion string
+	instructions  string
 
 	listener net.Listener
 	httpSrv  *http.Server
@@ -72,6 +74,7 @@ func NewServer(cfg ServerConfig) *Server {
 		execFn:        cfg.ToolExecutor,
 		serverName:    cmp.Or(strings.TrimSpace(cfg.ServerName), DefaultServerName),
 		serverVersion: cmp.Or(strings.TrimSpace(cfg.ServerVersion), DefaultServerVersion),
+		instructions:  strings.TrimSpace(cfg.Instructions),
 		bySession:     make(map[string]*sessionRoute),
 		byRouteID:     make(map[string]*sessionRoute),
 	}
@@ -345,6 +348,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		execFn:        s.execFn,
 		serverName:    s.serverName,
 		serverVersion: s.serverVersion,
+		instructions:  s.instructions,
 	}
 	s.mu.RUnlock()
 

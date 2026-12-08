@@ -247,7 +247,7 @@ func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, in Engine
 		res, err = rt.engineHub.RunTurn(ctx, pluginID, req, wireEvent)
 	}
 	if err != nil {
-		return EngineTurnOutput{}, err
+		return EngineTurnOutput{}, normalizeEngineTurnErr(ctx, err)
 	}
 	return EngineTurnOutput{
 		StopReason:       res.StopReason,
@@ -306,4 +306,31 @@ func (rt *Runtime) UnbindTurnToolContext(turnID string) {
 		return
 	}
 	rt.capRouter.UnbindCall(turnID)
+}
+
+type engineTurnCauseError struct {
+	err   error
+	cause error
+}
+
+func (e *engineTurnCauseError) Error() string   { return e.err.Error() }
+func (e *engineTurnCauseError) Unwrap() []error { return []error{e.err, e.cause} }
+
+// normalizeEngineTurnErr 将跨进程传输层的取消/调用方超时错误补齐标准 context 哨兵，
+// 既保留原始 *pluginapi.Error 语义，又让桌面壳层准确区分用户中止（StopReasonAborted）与异常失败。
+func normalizeEngineTurnErr(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) {
+		return err
+	}
+	if perr.Code == pluginapi.CodeCancelled {
+		return &engineTurnCauseError{err: err, cause: context.Canceled}
+	}
+	if perr.Code == pluginapi.CodeDeadlineExceeded && ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &engineTurnCauseError{err: err, cause: context.DeadlineExceeded}
+	}
+	return err
 }

@@ -225,6 +225,19 @@ func (r *Router) Schemes() []SchemeInfo {
 	return out
 }
 
+// ListScheme 列举指定已注册协议在当前作用域下的全部可发现条目。
+func (r *Router) ListScheme(ctx context.Context, scheme string, scope Scope) ([]Entry, error) {
+	if r == nil {
+		return nil, ErrUnknownScheme
+	}
+	norm := strings.ToLower(strings.TrimSpace(scheme))
+	h, ok := r.lookup(norm)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownScheme, norm)
+	}
+	return h.List(ctx, scope)
+}
+
 // CanResolve 判断 raw 是否为合法的已注册资源地址（未注册的 http:// 或普通本地路径均返回 false）。
 func (r *Router) CanResolve(raw string) bool {
 	parsed, err := Parse(raw)

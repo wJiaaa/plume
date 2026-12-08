@@ -11,11 +11,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
+	subnative "plume/internal/plugin/builtin/collab/subagents/native"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 )
@@ -332,6 +334,7 @@ func roleIcon(roleName string) *ui.SVG {
 type cardTaskMeta struct {
 	TaskID      string `json:"taskId"`
 	SessionID   string `json:"sessionId"`
+	NativeID    string `json:"nativeId"`
 	Agent       string `json:"agent"`
 	Description string `json:"description"`
 	State       string `json:"state"`
@@ -341,6 +344,20 @@ func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
 	var meta cardTaskMeta
 	if len(req.Details) > 0 {
 		_ = json.Unmarshal(req.Details, &meta)
+	}
+	if nativeview.IsNativeSubagentTool(req.ToolName) {
+		p := subnative.ParseToolInput(req.Input)
+		meta.NativeID = p.NativeID
+		if meta.Agent == "" {
+			meta.Agent = p.Agent
+		}
+		if meta.Description == "" {
+			meta.Description = p.Description
+		}
+		if meta.TaskID == "" && (req.CallID != "" || p.NativeID != "") {
+			meta.TaskID = subnative.TaskID(req.SessionID, req.CallID, p.NativeID)
+		}
+		return meta
 	}
 	if len(req.Input) > 0 {
 		var in struct {
@@ -363,6 +380,13 @@ func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
 			if meta.Agent == "" && in.SubagentType != "" {
 				meta.Agent = in.SubagentType
 			}
+		}
+	}
+	if meta.TaskID == "" {
+		if id := subnative.ExtractTaskIDFromText(req.Result); id != "" {
+			meta.TaskID = id
+		} else if id := subnative.ExtractTaskIDFromText(req.Summary); id != "" {
+			meta.TaskID = id
 		}
 	}
 	return meta

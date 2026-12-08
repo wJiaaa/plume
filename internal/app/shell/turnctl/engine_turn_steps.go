@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -380,4 +382,15 @@ func (t *Controller) tryEngineLifecycleAction(ctx context.Context, targetSession
 		return false
 	}
 	return true
+}
+
+func engineSubagentPostFn(rt *state.Runtime, sessionID, turnID, kind, callID, name string, input json.RawMessage, out string, isErr bool) func() {
+	if rt == nil || name != "subagent" || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	ev := shellbuiltin.EngineSubagentEvent{
+		SessionID: sessionID, TurnID: turnID, Kind: kind, ToolCallID: callID,
+		ToolInput: append(json.RawMessage(nil), input...), ToolOutput: out, IsError: isErr,
+	}
+	return func() { shellbuiltin.ReportEngineSubagentEvent(rt, ev) }
 }

@@ -238,11 +238,13 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 const engineSteerTimeout = 5 * time.Second
 
 type activeEngineRun struct {
-	turnID    string
-	pluginID  string
-	engineID  string
-	sessionID string
-	acc       *engineTurnAcc
+	turnID         string
+	pluginID       string
+	engineID       string
+	sessionID      string
+	permissionMode string
+	readOnly       bool
+	acc            *engineTurnAcc
 }
 
 func (t *Controller) registerActiveEngine(run activeEngineRun) {

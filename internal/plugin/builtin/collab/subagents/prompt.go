@@ -239,7 +239,7 @@ func (h *PromptHook) parentStaticSections(cwd string) []prompt.Section {
 		return nil
 	}
 	var b strings.Builder
-	b.WriteString("Available Subagent Roles (dispatch via `task`, cancel via `stop_subagent`, inspect outputs via `agent://<id>[/<field.path>]`):\n")
+	b.WriteString("Available Subagent Roles (dispatch via `task`, cancel via `stop_subagent`, inspect outputs via `agent://<id>[/<field.path>]`; dispatched tasks run asynchronously and deliver `<subagent_result>` automatically — do not sleep or poll waiting for them):\n")
 	for _, role := range roles {
 		fmt.Fprintf(&b, "- `@%s`", role.Name)
 		if role.ReadOnly {

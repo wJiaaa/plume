@@ -218,6 +218,43 @@ func (h *CollabHub) RestoreHeld(sessionID string, batch Batch) {
 	h.notifyLettersHeld(sessionID, letters, "turn_aborted")
 }
 
+// RestoreReady 在运行中的外部引擎拒绝中途插话投递时，将批次放回 ready 队首等待本轮结束后由 FinishReply 唤醒；
+// 若目标会话已处于停止态，则沿用停止语义丢弃 ReadyOther 并将同级来信/派生汇报转入 held。
+func (h *CollabHub) RestoreReady(sessionID string, batch Batch) {
+	if h == nil || sessionID == "" || batch.Empty() {
+		return
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	s := h.slotLocked(sessionID)
+	if s.closed {
+		h.mu.Unlock()
+		return
+	}
+	if s.stopped {
+		var kept []ReadyItem
+		for _, it := range batch.Items {
+			if it.Kind != ReadyOther {
+				kept = append(kept, it)
+			}
+		}
+		if len(kept) == 0 {
+			h.mu.Unlock()
+			return
+		}
+		s.held = append(kept, s.held...)
+		letters := collectLetters(kept)
+		h.mu.Unlock()
+		h.notifyLettersHeld(sessionID, letters, "session_stopped")
+		return
+	}
+	s.ready = append(append([]ReadyItem(nil), batch.Items...), s.ready...)
+	h.mu.Unlock()
+}
+
 // DrainHeld 取出并清空指定会话暂存在 held 队列中的全部项，拼装为排序后的 Batch 返回。
 func (h *CollabHub) DrainHeld(sessionID string) Batch {
 	if h == nil || sessionID == "" {

@@ -127,7 +127,7 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 							p.OpenPanelForTask(c, sid, t.ID)
 						})
 
-						if t.State.IsActive() {
+						if t.State.IsActive() && !t.IsProviderNative() {
 							tid := t.ID
 							stopping := p.ui.stoppingTasks[tid]
 							stopBtn := ui.ButtonBase(c.Key("env-subagent-stop-"+tid)).Height(theme.HeightXS).Padding(0, theme.Space6).
@@ -262,6 +262,9 @@ func (p *Plugin) waitingApprovalSummary(parentID string, msg msgBundle) string {
 
 // liveTaskActivity 提取子会话当前正在执行的工具摘要、待审批或重连提示（供 AgentsBar 与 Header 实时展示）。
 func (p *Plugin) liveTaskActivity(t domain.TaskRecord, msg msgBundle) string {
+	if t.IsProviderNative() {
+		return strings.TrimSpace(t.CurrentActivity)
+	}
 	if p.app == nil || t.SessionID == "" {
 		return ""
 	}
@@ -304,7 +307,9 @@ func (p *Plugin) taskMetrics(t domain.TaskRecord, now time.Time) domain.TaskMetr
 	toolCalls := 0
 	reconnecting := false
 	reconnectNote := ""
-	if p.app != nil && t.SessionID != "" {
+	if t.IsProviderNative() {
+		toolCalls = t.ToolCallCount
+	} else if p.app != nil && t.SessionID != "" {
 		if v := p.app.Views[t.SessionID]; v != nil {
 			for _, msg := range v.Messages {
 				if msg == nil {

@@ -53,13 +53,15 @@ type mcpToolsCapability struct {
 }
 
 type mcpCapabilities struct {
-	Tools mcpToolsCapability `json:"tools"`
+	Tools     mcpToolsCapability      `json:"tools"`
+	Resources *mcpResourcesCapability `json:"resources,omitempty"`
 }
 
 type mcpInitializeResult struct {
 	ProtocolVersion string          `json:"protocolVersion"`
 	Capabilities    mcpCapabilities `json:"capabilities"`
 	ServerInfo      mcpServerInfo   `json:"serverInfo"`
+	Instructions    string          `json:"instructions,omitempty"`
 }
 
 type mcpTool struct {
@@ -120,6 +122,12 @@ func (s *Server) handleJSONRPC(w http.ResponseWriter, r *http.Request, rc reques
 		s.handleToolsList(w, rc, req)
 	case "tools/call":
 		s.handleToolsCall(w, r, rc, req)
+	case "resources/list":
+		s.handleResourcesList(w, r, rc, req)
+	case "resources/templates/list":
+		s.handleResourceTemplatesList(w, rc, req)
+	case "resources/read":
+		s.handleResourcesRead(w, r, rc, req)
 	default:
 		writeRPCError(w, rc.routeID, req.ID, rpcCodeMethodNotFound, fmt.Sprintf("method not found: %s", method))
 	}
@@ -140,12 +148,14 @@ func (s *Server) handleInitialize(w http.ResponseWriter, rc requestContext, req 
 	writeRPCResult(w, rc.routeID, req.ID, mcpInitializeResult{
 		ProtocolVersion: protoVersion,
 		Capabilities: mcpCapabilities{
-			Tools: mcpToolsCapability{ListChanged: false},
+			Tools:     mcpToolsCapability{ListChanged: false},
+			Resources: &mcpResourcesCapability{Subscribe: false, ListChanged: false},
 		},
 		ServerInfo: mcpServerInfo{
 			Name:    rc.serverName,
 			Version: rc.serverVersion,
 		},
+		Instructions: buildInitializeInstructions(rc),
 	})
 }
 

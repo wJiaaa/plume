@@ -158,6 +158,9 @@ func (r *Registry) SetOnChange(fn func()) {
 	r.mu.Unlock()
 }
 
+// NotifyChanged 主动触发任务变更回调以驱动 UI 重绘（供外部原生子智能体观测投影调用）。
+func (r *Registry) NotifyChanged() { r.notifyChanged() }
+
 func (r *Registry) notifyChanged() {
 	r.mu.Lock()
 	fn := r.onChange

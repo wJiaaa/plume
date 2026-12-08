@@ -150,7 +150,7 @@ func (p *Plugin) buildTurnReportAndWayBack(
 	pureError := !hasStructured && answer == "" && len(t.YieldWarnings) == 0 && errText != ""
 	hasReport := hasStructured || answer != "" || len(t.YieldWarnings) > 0
 	// 严格对齐 Electron wayBack：正常完成（TaskDone 且非 incomplete）绝不显示 WayBack 按钮。
-	needWayBack := !t.State.IsActive() && (metrics.Incomplete || t.State == domain.TaskFailed || t.State == domain.TaskStopped)
+	needWayBack := !t.IsProviderNative() && !t.State.IsActive() && (metrics.Incomplete || t.State == domain.TaskFailed || t.State == domain.TaskStopped)
 	showWayBack := needWayBack && (t.Resumable || t.State == domain.TaskFailed || t.State == domain.TaskStopped)
 	if !hasReport && !pureError && !showWayBack {
 		return

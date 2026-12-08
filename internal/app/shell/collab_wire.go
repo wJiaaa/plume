@@ -119,7 +119,8 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 	}
 	v := a.Views[sid]
 	if v != nil && v.Cancel != nil {
-		// 会话正处于活跃推演中，交由 Agent.SendTurn 步骤边界消费，避免重复唤醒。
+		// 外部引擎运行中优先经 SteerEngineTurn 实时注入；原生引擎继续留待 Agent.SendTurn 步骤边界消费。
+		a.turns.TrySteerActiveEngineCollab(v, a.RT.CollabHub)
 		return
 	}
 	if v != nil && (v.Disposed || v.Loading || v.Truncating || v.Compacting) {
