@@ -135,7 +135,7 @@ func newEngineTestHarness(t *testing.T, runner EngineRunner) (*Controller, *sess
 		Dispatch: func(fn func()) { updates <- fn },
 	})
 	if rt.Agent == nil {
-		rt.Agent = agent.NewWithRegistry(st, agent.NewRegistry())
+		rt.Agent = agent.NewKernel(st, agent.NewRegistry())
 	}
 	t.Cleanup(func() { rt.Close(2*time.Second, nil, nil) })
 

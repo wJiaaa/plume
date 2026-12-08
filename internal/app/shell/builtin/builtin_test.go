@@ -251,7 +251,7 @@ func newTestApp(t *testing.T) (*state.App, string) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	reg := agent.NewRegistry()
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
 	rt.Agent = ag
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })

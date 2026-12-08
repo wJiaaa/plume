@@ -22,6 +22,7 @@ import (
 	"plume/internal/core/agent/tools/ext"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing.T) {
@@ -197,7 +198,7 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 	}
 
 	var call1Result llm.Content
-	_, err = a.SendTurn(ctx, model, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "run mcp tools",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
@@ -307,7 +308,7 @@ func TestLSPToolPermissionsPlanModeAndPostWriteDiagnosticsHook(t *testing.T) {
 
 	var writeResult llm.Content
 	start := time.Now()
-	_, err = a.SendTurn(ctx, model, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "write broken.go",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},

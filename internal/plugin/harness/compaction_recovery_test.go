@@ -1,5 +1,5 @@
 // compaction_recovery_test.go 验证 L1 热缓存分叉拒绝模型工具调用/截断残句并安全降级 L2，避免非摘要过渡语污染历史上下文。
-package agent
+package harness
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
@@ -48,7 +49,7 @@ func (m *l1RejectThenL2Model) StreamWithOptions(_ context.Context, _ []llm.Messa
 
 func TestCompactionL1RejectsToolUseAndFallsBackToL2(t *testing.T) {
 	store := openGuardTestStore(t)
-	ag := New(store)
+	ag := agent.NewKernel(store, nil)
 	ctx := context.Background()
 	s, err := store.Create(ctx)
 	if err != nil {
@@ -75,12 +76,12 @@ func TestCompactionL1RejectsToolUseAndFallsBackToL2(t *testing.T) {
 
 	mdl := &l1RejectThenL2Model{}
 	// 1. IdleOnly 模式下 L1 试图调用工具必须直接撤回报错，绝不把过渡语当摘要落盘。
-	if _, err := ag.CompactSession(ctx, mdl, s.ID, 16_000, false, true, "", now.Add(-30*time.Second), nil); err == nil {
+	if _, err := NewDefaultHarness(ag).Compact(ctx, mdl, CompactOptions{SessionID: s.ID, WindowTokens: 16_000, Manual: false, IdleOnly: true, Note: "", LastReqAt: now.Add(-30 * time.Second), OnCompaction: nil}); err == nil {
 		t.Fatal("IdleOnly 下 L1 返回 tool_use 必须撤回报错")
 	}
 
 	// 2. 非 IdleOnly 模式下 L1 被拒后自动降级 L2 生成干净摘要，且不得包含工具过渡语。
-	res, err := ag.CompactSession(ctx, mdl, s.ID, 16_000, true, false, "", now.Add(-30*time.Second), nil)
+	res, err := NewDefaultHarness(ag).Compact(ctx, mdl, CompactOptions{SessionID: s.ID, WindowTokens: 16_000, Manual: true, IdleOnly: false, Note: "", LastReqAt: now.Add(-30 * time.Second), OnCompaction: nil})
 	if err != nil || !res.Compacted || res.Entry.Via != "independent" {
 		t.Fatalf("L1 尝试调工具被拒后应降级到 L2 independent，got via=%q compacted=%v err=%v", res.Entry.Via, res.Compacted, err)
 	}
@@ -91,7 +92,7 @@ func TestCompactionL1RejectsToolUseAndFallsBackToL2(t *testing.T) {
 
 func TestProjectRequestMessagesDoesNotPrunePerStepAndViewsAtSuppressesOldUsage(t *testing.T) {
 	store := openGuardTestStore(t)
-	ag := New(store)
+	ag := agent.NewKernel(store, nil)
 	ag.SetScratchManager(scratch.NewManager(t.TempDir()))
 	ctx := context.Background()
 	s, err := store.Create(ctx)
@@ -116,14 +117,15 @@ func TestProjectRequestMessagesDoesNotPrunePerStepAndViewsAtSuppressesOldUsage(t
 	}
 
 	raw, _ := store.Messages(ctx, s.ID)
-	proj, rec := ag.projectRequestMessages(ctx, s.ID, raw)
+	h := NewDefaultHarness(ag)
+	proj, rec := h.projectRequestMessages(ctx, s.ID, raw)
 	if len(rec.Views) != 0 {
 		t.Fatalf("每步 projectRequestMessages 不应主动剪枝写入 Views，got=%v", rec.Views)
 	}
 	if proj[2].Content[0].Result != big {
 		t.Fatal("无持久化 Views 时每步请求不得改写历史工具输出以破坏前缀缓存")
 	}
-	if arts, _ := ag.artifactStore().List(s.ID); len(arts) != 0 {
+	if arts, _ := ag.ArtifactStore().List(s.ID); len(arts) != 0 {
 		t.Fatalf("每步投影不得写入 artifact://，got=%d", len(arts))
 	}
 
@@ -133,7 +135,7 @@ func TestProjectRequestMessagesDoesNotPrunePerStepAndViewsAtSuppressesOldUsage(t
 		cur.Views = map[string][]string{"tu-big": {"[persisted pruned view]"}}
 		cur.ViewsAt = viewsAt
 	})
-	proj2, _ := ag.projectRequestMessages(ctx, s.ID, raw)
+	proj2, _ := h.projectRequestMessages(ctx, s.ID, raw)
 	if proj2[2].Content[0].Result != "[persisted pruned view]" {
 		t.Fatalf("应只读应用已持久化的 Views，got=%q", proj2[2].Content[0].Result)
 	}
@@ -141,9 +143,9 @@ func TestProjectRequestMessagesDoesNotPrunePerStepAndViewsAtSuppressesOldUsage(t
 	mdl := &scriptedRichModel{steps: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone},
 	}}
-	_, err = ag.SendTurn(ctx, mdl, TurnRequest{
+	_, err = NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID: s.ID, Text: "继续", WindowTokens: 32_000, Scope: workspace.Scope{CWD: t.TempDir()},
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnCompaction: func(session.CompactionRun) { compactCalled = true },
 	})
 	if err != nil {
@@ -204,10 +206,10 @@ func (m *overflowOrderModel) StreamWithOptions(_ context.Context, history []llm.
 }
 
 func TestOverflowRecoveryOrderCompactFirstThenWithholdAndUndoOnFail(t *testing.T) {
-	setupSession := func(t *testing.T) (*session.Store, *Agent, string) {
+	setupSession := func(t *testing.T) (*session.Store, *agent.Kernel, string) {
 		t.Helper()
 		store := openGuardTestStore(t)
-		ag := New(store)
+		ag := agent.NewKernel(store, nil)
 		ctx := context.Background()
 		s, err := store.Create(ctx)
 		if err != nil {
@@ -228,11 +230,11 @@ func TestOverflowRecoveryOrderCompactFirstThenWithholdAndUndoOnFail(t *testing.T
 	store1, ag1, sid1 := setupSession(t)
 	m1 := &overflowOrderModel{}
 	var progressStages []compaction.ProgressStage
-	res, err := ag1.SendTurn(context.Background(), m1, TurnRequest{
+	res, err := NewDefaultHarness(ag1).RunTurn(context.Background(), m1, agent.TurnRequest{
 		SessionID: sid1, Continue: true, ProviderID: "anthropic", ModelID: "claude-test",
 		WindowTokens: 32_000, Pricing: &llm.ModelPricing{Input: 3, Output: 15},
 		Scope: workspace.Scope{CWD: t.TempDir()},
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnCompactionProgress: func(ev compaction.ProgressEvent) {
 			progressStages = append(progressStages, ev.Stage)
 		},
@@ -275,10 +277,10 @@ func TestOverflowRecoveryOrderCompactFirstThenWithholdAndUndoOnFail(t *testing.T
 	// 2. 验证第 2 级收起后重试仍失败时，必须撤销该次临时收起。
 	store2, ag2, sid2 := setupSession(t)
 	m2 := &overflowOrderModel{failAll: true}
-	if _, err := ag2.SendTurn(context.Background(), m2, TurnRequest{
+	if _, err := NewDefaultHarness(ag2).RunTurn(context.Background(), m2, agent.TurnRequest{
 		SessionID: sid2, Continue: true, ProviderID: "anthropic", ModelID: "claude-test",
 		WindowTokens: 32_000, Scope: workspace.Scope{CWD: t.TempDir()},
-	}, TurnCallbacks{}); err == nil {
+	}, agent.TurnCallbacks{}); err == nil {
 		t.Fatal("全失败场景应返回错误")
 	}
 	if !m2.sawWithheld {
@@ -292,7 +294,7 @@ func TestOverflowRecoveryOrderCompactFirstThenWithholdAndUndoOnFail(t *testing.T
 
 func TestAutoCompactionUsesPricingTierThresholdOnLargeWindow(t *testing.T) {
 	store := openGuardTestStore(t)
-	ag := New(store)
+	ag := agent.NewKernel(store, nil)
 	ctx := context.Background()
 	s, err := store.Create(ctx)
 	if err != nil {
@@ -312,7 +314,7 @@ func TestAutoCompactionUsesPricingTierThresholdOnLargeWindow(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "final ok"}}, StopReason: llm.StopDone},
 	}}
 	compacted := false
-	_, err = ag.SendTurn(ctx, mdl, TurnRequest{
+	_, err = NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:    s.ID,
 		Text:         "继续",
 		WindowTokens: 1_000_000,
@@ -322,7 +324,7 @@ func TestAutoCompactionUsesPricingTierThresholdOnLargeWindow(t *testing.T) {
 			Tiers:  []llm.PricingTier{{AboveTokens: 200_000, Input: 6, Output: 22.5}},
 		},
 		Scope: workspace.Scope{CWD: t.TempDir()},
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnCompaction: func(r session.CompactionRun) {
 			if r.Status == "done" {
 				compacted = true

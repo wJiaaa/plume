@@ -26,7 +26,7 @@ import (
 // StartAutoTitleAsync 启动首轮后台智能标题生成：正常首轮结束不取消它，但删除/弃置会话或退出应用时立即取消。
 func (t *Controller) StartAutoTitleAsync(
 	view *state.SessionView,
-	turnAgent *agent.Agent,
+	turnAgent *agent.Kernel,
 	titleModel agent.Model,
 	sid, firstText, providerID, modelID string,
 	pricing *llm.ModelPricing,
@@ -52,7 +52,7 @@ func (t *Controller) StartAutoTitleAsync(
 		if titleCtx.Err() != nil {
 			return
 		}
-		updated, ok, err := turnAgent.GenerateTitleWithMeta(titleCtx, titleModel, sid, firstText, providerID, modelID, pricing)
+		updated, ok, err := generateAutoTitle(titleCtx, a.RT.Store, turnAgent, titleModel, sid, firstText, providerID, modelID, pricing)
 		if err != nil && titleCtx.Err() == nil {
 			log.Printf("plume: auto-title generation failed for session %q: %v", sid, err)
 		}

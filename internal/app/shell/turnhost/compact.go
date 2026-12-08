@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/plugin/harness"
 )
 
 // IsCompactCommandInput 判断输入是否为 `/compact` 或 `@compact` 压缩命令。
@@ -39,7 +40,7 @@ func ParseAtCompactCommand(trimmed string) (string, bool) {
 type ManualCompactDeps struct {
 	App            *state.App
 	View           *state.SessionView
-	Agent          *agent.Agent
+	Agent          *agent.Kernel
 	Model          agent.Model
 	WindowTokens   int
 	Note           string
@@ -54,7 +55,7 @@ type ManualCompactDeps struct {
 type IdleCompactDeps struct {
 	App          *state.App
 	View         *state.SessionView
-	Agent        *agent.Agent
+	Agent        *agent.Kernel
 	Model        agent.Model
 	WindowTokens int
 	UsedTokens   int
@@ -204,7 +205,9 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 	compactEngine, agentRef, modelRef, rawNote := d.CompactEngine, d.Agent, d.Model, d.Note
 	runWork := func() (bool, session.CompactionRun, *session.ContextEstimate, error) {
 		if compactEngine == nil {
-			res, err := agentRef.CompactSession(parentCtx, modelRef, sid, windowTokens, true, false, rawNote, lastReqAt, nil)
+			res, err := harness.NewDefaultHarness(agentRef).Compact(parentCtx, modelRef, harness.CompactOptions{
+				SessionID: sid, WindowTokens: windowTokens, Manual: true, Note: rawNote, LastReqAt: lastReqAt,
+			})
 			return res.Compacted, res.Run, res.Record.Estimate, err
 		}
 		return runEngineManualCompaction(parentCtx, store, sid, runID, afterSeq, rawNote, trimmedNote, compactEngine)
@@ -353,7 +356,9 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 		}
 		if d.Update == nil {
 			defer release()
-			res, err := d.Agent.CompactSession(jobCtx, d.Model, sid, windowTokens, false, true, "", lastReqAt, nil)
+			res, err := harness.NewDefaultHarness(d.Agent).Compact(jobCtx, d.Model, harness.CompactOptions{
+				SessionID: sid, WindowTokens: windowTokens, IdleOnly: true, LastReqAt: lastReqAt,
+			})
 			if err == nil {
 				applyResult(res.Compacted, res.Run, res.Record.Estimate)
 			}
@@ -363,7 +368,9 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 		go func() {
 			defer doneTurn()
 			defer release()
-			res, err := d.Agent.CompactSession(jobCtx, d.Model, sid, windowTokens, false, true, "", lastReqAt, nil)
+			res, err := harness.NewDefaultHarness(d.Agent).Compact(jobCtx, d.Model, harness.CompactOptions{
+				SessionID: sid, WindowTokens: windowTokens, IdleOnly: true, LastReqAt: lastReqAt,
+			})
 			if err != nil || !res.Compacted || jobCtx.Err() != nil {
 				return
 			}

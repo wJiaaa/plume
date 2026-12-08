@@ -27,7 +27,7 @@ func TestKernelBlocksTopLevelOnlyToolBeforeHooksForChildSession(t *testing.T) {
 	reg := NewRegistry()
 	stub := &topOnlyStubTool{}
 	reg.RegisterPluginTool("", stub)
-	ag := &Agent{registry: reg}
+	ag := NewKernel(nil, reg)
 
 	beforeRan := false
 	hooks := []Hook{{
@@ -39,7 +39,7 @@ func TestKernelBlocksTopLevelOnlyToolBeforeHooksForChildSession(t *testing.T) {
 	}}
 
 	call := llm.Content{Type: "tool_use", ID: "c1", Name: "top_only_stub", Input: json.RawMessage(`{}`)}
-	out := ag.runSingleTool(context.Background(), &ToolContext{SessionID: "child-1", IsTopLevel: false}, call, hooks)
+	out := ag.RunSingleTool(context.Background(), &ToolContext{SessionID: "child-1", IsTopLevel: false}, call, hooks)
 	if !out.IsError || out.Status != "denied" {
 		t.Fatalf("expected denied error for child session, got %+v", out)
 	}
@@ -48,7 +48,7 @@ func TestKernelBlocksTopLevelOnlyToolBeforeHooksForChildSession(t *testing.T) {
 	}
 
 	// 顶层会话正常放行。
-	topOut := ag.runSingleTool(context.Background(), &ToolContext{SessionID: "top-1", IsTopLevel: true}, call, hooks)
+	topOut := ag.RunSingleTool(context.Background(), &ToolContext{SessionID: "top-1", IsTopLevel: true}, call, hooks)
 	if topOut.IsError || !beforeRan || !stub.executed {
 		t.Fatalf("expected top-level session to execute tool, got %+v before=%v exec=%v", topOut, beforeRan, stub.executed)
 	}

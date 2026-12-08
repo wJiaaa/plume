@@ -1,4 +1,4 @@
-package agent
+package harness
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -66,20 +67,20 @@ func (t *strictEchoTool) Definition() llm.ToolDefinition {
 	}
 }
 func (t *strictEchoTool) ReadOnly() bool { return false }
-func (t *strictEchoTool) Execute(ctx context.Context, tc *ToolContext, input json.RawMessage) ToolOutput {
+func (t *strictEchoTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	t.called++
-	if _, err := tc.Approve(ctx, ApprovalRequest{ToolName: "strict_echo", Title: "echo"}); err == nil {
+	if _, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "strict_echo", Title: "echo"}); err == nil {
 		t.approved++
 	}
-	return ToolOutput{Content: "echo:" + string(input)}
+	return agent.ToolOutput{Content: "echo:" + string(input)}
 }
 
 func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 	store := openGuardTestStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	tool := &strictEchoTool{}
 	reg.RegisterTool(tool)
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 	s, err := store.Create(ctx)
 	if err != nil {
@@ -93,14 +94,14 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "all done"}}, StopReason: llm.StopDone},
 	}}
 	approvals := 0
-	res, err := ag.SendTurn(ctx, model, TurnRequest{
+	res, err := NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID: s.ID,
 		Text:      "test self heal",
-		Approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approvals++
-			return DecisionAllowOnce, nil
+			return agent.DecisionAllowOnce, nil
 		},
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatalf("SendTurn failed: %v", err)
 	}
@@ -111,22 +112,22 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 	// 2. 参数类型/必填校验失败时不弹审批、不执行工具。
 	s2, _ := store.Create(ctx)
 	tool2 := &strictEchoTool{}
-	reg2 := NewRegistry()
+	reg2 := agent.NewRegistry()
 	reg2.RegisterTool(tool2)
-	ag2 := NewWithRegistry(store, reg2)
+	ag2 := agent.NewKernel(store, reg2)
 	m2 := &scriptedRichModel{steps: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "b1", Name: "strict_echo", Input: json.RawMessage(`{"path":"a.go"}`)}}, StopReason: llm.StopToolUse},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "fixed"}}, StopReason: llm.StopDone},
 	}}
 	badApprovals := 0
-	_, err = ag2.SendTurn(ctx, m2, TurnRequest{
+	_, err = NewDefaultHarness(ag2).RunTurn(ctx, m2, agent.TurnRequest{
 		SessionID: s2.ID,
 		Text:      "missing arg",
-		Approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			badApprovals++
-			return DecisionAllowOnce, nil
+			return agent.DecisionAllowOnce, nil
 		},
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 		StopReason: llm.StopToolUse,
 	}
 	m3 := &scriptedRichModel{steps: []llm.Message{lostStep, lostStep, lostStep}}
-	res3, err := ag2.SendTurn(ctx, m3, TurnRequest{SessionID: s3.ID, Text: "batch lost"}, TurnCallbacks{})
+	res3, err := NewDefaultHarness(ag2).RunTurn(ctx, m3, agent.TurnRequest{SessionID: s3.ID, Text: "batch lost"}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,28 +159,12 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 	}
 }
 
-func TestCleanGeneratedTitleAndThreshold(t *testing.T) {
-	if ShouldGenerateTitle("   hello    world   ") {
-		t.Fatal("压缩空白后 <=12 字符不应触发自动起标题")
-	}
-	if !ShouldGenerateTitle("请帮我重构整个认证和会话持久化模块") {
-		t.Fatal("超过 12 字符应触发自动起标题")
-	}
-	got := cleanGeneratedTitle("<think>内部思考</think>\n```\n标题：「重构登录模块与会话存储架构方案设计分析总结报告」\n```")
-	if strings.Contains(got, "think") || strings.Contains(got, "标题") || strings.Contains(got, "```") {
-		t.Fatalf("未清洗干净：<think>/围栏/前缀残留：%q", got)
-	}
-	if len([]rune(got)) > 30 || len([]rune(got)) < 2 {
-		t.Fatalf("标题长度应在 2..30 rune 之间，got=%q (%d)", got, len([]rune(got)))
-	}
-}
-
 func TestContinuePreservesRepetitionCountAndTriggersStalled(t *testing.T) {
 	store := openGuardTestStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	tool := &strictEchoTool{}
 	reg.RegisterTool(tool)
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 	s, _ := store.Create(ctx)
 
@@ -195,11 +180,13 @@ func TestContinuePreservesRepetitionCountAndTriggersStalled(t *testing.T) {
 		firstHalf = append(firstHalf, sameCall("a"))
 	}
 	firstHalf = append(firstHalf, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "paused"}}, StopReason: llm.StopDone})
-	res1, err := ag.SendTurn(ctx, &scriptedRichModel{steps: firstHalf}, TurnRequest{
+	res1, err := NewDefaultHarness(ag).RunTurn(ctx, &scriptedRichModel{steps: firstHalf}, agent.TurnRequest{
 		SessionID: s.ID,
 		Text:      "loop",
-		Approver:  func(context.Context, ApprovalRequest) (ApprovalDecision, error) { return DecisionAllowOnce, nil },
-	}, TurnCallbacks{})
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			return agent.DecisionAllowOnce, nil
+		},
+	}, agent.TurnCallbacks{})
 	if err != nil || res1.Stop.Reason != session.StopReasonDone {
 		t.Fatalf("前半段应正常结束，got=%+v err=%v", res1.Stop, err)
 	}
@@ -209,11 +196,13 @@ func TestContinuePreservesRepetitionCountAndTriggersStalled(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		secondHalf = append(secondHalf, sameCall("b"))
 	}
-	res2, err := ag.SendTurn(ctx, &scriptedRichModel{steps: secondHalf}, TurnRequest{
+	res2, err := NewDefaultHarness(ag).RunTurn(ctx, &scriptedRichModel{steps: secondHalf}, agent.TurnRequest{
 		SessionID: s.ID,
 		Continue:  true,
-		Approver:  func(context.Context, ApprovalRequest) (ApprovalDecision, error) { return DecisionAllowOnce, nil },
-	}, TurnCallbacks{})
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			return agent.DecisionAllowOnce, nil
+		},
+	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,10 +242,10 @@ func (m *overflowThenReplyModel) StreamWithOptions(_ context.Context, history []
 
 func TestStopLengthToolUseRejectCallbacksAndOverflowInPlaceRetry(t *testing.T) {
 	store := openGuardTestStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	tool := &strictEchoTool{}
 	reg.RegisterTool(tool)
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 
 	// 1. StopLength 同时带合法 tool_use + IsArgumentsLost 批量缺参：均不得执行工具、只记账一次、必须逐条回调 OnToolDone。
@@ -288,10 +277,10 @@ func TestStopLengthToolUseRejectCallbacksAndOverflowInPlaceRetry(t *testing.T) {
 		},
 	}}
 	var doneIDs []string
-	res, err := ag.SendTurn(ctx, model, TurnRequest{
+	res, err := NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID: s1.ID,
 		Text:      "verify rejected batches",
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnToolDone: func(call llm.Content, tr llm.Content) {
 			if tr.IsError {
 				doneIDs = append(doneIDs, call.ID)
@@ -320,11 +309,11 @@ func TestStopLengthToolUseRejectCallbacksAndOverflowInPlaceRetry(t *testing.T) {
 
 	ovModel := &overflowThenReplyModel{}
 	stepStarts, resets := 0, 0
-	res2, err := ag.SendTurn(ctx, ovModel, TurnRequest{
+	res2, err := NewDefaultHarness(ag).RunTurn(ctx, ovModel, agent.TurnRequest{
 		SessionID:    s2.ID,
 		Continue:     true,
 		WindowTokens: 32_000,
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnStepStart: func(int, int) { stepStarts++ },
 		OnReset:     func() { resets++ },
 	})
@@ -375,10 +364,10 @@ func (m *overflowStageModel) StreamWithOptions(_ context.Context, _ []llm.Messag
 
 func TestContextOverflowL2DirectRecoveryAndStageReset(t *testing.T) {
 	store := openGuardTestStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	tool := &strictEchoTool{}
 	reg.RegisterTool(tool)
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 
 	s, err := store.Create(ctx)
@@ -410,14 +399,14 @@ func TestContextOverflowL2DirectRecoveryAndStageReset(t *testing.T) {
 	}
 	var compEvents []session.CompactionRun
 	var estCount int
-	res, err := ag.SendTurn(ctx, model, TurnRequest{
+	res, err := NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:    s.ID,
 		Text:         strings.Repeat("新一轮超长上下文请求 ", 220),
 		WindowTokens: 200_000,
-		Approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
-			return DecisionAllowOnce, nil
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			return agent.DecisionAllowOnce, nil
 		},
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnCompaction:      func(r session.CompactionRun) { compEvents = append(compEvents, r) },
 		OnContextEstimate: func(session.ContextEstimate) { estCount++ },
 	})
@@ -431,10 +420,10 @@ func TestContextOverflowL2DirectRecoveryAndStageReset(t *testing.T) {
 
 func TestThinkingOnlyEmptyReplyAndMalformedRepeatGuard(t *testing.T) {
 	store := openGuardTestStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	tool := &strictEchoTool{}
 	reg.RegisterTool(tool)
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 
 	// 1. 纯 thinking 块（无正文且无工具调用）必须被 hasDeliverableContent 判空并触发空回复自愈。
@@ -446,7 +435,7 @@ func TestThinkingOnlyEmptyReplyAndMalformedRepeatGuard(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "thinking", Thinking: "仅内部思考未输出任何正文"}}, StopReason: llm.StopDone},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "自愈后的正式回答"}}, StopReason: llm.StopDone},
 	}}
-	res1, err := ag.SendTurn(ctx, thinkModel, TurnRequest{SessionID: s1.ID, Text: "请回答"}, TurnCallbacks{})
+	res1, err := NewDefaultHarness(ag).RunTurn(ctx, thinkModel, agent.TurnRequest{SessionID: s1.ID, Text: "请回答"}, agent.TurnCallbacks{})
 	if err != nil || res1.Stop.Reason != session.StopReasonDone || res1.Reply.Text() != "自愈后的正式回答" {
 		t.Fatalf("纯 thinking 空回复应自愈，got stop=%+v reply=%q err=%v", res1.Stop, res1.Reply.Text(), err)
 	}
@@ -469,11 +458,13 @@ func TestThinkingOnlyEmptyReplyAndMalformedRepeatGuard(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "ok-3", Name: "strict_echo", Input: json.RawMessage(`{"path":"b.go","count":3}`)}}, StopReason: llm.StopToolUse},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已停止重复"}}, StopReason: llm.StopDone},
 	}}
-	res2, err := ag.SendTurn(ctx, repModel, TurnRequest{
+	res2, err := NewDefaultHarness(ag).RunTurn(ctx, repModel, agent.TurnRequest{
 		SessionID: s2.ID,
 		Text:      "测试重复检测",
-		Approver:  func(context.Context, ApprovalRequest) (ApprovalDecision, error) { return DecisionAllowOnce, nil },
-	}, TurnCallbacks{})
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			return agent.DecisionAllowOnce, nil
+		},
+	}, agent.TurnCallbacks{})
 	if err != nil || res2.Stop.Reason != session.StopReasonDone {
 		t.Fatalf("缺参跳过与重复替换场景应顺利完成，got stop=%+v err=%v", res2.Stop, err)
 	}
@@ -494,10 +485,10 @@ func TestThinkingOnlyEmptyReplyAndMalformedRepeatGuard(t *testing.T) {
 
 func TestAutoCompactionDoesNotDoubleTriggerOnNextStep(t *testing.T) {
 	store := openGuardTestStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	tool := &strictEchoTool{}
 	reg.RegisterTool(tool)
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 
 	s, err := store.Create(ctx)
@@ -529,12 +520,14 @@ func TestAutoCompactionDoesNotDoubleTriggerOnNextStep(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "完成"}}, StopReason: llm.StopDone},
 	}}
 	doneCompacts := 0
-	res, err := ag.SendTurn(ctx, model, TurnRequest{
+	res, err := NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:    s.ID,
 		Text:         "继续执行",
 		WindowTokens: 32_000,
-		Approver:     func(context.Context, ApprovalRequest) (ApprovalDecision, error) { return DecisionAllowOnce, nil },
-	}, TurnCallbacks{
+		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			return agent.DecisionAllowOnce, nil
+		},
+	}, agent.TurnCallbacks{
 		OnCompaction: func(r session.CompactionRun) {
 			if r.Status == "done" {
 				doneCompacts++

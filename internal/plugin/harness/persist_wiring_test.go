@@ -1,5 +1,5 @@
 // persist_wiring_test.go 验证 Agent 的流式草稿、OnReset、SessionID 透传、畸形工具参数拦截与 spend 账本接线。
-package agent
+package harness
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -34,9 +36,9 @@ func (p *probeTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: p.name, Description: "probe"}
 }
 func (p *probeTool) ReadOnly() bool { return true }
-func (p *probeTool) Execute(_ context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
+func (p *probeTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
 	p.executed.Add(1)
-	return ToolOutput{Content: "ok"}
+	return agent.ToolOutput{Content: "ok"}
 }
 
 func TestAgentDraftSpendSessionIDAndOnReset(t *testing.T) {
@@ -52,7 +54,7 @@ func TestAgentDraftSpendSessionIDAndOnReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(store)
+	a := agent.NewKernel(store, nil)
 
 	var seenSessionID string
 	var resetCalls int
@@ -84,13 +86,13 @@ func TestAgentDraftSpendSessionIDAndOnReset(t *testing.T) {
 		},
 	}
 
-	res, err := a.SendTurn(ctx, model, TurnRequest{
+	res, err := NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:  sum.ID,
 		Text:       "帮我核对缓存与账本接线是否生效",
 		ProviderID: "chatgpt",
 		ModelID:    "gpt-5.4",
 		Pricing:    llm.ZeroPricing(),
-	}, TurnCallbacks{
+	}, agent.TurnCallbacks{
 		OnText: func(d string) { uiText.WriteString(d) },
 		OnReset: func() {
 			resetCalls++
@@ -137,7 +139,9 @@ func TestAgentDraftSpendSessionIDAndOnReset(t *testing.T) {
 			}, nil
 		},
 	}
-	if _, ok, err := a.GenerateTitle(ctx, titleModel, sum.ID, "请帮我核对缓存路由键与费用账本接线是否全部生效"); err != nil || !ok {
+	if _, ok, err := workflow.GenerateTitleWithMeta(ctx, store, titleModel, sum.ID, "请帮我核对缓存路由键与费用账本接线是否全部生效", "", "", nil, func(rctx context.Context, sid, prov, mdl string, pr *llm.ModelPricing, reply llm.Message) {
+		_ = a.RecordSpend(rctx, agent.SpendRecordFromReply(sid, prov, mdl, pr, reply))
+	}); err != nil || !ok {
 		t.Fatalf("GenerateTitle 失败: ok=%v err=%v", ok, err)
 	}
 	spends, _ = store.ListSpend(ctx, sum.ID)
@@ -149,10 +153,10 @@ func TestAgentDraftSpendSessionIDAndOnReset(t *testing.T) {
 func TestAgentBlocksMalformedToolInput(t *testing.T) {
 	ctx := context.Background()
 	store, sum := openStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	pt := &probeTool{name: "danger_probe"}
 	reg.RegisterTool(pt)
-	a := NewWithRegistry(store, reg)
+	a := agent.NewKernel(store, reg)
 
 	var step int
 	model := &richFakeModel{
@@ -185,7 +189,7 @@ func TestAgentBlocksMalformedToolInput(t *testing.T) {
 		},
 	}
 
-	if _, err := a.SendTurn(ctx, model, TurnRequest{SessionID: sum.ID, Text: "测试"}, TurnCallbacks{}); err != nil {
+	if _, err := NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{SessionID: sum.ID, Text: "测试"}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn 失败: %v", err)
 	}
 	if pt.executed.Load() != 0 {
@@ -197,10 +201,10 @@ func TestAgentMultiStepCancelBeforeFirstByteResetsReplySeq(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	store, sum := openStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	pt := &probeTool{name: "echo_probe"}
 	reg.RegisterTool(pt)
-	a := NewWithRegistry(store, reg)
+	a := agent.NewKernel(store, reg)
 
 	step := 0
 	model := &richFakeModel{
@@ -219,7 +223,7 @@ func TestAgentMultiStepCancelBeforeFirstByteResetsReplySeq(t *testing.T) {
 		},
 	}
 
-	res, err := a.SendTurn(ctx, model, TurnRequest{SessionID: sum.ID, Text: "多步测试"}, TurnCallbacks{})
+	res, err := NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{SessionID: sum.ID, Text: "多步测试"}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatalf("SendTurn 失败: %v", err)
 	}
@@ -243,7 +247,7 @@ func TestAgentComputeSpendCostTierCacheFallbackParity(t *testing.T) {
 			// CacheRead / CacheWrite 留空应回落到外层 pricing.CacheRead / CacheWrite（与 session_cost.go 一致）。
 		}},
 	}
-	cost, priced := computeSpendCost(llm.Usage{Input: 150_000, CacheRead: 100_000, Output: 20_000}, pricing)
+	cost, priced := agent.ComputeSpendCost(llm.Usage{Input: 150_000, CacheRead: 100_000, Output: 20_000}, pricing)
 	// 150k*6/1e6 + 100k*0.3/1e6 + 20k*22.5/1e6 = 0.9 + 0.03 + 0.45 = 1.38
 	if !priced || cost < 1.379 || cost > 1.381 {
 		t.Fatalf("长上下文阶梯缓存回落口径应与 session_cost 一致 (1.38)，got=(%.4f, %v)", cost, priced)

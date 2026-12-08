@@ -1,0 +1,387 @@
+// hooks.go 定义 6 大洋葱钩子契约、工具执行与提示词提交拦截管线以及只读门控与深拷贝辅助。
+package agent
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"plume/internal/core/agent/guard"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
+)
+
+// MaxStepEndContinues 是单回合内 step.end 钩子允许触发续轮的硬配额上限，防止死循环。
+const MaxStepEndContinues = 8
+
+// PromptSubmitInput 承载 prompt.submit 拦截钩子的用户输入与会话上下文快照。
+type PromptSubmitInput struct {
+	SessionID      string         `json:"sessionId,omitempty"`
+	TurnID         string         `json:"turnId,omitempty"`
+	CWD            string         `json:"cwd,omitempty"`
+	PermissionMode PermissionMode `json:"permissionMode,omitempty"`
+	Text           string         `json:"text"`
+	Continue       bool           `json:"continue,omitempty"`
+}
+
+// PromptSubmitResult 描述 prompt.submit 钩子的阻断、上下文追加与工作目录改写建议。
+type PromptSubmitResult struct {
+	Block         bool
+	Reason        string
+	AppendContext string
+	OverrideCWD   string
+}
+
+// ModelContextInput 承载单次模型请求前可变换的系统段与消息副本（仅用于当次请求，绝不修改 SQLite 原文）。
+type ModelContextInput struct {
+	SessionID      string           `json:"sessionId,omitempty"`
+	TurnID         string           `json:"turnId,omitempty"`
+	CWD            string           `json:"cwd,omitempty"`
+	PermissionMode PermissionMode   `json:"permissionMode,omitempty"`
+	ReadOnly       bool             `json:"readOnly,omitempty"`
+	Sections       []prompt.Section `json:"sections,omitempty"`
+	Messages       []llm.Message    `json:"messages,omitempty"`
+}
+
+// ModelContextResult 描述 model.context 钩子对当次模型请求系统段与消息副本的替换结果。
+type ModelContextResult struct {
+	Sections         []prompt.Section
+	ReplacedSections bool
+	Messages         []llm.Message
+	ReplacedMessages bool
+}
+
+// StepEndAction 表示 step.end 钩子对单步收尾的控制指令。
+type StepEndAction string
+
+const (
+	StepEndPass     StepEndAction = ""
+	StepEndContinue StepEndAction = "continue"
+	StepEndDone     StepEndAction = "done"
+	StepEndStop     StepEndAction = "stop"
+)
+
+// StepEndInput 承载单步推理结束后的只读快照，供 step.end 钩子判断是否续轮或结束。
+type StepEndInput struct {
+	SessionID      string         `json:"sessionId,omitempty"`
+	TurnID         string         `json:"turnId,omitempty"`
+	CWD            string         `json:"cwd,omitempty"`
+	PermissionMode PermissionMode `json:"permissionMode,omitempty"`
+	Step           int            `json:"step"`
+	ContinueCount  int            `json:"continueCount"`
+	MaxContinues   int            `json:"maxContinues"`
+	Reply          llm.Message    `json:"reply"`
+	HadToolCalls   bool           `json:"hadToolCalls,omitempty"`
+	NaturalFinish  bool           `json:"naturalFinish,omitempty"`
+}
+
+// StepEndResult 描述 step.end 钩子的收尾动作与续轮指导文本。
+type StepEndResult struct {
+	Action   StepEndAction
+	Guidance string
+	Reason   string
+}
+
+// Hook 是内置包与外部插件挂载到循环各阶段的统一钩子接口。
+// Order 决定洋葱层级（默认 0，小值在外层）：before 阶段按 Order 稳定正序执行，after 阶段按逆序执行。
+type Hook struct {
+	Name                  string
+	Order                 int
+	SystemPrompt          func(cwd string, extraRoots []string) string
+	PromptHook            SessionPromptHook
+	SessionMaxSteps       func(sessionID string) int
+	SessionReadOnly       func(sessionID string) bool
+	BeforePromptSubmit    func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
+	TransformModelContext func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
+	BeforeToolApprove     func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)
+	AfterToolApprove      func(ctx context.Context, in ToolApproveOutcome) error
+	BeforeModel           func(ctx context.Context, history []llm.Message) []llm.Message
+	BeforeTool            func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
+	AfterTool             func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
+	AfterStepEnd          func(ctx context.Context, in StepEndInput) (StepEndResult, error)
+	BeforeCompact         func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
+	AfterCompact          func(ctx context.Context, in CompactOutcome) error
+}
+
+// CloneFileChangeRef 返回 FileChangeRef 的深拷贝，防止外层 AfterTool 钩子通过切片别名篡改本体文件变更记录。
+func CloneFileChangeRef(src *llm.FileChangeRef) *llm.FileChangeRef {
+	if src == nil {
+		return nil
+	}
+	return &llm.FileChangeRef{IDs: slices.Clone(src.IDs), Paths: slices.Clone(src.Paths), Warning: src.Warning}
+}
+
+// SortHooksStable 按 Order 稳定升序排列钩子列表，已有序时零分配直接返回。
+func SortHooksStable(hooks []Hook) []Hook {
+	if len(hooks) <= 1 {
+		return hooks
+	}
+	sorted := true
+	for i := 1; i < len(hooks); i++ {
+		if hooks[i].Order < hooks[i-1].Order {
+			sorted = false
+			break
+		}
+	}
+	if sorted {
+		return hooks
+	}
+	cp := slices.Clone(hooks)
+	slices.SortStableFunc(cp, func(a, b Hook) int { return cmp.Compare(a.Order, b.Order) })
+	return cp
+}
+
+// ValidateCompactKeep 复核自定义压缩保留边界 keep：严格推进越过上次压缩头，且绝不拆散任何 tool_use/tool_result 配对。
+func ValidateCompactKeep(history []llm.Message, prevKeptFrom, keep int) error {
+	if len(history) == 0 || keep <= 0 || keep >= len(history) {
+		return fmt.Errorf("compact keep %d out of bounds (len=%d)", keep, len(history))
+	}
+	if prevKeptFrom > 0 && keep <= prevKeptFrom {
+		return fmt.Errorf("compact keep %d must be after previous compaction head %d", keep, prevKeptFrom)
+	}
+	if history[keep].IsToolResultOnly() || len(history[keep].ToolResults()) > 0 {
+		return fmt.Errorf("compact keep %d splits tool_result from prior tool_use", keep)
+	}
+	if len(history[keep-1].ToolUses()) > 0 {
+		return fmt.Errorf("compact keep %d splits tool_use from following tool_result", keep)
+	}
+	retiredUses := make(map[string]struct{})
+	for _, m := range history[:keep] {
+		for _, tu := range m.ToolUses() {
+			if tu.ID != "" {
+				retiredUses[tu.ID] = struct{}{}
+			}
+		}
+	}
+	for _, m := range history[keep:] {
+		for _, tr := range m.ToolResults() {
+			if _, split := retiredUses[tr.ToolUseID]; split {
+				return fmt.Errorf("compact keep %d separates tool_use %q from tool_result", keep, tr.ToolUseID)
+			}
+		}
+	}
+	return nil
+}
+
+// ClonePromptSections 返回系统提示词段切片的深拷贝，隔离外层钩子对切片的就地修改。
+func ClonePromptSections(src []prompt.Section) []prompt.Section {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]prompt.Section, len(src))
+	for i, s := range src {
+		s.Files = slices.Clone(s.Files)
+		out[i] = s
+	}
+	return out
+}
+
+// CloneLLMMessages 返回消息历史切片的深拷贝，隔离钩子对原始消息内容的就地修改。
+func CloneLLMMessages(src []llm.Message) []llm.Message {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]llm.Message, len(src))
+	for i, m := range src {
+		m.Attachments = slices.Clone(m.Attachments)
+		if len(m.Content) > 0 {
+			parts := make([]llm.Content, len(m.Content))
+			for j, p := range m.Content {
+				p.Input = slices.Clone(p.Input)
+				p.Details = slices.Clone(p.Details)
+				p.Images = slices.Clone(p.Images)
+				p.Changes = CloneFileChangeRef(p.Changes)
+				parts[j] = p
+			}
+			m.Content = parts
+		}
+		out[i] = m
+	}
+	return out
+}
+
+// EnabledHooks 返回当前微内核注册表中所有已启用的钩子快照。
+func (k *Kernel) EnabledHooks() []Hook {
+	if k == nil || k.registry == nil {
+		return nil
+	}
+	return k.registry.Hooks()
+}
+
+// ResolveTurnTools 解析单轮对话可用的工具定义、元数据与活跃钩子快照。
+func (k *Kernel) ResolveTurnTools(req TurnRequest, isTopLevel bool) ([]llm.ToolDefinition, []prompt.ToolMeta, []Hook) {
+	if k == nil || k.registry == nil || req.DisableTools {
+		return nil, nil, nil
+	}
+	filter := k.EffectiveToolFilter(req.ToolFilter)
+	return k.registry.DefinitionsForSession(req.SessionID, isTopLevel, filter),
+		k.registry.ToolMetasForSession(req.SessionID, isTopLevel, filter),
+		k.registry.Hooks()
+}
+
+// DefinitionsFor 返回指定 ToolContext 可见的工具定义列表。
+func (k *Kernel) DefinitionsFor(tc *ToolContext) []llm.ToolDefinition {
+	if k == nil || k.registry == nil {
+		return nil
+	}
+	if tc == nil {
+		return k.registry.Definitions()
+	}
+	return k.registry.DefinitionsForSession(tc.SessionID, tc.IsTopLevel, tc.toolFilter)
+}
+
+// IsTopLevelSession 判定目标会话是否为顶层会话（排除子会话与侧聊独立会话）。
+func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
+	if req.Prompt.IsSubsession || req.Prompt.IsSidechat {
+		return false
+	}
+	if k != nil && k.store != nil && strings.TrimSpace(req.SessionID) != "" {
+		if sum, err := k.store.Get(ctx, req.SessionID); err == nil {
+			if sum.IsSubsession() || strings.EqualFold(strings.TrimSpace(sum.Kind), "sidechat") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// RunBeforePromptSubmit 按洋葱正序执行 UserPromptSubmit 生命周期与所有 prompt.submit 插件钩子，返回附加指令或阻断原因。
+func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, perm PermissionMode) (appendCtx, blockReason string, blocked bool) {
+	if k == nil || req == nil || req.Continue {
+		return "", "", false
+	}
+	if lc := k.TurnLifecycle(); lc.BeforeUserPrompt != nil {
+		if blk, reason := lc.BeforeUserPrompt(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), req.Text); blk {
+			return "", cmp.Or(strings.TrimSpace(reason), "已由 UserPromptSubmit 钩子拦截本次发送"), true
+		}
+	}
+	var appends []string
+	for _, h := range k.EnabledHooks() {
+		if h.BeforePromptSubmit == nil {
+			continue
+		}
+		res, err := h.BeforePromptSubmit(ctx, PromptSubmitInput{
+			SessionID: req.SessionID, TurnID: req.TurnID, CWD: req.Scope.CWD,
+			PermissionMode: perm, Text: req.Text, Continue: req.Continue,
+		})
+		if err != nil {
+			continue
+		}
+		if cwd := strings.TrimSpace(res.OverrideCWD); cwd != "" {
+			req.Scope.CWD = cwd
+		}
+		if extra := strings.TrimSpace(res.AppendContext); extra != "" {
+			appends = append(appends, extra)
+		}
+		if res.Block {
+			return "", cmp.Or(strings.TrimSpace(res.Reason), "已由 prompt.submit 钩子拦截本次发送"), true
+		}
+	}
+	return strings.Join(appends, "\n\n"), "", false
+}
+
+// RunSingleTool 执行单个工具调用：依次完成取消检查、TopLevelOnly 硬拦截、BeforeTool、参数校验、只读门控、工具执行与 AfterTool 逆序洋葱。
+func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
+	if ctx.Err() != nil {
+		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
+	}
+	if out, blocked := k.RejectTopLevelOnlyCall(tc, call.Name); blocked {
+		return out
+	}
+	if tc != nil && len(tc.CurrentToolInput) == 0 {
+		tc.CurrentToolInput = call.Input
+	}
+	if override := RunBeforeToolHooks(ctx, tc, call, hooks); override != nil {
+		return *override
+	}
+	tool, ok := k.LookupToolFor(tc, call.Name)
+	if !ok {
+		return ToolOutput{Content: fmt.Sprintf("未注册的工具：%s", call.Name), IsError: true, Summary: locales.AgentUnknownToolSummary(call.Name)}
+	}
+	if call.InputMalformed {
+		return ToolOutput{
+			Content: fmt.Sprintf("工具 %s 的参数 JSON 不完整或格式无效，已跳过执行，请重新输出合法的 JSON 对象参数。", call.Name),
+			IsError: true, Summary: fmt.Sprintf("%s: 参数 JSON 无效", call.Name), SkipRepetition: true,
+		}
+	}
+	in, updated := call.Input, false
+	if tc != nil && len(tc.UpdatedToolInput) > 0 {
+		in, updated = tc.UpdatedToolInput, true
+	}
+	if len(in) == 0 || !json.Valid(in) {
+		in = json.RawMessage(`{}`)
+	}
+	if tc != nil {
+		tc.CurrentToolInput = in
+	}
+	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
+		return ToolOutput{
+			Content: fmt.Sprintf("Invalid arguments for tool %s: %s", call.Name, strings.Join(problems, "; ")),
+			IsError: true, Summary: fmt.Sprintf("%s: 参数校验未通过", call.Name), SkipRepetition: true,
+		}
+	}
+	if tc != nil && tc.EffectiveReadOnly && !IsAllowedInPlanReadOnly(call.Name, tool, in) {
+		return ToolOutput{Content: locales.PlanModeReadOnlyWriteDenied(), IsError: true, Status: "denied", Summary: locales.PlanModeReadOnlyWriteDenied()}
+	}
+	out := tool.Execute(ctx, tc, in)
+	effectiveCall := call
+	if updated {
+		effectiveCall.Input = in
+	}
+	return RunAfterToolHooks(ctx, tc, effectiveCall, out, hooks)
+}
+
+// ExecuteExternalTool 复用微内核单工具管线执行外部引擎调用（含 BeforeTool、参数校验、只读门控与 AfterTool）。
+func (k *Kernel) ExecuteExternalTool(ctx context.Context, tc *ToolContext, name string, argsRaw json.RawMessage) ToolOutput {
+	if k == nil || k.registry == nil {
+		return ToolOutput{Content: fmt.Sprintf("未注册的工具：%s", name), IsError: true}
+	}
+	call := llm.Content{Type: "tool_use", Name: name, Input: argsRaw}
+	if tc != nil {
+		call.ID = tc.CallID
+	}
+	return k.RunSingleTool(ctx, tc, call, k.registry.enabledHooks())
+}
+
+// RunBeforeToolHooks 按 Order 稳定正序执行 tool.execute before 钩子链，并强制保持 EffectiveReadOnly 不变量。
+func RunBeforeToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) *ToolOutput {
+	curCall := call
+	for _, h := range SortHooksStable(hooks) {
+		if h.BeforeTool == nil {
+			continue
+		}
+		wasReadOnly := tc != nil && tc.EffectiveReadOnly
+		if tc != nil && len(tc.UpdatedToolInput) > 0 {
+			curCall.Input, tc.CurrentToolInput = tc.UpdatedToolInput, tc.UpdatedToolInput
+		}
+		override := h.BeforeTool(ctx, tc, curCall)
+		if tc != nil && wasReadOnly && !tc.EffectiveReadOnly {
+			tc.EffectiveReadOnly = true
+		}
+		if override != nil {
+			return override
+		}
+	}
+	return nil
+}
+
+// RunAfterToolHooks 按 Order 逆序执行 tool.execute after 钩子链，并强制保护 Changes 与 EffectiveReadOnly 不变量。
+func RunAfterToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput, hooks []Hook) ToolOutput {
+	ordered := SortHooksStable(hooks)
+	origChanges, wasReadOnly := CloneFileChangeRef(out.Changes), tc != nil && tc.EffectiveReadOnly
+	for i := len(ordered) - 1; i >= 0; i-- {
+		if ordered[i].AfterTool == nil {
+			continue
+		}
+		out = ordered[i].AfterTool(ctx, tc, call, out)
+		out.Changes = CloneFileChangeRef(origChanges)
+		if tc != nil && wasReadOnly && !tc.EffectiveReadOnly {
+			tc.EffectiveReadOnly = true
+		}
+	}
+	return out
+}

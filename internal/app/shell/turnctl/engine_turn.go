@@ -83,7 +83,7 @@ type EngineMCPBridge interface {
 	UnbindTurnMCPBridge(sessionID, turnID string)
 }
 
-func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Store, turnAgent *agent.Agent, req agent.TurnRequest, model state.ComposerModel, cb agent.TurnCallbacks) (agent.TurnResult, error) {
+func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, req agent.TurnRequest, model state.ComposerModel, cb agent.TurnCallbacks) (agent.TurnResult, error) {
 	result := agent.TurnResult{UserSeq: -1, ReplySeq: -1}
 	fail := func(err error) (agent.TurnResult, error) {
 		result.Stop = persistEngineTurnStop(ctx, store, req.SessionID, session.StopReasonError, err.Error())

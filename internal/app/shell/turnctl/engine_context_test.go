@@ -41,7 +41,7 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 		},
 	}
 	reg.RegisterHook(agent.Hook{Name: "test.prompt", PromptHook: subHook})
-	ag := agent.NewWithRegistry(nil, reg)
+	ag := agent.NewKernel(nil, reg)
 
 	// 1. 顶层 Plan 模式：包含自定义指令、非默认语气、静态/动态钩子段与 Plan 规划指引。
 	topOut := buildEngineSystemPromptAppend(ag, agent.TurnRequest{
@@ -274,7 +274,7 @@ func TestEngineContextReviewRegressions(t *testing.T) {
 			staticSections: []prompt.Section{{ID: "role", Text: "Role: static-section"}},
 		},
 	})
-	ag := agent.NewWithRegistry(nil, reg)
+	ag := agent.NewKernel(nil, reg)
 
 	// 1. Hook.SystemPrompt 必须收集且排在 PromptHook.StaticPromptSections 之前（修复 B4）。
 	sysOut := buildEngineSystemPromptAppend(ag, agent.TurnRequest{

@@ -14,7 +14,7 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	var expandingAtCallStart bool
 
 	a := &state.App{
-		RT: &state.Runtime{Agent: &agent.Agent{}},
+		RT: &state.Runtime{Agent: &agent.Kernel{}},
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1"},
 		},
@@ -106,7 +106,7 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	var gotQuotes []state.DraftQuote
 
 	a := &state.App{
-		RT: &state.Runtime{Agent: &agent.Agent{}},
+		RT: &state.Runtime{Agent: &agent.Kernel{}},
 		Views: map[string]*state.SessionView{
 			"s-att": {Id: "s-att"},
 		},
@@ -142,7 +142,7 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 	var pendingDone func(string, commands.Delivery, string)
 
 	a := &state.App{
-		RT:    &state.Runtime{Agent: &agent.Agent{}},
+		RT:    &state.Runtime{Agent: &agent.Kernel{}},
 		Views: map[string]*state.SessionView{"s-async": {Id: "s-async"}},
 	}
 	sw := &state.SessionPopoutWindow{SessionID: "s-async"}
@@ -189,7 +189,7 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 				Quotes:      []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}},
 			},
 		},
-		RT:    &state.Runtime{Agent: &agent.Agent{}},
+		RT:    &state.Runtime{Agent: &agent.Kernel{}},
 		Views: map[string]*state.SessionView{"s-shared": {Id: "s-shared"}},
 		Panels: state.PanelHostState{
 			SessionWindows: map[string]*state.SessionPopoutWindow{},

@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 func TestHooksLifecycleEndToEndTurnIDOrderOverflowRetryAndLSPPostWriteUpdatedInput(t *testing.T) {
@@ -124,7 +125,7 @@ func TestHooksLifecycleEndToEndTurnIDOrderOverflowRetryAndLSPPostWriteUpdatedInp
 	}
 
 	// 1. 先测 UserPromptSubmit 阻断时：TurnID 非空且 HasIssuesInTurn(sid, turnID) 精确命中！
-	if _, err := a.SendTurn(ctx, &scriptedRichModel{}, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, &scriptedRichModel{}, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "BLOCK_ME now",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
@@ -178,7 +179,7 @@ func TestHooksLifecycleEndToEndTurnIDOrderOverflowRetryAndLSPPostWriteUpdatedInp
 	}
 
 	var writeRes llm.Content
-	if _, err := a.SendTurn(ctx, mdl, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:    sid,
 		Text:         "write and verify",
 		WindowTokens: 32000,
@@ -377,7 +378,7 @@ func TestPlanModeMCPCallReadOnlyAllowedAndLSPRenameNotBatchedConcurrently(t *tes
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "done"}}, StopReason: llm.StopDone},
 		},
 	}
-	if _, err := a.SendTurn(ctx, mdl, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "plan check",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
@@ -422,7 +423,7 @@ func TestPlanModeMCPCallReadOnlyAllowedAndLSPRenameNotBatchedConcurrently(t *tes
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "done"}}, StopReason: llm.StopDone},
 		},
 	}
-	if _, err := a.SendTurn(ctx, mdlOrder, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, mdlOrder, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "serial rename check",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},

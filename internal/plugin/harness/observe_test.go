@@ -1,4 +1,4 @@
-package agent
+package harness
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/wakeups"
@@ -20,7 +21,7 @@ import (
 type spyTopOnlyTool struct {
 	name    string
 	topOnly bool
-	onExec  func(tc *ToolContext, input json.RawMessage) ToolOutput
+	onExec  func(tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput
 }
 
 func (s spyTopOnlyTool) Definition() llm.ToolDefinition {
@@ -35,11 +36,11 @@ func (s spyTopOnlyTool) Definition() llm.ToolDefinition {
 }
 func (s spyTopOnlyTool) ReadOnly() bool     { return true }
 func (s spyTopOnlyTool) TopLevelOnly() bool { return s.topOnly }
-func (s spyTopOnlyTool) Execute(_ context.Context, tc *ToolContext, input json.RawMessage) ToolOutput {
+func (s spyTopOnlyTool) Execute(_ context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if s.onExec != nil {
 		return s.onExec(tc, input)
 	}
-	return ToolOutput{Content: "ok", Summary: "done"}
+	return agent.ToolOutput{Content: "ok", Summary: "done"}
 }
 
 type observeRichModel struct {
@@ -118,14 +119,14 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var capturedTC ToolContext
-	reg := NewRegistry()
+	var capturedTC agent.ToolContext
+	reg := agent.NewRegistry()
 	reg.RegisterTool(spyTopOnlyTool{
 		name:    "echo_secret",
 		topOnly: false,
-		onExec: func(tc *ToolContext, _ json.RawMessage) ToolOutput {
+		onExec: func(tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
 			capturedTC = *tc
-			return ToolOutput{
+			return agent.ToolOutput{
 				Content: "returned token=sk-ant-api03-outputsecret9876543210",
 				Summary: "ran with Bearer secret_token_abcdef123456",
 			}
@@ -133,30 +134,30 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	})
 	reg.RegisterTool(spyTopOnlyTool{name: "monitor", topOnly: true})
 
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ag.SetScratchManager(scratchMgr)
 	ag.SetBgJobs(bgMgr)
 	ag.SetWakeups(wakeMgr)
 	ag.SetDiagnostics(diagStore)
 
 	model := &observeRichModel{}
-	_, err = ag.SendTurn(ctx, model, TurnRequest{
+	_, err = NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:  sess.ID,
 		TurnID:     "turn-fixed-1",
 		Text:       "check with Authorization: Bearer super_secret_user_token_999",
 		Scope:      workspace.Scope{CWD: dir, DataDir: dir},
 		ProviderID: "anthropic",
 		ModelID:    "claude-test",
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if capturedTC.SessionID != sess.ID || capturedTC.TurnID != "turn-fixed-1" || !capturedTC.IsTopLevel {
-		t.Fatalf("ToolContext 元数据注入异常：%+v", capturedTC)
+		t.Fatalf("agent.ToolContext 元数据注入异常：%+v", capturedTC)
 	}
 	if capturedTC.BgJobs != bgMgr || capturedTC.Wakeups != wakeMgr || capturedTC.Diagnostics != diagStore || capturedTC.Scratch != scratchMgr {
-		t.Fatalf("ToolContext 运行时管理器未注入：bg=%v wake=%v diag=%v scratch=%v",
+		t.Fatalf("agent.ToolContext 运行时管理器未注入：bg=%v wake=%v diag=%v scratch=%v",
 			capturedTC.BgJobs != nil, capturedTC.Wakeups != nil, capturedTC.Diagnostics != nil, capturedTC.Scratch != nil)
 	}
 	if capturedTC.HasTool == nil || !capturedTC.HasTool("monitor") || !capturedTC.HasTool("echo_secret") {
@@ -165,7 +166,7 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 
 	// 主动记录后台送达轨迹并触发一次压缩以验证 SourceCompaction 采集。
 	ag.RecordBackgroundDelivery(sess.ID, "job-1", "job finished", "Authorization: Bearer bg_secret_token_123456")
-	_, _ = ag.CompactSession(ctx, nil, sess.ID, 16_000, true, false, "", time.Time{}, nil)
+	_, _ = NewDefaultHarness(ag).Compact(ctx, nil, CompactOptions{SessionID: sess.ID, WindowTokens: 16_000, Manual: true, IdleOnly: false, Note: "", LastReqAt: time.Time{}, OnCompaction: nil})
 
 	obsList, err := diagStore.List(sess.ID)
 	if err != nil {
@@ -222,10 +223,10 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	// 验证子会话与侧聊独立会话均隐藏 TopLevelOnly 工具。
 	for _, tcCase := range []struct {
 		name string
-		cfg  PromptConfig
+		cfg  agent.PromptConfig
 	}{
-		{name: "subsession", cfg: PromptConfig{IsSubsession: true}},
-		{name: "sidechat", cfg: PromptConfig{IsSidechat: true}},
+		{name: "subsession", cfg: agent.PromptConfig{IsSubsession: true}},
+		{name: "sidechat", cfg: agent.PromptConfig{IsSidechat: true}},
 	} {
 		t.Run(tcCase.name, func(t *testing.T) {
 			subSess, err := store.Create(ctx)
@@ -233,12 +234,12 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 				t.Fatal(err)
 			}
 			m2 := &observeRichModel{}
-			_, err = ag.SendTurn(ctx, m2, TurnRequest{
+			_, err = NewDefaultHarness(ag).RunTurn(ctx, m2, agent.TurnRequest{
 				SessionID: subSess.ID,
 				Text:      "hi",
 				Scope:     workspace.Scope{CWD: dir, DataDir: dir},
 				Prompt:    tcCase.cfg,
-			}, TurnCallbacks{})
+			}, agent.TurnCallbacks{})
 			if err != nil {
 				t.Fatal(err)
 			}

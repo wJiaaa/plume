@@ -1,11 +1,11 @@
-// registry_plugin.go 扩展 Agent 工具/钩子注册表，提供按插件热启停控制、按会话维度工具过滤及会话级系统提示词钩子。
+// registry.go 实现微内核线程安全工具与钩子注册表，支持按插件热启停、按会话维度工具过滤与确定性 4 组排序。
 package agent
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
@@ -39,6 +39,75 @@ type hookEntry struct {
 type toolSnapshot struct {
 	tool     Tool
 	pluginID string
+}
+
+// Registry 保存已注册的工具与钩子，线程安全，支持按插件启停与按会话过滤。
+type Registry struct {
+	mu            sync.RWMutex
+	order         []string
+	tools         map[string]Tool
+	toolPlugin    map[string]string
+	hooks         []hookEntry
+	pluginEnabled map[string]bool
+}
+
+// NewRegistry 创建空的工具与钩子注册表。
+func NewRegistry() *Registry {
+	return &Registry{
+		tools:         map[string]Tool{},
+		toolPlugin:    map[string]string{},
+		pluginEnabled: map[string]bool{},
+	}
+}
+
+// RegisterTool 注册核心内置工具（永不可热停用）。
+func (r *Registry) RegisterTool(t Tool) {
+	r.RegisterPluginTool("", t)
+}
+
+// RegisterHook 注册核心循环钩子（永不可热停用）。
+func (r *Registry) RegisterHook(h Hook) {
+	r.RegisterPluginHook("", h)
+}
+
+// SyncPrefixedTools 原子替换所有指定前缀的已注册工具：先移除全部旧前缀工具，再按顺序注册新工具。
+// prefix 为空时不执行删除，避免误清核心内置工具。
+func (r *Registry) SyncPrefixedTools(prefix string, tools []Tool) {
+	if r == nil || prefix == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = map[string]Tool{}
+	}
+	if r.toolPlugin == nil {
+		r.toolPlugin = map[string]string{}
+	}
+	kept := make([]string, 0, len(r.order)+len(tools))
+	for _, name := range r.order {
+		if strings.HasPrefix(name, prefix) {
+			delete(r.tools, name)
+			delete(r.toolPlugin, name)
+			continue
+		}
+		kept = append(kept, name)
+	}
+	r.order = kept
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		name := t.Definition().Name
+		if name == "" {
+			continue
+		}
+		if _, exists := r.tools[name]; !exists {
+			r.order = append(r.order, name)
+		}
+		r.tools[name] = t
+		r.toolPlugin[name] = ""
+	}
 }
 
 // RegisterPluginTool 以插件命名空间 pluginID 注册工具；pluginID 为空表示核心内置工具（永不可停用）。
@@ -140,10 +209,7 @@ func (r *Registry) IsPluginEnabled(pluginID string) bool {
 }
 
 func (r *Registry) isPluginEnabledLocked(pluginID string) bool {
-	if pluginID == "" {
-		return true
-	}
-	if r.pluginEnabled == nil {
+	if pluginID == "" || r.pluginEnabled == nil {
 		return true
 	}
 	en, ok := r.pluginEnabled[pluginID]
@@ -206,6 +272,14 @@ func collectFilteredTools(snaps []toolSnapshot, sessionID string, isTopLevel boo
 	return prompt.SortTools(defs, metas), metas
 }
 
+// Definitions 返回经 4 组确定性规则排序后的工具定义列表，以保证多轮之间工具表顺序与前缀缓存稳定。
+func (r *Registry) Definitions() []llm.ToolDefinition { return r.DefinitionsForSession("", true, nil) }
+
+// DefinitionsFor 按顶层会话资格过滤并返回确定性排序后的工具定义列表（非顶层隐藏 TopLevelOnly 工具）。
+func (r *Registry) DefinitionsFor(isTopLevel bool) []llm.ToolDefinition {
+	return r.DefinitionsForSession("", isTopLevel, nil)
+}
+
 // DefinitionsForSession 返回指定会话在插件启停、顶层会话资格与 filter 过滤后、经 4 组确定性排序的工具定义列表。
 func (r *Registry) DefinitionsForSession(sessionID string, isTopLevel bool, filter SessionToolFilter) []llm.ToolDefinition {
 	if r == nil {
@@ -214,6 +288,14 @@ func (r *Registry) DefinitionsForSession(sessionID string, isTopLevel bool, filt
 	snaps := r.snapshotEnabledTools()
 	defs, _ := collectFilteredTools(snaps, sessionID, isTopLevel, filter)
 	return defs
+}
+
+// ToolMetas 返回按当前确定性顺序排列的全部工具元数据，供系统提示词动态点名写文件与命令工具。
+func (r *Registry) ToolMetas() []prompt.ToolMeta { return r.ToolMetasForSession("", true, nil) }
+
+// ToolMetasFor 按顶层会话资格过滤并返回与 DefinitionsFor 顺序一致的工具元数据列表。
+func (r *Registry) ToolMetasFor(isTopLevel bool) []prompt.ToolMeta {
+	return r.ToolMetasForSession("", isTopLevel, nil)
 }
 
 // ToolMetasForSession 返回指定会话在插件启停、顶层会话资格与 filter 过滤后、按确定性顺序排列的工具元数据列表。
@@ -228,6 +310,11 @@ func (r *Registry) ToolMetasForSession(sessionID string, isTopLevel bool, filter
 		out = append(out, metas[d.Name])
 	}
 	return out
+}
+
+// Lookup 按工具名查找当前已启用的工具。
+func (r *Registry) Lookup(name string) (Tool, bool) {
+	return r.LookupFor("", name, nil)
 }
 
 // LookupFor 查找指定会话允许调用的工具；若所属插件已停用或被 filter 拒绝则返回 false。
@@ -249,6 +336,11 @@ func (r *Registry) LookupFor(sessionID, name string, filter SessionToolFilter) (
 	return t, true
 }
 
+// Hooks 返回当前所有已启用插件的钩子快照，按 Order 稳定升序排列。
+func (r *Registry) Hooks() []Hook {
+	return r.enabledHooks()
+}
+
 func (r *Registry) enabledHooks() []Hook {
 	if r == nil {
 		return nil
@@ -266,131 +358,4 @@ func (r *Registry) enabledHooks() []Hook {
 		return cmp.Compare(a.Order, b.Order)
 	})
 	return out
-}
-
-// SetSessionToolFilter 注入 Agent 级会话工具过滤函数（与 TurnRequest.ToolFilter 按逻辑与组合生效）。
-func (a *Agent) SetSessionToolFilter(filter SessionToolFilter) {
-	a.alwaysMu.Lock()
-	a.toolFilter = filter
-	a.alwaysMu.Unlock()
-}
-
-func (a *Agent) effectiveToolFilter(reqFilter SessionToolFilter) SessionToolFilter {
-	a.alwaysMu.Lock()
-	globalFilter := a.toolFilter
-	a.alwaysMu.Unlock()
-	if globalFilter == nil {
-		return reqFilter
-	}
-	if reqFilter == nil {
-		return globalFilter
-	}
-	return func(sessionID string, t Tool) bool {
-		return globalFilter(sessionID, t) && reqFilter(sessionID, t)
-	}
-}
-
-func (a *Agent) resolveTurnTools(req TurnRequest, isTopLevel bool) ([]llm.ToolDefinition, []prompt.ToolMeta, []Hook) {
-	if a.registry == nil || req.DisableTools {
-		return nil, nil, nil
-	}
-	filter := a.effectiveToolFilter(req.ToolFilter)
-	return a.registry.DefinitionsForSession(req.SessionID, isTopLevel, filter),
-		a.registry.ToolMetasForSession(req.SessionID, isTopLevel, filter),
-		a.registry.Hooks()
-}
-
-func (a *Agent) lookupToolFor(tc *ToolContext, name string) (Tool, bool) {
-	if a.registry == nil {
-		return nil, false
-	}
-	if tc == nil {
-		return a.registry.Lookup(name)
-	}
-	t, ok := a.registry.LookupFor(tc.SessionID, name, tc.toolFilter)
-	if !ok {
-		return nil, false
-	}
-	if !tc.IsTopLevel {
-		if tl, isTL := t.(TopLevelOnlyTool); isTL && tl.TopLevelOnly() {
-			return nil, false
-		}
-	}
-	return t, true
-}
-
-// rejectTopLevelOnlyCall 在 BeforeTool 钩子与工具执行前于内核层强制拦截子会话调用 TopLevelOnlyTool。
-func (a *Agent) rejectTopLevelOnlyCall(tc *ToolContext, name string) (ToolOutput, bool) {
-	if a.registry == nil || tc == nil || tc.IsTopLevel {
-		return ToolOutput{}, false
-	}
-	t, ok := a.registry.Lookup(name)
-	if !ok {
-		return ToolOutput{}, false
-	}
-	if tl, isTL := t.(TopLevelOnlyTool); isTL && tl.TopLevelOnly() {
-		return ToolOutput{
-			Content: fmt.Sprintf("Tool %s is only available in top-level sessions.", name),
-			IsError: true,
-			Status:  "denied",
-			Summary: fmt.Sprintf("%s: top-level only", name),
-		}, true
-	}
-	return ToolOutput{}, false
-}
-
-func (a *Agent) definitionsFor(tc *ToolContext) []llm.ToolDefinition {
-	if a.registry == nil {
-		return nil
-	}
-	if tc == nil {
-		return a.registry.Definitions()
-	}
-	return a.registry.DefinitionsForSession(tc.SessionID, tc.IsTopLevel, tc.toolFilter)
-}
-
-func buildPromptHookContext(req TurnRequest) PromptHookContext {
-	return PromptHookContext{
-		SessionID:  req.SessionID,
-		CWD:        req.Scope.CWD,
-		ParentID:   req.Prompt.ParentID,
-		IsChild:    req.Prompt.IsSubsession || strings.TrimSpace(req.Prompt.ParentID) != "",
-		ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
-	}
-}
-
-// appendSessionPromptSections 收集各已启用 Hook 挂载的 SessionPromptHook 静态或动态段落。
-// 为保证跨轮 diff 稳定，省略空正文段落并自动为空 ID 段落补齐确定性前缀标识。
-func appendSessionPromptSections(sections []prompt.Section, pctx PromptHookContext, hooks []Hook, dynamic bool) []prompt.Section {
-	kind := "static"
-	if dynamic {
-		kind = "dynamic"
-	}
-	for i, h := range hooks {
-		if h.PromptHook == nil {
-			continue
-		}
-		var extras []prompt.Section
-		if dynamic {
-			extras = h.PromptHook.DynamicPromptSections(pctx)
-		} else {
-			extras = h.PromptHook.StaticPromptSections(pctx)
-		}
-		hookName := strings.TrimSpace(h.Name)
-		if hookName == "" {
-			hookName = fmt.Sprintf("hook_%d", i)
-		}
-		for j, sec := range extras {
-			text := strings.TrimSpace(sec.Text)
-			if text == "" {
-				continue
-			}
-			sec.Text = text
-			if strings.TrimSpace(sec.ID) == "" {
-				sec.ID = fmt.Sprintf("hook:%s:%s_%d", hookName, kind, j)
-			}
-			sections = append(sections, sec)
-		}
-	}
-	return sections
 }

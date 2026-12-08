@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 type haTestInvoker struct {
@@ -227,7 +228,7 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	})
 
 	// 1. 跑一轮含工具调用的完整对话，验证 prompt.submit / model.context / tool.execute / step.end 洋葱顺序。
-	a := agent.NewWithRegistry(store, reg)
+	a := agent.NewKernel(store, reg)
 	a.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
 	model := &haTestModel{
 		replies: []llm.Message{
@@ -244,7 +245,7 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 		},
 	}
 	var gotToolRes llm.Content
-	_, err := a.SendTurn(ctx, model, agent.TurnRequest{
+	_, err := harness.NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID: summary.ID,
 		Text:      "run echo",
 		Scope:     workspace.Scope{CWD: wsDir},
@@ -319,7 +320,7 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 		})
 	}
 	prevLen := inv.count()
-	if _, err := a.CompactSession(ctx, &haTestModel{replies: []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "## Goal\nsum"}}, StopReason: llm.StopDone}}}, summary.ID, 16_000, true, false, "", time.Time{}, nil); err != nil {
+	if _, err := harness.NewDefaultHarness(a).Compact(ctx, &haTestModel{replies: []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "## Goal\nsum"}}, StopReason: llm.StopDone}}}, harness.CompactOptions{SessionID: summary.ID, WindowTokens: 16_000, Manual: true}); err != nil {
 		t.Fatalf("CompactSession failed: %v", err)
 	}
 	compactTrace := inv.trace()[prevLen:]
@@ -421,9 +422,9 @@ func TestHookAdapterSecurityInvariantsNegative(t *testing.T) {
 	}
 
 	// 1c. step.end 试图超过单回合最大续轮配额时必须被截断。
-	a := agent.NewWithRegistry(store, reg)
+	a := agent.NewKernel(store, reg)
 	loopModel := &haTestModel{}
-	turnRes, err := a.SendTurn(ctx, loopModel, agent.TurnRequest{
+	turnRes, err := harness.NewDefaultHarness(a).RunTurn(ctx, loopModel, agent.TurnRequest{
 		SessionID: summary.ID,
 		Text:      "test quota",
 		MaxSteps:  20,
@@ -456,7 +457,7 @@ func TestHookAdapterSecurityInvariantsNegative(t *testing.T) {
 	for _, m := range compactMsgs {
 		_ = store.Append(ctx, s2.ID, m)
 	}
-	cRes, err := a.CompactSession(ctx, &haTestModel{replies: []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "## Goal\nhost"}}, StopReason: llm.StopDone}}}, s2.ID, 16_000, true, false, "", time.Time{}, nil)
+	cRes, err := harness.NewDefaultHarness(a).Compact(ctx, &haTestModel{replies: []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "## Goal\nhost"}}, StopReason: llm.StopDone}}}, harness.CompactOptions{SessionID: s2.ID, WindowTokens: 16_000, Manual: true})
 	if err != nil || !cRes.Compacted || cRes.Entry.Via == "bad-plugin" {
 		t.Fatalf("invalid compact keep must fall back to host compactor: res=%+v err=%v", cRes, err)
 	}

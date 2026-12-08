@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 // multiStepModel 第一步发两个只读工具调用（read + ls），第二步发一次 edit，第三步给最终总结。
@@ -76,11 +77,11 @@ func TestBuiltinsAndMultiStepLoop(t *testing.T) {
 
 	reg := agent.NewRegistry()
 	RegisterBuiltins(reg)
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 
 	var approved []agent.ApprovalRequest
 	var doneTools []llm.Content
-	res, err := ag.SendTurn(ctx, &multiStepModel{}, agent.TurnRequest{
+	res, err := harness.NewDefaultHarness(ag).RunTurn(ctx, &multiStepModel{}, agent.TurnRequest{
 		SessionID:  sess.ID,
 		Text:       "请把 hello.txt 里的 world 改成 mygo",
 		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},

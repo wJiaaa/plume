@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 // singleToolModel 首步发出指定工具调用，第二步结束对话，用于端到端验证审批请求字段。
@@ -183,11 +184,11 @@ func TestBashCompoundCommandDisablesAllowAlways(t *testing.T) {
 
 	reg := agent.NewRegistry()
 	RegisterBuiltins(reg)
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 
 	in, _ := json.Marshal(map[string]any{"command": "echo ok && touch x"})
 	var gotReq *agent.ApprovalRequest
-	_, err = ag.SendTurn(ctx, &singleToolModel{name: "bash", input: in}, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(ctx, &singleToolModel{name: "bash", input: in}, agent.TurnRequest{
 		SessionID:  sess.ID,
 		Text:       "run compound",
 		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
@@ -243,7 +244,7 @@ func TestEditDetectsExternalModificationDuringApproval(t *testing.T) {
 
 	reg := agent.NewRegistry()
 	RegisterBuiltins(reg)
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	// 先记录已读状态，使 edit 进入人工审批阶段以验证审批期间外部并发修改（TOCTOU）检测。
 	MarkFileRead(dataDir, sess.ID, target, false, true)
 
@@ -253,7 +254,7 @@ func TestEditDetectsExternalModificationDuringApproval(t *testing.T) {
 		"new_string": "from-ai",
 	})
 	var gotToolErr bool
-	_, err = ag.SendTurn(ctx, &singleToolModel{name: "edit", input: in}, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(ctx, &singleToolModel{name: "edit", input: in}, agent.TurnRequest{
 		SessionID:  sess.ID,
 		Text:       "edit note",
 		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},

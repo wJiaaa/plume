@@ -137,7 +137,7 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 	t.Cleanup(func() { writer.Close() })
 
 	agentReg := agent.NewRegistry()
-	ag := agent.NewWithRegistry(nil, agentReg)
+	ag := agent.NewKernel(nil, agentReg)
 	reg := stateplugins.NewRegistry()
 
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir})

@@ -25,7 +25,7 @@ import (
 
 func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	a := &state.App{
-		RT:        &state.Runtime{Agent: &agent.Agent{}},
+		RT:        &state.Runtime{Agent: &agent.Kernel{}},
 		CurrentID: "sess-a",
 		Models: []state.ComposerModel{
 			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a", Name: "Model A"},
@@ -367,7 +367,7 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 	sB.Model = "p/model-b"
 	sA.Model = "p/model-a"
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
-	rt.Agent = &agent.Agent{}
+	rt.Agent = &agent.Kernel{}
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:        rt,

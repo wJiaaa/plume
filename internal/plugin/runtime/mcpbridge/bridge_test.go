@@ -796,7 +796,7 @@ func TestBridgeReviewRegressionsCancelHooksAndInputAwareReadOnly(t *testing.T) {
 	})
 	reg.RegisterTool(&stubTool{name: "plain_write", readOnly: false})
 
-	ag := agent.NewWithRegistry(nil, reg)
+	ag := agent.NewKernel(nil, reg)
 	srv := NewServer(ServerConfig{})
 	t.Cleanup(func() { _ = srv.Close(context.Background()) })
 	srv.SetAgent(reg, func() agent.SessionToolFilter {

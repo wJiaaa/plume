@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 func TestPreToolUse_AllowAndAskApprovalIntegration(t *testing.T) {
@@ -119,7 +120,7 @@ func TestPreToolUse_AllowAndAskApprovalIntegration(t *testing.T) {
 	reg := agent.NewRegistry()
 	reg.RegisterHook(ah)
 	reg.RegisterTool(dummyEchoTool{onRun: func() { toolExecuted.Add(1) }})
-	ag := agent.NewWithRegistry(sessStore, reg)
+	ag := agent.NewKernel(sessStore, reg)
 	step := 0
 	mdl := fakeTurnModel(func(_ context.Context, _ []llm.Message) llm.Message {
 		step++
@@ -139,7 +140,7 @@ func TestPreToolUse_AllowAndAskApprovalIntegration(t *testing.T) {
 		}
 		return agent.DecisionDeny, nil
 	})
-	if _, err := ag.SendTurn(ctx, mdl, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:  sum.ID,
 		Text:       "run tool",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
@@ -177,7 +178,7 @@ func TestPreToolUse_AllowAndAskApprovalIntegration(t *testing.T) {
 		approveToolRuns.Add(1)
 		return agent.ToolOutput{Content: "written"}
 	}})
-	ag2 := agent.NewWithRegistry(sessStore, reg2)
+	ag2 := agent.NewKernel(sessStore, reg2)
 	sum2, err := sessStore.Create(ctx)
 	if err != nil {
 		t.Fatalf("create session 2: %v", err)
@@ -199,7 +200,7 @@ func TestPreToolUse_AllowAndAskApprovalIntegration(t *testing.T) {
 		seenDetail = req.Detail
 		return agent.DecisionAllowOnce, nil
 	})
-	if _, err := ag2.SendTurn(ctx, mdl2, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(ag2).RunTurn(ctx, mdl2, agent.TurnRequest{
 		SessionID:  sum2.ID,
 		Text:       "write draft",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},

@@ -222,7 +222,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
 		skinstudio.RegisterTool(reg, a.SkinStudio.Store)
-		rt.Agent = agent.NewWithRegistry(store, reg)
+		rt.Agent = agent.NewKernel(store, reg)
 		rt.Agent.SetAlwaysAllowStore(rt.AlwaysAllow)
 		rt.Agent.SetPresetStore(rt.PromptPresets)
 		rt.Agent.SetScratchManager(rt.ScratchMgr)

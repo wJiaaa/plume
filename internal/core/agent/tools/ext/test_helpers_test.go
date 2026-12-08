@@ -455,7 +455,7 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 	}
 }
 
-func newRealAgentWithExt(t *testing.T, bundle *ext.Bundle, reg *agent.Registry) (*agent.Agent, *session.Store, string) {
+func newRealAgentWithExt(t *testing.T, bundle *ext.Bundle, reg *agent.Registry) (*agent.Kernel, *session.Store, string) {
 	t.Helper()
 	ctx := context.Background()
 	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
@@ -467,7 +467,7 @@ func newRealAgentWithExt(t *testing.T, bundle *ext.Bundle, reg *agent.Registry) 
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	a := agent.NewWithRegistry(store, reg)
+	a := agent.NewKernel(store, reg)
 	if bundle.AlwaysAllow != nil {
 		a.SetAlwaysAllowStore(bundle.AlwaysAllow)
 	}

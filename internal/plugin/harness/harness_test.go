@@ -1,4 +1,5 @@
-package agent
+// harness_test.go 验证 DefaultHarness 标识、基础多轮历史透传、失败回复保留与 Continue 续跑。
+package harness
 
 import (
 	"context"
@@ -6,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -17,7 +19,7 @@ type fakeModel struct {
 	history []llm.Message
 }
 
-func (m *fakeModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+func (m *fakeModel) Stream(_ context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
 	m.history = history
 	text := ""
 	for _, part := range m.parts {
@@ -39,7 +41,7 @@ func openStore(t *testing.T) (*session.Store, session.Summary) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() { _ = store.Close() })
 	summary, err := store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -47,20 +49,30 @@ func openStore(t *testing.T) (*session.Store, session.Summary) {
 	return store, summary
 }
 
+func TestDefaultHarnessIdentityAndNilKernelGuard(t *testing.T) {
+	h := NewDefaultHarness(nil)
+	if h.ID() != DefaultHarnessID || DefaultHarnessID != "plume.default-harness" {
+		t.Fatalf("unexpected DefaultHarnessID: %q", h.ID())
+	}
+	if _, err := h.RunTurn(context.Background(), &fakeModel{}, agent.TurnRequest{}, agent.TurnCallbacks{}); err == nil {
+		t.Fatal("nil kernel RunTurn must return explicit error")
+	}
+}
+
 func TestSendCarriesHistory(t *testing.T) {
 	ctx := context.Background()
 	store, summary := openStore(t)
 	model := &fakeModel{parts: []string{"你", "好"}}
-	agent := New(store)
+	h := NewDefaultHarness(agent.NewKernel(store, nil))
 
 	var streamed string
-	if _, err := agent.Send(ctx, model, summary.ID, "第一句", func(text string) { streamed += text }); err != nil {
+	if _, err := h.Send(ctx, model, summary.ID, "第一句", func(text string) { streamed += text }); err != nil {
 		t.Fatal(err)
 	}
 	if streamed != "你好" {
 		t.Errorf("流出来的正文 %q", streamed)
 	}
-	if _, err := agent.Send(ctx, model, summary.ID, "第二句", func(string) {}); err != nil {
+	if _, err := h.Send(ctx, model, summary.ID, "第二句", func(string) {}); err != nil {
 		t.Fatal(err)
 	}
 	if len(model.history) != 3 || model.history[2].Text() != "第二句" {
@@ -75,10 +87,10 @@ func TestSendCarriesHistory(t *testing.T) {
 func TestSendKeepsFailedReply(t *testing.T) {
 	ctx := context.Background()
 	store, summary := openStore(t)
-	agent := New(store)
+	h := NewDefaultHarness(agent.NewKernel(store, nil))
 	model := &fakeModel{parts: []string{"一半"}, err: errors.New("断了")}
 
-	reply, err := agent.Send(ctx, model, summary.ID, "问", func(string) {})
+	reply, err := h.Send(ctx, model, summary.ID, "问", func(string) {})
 	if err == nil || reply.StopReason != llm.StopError {
 		t.Fatalf("回复 %+v，错误 %v", reply, err)
 	}
@@ -88,19 +100,17 @@ func TestSendKeepsFailedReply(t *testing.T) {
 	}
 }
 
-func TestContinueAndGenerateTitle(t *testing.T) {
+func TestContinueTurn(t *testing.T) {
 	ctx := context.Background()
 	store, summary := openStore(t)
-	a := New(store)
+	h := NewDefaultHarness(agent.NewKernel(store, nil))
 
-	// 先发一句并模拟中断。
-	_, _ = a.Send(ctx, &fakeModel{parts: []string{"前半段"}, err: errors.New("断了")}, summary.ID, "请帮我写一段完整的 Go 并发教程", func(string) {})
-	// Continue 不追加新用户消息，直接续写。
+	_, _ = h.Send(ctx, &fakeModel{parts: []string{"前半段"}, err: errors.New("断了")}, summary.ID, "请帮我写一段完整的 Go 并发教程", func(string) {})
 	contModel := &fakeModel{parts: []string{"后半段"}}
-	res, err := a.SendTurn(ctx, contModel, TurnRequest{
+	res, err := h.RunTurn(ctx, contModel, agent.TurnRequest{
 		SessionID: summary.ID,
 		Continue:  true,
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil || res.Reply.Text() != "后半段" {
 		t.Fatalf("续写失败：%+v err=%v", res, err)
 	}
@@ -109,13 +119,12 @@ func TestContinueAndGenerateTitle(t *testing.T) {
 		t.Fatalf("续写不应追加用户消息气泡：%+v", msgs)
 	}
 
-	// Continue 传入自定义合成提示词时，模型应收到该合成提示且不落盘为用户消息气泡。
 	customModel := &fakeModel{parts: []string{"已重试"}}
-	resCustom, err := a.SendTurn(ctx, customModel, TurnRequest{
+	resCustom, err := h.RunTurn(ctx, customModel, agent.TurnRequest{
 		SessionID: summary.ID,
 		Continue:  true,
 		Text:      "重试刚才失败的那一步。",
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil || resCustom.Reply.Text() != "已重试" {
 		t.Fatalf("自定义合成续跑失败：%+v err=%v", resCustom, err)
 	}
@@ -125,15 +134,5 @@ func TestContinueAndGenerateTitle(t *testing.T) {
 	msgsAfter, _ := store.Messages(ctx, summary.ID)
 	if len(msgsAfter) != 4 || msgsAfter[3].Role != llm.RoleAssistant {
 		t.Fatalf("自定义合成续跑不应额外落盘用户气泡：%+v", msgsAfter)
-	}
-
-	// 智能标题：长消息生成标题，短消息跳过。
-	shortSummary, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"短"}}, summary.ID, "你好")
-	if err != nil || updated || shortSummary.ID != "" {
-		t.Fatalf("短消息不应调用智能标题：%+v updated=%v err=%v", shortSummary, updated, err)
-	}
-	titled, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"「Go 并发教程」"}}, summary.ID, "请帮我写一段完整的 Go 并发教程和最佳实践")
-	if err != nil || !updated || titled.Title != "Go 并发教程" {
-		t.Fatalf("智能标题异常：%+v updated=%v err=%v", titled, updated, err)
 	}
 }

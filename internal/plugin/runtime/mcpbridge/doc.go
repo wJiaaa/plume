@@ -18,7 +18,7 @@ const (
 	MaxRequestBodyBytes = 4 * 1024 * 1024
 )
 
-// ToolExecutor 注入宿主原生单工具执行管线（如 (*agent.Agent).ExecuteExternalTool），
+// ToolExecutor 注入宿主原生单工具执行管线（如 (*agent.Kernel).ExecuteExternalTool），
 // 保证外部引擎调用与原生工具调用共用 BeforeTool/AfterTool、JSON Schema 参数校验与只读门控。
 type ToolExecutor func(ctx context.Context, tc *agent.ToolContext, name string, argsRaw json.RawMessage) agent.ToolOutput
 

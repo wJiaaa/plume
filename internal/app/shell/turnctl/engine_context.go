@@ -36,7 +36,7 @@ var engineToneDirectives = map[prompt.Tone]string{
 
 // resolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束（如只读子智能体角色），
 // 只要任一来源要求只读即返回 true，确保审批包装、外部引擎与宿主工具上下文均强制收口为只读。
-func resolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Agent, sessionID string, baseReadOnly bool) bool {
+func resolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
 	if workflow.EffectiveReadOnly(ctx, store, sessionID, baseReadOnly) {
 		return true
 	}
@@ -52,14 +52,14 @@ func resolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, tur
 }
 
 // resolveEngineEffectiveReadOnly 汇总外部引擎回合的有效只读态。
-func resolveEngineEffectiveReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Agent, req agent.TurnRequest) bool {
+func resolveEngineEffectiveReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, req agent.TurnRequest) bool {
 	return resolveEffectiveTurnReadOnly(ctx, store, turnAgent, req.SessionID, req.Prompt.ReadOnly)
 }
 
 // buildEngineSystemPromptAppend 按固定顺序收集外部引擎应遵循的宿主上下文增量：
 // 自定义指令 -> 非默认语气 -> 活跃 SessionPromptHook 静态/动态段（含子智能体角色人设与派生汇报协议）-> 顶层 Plan 规划指引。
 // 刻意不拼接面向裸模型的 8 段内置工具手册，避免污染或覆盖外部引擎自带系统提示词。
-func buildEngineSystemPromptAppend(turnAgent *agent.Agent, req agent.TurnRequest, effReadOnly bool) string {
+func buildEngineSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly bool) string {
 	var parts []string
 	if custom := strings.TrimSpace(req.Prompt.CustomInstructions); custom != "" {
 		parts = append(parts, "<global_user_instructions>\nUser's personal instructions:\n"+custom+"\n</global_user_instructions>")
@@ -375,7 +375,7 @@ func isToolResultOnlyMessage(m llm.Message) bool {
 }
 
 // appendEngineMCPCollabPrompt 在顶层外部引擎回合绑定了 Plume MCP 桥接时追加简明协作工具路由指引。
-func appendEngineMCPCollabPrompt(base string, turnAgent *agent.Agent, req agent.TurnRequest, effReadOnly, hasMCPBridge bool) string {
+func appendEngineMCPCollabPrompt(base string, turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly, hasMCPBridge bool) string {
 	if !hasMCPBridge || req.Prompt.IsSubsession || req.Prompt.IsSidechat || turnAgent == nil || turnAgent.Registry() == nil {
 		return base
 	}

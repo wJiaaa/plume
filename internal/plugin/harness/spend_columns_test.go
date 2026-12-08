@@ -1,5 +1,5 @@
 // spend_columns_test.go 验证 spend 账本新增 15 列（AttemptOutput、Prompt、10 类 Parts、Turns 与 8 类缓存未命中及 1024 噪声下限）完整落盘。
-package agent
+package harness
 
 import (
 	"context"
@@ -7,18 +7,21 @@ import (
 	"math"
 	"testing"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	llmops "plume/internal/core/llm/ops"
 	"plume/internal/core/session"
 )
 
 func TestSpendAllFifteenExtendedColumns(t *testing.T) {
 	ctx := context.Background()
 	store, sum := openStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	pt := &probeTool{name: "echo_tool"}
 	reg.RegisterTool(pt)
-	a := NewWithRegistry(store, reg)
+	a := agent.NewKernel(store, reg)
 
 	crRate := 0.3
 	cwRate := 3.75
@@ -78,13 +81,13 @@ func TestSpendAllFifteenExtendedColumns(t *testing.T) {
 		},
 	}
 
-	if _, err := a.SendTurn(ctx, model, TurnRequest{
+	if _, err := NewDefaultHarness(a).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID:  sum.ID,
 		Text:       "请调用工具并汇总结果",
 		ProviderID: "anthropic",
 		ModelID:    "claude-sonnet-4",
 		Pricing:    pricing,
-	}, TurnCallbacks{}); err != nil {
+	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn 失败: %v", err)
 	}
 
@@ -263,25 +266,25 @@ func mustFloat(t *testing.T, name string, p *float64) float64 {
 func TestSpendConcurrentAuxCallNoStealAndNoResidual(t *testing.T) {
 	ctx := context.Background()
 	store, sum := openStore(t)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 
 	cr := 0.3
 	cw := 3.75
 	pricing := &llm.ModelPricing{Input: 3.0, Output: 15.0, CacheRead: &cr, CacheWrite: &cw}
 
-	var a *Agent
+	var a *agent.Kernel
 	// 模拟标题辅助调用在主对话步骤执行工具期间并发落盘，验证绝不偷走主步骤上下文。
 	toolEntered := make(chan struct{})
 	auxDone := make(chan struct{})
 	reg.RegisterTool(&callbackTool{
 		name: "blocking_tool",
-		exec: func(ctx context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
+		exec: func(ctx context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
 			close(toolEntered)
 			<-auxDone
-			return ToolOutput{Content: "ok"}
+			return agent.ToolOutput{Content: "ok"}
 		},
 	})
-	a = NewWithRegistry(store, reg)
+	a = agent.NewKernel(store, reg)
 
 	auxModel := &richFakeModel{
 		fn: func(_ context.Context, _ []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
@@ -330,23 +333,27 @@ func TestSpendConcurrentAuxCallNoStealAndNoResidual(t *testing.T) {
 
 	go func() {
 		<-toolEntered
-		_, _, _ = a.GenerateTitleWithMeta(ctx, auxModel, sum.ID, "这是一个足够长用于触发自动标题生成的测试消息", "anthropic", "claude-haiku", pricing)
+		_, _, _ = workflow.GenerateTitleWithMeta(ctx, store, auxModel, sum.ID, "这是一个足够长用于触发自动标题生成的测试消息", "anthropic", "claude-haiku", pricing, func(rctx context.Context, sid, prov, mdl string, pr *llm.ModelPricing, reply llm.Message) {
+			_ = a.RecordSpend(rctx, agent.SpendRecordFromReply(sid, prov, mdl, pr, reply))
+		})
 		close(auxDone)
 	}()
 
-	if _, err := a.SendTurn(ctx, mainModel, TurnRequest{
+	if _, err := NewDefaultHarness(a).RunTurn(ctx, mainModel, agent.TurnRequest{
 		SessionID:  sum.ID,
 		Text:       "请调用工具并汇报结果",
 		ProviderID: "anthropic",
 		ModelID:    "claude-sonnet-4",
 		Pricing:    pricing,
-	}, TurnCallbacks{}); err != nil {
+	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn 失败: %v", err)
 	}
 
 	// 再发起一次 commit message 辅助调用，验证前一步 Usage==nil 没有残留上下文。
-	if _, err := a.GenerateCommitMessage(ctx, auxModel, sum.ID, "diff --git a/a.go b/a.go\n+ok", "staged", "zh", "anthropic", "claude-haiku", pricing); err != nil {
-		t.Fatalf("GenerateCommitMessage 失败: %v", err)
+	_, commitReply, commitErr := llmops.GenerateCommitMessage(ctx, auxModel, sum.ID, "diff --git a/a.go b/a.go\n+ok", "staged", "zh")
+	_ = a.RecordSpend(ctx, agent.SpendRecordFromReply(sum.ID, "anthropic", "claude-haiku", pricing, commitReply))
+	if commitErr != nil {
+		t.Fatalf("GenerateCommitMessage 失败: %v", commitErr)
 	}
 
 	spends, err := store.ListSpend(ctx, sum.ID)
@@ -428,13 +435,13 @@ func TestSpendCacheMissBoundedNoCacheModelAndUnknownReachable(t *testing.T) {
 
 type callbackTool struct {
 	name string
-	exec func(ctx context.Context, tc *ToolContext, input json.RawMessage) ToolOutput
+	exec func(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput
 }
 
 func (c *callbackTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: c.name, Description: "test callback tool", InputSchema: map[string]any{"type": "object"}}
 }
 func (c *callbackTool) ReadOnly() bool { return false }
-func (c *callbackTool) Execute(ctx context.Context, tc *ToolContext, input json.RawMessage) ToolOutput {
+func (c *callbackTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	return c.exec(ctx, tc, input)
 }

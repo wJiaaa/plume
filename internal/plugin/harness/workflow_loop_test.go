@@ -1,5 +1,5 @@
 // workflow_loop_test.go 端到端验证 Agent 循环中的 P4-06/P4-07 规则：只读计划模式拒写、待办追问与静默收尾、ask_user 未答态、submit_plan 落盘/解锁/交接失败终结及压缩保留。
-package agent_test
+package harness_test
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 type scriptedRichModel struct {
@@ -47,7 +48,7 @@ func (m *scriptedRichModel) StreamWithOptions(_ context.Context, history []llm.M
 	return out, nil
 }
 
-func newWorkflowTestAgent(t *testing.T) (*agent.Agent, *session.Store, string, string) {
+func newWorkflowTestAgent(t *testing.T) (*agent.Kernel, *session.Store, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -66,7 +67,7 @@ func newWorkflowTestAgent(t *testing.T) (*agent.Agent, *session.Store, string, s
 	t.Cleanup(func() { _ = store.Close() })
 	reg := agent.NewRegistry()
 	tools.RegisterBuiltins(reg)
-	return agent.NewWithRegistry(store, reg), store, cwd, scratchDir
+	return agent.NewKernel(store, reg), store, cwd, scratchDir
 }
 
 func TestWorkflowPlanModeBlocksWriteAndUnlocksAfterApproval(t *testing.T) {
@@ -123,7 +124,7 @@ func TestWorkflowPlanModeBlocksWriteAndUnlocksAfterApproval(t *testing.T) {
 		},
 	}
 
-	res, err := ag.SendTurn(ctx, mdl, agent.TurnRequest{
+	res, err := harness.NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:  sess.ID,
 		Text:       "请规划并写入 out.txt",
 		Scope:      workspace.Scope{CWD: cwd, ScratchDirs: []string{scratchDir}},
@@ -191,7 +192,7 @@ func TestWorkflowPlanHandoffFailureTerminatesWithoutContinuing(t *testing.T) {
 		},
 	}
 
-	res, err := ag.SendTurn(ctx, mdl, agent.TurnRequest{
+	res, err := harness.NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:  sess.ID,
 		Text:       "规划并转交新会话",
 		Scope:      workspace.Scope{CWD: cwd, ScratchDirs: []string{scratchDir}},
@@ -258,7 +259,7 @@ func TestWorkflowTodoIncompleteFollowUpAndSilentTerminate(t *testing.T) {
 		},
 	}
 
-	res, err := ag.SendTurn(ctx, mdl, agent.TurnRequest{
+	res, err := harness.NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:  sess.ID,
 		Text:       "请帮我完成任务",
 		Scope:      workspace.Scope{CWD: cwd, ScratchDirs: []string{scratchDir}},
@@ -371,7 +372,7 @@ func TestPlanModeReadOnlyStrictWhitelistBlocksUnkindedMutator(t *testing.T) {
 	}
 	var gotStatus string
 	var gotErr bool
-	_, err = ag.SendTurn(context.Background(), model, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(context.Background(), model, agent.TurnRequest{
 		SessionID: sess.ID,
 		Text:      "try mutate theme",
 		Prompt:    agent.PromptConfig{ReadOnly: true},

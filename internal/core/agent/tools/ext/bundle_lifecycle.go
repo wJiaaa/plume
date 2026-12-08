@@ -315,7 +315,7 @@ func (b *Bundle) reportError(err error) {
 }
 
 // BindAgentLifecycle 将 Phase 6 动态工具过滤、会话上下文绑定、长期记忆文件令牌与 9 事件生命周期挂载到 Agent。
-func BindAgentLifecycle(ag *agent.Agent, b *Bundle) {
+func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 	if ag == nil || b == nil {
 		return
 	}

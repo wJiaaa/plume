@@ -368,7 +368,7 @@ func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {
 			})
 		}
 		setProgress(locales.EnvGitGeneratingMsg())
-		msg, err := ag.GenerateCommitMessage(ctx, turnModel, sessionID, patch.Patch, string(patch.Source), locale, providerID, modelID, pricing)
+		msg, err := generateCommitMessageWithSpend(ctx, ag, turnModel, sessionID, patch.Patch, string(patch.Source), locale, providerID, modelID, pricing)
 		if err != nil || strings.TrimSpace(msg) == "" {
 			fallbackDialog()
 			return

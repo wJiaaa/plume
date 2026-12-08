@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/storage/vault"
+	"plume/internal/plugin/harness"
 	"plume/internal/plugin/host/capgate"
 )
 
@@ -126,10 +127,10 @@ func runWithAgentToolContext(
 		}
 		fn(callCtx, tc)
 	}})
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	ag.SetScratchManager(scratchMgr)
 
-	_, err = ag.SendTurn(ctx, &singleCallModel{}, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(ctx, &singleCallModel{}, agent.TurnRequest{
 		SessionID:      sess.ID,
 		Text:           "run probe",
 		Scope:          scope,

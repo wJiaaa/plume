@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 func findBrowserTool(t *testing.T, tools []agent.Tool, name string) agent.Tool {
@@ -122,7 +123,7 @@ func TestR2UserOpenedTabDoesNotSetAgentActiveAndScreenshotActDenied(t *testing.T
 	}
 	reg.RegisterPluginHook(PluginID, NewBatchResetHook(sc))
 	reg.SetPluginEnabled(PluginID, true)
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 
 	step := 0
 	var results []llm.Content
@@ -142,7 +143,7 @@ func TestR2UserOpenedTabDoesNotSetAgentActiveAndScreenshotActDenied(t *testing.T
 			return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}}
 		}
 	})
-	_, err = ag.SendTurn(ctx, model, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID: sess.ID,
 		Text:      "open and capture approved local html",
 		Scope:     workspace.Scope{CWD: workDir},
@@ -206,7 +207,7 @@ func TestR2EvalApprovalTOCTOUOriginDriftDenied(t *testing.T) {
 	}
 	reg.RegisterPluginHook(PluginID, NewBatchResetHook(sc))
 	reg.SetPluginEnabled(PluginID, true)
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 
 	// 1. 审批等待期间页面跨源漂移到 other.example.com -> 即使 Approver 返回 AllowOnce 也必须 denied 且不执行 Act。
 	step := 0
@@ -227,7 +228,7 @@ func TestR2EvalApprovalTOCTOUOriginDriftDenied(t *testing.T) {
 		}
 	})
 	approveStep := 0
-	_, err = ag.SendTurn(ctx, model, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID: sess.ID,
 		Text:      "test eval toctou",
 		Scope:     workspace.Scope{CWD: tmp},

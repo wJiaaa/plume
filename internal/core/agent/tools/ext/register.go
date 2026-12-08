@@ -87,7 +87,7 @@ type SessionResourceSummary struct {
 
 // RegisterSessionResources 向 Agent 的资源路由器注册内置只读 session:// 处理器，避免 L3 壳层直接引入 workspace/resources。
 func RegisterSessionResources(
-	a *agent.Agent,
+	a *agent.Kernel,
 	listFn func(context.Context) ([]SessionResourceSummary, error),
 	loadFn func(context.Context, string) ([]llm.Message, error),
 ) error {

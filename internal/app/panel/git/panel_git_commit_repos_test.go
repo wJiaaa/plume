@@ -91,7 +91,7 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	model := &stubCommitModel{reply: "feat: add hello file"}
 	uiQueue := make(chan func(), 16)
 	a := &state.App{
-		RT:        &state.Runtime{Agent: &agent.Agent{}},
+		RT:        &state.Runtime{Agent: &agent.Kernel{}},
 		CurrentID: "s1",
 		Models:    []state.ComposerModel{{ProviderID: "p1", ModelID: "m1"}},
 	}

@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 type fakePage struct {
@@ -384,7 +385,7 @@ func TestBrowserToolsApprovalShortCircuitPaginationAndScreenshot(t *testing.T) {
 	}
 	reg.RegisterPluginHook(PluginID, NewBatchResetHook(sc))
 	reg.SetPluginEnabled(PluginID, true)
-	ag := agent.NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	always := agent.NewAlwaysAllowStore(tmp)
 	ag.SetAlwaysAllowStore(always)
 
@@ -418,7 +419,7 @@ func TestBrowserToolsApprovalShortCircuitPaginationAndScreenshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = ag.SendTurn(context.Background(), model, agent.TurnRequest{
+	_, err = harness.NewDefaultHarness(ag).RunTurn(context.Background(), model, agent.TurnRequest{
 		SessionID: sess.ID,
 		Text:      "test browser",
 		Scope:     workspace.Scope{CWD: tmp},

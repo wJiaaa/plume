@@ -64,7 +64,7 @@ type Runtime struct {
 	LifeCtx       context.Context
 	LifeCancel    context.CancelFunc
 	Store         *session.Store
-	Agent         *agent.Agent
+	Agent         *agent.Kernel
 	AlwaysAllow   *agent.AlwaysAllowStore
 	PrefsWriter   *storageprefs.Writer
 	DBWriter      *actor.SerialQueue

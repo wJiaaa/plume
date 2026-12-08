@@ -1,4 +1,4 @@
-package agent
+package harness
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -37,8 +38,8 @@ func (t noopTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: t.name, InputSchema: map[string]any{"type": "object"}}
 }
 func (t noopTool) ReadOnly() bool { return true }
-func (t noopTool) Execute(_ context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
-	return ToolOutput{Content: "ok"}
+func (t noopTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+	return agent.ToolOutput{Content: "ok"}
 }
 
 func TestSendTurn_HookSessionMaxStepsEnforcesBudget(t *testing.T) {
@@ -52,9 +53,9 @@ func TestSendTurn_HookSessionMaxStepsEnforcesBudget(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	reg.RegisterTool(noopTool{name: "echo"})
-	reg.RegisterHook(Hook{
+	reg.RegisterHook(agent.Hook{
 		Name: "test-budget",
 		SessionMaxSteps: func(sessionID string) int {
 			if sessionID == sum.ID {
@@ -63,7 +64,7 @@ func TestSendTurn_HookSessionMaxStepsEnforcesBudget(t *testing.T) {
 			return 0
 		},
 	})
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 	mdl := &scriptModel{
 		fn: func(step int, _ []llm.Message) llm.Message {
 			return llm.Message{
@@ -79,15 +80,15 @@ func TestSendTurn_HookSessionMaxStepsEnforcesBudget(t *testing.T) {
 		},
 	}
 
-	res, err := ag.SendTurn(context.Background(), mdl, TurnRequest{
+	res, err := NewDefaultHarness(ag).RunTurn(context.Background(), mdl, agent.TurnRequest{
 		SessionID: sum.ID,
 		Text:      "loop",
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatalf("SendTurn error: %v", err)
 	}
 	if res.Steps != 2 {
-		t.Fatalf("expected 2 steps from Hook.SessionMaxSteps, got %d", res.Steps)
+		t.Fatalf("expected 2 steps from agent.Hook.SessionMaxSteps, got %d", res.Steps)
 	}
 	if res.Stop.Reason != session.StopReasonMaxTurns {
 		t.Fatalf("expected StopReasonMaxTurns, got %q", res.Stop.Reason)
@@ -122,7 +123,7 @@ func TestSendTurn_CollabHubBoundaryAndDrainHeld(t *testing.T) {
 	}
 	hub.SetStopped(sum.ID, false)
 
-	ag := NewWithRegistry(store, NewRegistry())
+	ag := agent.NewKernel(store, agent.NewRegistry())
 	ag.SetCollabHub(hub)
 
 	// 2) 首步结束前恰好有就绪报告到达，ending=true 边界消费继续执行第二步。
@@ -161,10 +162,10 @@ func TestSendTurn_CollabHubBoundaryAndDrainHeld(t *testing.T) {
 		},
 	}
 
-	res, err := ag.SendTurn(context.Background(), mdl, TurnRequest{
+	res, err := NewDefaultHarness(ag).RunTurn(context.Background(), mdl, agent.TurnRequest{
 		SessionID: sum.ID,
 		Text:      "human turn",
-	}, TurnCallbacks{})
+	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatalf("SendTurn error: %v", err)
 	}
@@ -201,8 +202,8 @@ func (b bigSkillTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{Name: "skill", InputSchema: map[string]any{"type": "object"}}
 }
 func (b bigSkillTool) ReadOnly() bool { return true }
-func (b bigSkillTool) Execute(_ context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
-	return ToolOutput{
+func (b bigSkillTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+	return agent.ToolOutput{
 		Content: b.body,
 		Details: json.RawMessage(`{"instructions":true}`),
 	}
@@ -221,9 +222,9 @@ func TestToolBatch_ExemptsOver32KiBSkillInstructionsFromFreshView(t *testing.T) 
 
 	// 构造 > 40 KiB 的技能正文（超过 FreshView 32 KiB 阈值），验证工具返回当下不会被 FreshView 截成头尾。
 	hugeBody := strings.Repeat("SKILL-RULE-LINE-0123456789\n", 1600)
-	reg := NewRegistry()
+	reg := agent.NewRegistry()
 	reg.RegisterTool(bigSkillTool{body: hugeBody})
-	ag := NewWithRegistry(store, reg)
+	ag := agent.NewKernel(store, reg)
 
 	mdl := &scriptModel{
 		fn: func(step int, _ []llm.Message) llm.Message {
@@ -238,10 +239,10 @@ func TestToolBatch_ExemptsOver32KiBSkillInstructionsFromFreshView(t *testing.T) 
 		},
 	}
 
-	if _, err := ag.SendTurn(context.Background(), mdl, TurnRequest{
+	if _, err := NewDefaultHarness(ag).RunTurn(context.Background(), mdl, agent.TurnRequest{
 		SessionID: sum.ID,
 		Text:      "load big skill",
-	}, TurnCallbacks{}); err != nil {
+	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn error: %v", err)
 	}
 	if len(mdl.seenHist) < 2 {

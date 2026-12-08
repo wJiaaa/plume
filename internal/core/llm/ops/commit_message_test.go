@@ -1,15 +1,13 @@
-// commit_message_test.go 验证 Conventional Commits 提示词构造、输出清洗以及 GenerateCommitMessage 计费与错误边界。
-package agent
+// commit_message_test.go 验证 Conventional Commits 提示词构造、输出清洗以及纯 llm/ops GenerateCommitMessage 契约与错误边界。
+package ops
 
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"plume/internal/core/llm"
-	"plume/internal/core/session"
 )
 
 type commitRichModel struct {
@@ -166,19 +164,8 @@ func TestCleanCommitMessage(t *testing.T) {
 	}
 }
 
-func TestGenerateCommitMessageRichModelSpendAndClean(t *testing.T) {
+func TestGenerateCommitMessageRichModelReplyAndClean(t *testing.T) {
 	ctx := context.Background()
-	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-
-	sum, err := store.Create(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := New(store)
 
 	var seenOpts llm.StreamOptions
 	var seenHistory []llm.Message
@@ -200,34 +187,25 @@ func TestGenerateCommitMessageRichModelSpendAndClean(t *testing.T) {
 		},
 	}
 
-	pricing := &llm.ModelPricing{Input: 3.0, Output: 15.0}
-	got, err := a.GenerateCommitMessage(ctx, model, sum.ID, "diff --git a/x.go b/x.go\n+ok", "staged", "zh-Hans", "anthropic", "claude-sonnet", pricing)
+	got, reply, err := GenerateCommitMessage(ctx, model, "sess-1", "diff --git a/x.go b/x.go\n+ok", "staged", "zh-Hans")
 	if err != nil {
 		t.Fatalf("GenerateCommitMessage 失败：%v", err)
 	}
 	if got != "feat(env): 接入环境卡片 Git 后端逻辑" {
 		t.Fatalf("清洗结果不符：got=%q", got)
 	}
-	if seenOpts.Thinking != llm.ThinkingOff || seenOpts.MaxTokens != 256 || len(seenOpts.Tools) != 0 || seenOpts.Retry == nil || seenOpts.SessionID != sum.ID {
+	if reply.Usage == nil || reply.Usage.Input != 400 || reply.Usage.Output != 24 || reply.Provider != "anthropic" {
+		t.Fatalf("返回 reply 应完整携带用量供上层记账：%+v", reply)
+	}
+	if seenOpts.Thinking != llm.ThinkingOff || seenOpts.MaxTokens != 256 || len(seenOpts.Tools) != 0 || seenOpts.Retry == nil || seenOpts.SessionID != "sess-1" {
 		t.Fatalf("StreamOptions 不符合契约：%+v", seenOpts)
 	}
 	if !strings.Contains(seenOpts.System, "Simplified Chinese") || len(seenHistory) != 1 || !strings.Contains(seenHistory[0].Text(), "+ok") {
 		t.Fatalf("提示词入参异常：sys=%q history=%+v", seenOpts.System, seenHistory)
 	}
-
-	spends, err := store.ListSpend(ctx, sum.ID)
-	if err != nil {
-		t.Fatalf("ListSpend 失败：%v", err)
-	}
-	if len(spends) != 1 {
-		t.Fatalf("应记录 1 条 spend，实际 %d 条", len(spends))
-	}
-	if spends[0].Input != 400 || spends[0].Output != 24 || !spends[0].Priced || spends[0].Provider != "anthropic" || spends[0].Model != "claude-sonnet" {
-		t.Fatalf("spend 记账内容异常：%+v", spends[0])
-	}
 }
 
-func TestGenerateCommitMessageBasicModelFallbackAndNilAgent(t *testing.T) {
+func TestGenerateCommitMessageBasicModelFallback(t *testing.T) {
 	var seenPrompt string
 	basic := &commitBasicModel{
 		fn: func(_ context.Context, history []llm.Message, _ func(string)) (llm.Message, error) {
@@ -242,8 +220,7 @@ func TestGenerateCommitMessageBasicModelFallbackAndNilAgent(t *testing.T) {
 		},
 	}
 
-	var nilAgent *Agent
-	got, err := nilAgent.GenerateCommitMessage(context.Background(), basic, "", "diff --git a/a.go b/a.go\n+x", "unstaged", "en", "", "", nil)
+	got, _, err := GenerateCommitMessage(context.Background(), basic, "", "diff --git a/a.go b/a.go\n+x", "unstaged", "en")
 	if err != nil {
 		t.Fatalf("基础 Model 降级失败：%v", err)
 	}
@@ -257,10 +234,9 @@ func TestGenerateCommitMessageBasicModelFallbackAndNilAgent(t *testing.T) {
 
 func TestGenerateCommitMessageErrorCases(t *testing.T) {
 	ctx := context.Background()
-	a := New(nil)
 
-	if _, err := a.GenerateCommitMessage(ctx, nil, "", "diff", "staged", "zh-Hans", "", "", nil); err == nil {
-		t.Fatal("model=nil 应返回错误")
+	if _, _, err := GenerateCommitMessage(ctx, nil, "", "diff", "staged", "zh-Hans"); err == nil {
+		t.Fatal("client=nil 应返回错误")
 	}
 
 	okModel := &commitRichModel{
@@ -268,7 +244,7 @@ func TestGenerateCommitMessageErrorCases(t *testing.T) {
 			return llm.Message{Content: []llm.Content{{Type: "text", Text: "feat: ok"}}, StopReason: llm.StopDone}, nil
 		},
 	}
-	if _, err := a.GenerateCommitMessage(ctx, okModel, "", "   \n\t ", "staged", "zh-Hans", "", "", nil); err == nil {
+	if _, _, err := GenerateCommitMessage(ctx, okModel, "", "   \n\t ", "staged", "zh-Hans"); err == nil {
 		t.Fatal("空补丁应返回错误")
 	}
 
@@ -278,14 +254,16 @@ func TestGenerateCommitMessageErrorCases(t *testing.T) {
 		err   error
 	}{
 		{
-			name: "model stream error",
-			err:  errors.New("upstream unavailable"),
+			name:  "model stream error preserves reply usage",
+			reply: llm.Message{Usage: &llm.Usage{Input: 10, Output: 2}},
+			err:   errors.New("upstream unavailable"),
 		},
 		{
 			name: "stop length truncation",
 			reply: llm.Message{
 				Content:    []llm.Content{{Type: "text", Text: "feat: partial"}},
 				StopReason: llm.StopLength,
+				Usage:      &llm.Usage{Input: 50, Output: 256},
 			},
 		},
 		{
@@ -323,14 +301,16 @@ func TestGenerateCommitMessageErrorCases(t *testing.T) {
 					return tc.reply, tc.err
 				},
 			}
-			got, err := a.GenerateCommitMessage(ctx, m, "", "diff --git a/a.go b/a.go\n+x", "staged", "zh-Hans", "", "", nil)
+			got, reply, err := GenerateCommitMessage(ctx, m, "", "diff --git a/a.go b/a.go\n+x", "staged", "zh-Hans")
 			if err == nil {
 				t.Fatalf("期望返回错误，但成功得到 %q", got)
+			}
+			if tc.reply.Usage != nil && (reply.Usage == nil || reply.Usage.Input != tc.reply.Usage.Input) {
+				t.Fatalf("失败场景也必须返回 reply 以便调用方记账：got=%+v", reply.Usage)
 			}
 		})
 	}
 
-	// 取消的 ctx 下 StopAborted 应原样返回 context.Canceled。
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
 	abortModel := &commitRichModel{
@@ -338,7 +318,7 @@ func TestGenerateCommitMessageErrorCases(t *testing.T) {
 			return llm.Message{StopReason: llm.StopAborted}, nil
 		},
 	}
-	if _, err := a.GenerateCommitMessage(canceledCtx, abortModel, "", "diff", "staged", "en", "", "", nil); !errors.Is(err, context.Canceled) {
+	if _, _, err := GenerateCommitMessage(canceledCtx, abortModel, "", "diff", "staged", "en"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("取消上下文时应返回 context.Canceled，实际：%v", err)
 	}
 }

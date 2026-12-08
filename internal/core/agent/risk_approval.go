@@ -1,4 +1,4 @@
-// readonly_shell.go 统一命令风险评估、写目标提取、只读 Shell 命令、入参感知只读工具与计划模式工具白名单判定。
+// risk_approval.go 统一命令风险评估、只读 Shell 判定、受保护审批识别与 tool.approve 洋葱审批执行链。
 package agent
 
 import (
@@ -71,8 +71,8 @@ func IsShellEnvAssign(tok string) bool {
 	return true
 }
 
-// toolReadOnlyForCall 判定单次工具调用是否只读：优先按 InputAwareReadOnlyTool 依据具体入参判定，否则回退 tool.ReadOnly()。
-func toolReadOnlyForCall(tool Tool, input json.RawMessage) bool {
+// ToolReadOnlyForCall 判定单次工具调用是否只读：优先按 InputAwareReadOnlyTool 依据具体入参判定，否则回退 tool.ReadOnly()。
+func ToolReadOnlyForCall(tool Tool, input json.RawMessage) bool {
 	if tool == nil {
 		return false
 	}
@@ -82,9 +82,9 @@ func toolReadOnlyForCall(tool Tool, input json.RawMessage) bool {
 	return tool.ReadOnly()
 }
 
-// isAllowedInPlanReadOnly 计划只读模式下采用严格显式白名单：仅允许只读工具调用、bash（内嵌只读沙箱）与工作流编排工具，封杀一切写工具及第三方变更工具。
-func isAllowedInPlanReadOnly(name string, tool Tool, input json.RawMessage) bool {
-	if toolReadOnlyForCall(tool, input) {
+// IsAllowedInPlanReadOnly 计划只读模式下采用严格显式白名单：仅允许只读工具调用、bash（内嵌只读沙箱）与工作流编排工具，封杀一切写工具及第三方变更工具。
+func IsAllowedInPlanReadOnly(name string, tool Tool, input json.RawMessage) bool {
+	if ToolReadOnlyForCall(tool, input) {
 		return true
 	}
 	switch name {
@@ -256,13 +256,6 @@ func appendPreservingOriginal(orig, cur, extra string) string {
 		return out + "\n" + add
 	}
 	return out
-}
-
-// SetApprover 注入审批回调，供脱离 Agent 主循环的受控调用与跨包单测配置人工审批卡。
-func (tc *ToolContext) SetApprover(fn Approver) {
-	if tc != nil {
-		tc.approver = fn
-	}
 }
 
 func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req ApprovalRequest) (ApprovalDecision, error) {

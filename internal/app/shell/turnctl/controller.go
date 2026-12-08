@@ -26,9 +26,11 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	"plume/internal/plugin/harness"
 )
 
 // DefaultApprovalTimeout 是审批卡默认超时自动拒绝时长。
@@ -161,7 +163,7 @@ func (t *Controller) ResolveTurnProjectConfig(
 func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel state.ComposerModel) (agent.Model, string, string, *llm.ModelPricing, bool) {
 	a := t.App
 	trimmed := strings.TrimSpace(text)
-	if !a.Prefs.AutoTitleEnabled() || !agent.ShouldGenerateTitle(trimmed) {
+	if !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
 		return nil, "", "", nil, false
 	}
 	if strings.HasPrefix(trimmed, delivery.DeliveredHeader) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<system-update>") {
@@ -267,10 +269,24 @@ func (t *Controller) createTurnModelIfNeeded(model state.ComposerModel) agent.Mo
 	return setproviders.CreateTurnModel(t.App, model)
 }
 
+func generateAutoTitle(ctx context.Context, fallbackStore *session.Store, k *agent.Kernel, model agent.Model, sid, firstText, providerID, modelID string, pricing *llm.ModelPricing) (session.Summary, bool, error) {
+	store := fallbackStore
+	var recordSpend workflow.TitleSpendRecorder
+	if k != nil {
+		if k.Store() != nil {
+			store = k.Store()
+		}
+		recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
+			_ = k.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+		}
+	}
+	return workflow.GenerateTitleWithMeta(ctx, store, model, sid, firstText, providerID, modelID, pricing, recordSpend)
+}
+
 func (t *Controller) executeTurn(
 	ctx context.Context,
 	store *session.Store,
-	turnAgent *agent.Agent,
+	turnAgent *agent.Kernel,
 	turnModel agent.Model,
 	model state.ComposerModel,
 	req agent.TurnRequest,
@@ -279,7 +295,7 @@ func (t *Controller) executeTurn(
 	if model.Route == llm.ProviderRoutePluginEngine {
 		return t.runPluginEngineTurn(ctx, store, turnAgent, req, model, cb)
 	}
-	return turnAgent.SendTurn(ctx, turnModel, req, cb)
+	return harness.NewDefaultHarness(turnAgent).RunTurn(ctx, turnModel, req, cb)
 }
 
 func appendEngineUserMessage(ctx context.Context, store *session.Store, req agent.TurnRequest) (int, error) {
@@ -298,7 +314,7 @@ func appendEngineUserMessage(ctx context.Context, store *session.Store, req agen
 	return store.AppendRecord(ctx, req.SessionID, session.Record{Message: user, Delivery: req.Delivery})
 }
 
-func buildEngineToolContext(ctx context.Context, turnID string, store *session.Store, turnAgent *agent.Agent, app *state.App, req agent.TurnRequest, effReadOnly bool) *agent.ToolContext {
+func buildEngineToolContext(ctx context.Context, turnID string, store *session.Store, turnAgent *agent.Kernel, app *state.App, req agent.TurnRequest, effReadOnly bool) *agent.ToolContext {
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
 	req.TurnID = turnID
 	if turnAgent != nil {

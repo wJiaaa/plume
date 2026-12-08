@@ -15,12 +15,21 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	llmops "plume/internal/core/llm/ops"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func generateCommitMessageWithSpend(ctx context.Context, ag *agent.Kernel, model agent.Model, sessionID, patch, source, locale, providerID, modelID string, pricing *llm.ModelPricing) (string, error) {
+	msg, reply, err := llmops.GenerateCommitMessage(ctx, model, sessionID, patch, source, locale)
+	if ag != nil && strings.TrimSpace(sessionID) != "" {
+		_ = ag.RecordSpend(ctx, agent.SpendRecordFromReply(sessionID, providerID, modelID, pricing, reply))
+	}
+	return msg, err
+}
 
 func (a *view) openGitCommitDialog(st *state.GitPanelState, stagedCount, unstagedCount int) {
 	if st == nil {
@@ -112,7 +121,7 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 			} else if !ok {
 				err = errors.New(locales.EnvGitCleanReason())
 			} else {
-				generated, gerr := ag.GenerateCommitMessage(ctx, turnModel, sessionID, patch.Patch, string(patch.Source), targetLocale, providerID, modelID, pricing)
+				generated, gerr := generateCommitMessageWithSpend(ctx, ag, turnModel, sessionID, patch.Patch, string(patch.Source), targetLocale, providerID, modelID, pricing)
 				if gerr != nil || strings.TrimSpace(generated) == "" {
 					runUI(func() {
 						st.Busy = false

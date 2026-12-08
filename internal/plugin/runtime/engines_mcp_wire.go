@@ -30,7 +30,7 @@ func (rt *Runtime) closeMCPBridge() {
 
 // BindMCPBridgeAgent 将主 Agent 的注册表、会话级工具过滤器与单工具执行管线绑定到本地 HTTP MCP 工具桥，
 // 供所有外部执行引擎复用 Plume 协作、记忆、文档、插件及已鉴权 MCP 工具。
-func (rt *Runtime) BindMCPBridgeAgent(ag *agent.Agent) {
+func (rt *Runtime) BindMCPBridgeAgent(ag *agent.Kernel) {
 	if rt == nil || rt.mcpBridge == nil || ag == nil {
 		return
 	}

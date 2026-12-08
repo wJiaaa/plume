@@ -70,7 +70,7 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 	reg := agent.NewRegistry()
 	reg.RegisterTool(stubCollabTool{name: "task"})
 	reg.RegisterTool(stubCollabTool{name: "spawn_session"})
-	turnAgent := agent.NewWithRegistry(nil, reg)
+	turnAgent := agent.NewKernel(nil, reg)
 
 	var seenStarts []string
 	runner := &stubSubagentEngineRunner{
@@ -152,7 +152,7 @@ func TestPluginEngineFinalizeConvergesUnfinishedNativeSubagents(t *testing.T) {
 	}
 
 	ctrl := &Controller{App: app, EngineRunner: runner}
-	_, _ = ctrl.runPluginEngineTurn(context.Background(), nil, agent.New(nil), agent.TurnRequest{
+	_, _ = ctrl.runPluginEngineTurn(context.Background(), nil, agent.NewKernel(nil, nil), agent.TurnRequest{
 		SessionID: "sess-abort",
 		Text:      "run task",
 	}, state.ComposerModel{ProviderID: "codex", ModelID: "gpt-5.4"}, agent.TurnCallbacks{})

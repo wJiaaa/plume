@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/agent/tools/ext"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
+	"plume/internal/plugin/harness"
 )
 
 func TestPermissionRequestGuardBlocksNilInputViaReqToolInputAllowAlwaysFalseAndDiffPathSecret(t *testing.T) {
@@ -183,7 +184,7 @@ func TestPermissionRequestGuardBlocksNilInputViaReqToolInputAllowAlwaysFalseAndD
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "denied"}}, StopReason: llm.StopDone},
 		},
 	}
-	if _, err := a.SendTurn(ctx, mdl, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, mdl, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "write preferences.json",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
@@ -383,7 +384,7 @@ func TestPermissionRequestDispatchedOnceForLSPMCPAndNestedWrapApprover(t *testin
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone},
 		},
 	}
-	if _, err := a.SendTurn(ctx, mdlMCP, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, mdlMCP, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "deploy",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
@@ -421,7 +422,7 @@ func TestPermissionRequestDispatchedOnceForLSPMCPAndNestedWrapApprover(t *testin
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone},
 		},
 	}
-	if _, err := a.SendTurn(ctx, mdlLSP, agent.TurnRequest{
+	if _, err := harness.NewDefaultHarness(a).RunTurn(ctx, mdlLSP, agent.TurnRequest{
 		SessionID:  sid,
 		Text:       "lsp rename",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
