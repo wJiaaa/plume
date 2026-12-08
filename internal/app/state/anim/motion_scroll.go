@@ -97,6 +97,11 @@ func PlumeEdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
 	return layout.EdgeFadeGradient(base, angle)
 }
 
+// ApplyVerticalFadeMask 透传 layout.ApplyVerticalFadeMask 为滚动视口挂载 GPU Alpha 挖空与边缘虚化遮罩。
+func ApplyVerticalFadeMask(el ui.Element, viewH, topClearPx, topFadePx, botFadePx float32) {
+	layout.ApplyVerticalFadeMask(el, viewH, topClearPx, topFadePx, botFadePx)
+}
+
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
 func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
 	layout.VerticalEdgeFade(key, bg, fadeH, showTop, showBottom, reduced)

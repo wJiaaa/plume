@@ -307,7 +307,8 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			if opts.Ref != nil {
 				ed.Ref(opts.Ref)
 			}
-			ed.OnFocus(func(in bool) {
+			// 严禁覆写 ed.OnFocus：MyGo 1.0 Element.OnFocus 为单槽覆盖，会冲掉 richtext.Editor 内置的焦点与光标闪烁回调。
+			ui.Watch(ed.Focused, func(in, _ bool) {
 				if !in && composingSig.Peek() {
 					composingSig.Set(false)
 				}

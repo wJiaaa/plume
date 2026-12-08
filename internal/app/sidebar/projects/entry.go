@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -129,8 +130,25 @@ func BuildSidebarCarriedPill(a *state.App, p theme.Palette) {
 	(&view{App: a}).buildSidebarCarriedPill(p)
 }
 
-func BuildSidebarProjectGroup(a *state.App, h *Host, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, applyStickyBg func(ui.Element)) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p, applyStickyBg)
+// ProjectStickyHooks 衔接侧栏层分离透明吸顶槽：列表流内登记项目头与分组容器几何，并在被顶层槽接管时让位隐藏。
+type ProjectStickyHooks struct {
+	Register   func(projID string, headEl, wrapEl ui.Element, height float32)
+	IsCaptured func(projID string) bool
+}
+
+func BuildSidebarProjectGroup(a *state.App, h *Host, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, sticky ProjectStickyHooks) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p, sticky)
+}
+
+// BuildSidebarProjectStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶项目头，完整复用点击/悬停/新建/菜单交互。
+func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix string, proj project.Project, sessions []session.Summary, p theme.Palette) {
+	v := &view{App: a, host: h.orEmpty()}
+	secKey := state.ProjectKeyPrefix + proj.ID
+	open := func() bool {
+		_ = v.Signals.Watch(kit.DomainSidebar)
+		return !sidebarsess.IsSectionCollapsed(v.App, secKey)
+	}
+	v.buildProjectHeaderShell(keyPrefix+"sticky-proj-"+proj.ID, secKey, -1, proj, sessions, p, open, nil, false)
 }
 
 func CreateProject(a *state.App, h *Host, name string, folders []string) *project.Project {

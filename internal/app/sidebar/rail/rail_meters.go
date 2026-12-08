@@ -2,13 +2,13 @@
 package rail
 
 import (
-	"math"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -195,118 +195,192 @@ func (a *view) buildRailMeterButton(p theme.Palette, item state.RailMeterItem) u
 	return btn
 }
 
-func drawMeterArc(painter *ui.Painter, cx, cy, radius, strokeW float32, trackCol s.Color, remaining float64, p theme.Palette) {
-	painter.StrokePath(meterCircleFromTop(cx, cy, radius), strokeW, trackCol)
-	ratio := float32(math.Min(1, math.Max(0, remaining/100)))
-	if ratio <= 0 {
+type stickySlotKind uint8
+
+const (
+	stickySlotNone stickySlotKind = iota
+	stickySlotProject
+	stickySlotRecent
+)
+
+type stickySlotState struct {
+	kind   stickySlotKind
+	projID string
+	height float32
+}
+
+type stickyEntry struct {
+	kind   stickySlotKind
+	projID string
+	headEl ui.Element
+	wrapEl ui.Element
+	height float32
+}
+
+type scrollFadeMaskKey struct {
+	heightQ int
+	topKind uint8
+	hasBot  bool
+}
+
+// sidebarStickyCtrl 管理侧栏「层分离透明吸顶槽 + GPU 缓存 Element.Mask 上下边缘真 Alpha 虚化」：
+// 底层 ScrollView 用离散稳态单梯度遮罩挖空吸顶区与柔化上下边缘，顶层独立槽位全透明悬浮于毛玻璃之上。
+type sidebarStickyCtrl struct {
+	scroll     *ui.ScrollState
+	scrollEl   ui.Element
+	scrollSize ui.Reader[ui.Size]
+	activeSig  *ui.Signal[stickySlotState]
+	pushYSig   *ui.Signal[float32]
+	maskKey    scrollFadeMaskKey
+	entries    []stickyEntry
+}
+
+func newSidebarStickyCtrl(scroll *ui.ScrollState) *sidebarStickyCtrl {
+	return &sidebarStickyCtrl{
+		scroll:    scroll,
+		activeSig: ui.NewSignal(stickySlotState{}),
+		pushYSig:  ui.NewSignal[float32](0),
+	}
+}
+
+func (st *sidebarStickyCtrl) attachScroll(sc ui.Element) {
+	st.scrollEl = sc
+	st.scrollSize = sc.Size()
+	c := ui.Current()
+	ui.Watch(func() [3]float32 {
+		sy, maxY := float32(0), float32(0)
+		if st.scroll != nil {
+			sy, maxY = st.scroll.Y(), st.scroll.MaxY()
+		}
+		return [3]float32{sy, maxY, st.scrollSize.Get().Height}
+	}, func(_, _ [3]float32) {
+		st.sync()
+		c.Post(st.sync)
+	})
+	c.Post(st.sync)
+}
+
+func (st *sidebarStickyCtrl) resetEntries() { st.entries = st.entries[:0] }
+
+func (st *sidebarStickyCtrl) register(kind stickySlotKind, projID string, headEl, wrapEl ui.Element, height float32) {
+	st.entries = append(st.entries, stickyEntry{kind: kind, projID: projID, headEl: headEl, wrapEl: wrapEl, height: height})
+}
+
+func (st *sidebarStickyCtrl) isCaptured(kind stickySlotKind, projID string) bool {
+	cur := st.activeSig.Get()
+	return cur.kind == kind && cur.projID == projID
+}
+
+func (st *sidebarStickyCtrl) sync() {
+	if !st.scrollEl.Valid() || st.scroll == nil {
 		return
 	}
-	arcCol := railMeterColor(remaining, p)
-	painter.StrokePath(meterCircleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
-}
-
-func railMeterColor(remaining float64, p theme.Palette) s.Color {
-	switch {
-	case remaining > 50:
-		return p.Ok
-	case remaining > 25:
-		return p.Warning
-	case remaining > 10:
-		return p.Warning.MixOklab(p.Danger, 0.5)
-	default:
-		return p.Danger
+	scb := st.scrollEl.Bounds()
+	if scb.H <= 1 {
+		return
 	}
-}
+	topY := scb.Y
+	sy, maxY := ui.Untrack(st.scroll.Y), ui.Untrack(st.scroll.MaxY)
 
-// meterCircleFromTop 构造从 12 点钟方向顺时针起笔的闭合圆路径。
-func meterCircleFromTop(cx, cy, r float32) *ui.Path {
-	const k = 0.5522847498
-	p := &ui.Path{}
-	p.MoveTo(cx, cy-r)
-	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
-	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
-	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
-	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
-	return p.Close()
-}
-
-func resolveRailMeterVisualIcon(iconName string, fallback *ui.SVG) (*ui.SVG, bool) {
-	if key := strings.ToLower(strings.TrimSpace(iconName)); key != "" {
-		if spec, ok := kit.BrandMarks[kit.ModelBrand(key)]; ok && spec.SVG != nil {
-			return spec.SVG, spec.Mono
-		}
-	}
-	if fallback != nil {
-		return fallback, true
-	}
-	return icons.Puzzle, true
-}
-
-// makeStickyBgApplier 构造侧栏吸顶分组头的背景遮挡绑定器：
-// 在未滚动态与毛玻璃外圈零色差；一旦滚动吸顶（含子树重建/窗口缩放后仍处于吸顶位），
-// 于首帧布局完成后精确采样真实 Bounds 淡入高不透明磨砂底板，防止下方会话与浅灰选中胶囊穿帮压字。
-func makeStickyBgApplier(
-	p theme.Palette,
-	scroll *ui.ScrollState,
-	stickyBg s.Color,
-	vibrantOuter ui.Reader[bool],
-	scrollTopYSig *ui.Signal[float32],
-	scrollElRef *ui.Element,
-	reduced bool,
-) func(ui.Element) {
-	return func(el ui.Element) {
-		if vibrantOuter == nil {
-			el.Style(s.Background(stickyBg))
-			return
-		}
-		c := ui.Current()
-		pinnedSig := ui.NewSignal(false)
-		checkPinned := func() {
-			if !el.Valid() || !vibrantOuter.Peek() {
-				if pinnedSig.Peek() {
-					pinnedSig.Set(false)
+	var next stickySlotState
+	var pushY float32
+	if sy > 0.5 {
+		for _, e := range st.entries {
+			if !e.headEl.Valid() || !e.wrapEl.Valid() {
+				continue
+			}
+			hr, wr := e.headEl.Bounds(), e.wrapEl.Bounds()
+			if hr.H <= 0 || wr.H <= 0 {
+				continue
+			}
+			wrapBottom := wr.Y + wr.H
+			// 仅当分组展开且标题下方存在实际滚动内容时吸顶；折叠态或空分组随列表自然淡出。
+			if wrapBottom-(hr.Y+hr.H) <= 2 {
+				continue
+			}
+			if hr.Y <= topY+0.5 && wrapBottom > topY+0.5 {
+				next = stickySlotState{kind: e.kind, projID: e.projID, height: e.height}
+				if rem := wrapBottom - (topY + e.height); rem < 0 {
+					pushY = rem
 				}
-				return
-			}
-			topY := scrollTopYSig.Peek()
-			if topY <= 0 && scrollElRef != nil && scrollElRef.Valid() {
-				topY = scrollElRef.Bounds().Y
-			}
-			r := el.Bounds()
-			want := scroll != nil && ui.Untrack(scroll.Y) > 1 && r.H > 0 && topY > 0 && r.Y <= topY+14
-			if pinnedSig.Peek() != want {
-				pinnedSig.Set(want)
 			}
 		}
-		c.Post(checkPinned)
-		ui.Watch(func() [3]float32 {
-			sy, v := float32(0), float32(0)
-			if scroll != nil {
-				sy = scroll.Y()
-			}
-			if vibrantOuter.Get() {
-				v = 1
-			}
-			return [3]float32{sy, scrollTopYSig.Get(), v}
-		}, func(_, _ [3]float32) {
-			checkPinned()
-			c.Post(checkPinned)
-		})
-		alpha := anim.AnimateToOrJump(func() float32 {
-			if pinnedSig.Get() {
-				return 1
-			}
-			return 0
-		}, anim.HoverFadeAnimation(), func() bool { return reduced })
-		el.Style(s.Dynamic(func() s.Attr {
-			if !vibrantOuter.Get() {
-				return s.Background(stickyBg)
-			}
-			av := alpha.Get()
-			if av <= 0.005 {
-				return s.Attr{}
-			}
-			return s.Of(s.Radius(p.RBtn), s.Background(p.WindowBg.Alpha(theme.Lerp(0.94, 0.96, p.DarkMix)*av)))
-		}))
 	}
+	if st.activeSig.Peek() != next {
+		st.activeSig.Set(next)
+	}
+	if st.pushYSig.Peek() != pushY {
+		st.pushYSig.Set(pushY)
+	}
+
+	var topKind uint8
+	switch {
+	case next.kind == stickySlotProject && pushY >= -2:
+		topKind = 3 // 32px 项目头挖空 + 16px 柔和渐隐
+	case next.kind == stickySlotRecent && pushY >= -2:
+		topKind = 2 // 28px 聊天头挖空 + 16px 柔和渐隐
+	case sy > 0.5:
+		topKind = 1 // 仅顶缘 14px 柔和渐隐
+	}
+	hasBot := maxY-sy > 0.5
+	mk := scrollFadeMaskKey{heightQ: int(scb.H + 0.5), topKind: topKind, hasBot: hasBot}
+	if mk != st.maskKey {
+		st.maskKey = mk
+		var topClear, topFade, botFade float32
+		switch topKind {
+		case 1:
+			topFade = 14
+		case 2:
+			topClear, topFade = 28, 16
+		case 3:
+			topClear, topFade = 32, 16
+		}
+		if hasBot {
+			botFade = 22
+		}
+		anim.ApplyVerticalFadeMask(st.scrollEl, scb.H, topClear, topFade, botFade)
+	}
+}
+
+// buildSidebarStickyOverlay 在 ScrollView 遮罩层之外渲染全透明独立吸顶分组头，
+// 零白底色差、随下一分组顶入时由 LivePose 平滑向上推出。
+func (a *view) buildSidebarStickyOverlay(sticky *sidebarStickyCtrl, p theme.Palette, m locales.Messages, keyPrefix string) {
+	ui.Show(func() bool { return sticky.activeSig.Get().kind != stickySlotNone }, func() {
+		ui.Box().Key(keyPrefix+"sidebar-sticky-slot").Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(10), s.Right(10), s.ZIndex(30), s.Overflow(s.Clip),
+		).Children(func() {
+			ui.Box().Key(keyPrefix+"sidebar-sticky-mover").Style(
+				s.Width(s.Fill),
+				ui.LivePose(func() s.Transform {
+					py := sticky.pushYSig.Get()
+					if py == 0 {
+						return s.Transform{}
+					}
+					return s.Transform{Y: py}
+				}),
+			).Children(func() {
+				ui.DynamicOn(sticky.activeSig.Get, func(st stickySlotState) {
+					switch st.kind {
+					case stickySlotRecent:
+						open := func() bool {
+							_ = a.Signals.Watch(kit.DomainSidebar)
+							return !sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyRecent)
+						}
+						groups := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+						a.sectionHeader(keyPrefix+"sticky-sec-recent", m.SidebarSectionChats(), true, nil, open, groups.Loose, len(groups.Loose), p, func() {
+							sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
+						}, m.SidebarNewLooseChat(), a.openLooseNewChat, nil)
+					case stickySlotProject:
+						groups := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+						for _, proj := range a.Projects {
+							if proj.ID == st.projID {
+								projects.BuildSidebarProjectStickyHeader(a.App, a.host.Projects, keyPrefix, proj, groups.ByProject[proj.ID], p)
+								return
+							}
+						}
+					}
+				})
+			})
+		})
+	})
 }

@@ -320,3 +320,50 @@ func buildRailMeterKVRow(p theme.Palette, kv state.RailMeterKV) {
 		ui.Text(kv.Value).Style(s.FontSize(theme.FontMicro), s.TextColor(p.Ink), s.SingleLine(true))
 	})
 }
+
+func drawMeterArc(painter *ui.Painter, cx, cy, radius, strokeW float32, trackCol s.Color, remaining float64, p theme.Palette) {
+	painter.StrokePath(meterCircleFromTop(cx, cy, radius), strokeW, trackCol)
+	ratio := float32(math.Min(1, math.Max(0, remaining/100)))
+	if ratio <= 0 {
+		return
+	}
+	arcCol := railMeterColor(remaining, p)
+	painter.StrokePath(meterCircleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
+}
+
+func railMeterColor(remaining float64, p theme.Palette) s.Color {
+	switch {
+	case remaining > 50:
+		return p.Ok
+	case remaining > 25:
+		return p.Warning
+	case remaining > 10:
+		return p.Warning.MixOklab(p.Danger, 0.5)
+	default:
+		return p.Danger
+	}
+}
+
+// meterCircleFromTop 构造从 12 点钟方向顺时针起笔的闭合圆路径。
+func meterCircleFromTop(cx, cy, r float32) *ui.Path {
+	const k = 0.5522847498
+	p := &ui.Path{}
+	p.MoveTo(cx, cy-r)
+	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
+	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
+	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
+	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
+	return p.Close()
+}
+
+func resolveRailMeterVisualIcon(iconName string, fallback *ui.SVG) (*ui.SVG, bool) {
+	if key := strings.ToLower(strings.TrimSpace(iconName)); key != "" {
+		if spec, ok := kit.BrandMarks[kit.ModelBrand(key)]; ok && spec.SVG != nil {
+			return spec.SVG, spec.Mono
+		}
+	}
+	if fallback != nil {
+		return fallback, true
+	}
+	return icons.Puzzle, true
+}

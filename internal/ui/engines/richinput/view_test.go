@@ -419,3 +419,88 @@ func TestViewMultilineScrollClipsWithinBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestViewFocusShowsBlinkingCaretAndActiveSelection(t *testing.T) {
+	p := theme.Compute(false, mygostyle.Hex("#339cff"), 0.5)
+	bg := p.Float
+	var st State
+	val := ui.NewSignal("")
+	pal := ui.NewSignal(p)
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(bg)).Children(func() {
+			View(&st, val, pal, Options{
+				Key:       "caret-test",
+				Label:     "caret-editor",
+				MinLines:  2,
+				MaxLines:  4,
+				PadTop:    10,
+				PadRight:  12,
+				PadBottom: 10,
+				PadLeft:   12,
+				OnSubmit:  func(bool) {},
+			})
+			ui.ButtonBase().Key("blur-target").Label("blur-target").Style(mygostyle.Width(80), mygostyle.Height(28))
+		})
+	}, 420, 240)
+
+	rect, ok := tt.Find("caret-editor")
+	if !ok {
+		t.Fatal("caret-editor not found")
+	}
+	// 点击编辑器使其获得焦点，空内容且无占位文案时区域内唯一前景应为可见光标。
+	tt.ClickAt(ui.Point{X: rect.X + 20, Y: rect.Y + 20})
+	tt.Frame()
+	if !tt.Focused("caret-editor") {
+		t.Fatal("clicking caret-editor should focus it")
+	}
+	onPixels := countNonBackgroundPixels(tt.Image(), int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H), bg)
+	if onPixels == 0 {
+		t.Fatalf("focused empty editor drew 0 caret pixels (rect=%+v); internal OnFocus likely overwritten", rect)
+	}
+
+	// 推进一个闪烁半周期，确认光标真实闪烁熄灭，再推进半周期重新亮起。
+	tt.Advance(550 * time.Millisecond)
+	tt.Frame()
+	offPixels := countNonBackgroundPixels(tt.Image(), int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H), bg)
+	if offPixels >= onPixels {
+		t.Fatalf("caret did not blink off after 550ms: on=%d off=%d", onPixels, offPixels)
+	}
+	tt.Advance(550 * time.Millisecond)
+	tt.Frame()
+	reOnPixels := countNonBackgroundPixels(tt.Image(), int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H), bg)
+	if reOnPixels == 0 {
+		t.Fatalf("caret did not blink back on after second 550ms")
+	}
+
+	// 输入并全选：聚焦态选区必须呈现带蓝色调的高亮底色（B > R+10），而非失焦态纯灰底色。
+	typeRunes(tt, "hello world")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Frame()
+	imgSel := tt.Image()
+	coloredSel := 0
+	for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+		for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+			c := imgSel.RGBAAt(x, y)
+			if int(c.B)-int(c.R) >= 10 {
+				coloredSel++
+			}
+		}
+	}
+	if coloredSel == 0 {
+		t.Fatalf("focused selection rendered without accent tint (remained dim gray)")
+	}
+
+	// 清空文本后失焦，确认光标消失且编辑器归零背景像素。
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if err := tt.Click("blur-target"); err != nil {
+		t.Fatalf("click blur-target: %v", err)
+	}
+	tt.Frame()
+	blurPixels := countNonBackgroundPixels(tt.Image(), int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H), bg)
+	if blurPixels != 0 {
+		t.Fatalf("blurred empty editor still drew %d pixels", blurPixels)
+	}
+	assertCleanReactive(t, tt)
+}

@@ -118,9 +118,8 @@ func (a *view) bindProjectRowDrag(
 // buildSidebarProjectGroup 画侧栏里单个项目的折叠分组头与下属会话列表，支持项目拖拽排序与项目内会话拖拽排序。
 func (a *view) buildSidebarProjectGroup(
 	keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary,
-	nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, applyStickyBg func(ui.Element),
+	nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, sticky ProjectStickyHooks,
 ) {
-	m := locales.In(ui.Current().Locale())
 	secKey := state.ProjectKeyPrefix + proj.ID
 	open := func() bool {
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -162,143 +161,16 @@ func (a *view) buildSidebarProjectGroup(
 	}
 
 	wrap.Children(func() {
-		headWrap := ui.Box().Key(rowKey+"-head").Style(s.Width(s.Fill), s.Position(s.Sticky), s.Top(0), s.ZIndex(20))
-		if applyStickyBg != nil {
-			applyStickyBg(headWrap)
-		} else {
-			headWrap.Style(s.Background(p.SidebarSurface))
+		headWrap := ui.Box().Key(rowKey+"-head").Style(s.Width(s.Fill), s.Height(32), s.NoShrink(true))
+		if sticky.Register != nil {
+			sticky.Register(proj.ID, headWrap, wrap, 32)
+		}
+		showInline := func() bool {
+			return sticky.IsCaptured == nil || !sticky.IsCaptured(proj.ID)
 		}
 		headWrap.Children(func() {
-			hoveredSig, kbModeSig := ui.NewSignal(false), ui.NewSignal(false)
-			menuOpenRaw := func() bool { return a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == proj.ID }
-			menuOpen := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return menuOpenRaw() }
-
-			// 2 颗 22px 按钮 + 2px 间距 + 6px 右内距 + 8px 呼吸缝 = 60px；按钮右侧内距 8px，让位 52px 防叠字。
-			const controlsReserve float32 = 22*2 + 2 + 6 + 8
-
-			openMenuAtPoint := func(pt ui.Point) {
-				a.DismissSidebarHoverCard()
-				a.openProjectMenuAtPoint(proj.ID, pt)
-			}
-			openMenuFromEl := func(src ui.Element) {
-				b := src.Bounds()
-				openMenuAtPoint(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H})
-			}
-
-			var shell ui.Element
-			revealMemo := ui.NewMemo(func() bool {
-				if hoveredSig.Get() || menuOpen() {
-					return true
-				}
-				return kbModeSig.Get() && shell != (ui.Element{}) && shell.FocusWithin()
-			})
-
-			shell = ui.Box().Key(rowKey).Style(
-				s.Width(s.Fill), s.Height(32), s.Radius(p.RBtn),
-				s.Background(func() s.Color {
-					if revealMemo.Get() {
-						return p.CardHover
-					}
-					return s.Transparent
-				}),
-				theme.HoverAttr(p.Animating),
-			)
-			shell.OnHover(func(in bool) {
-				hoveredSig.Set(in)
-				if in {
-					if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.App) {
-						sidebarsess.TrackSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID, shell.Bounds())
-					}
-					return
-				}
-				sidebarsess.LeaveSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID)
-			})
-			shell.OnFocusLeave(func() { kbModeSig.Set(false) })
-
-			shell.Children(func() {
-				btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-					s.Width(s.Fill), s.Height(32), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn),
-					s.Cursor(s.CursorPointer),
-				).Label(m.SidebarProjectLabel(proj.Name))
-				btn.OnPress(func(down bool) {
-					if down {
-						kbModeSig.Set(false)
-						a.DismissSidebarHoverCard()
-					}
-				})
-				btn.OnFocus(func(focused bool) {
-					if focused && btn.FocusVisible() {
-						kbModeSig.Set(true)
-					}
-				})
-				consumeDrag := a.bindProjectRowDrag(btn, func() ui.Element { return wrap }, projIdx, proj, canDragProj, openMenuAtPoint)
-
-				btn.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Dynamic(func() {
-							folderIcon := icons.Folder
-							if open() {
-								folderIcon = icons.FolderOpen
-							}
-							ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
-						})
-						anim.PlumeScrollTextWithClear(
-							rowKey+"-name", proj.Name, 14, theme.WeightRegular, p.InkMuted,
-							func() bool { return hoveredSig.Get() && !menuOpen() },
-							revealMemo, controlsReserve-8, reduced,
-						)
-						ui.Show(func() bool { return !open() && !revealMemo.Get() }, func() {
-							sidebarsess.BuildGroupActivity(a.App, a.host.Sessions, sessions, len(sessions), p.InkFaint, p)
-						})
-					})
-				})
-				pid := proj.ID
-				btn.OnClick(func() {
-					if consumeDrag() {
-						return
-					}
-					a.DismissSidebarHoverCard()
-					sidebarsess.ToggleSectionCollapsed(a.App, secKey)
-				})
-
-				ui.Show(revealMemo, func() {
-					p.Motion(
-						ui.Row().Key(rowKey+"-actions").Style(
-							s.Position(s.Absolute), s.Right(6), s.Top(5), s.Height(22), s.Gap(2), s.Align(s.Center),
-						),
-						anim.HoverRevealTransition(),
-					).Children(func() {
-						newBtn := kit.SidebarSmallIconButton(rowKey+"-new", m.SidebarProjectNewSessionLabel(proj.Name), m.SidebarProjectNewSession(), icons.SquarePen, false, p, func() {
-							a.newChatInProject(pid)
-						}, openMenuFromEl)
-						var moreBtn ui.Element
-						moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", m.SidebarProjectActionsLabel(proj.Name), m.SidebarProjectActions(), icons.MoreHorizontal, menuOpenRaw(), p, func() {
-							if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
-								a.Workspace.ProjectMenu = nil
-								a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-								return
-							}
-							a.Workspace.ProjectMenuAnchorHandle = moreBtn
-							a.openProjectMenuAtAnchor(pid)
-						}, openMenuFromEl)
-						for _, b := range []ui.Element{newBtn, moreBtn} {
-							el := b
-							el.OnFocus(func(focused bool) {
-								if focused && el.FocusVisible() {
-									kbModeSig.Set(true)
-								}
-							})
-							el.OnPress(func(down bool) {
-								if down {
-									kbModeSig.Set(false)
-								}
-							})
-						}
-						if menuOpenRaw() && !a.Workspace.ProjectMenu.FromPoint {
-							a.Workspace.ProjectMenuAnchorHandle = moreBtn
-						}
-					})
-				})
+			ui.Show(showInline, func() {
+				a.buildProjectHeaderShell(rowKey, secKey, projIdx, proj, sessions, p, open, func() ui.Element { return wrap }, canDragProj)
 			})
 		})
 
@@ -330,6 +202,145 @@ func (a *view) buildSidebarProjectGroup(
 			ui.Box().Key(rowKey+"-drop-after").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(p.Accent))
 		})
 	}
+}
+
+func (a *view) buildProjectHeaderShell(
+	rowKey, secKey string, projIdx int, proj project.Project, sessions []session.Summary,
+	p theme.Palette, open func() bool, wrapRef func() ui.Element, canDragProj bool,
+) {
+	m := locales.In(ui.Current().Locale())
+	reduced := a.ReduceMotion() || p.Reduced
+	hoveredSig, kbModeSig := ui.NewSignal(false), ui.NewSignal(false)
+	menuOpenRaw := func() bool { return a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == proj.ID }
+	menuOpen := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return menuOpenRaw() }
+
+	// 2 颗 22px 按钮 + 2px 间距 + 6px 右内距 + 8px 呼吸缝 = 60px；按钮右侧内距 8px，让位 52px 防叠字。
+	const controlsReserve float32 = 22*2 + 2 + 6 + 8
+
+	openMenuAtPoint := func(pt ui.Point) {
+		a.DismissSidebarHoverCard()
+		a.openProjectMenuAtPoint(proj.ID, pt)
+	}
+	openMenuFromEl := func(src ui.Element) {
+		b := src.Bounds()
+		openMenuAtPoint(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H})
+	}
+
+	var shell ui.Element
+	revealMemo := ui.NewMemo(func() bool {
+		if hoveredSig.Get() || menuOpen() {
+			return true
+		}
+		return kbModeSig.Get() && shell != (ui.Element{}) && shell.FocusWithin()
+	})
+
+	shell = ui.Box().Key(rowKey).Style(
+		s.Width(s.Fill), s.Height(32), s.Radius(p.RBtn),
+		s.Background(func() s.Color {
+			if revealMemo.Get() {
+				return p.CardHover
+			}
+			return s.Transparent
+		}),
+		theme.HoverAttr(p.Animating),
+	)
+	shell.OnHover(func(in bool) {
+		hoveredSig.Set(in)
+		if in {
+			if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.App) {
+				sidebarsess.TrackSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID, shell.Bounds())
+			}
+			return
+		}
+		sidebarsess.LeaveSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID)
+	})
+	shell.OnFocusLeave(func() { kbModeSig.Set(false) })
+
+	shell.Children(func() {
+		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
+			s.Width(s.Fill), s.Height(32), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn),
+			s.Cursor(s.CursorPointer),
+		).Label(m.SidebarProjectLabel(proj.Name))
+		btn.OnPress(func(down bool) {
+			if down {
+				kbModeSig.Set(false)
+				a.DismissSidebarHoverCard()
+			}
+		})
+		btn.OnFocus(func(focused bool) {
+			if focused && btn.FocusVisible() {
+				kbModeSig.Set(true)
+			}
+		})
+		consumeDrag := a.bindProjectRowDrag(btn, wrapRef, projIdx, proj, canDragProj, openMenuAtPoint)
+
+		btn.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Dynamic(func() {
+					folderIcon := icons.Folder
+					if open() {
+						folderIcon = icons.FolderOpen
+					}
+					ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
+				})
+				anim.PlumeScrollTextWithClear(
+					rowKey+"-name", proj.Name, 14, theme.WeightRegular, p.InkMuted,
+					func() bool { return hoveredSig.Get() && !menuOpen() },
+					revealMemo, controlsReserve-8, reduced,
+				)
+				ui.Show(func() bool { return !open() && !revealMemo.Get() }, func() {
+					sidebarsess.BuildGroupActivity(a.App, a.host.Sessions, sessions, len(sessions), p.InkFaint, p)
+				})
+			})
+		})
+		pid := proj.ID
+		btn.OnClick(func() {
+			if consumeDrag() {
+				return
+			}
+			a.DismissSidebarHoverCard()
+			sidebarsess.ToggleSectionCollapsed(a.App, secKey)
+		})
+
+		ui.Show(revealMemo, func() {
+			p.Motion(
+				ui.Row().Key(rowKey+"-actions").Style(
+					s.Position(s.Absolute), s.Right(6), s.Top(5), s.Height(22), s.Gap(2), s.Align(s.Center),
+				),
+				anim.HoverRevealTransition(),
+			).Children(func() {
+				newBtn := kit.SidebarSmallIconButton(rowKey+"-new", m.SidebarProjectNewSessionLabel(proj.Name), m.SidebarProjectNewSession(), icons.SquarePen, false, p, func() {
+					a.newChatInProject(pid)
+				}, openMenuFromEl)
+				var moreBtn ui.Element
+				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", m.SidebarProjectActionsLabel(proj.Name), m.SidebarProjectActions(), icons.MoreHorizontal, menuOpenRaw(), p, func() {
+					if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
+						a.Workspace.ProjectMenu = nil
+						a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+						return
+					}
+					a.Workspace.ProjectMenuAnchorHandle = moreBtn
+					a.openProjectMenuAtAnchor(pid)
+				}, openMenuFromEl)
+				for _, b := range []ui.Element{newBtn, moreBtn} {
+					el := b
+					el.OnFocus(func(focused bool) {
+						if focused && el.FocusVisible() {
+							kbModeSig.Set(true)
+						}
+					})
+					el.OnPress(func(down bool) {
+						if down {
+							kbModeSig.Set(false)
+						}
+					})
+				}
+				if menuOpenRaw() && !a.Workspace.ProjectMenu.FromPoint {
+					a.Workspace.ProjectMenuAnchorHandle = moreBtn
+				}
+			})
+		})
+	})
 }
 
 // buildSidebarCarriedPill 在拖拽侧栏项目或会话时绘制跟随指针的标题胶囊（对齐旧版 DropIndicator.tsx CarriedPill）。

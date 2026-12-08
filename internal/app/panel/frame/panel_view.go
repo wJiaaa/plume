@@ -115,12 +115,33 @@ func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgre
 		}
 		body.Children(func() {
 			if inCardHeader {
-				ui.Row().Key("panel-top-row").Style(
+				topRow := ui.Row().Key("panel-top-row").Style(
 					s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
-					s.Align(s.Center), s.Padding(0, toggleRightPad, 0, 10),
+					s.Align(s.Stretch), s.Overflow(s.Clip),
 					s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
-				).Children(func() {
-					a.buildPanelHeaderControls(p, compact, p.Shell, panelProgress < 1 || maxMoving)
+				)
+				topRow.Children(func() {
+					if fullyMaximized {
+						ui.Row().Key("panel-top-inner").Style(
+							s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
+							s.Padding(0, toggleRightPad, 0, 10),
+						).Children(func() {
+							a.buildPanelHeaderControls(p, compact, p.Shell, panelProgress < 1 || maxMoving)
+						})
+						return
+					}
+					fullClipW := max(float32(0), bodyW-toggleRightPad)
+					clipW := max(float32(0), max(float32(0), width-1)-toggleRightPad)
+					ui.Row().Key("panel-top-clip").Style(
+						s.Width(clipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+					).Children(func() {
+						ui.Row().Key("panel-top-inner").Style(
+							s.Width(fullClipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
+							s.Padding(0, 0, 0, 10),
+						).Children(func() {
+							a.buildPanelHeaderControls(p, compact, p.Shell, panelProgress < 1 || maxMoving)
+						})
+					})
 				})
 			}
 			a.buildPanelPane(p, bodyW, frozenTermW)

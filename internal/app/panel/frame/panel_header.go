@@ -65,7 +65,7 @@ func (a *view) buildPanelTopRow(p theme.Palette, panelW, panelProgress, maxProgr
 	}
 	topRow := ui.Row().Key("panel-top-row").Style(
 		s.Width(1+innerW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-	)
+	).DragWindow()
 	fadeEnd := min(fullInnerW, rightPad+48)
 	var dividerAlpha float32
 	if innerW > rightPad {
@@ -83,20 +83,34 @@ func (a *view) buildPanelTopRow(p theme.Palette, panelW, panelProgress, maxProgr
 		})
 	}
 	animating := panelProgress < 1 || maxProgress > 0
+	// 顶栏内容裁剪边界严格止步于右上角 panel-toggle 保护区（rightPad）左侧，
+	// 展开/收起全过程零滑入开关图标下方；动画期统一用平滑透明度淡入淡出（兼容毛玻璃与非毛玻璃）。
+	fullClipW := max(float32(0), 1+fullInnerW-rightPad)
+	clipW := max(float32(0), 1+innerW-rightPad)
 	topRow.Children(func() {
-		inner := ui.Row().Key("panel-top-inner").Style(
-			s.Width(1+fullInnerW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
-			s.Padding(0, rightPad, 0, leftPad),
-		).DragWindow().IgnoreInput(!a.Panels.PanelOpen)
-		// 避免整行 Opacity 触发离屏组纹理重建：非毛玻璃外框用同色 DrawOver 遮罩淡入，毛玻璃外框直接依赖外层裁剪滑出。
-		if !vibrant && panelProgress < 0.999 {
-			scrim := fadeBg.Alpha(1 - panelProgress)
-			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				painter.Fill(r, scrim, 0)
-			})
+		clipAttrs := []s.Attr{
+			s.Width(clipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 		}
-		inner.Children(func() {
-			a.buildPanelHeaderControls(p, compact, fadeBg, animating)
+		if panelProgress < 0.999 {
+			fadeSpan := min(fullClipW, float32(72))
+			availAlpha := float32(0)
+			if fadeSpan > 0 && clipW > 0 {
+				availAlpha = min(float32(1), clipW/fadeSpan)
+			}
+			clipAttrs = append(clipAttrs, s.Opacity(min(panelProgress, availAlpha)))
+		}
+		clip := ui.Row().Key("panel-top-clip").Style(clipAttrs...)
+		clip.Children(func() {
+			if clipW <= 0.5 && !a.Panels.PanelOpen {
+				return
+			}
+			inner := ui.Row().Key("panel-top-inner").Style(
+				s.Width(fullClipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
+				s.Padding(0, 0, 0, leftPad),
+			).DragWindow().IgnoreInput(!a.Panels.PanelOpen)
+			inner.Children(func() {
+				a.buildPanelHeaderControls(p, compact, fadeBg, animating)
+			})
 		})
 	})
 }

@@ -114,7 +114,7 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 			_ = a.Signals.Watch(kit.DomainSidebar)
 			ui.Column().Style(s.Width(240)).Children(func() {
 				for idx, proj := range a.Projects {
-					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, p, nil)
+					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, p, ProjectStickyHooks{})
 				}
 			})
 		})
