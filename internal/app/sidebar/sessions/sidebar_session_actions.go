@@ -13,16 +13,6 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func (a *view) replaceSessionSummary(updated session.Summary) {
-	for i := range a.Sessions {
-		if a.Sessions[i].ID == updated.ID {
-			a.Sessions[i] = updated
-			a.Signals.Notify(kit.DomainSidebar)
-			return
-		}
-	}
-}
-
 func (a *view) openSessionMenuAtAnchor(sessionID, anchorKey string) {
 	a.CloseTransientPopovers()
 	a.SessionList.Menu = &state.SessionMenuState{SessionID: sessionID, AnchorKey: anchorKey}
@@ -112,10 +102,14 @@ func (a *view) setSessionPinned(id string, pinned bool) {
 		a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		return
 	}
+	gen := nextMutationGen(&a.host.pinnedGen, id)
 	store, update := a.RT.Store, a.RT.Dispatch
-	go func() {
+	a.submitSessionDBWrite(func() {
 		updated, err := store.SetPinned(context.Background(), id, pinned)
 		update(func() {
+			if a.host.pinnedGen[id] != gen {
+				return
+			}
 			if err != nil {
 				a.ErrorText = err.Error()
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -124,10 +118,10 @@ func (a *view) setSessionPinned(id string, pinned bool) {
 				}
 				return
 			}
-			a.replaceSessionSummary(updated)
+			a.patchSessionSummary(updated.ID, func(cur *session.Summary) { cur.Pinned = updated.Pinned })
 			a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		})
-	}()
+	})
 }
 
 func (a *view) setSessionUnread(id string, unread bool) {
@@ -152,10 +146,14 @@ func (a *view) setSessionUnreadWithToast(id string, unread, notifySuccess bool) 
 		}
 		return
 	}
+	gen := nextMutationGen(&a.host.unreadGen, id)
 	store, update := a.RT.Store, a.RT.Dispatch
-	go func() {
+	a.submitSessionDBWrite(func() {
 		updated, err := store.SetUnread(context.Background(), id, unread)
 		update(func() {
+			if a.host.unreadGen[id] != gen {
+				return
+			}
 			if err != nil {
 				a.ErrorText = err.Error()
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -164,12 +162,12 @@ func (a *view) setSessionUnreadWithToast(id string, unread, notifySuccess bool) 
 				}
 				return
 			}
-			a.replaceSessionSummary(updated)
+			a.patchSessionSummary(updated.ID, func(cur *session.Summary) { cur.Unread = updated.Unread })
 			if notifySuccess {
 				a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 			}
 		})
-	}()
+	})
 }
 
 func (a *view) setSessionArchived(id string, archived bool) {
@@ -222,7 +220,8 @@ func (a *view) setSessionArchived(id string, archived bool) {
 	if a.RT == nil || a.RT.Store == nil {
 		return
 	}
-	a.persistArchiveWithChildrenAsync(id, archived, wasArchived, archivedNotified)
+	gen := nextMutationGen(&a.host.archivedGen, id)
+	a.persistArchiveWithChildrenAsync(id, archived, wasArchived, archivedNotified, gen)
 }
 
 func (a *view) resetActiveSessionHooks() {
@@ -266,7 +265,7 @@ func (a *view) submitSessionRename() {
 	st.ErrText = ""
 	a.Signals.Notify(kit.DomainOverlays)
 	store, update := a.RT.Store, a.RT.Dispatch
-	go func() {
+	a.submitSessionDBWrite(func() {
 		updated, err := store.Rename(context.Background(), id, trimmed)
 		update(func() {
 			if err != nil {
@@ -277,7 +276,7 @@ func (a *view) submitSessionRename() {
 				}
 				return
 			}
-			a.replaceSessionSummary(updated)
+			a.patchSessionSummary(updated.ID, func(cur *session.Summary) { cur.Title, cur.TitleEdited = updated.Title, updated.TitleEdited })
 			if a.Host.RefreshTray != nil {
 				a.Host.RefreshTray()
 			}
@@ -286,7 +285,7 @@ func (a *view) submitSessionRename() {
 			}
 			a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 		})
-	}()
+	})
 }
 
 func (a *view) deleteSession(id string) {
@@ -312,6 +311,7 @@ func (a *view) deleteSessionWithOptions(id string, removeChatWorkspace bool) {
 	if len(chatDirs) > 0 {
 		go state.CleanupChatWorkspaces(chatRootSnap, dataDirSnap, chatDirs, removeChatWorkspace)
 	}
+	a.host.clearMutationGens(ids)
 	a.DismissSidebarHoverCard()
 	a.removeSessionsFromSlice(cleaned)
 	a.SyncKeepAwake()

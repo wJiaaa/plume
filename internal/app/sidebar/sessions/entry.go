@@ -35,6 +35,58 @@ type Host struct {
 	SetGlobalProjectSortMode          func(mode string)
 	SyncSessionModelAndEffortOnSwitch func()
 	WorktreeDeleteWarning             func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
+
+	pinnedGen   map[string]uint64
+	unreadGen   map[string]uint64
+	archivedGen map[string]uint64
+}
+
+func nextMutationGen(m *map[string]uint64, id string) uint64 {
+	if *m == nil {
+		*m = map[string]uint64{}
+	}
+	(*m)[id]++
+	return (*m)[id]
+}
+
+func (h *Host) clearMutationGens(ids []string) {
+	if h == nil {
+		return
+	}
+	for _, id := range ids {
+		delete(h.pinnedGen, id)
+		delete(h.unreadGen, id)
+		delete(h.archivedGen, id)
+	}
+}
+
+// submitSessionDBWrite 将侧栏会话摘要写库提交至 Runtime.DBWriter 串行队列（FIFO 保序），避免并发写库乱序。
+func (a *view) submitSessionDBWrite(fn func()) {
+	if a.RT != nil && a.RT.DBWriter != nil {
+		a.RT.DBWriter.Submit(fn)
+		return
+	}
+	if a.RT != nil {
+		a.RT.Spawn(fn)
+		return
+	}
+	go fn()
+}
+
+// replaceSessionSummary 整条替换目标会话摘要并刷新侧栏。
+func (a *view) replaceSessionSummary(updated session.Summary) {
+	a.patchSessionSummary(updated.ID, func(cur *session.Summary) { *cur = updated })
+}
+
+// patchSessionSummary 仅按回调局部更新目标会话摘要字段，避免滞后的异步回包覆盖其他字段的较新乐观态。
+func (a *view) patchSessionSummary(id string, patch func(*session.Summary)) {
+	for i := range a.Sessions {
+		if a.Sessions[i].ID == id {
+			patch(&a.Sessions[i])
+			a.Signals.Notify(kit.DomainSidebar)
+			return
+		}
+	}
 }
 
 func (h *Host) orEmpty() *Host {

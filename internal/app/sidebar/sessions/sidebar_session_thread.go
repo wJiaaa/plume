@@ -286,7 +286,7 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 }
 
 // persistArchiveWithChildrenAsync 异步持久化归档状态，并补齐仅存在于数据库中的直接子会话来信结清与归档事件。
-func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived bool, notified map[string]bool) {
+func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived bool, notified map[string]bool, gen uint64) {
 	rt, store := a.RT, a.RT.Store
 	run := func(async bool) {
 		var extraChildren []string
@@ -302,6 +302,9 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 		}
 		updated, err := store.SetArchived(context.Background(), id, archived)
 		apply := func() {
+			if a.host.archivedGen[id] != gen {
+				return
+			}
 			if err != nil {
 				a.ErrorText = err.Error()
 				if a.host.ReloadSessions != nil {
@@ -309,7 +312,7 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 				}
 				return
 			}
-			a.replaceSessionSummary(updated)
+			a.patchSessionSummary(updated.ID, func(cur *session.Summary) { cur.Archived = updated.Archived })
 			for _, cid := range extraChildren {
 				a.notifySessionArchivedOrDeleted(cid, false, false)
 			}
@@ -324,7 +327,7 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 		run(false)
 		return
 	}
-	rt.Spawn(func() { run(true) })
+	a.submitSessionDBWrite(func() { run(true) })
 }
 
 // deleteSessionTreeAsync 异步查询全部直接子会话、先结清协作运行态再调用 Store.DeleteTree 并清理全部临时目录。

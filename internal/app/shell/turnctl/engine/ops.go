@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/extproviders"
 )
 
 const (
@@ -324,4 +325,34 @@ func callIf2[A, B any](fn func(A, B), a A, b B) {
 	if fn != nil {
 		fn(a, b)
 	}
+}
+
+func (b *SessionSyncBarrier) collectResetTargetPluginIDs(runner Runner, cont RetainedAgentContinuity, sum session.Summary) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	add := func(pid string) {
+		if pid = strings.TrimSpace(pid); pid != "" {
+			if _, dup := seen[pid]; !dup {
+				seen[pid], out = struct{}{}, append(out, pid)
+			}
+		}
+	}
+	for _, pid := range cont.ExternalPlugins {
+		add(pid)
+	}
+	for _, candidate := range []string{strings.TrimSpace(sum.HarnessID), func() string { p, _, _ := strings.Cut(sum.Model, "/"); return p }()} {
+		if candidate != "" && candidate != extproviders.DefaultHarnessID {
+			if pid, _, ok := runner.ResolveEngine(candidate, ""); ok {
+				add(pid)
+			}
+		}
+	}
+	if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
+		for _, info := range regProv.AgentRegistry().ListAgents() {
+			if !info.Builtin {
+				add(info.PluginID)
+			}
+		}
+	}
+	return out
 }

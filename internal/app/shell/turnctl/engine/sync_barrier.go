@@ -29,18 +29,15 @@ type SyncBarrierDeps struct {
 
 // SessionSyncBarrier 统一协调会话删除、工作区变更、截断与分叉四类外部引擎同步屏障。
 type SessionSyncBarrier struct {
-	deps        SyncBarrierDeps
-	dirtyGate   chan struct{}
-	dirtyMirror *statewf.WorkspaceDirtyTracker
+	deps          SyncBarrierDeps
+	dirtyGate     chan struct{}
+	dirtyMirror   *statewf.WorkspaceDirtyTracker
+	ackedSessions map[string]struct{}
 }
 
 // NewSessionSyncBarrier 构造 4 动作会话同步屏障。
 func NewSessionSyncBarrier(deps SyncBarrierDeps) *SessionSyncBarrier {
-	return &SessionSyncBarrier{
-		deps:        deps,
-		dirtyGate:   make(chan struct{}, 1),
-		dirtyMirror: statewf.NewWorkspaceDirtyTracker(),
-	}
+	return &SessionSyncBarrier{deps: deps, dirtyGate: make(chan struct{}, 1), dirtyMirror: statewf.NewWorkspaceDirtyTracker(), ackedSessions: map[string]struct{}{}}
 }
 
 func (b *SessionSyncBarrier) withDirtyMirror(fn func(*statewf.WorkspaceDirtyTracker)) {
@@ -101,6 +98,18 @@ func (b *SessionSyncBarrier) syncAppDirty(fn func(*statewf.WorkspaceDirtyTracker
 	return app.AgentRuntime.Workflow.WorkspaceDirty != nil && fn(app.AgentRuntime.Workflow.WorkspaceDirty)
 }
 
+// ForgetSessionOnUI 在 UI 主线程会话删除路径同步清理工作区脏消费水位，避免后续 Store.OnDeleted 后台钩子重复派发 UI 更新。
+func (b *SessionSyncBarrier) ForgetSessionOnUI(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if b == nil || sid == "" {
+		return
+	}
+	if b.deps.App != nil && b.deps.App.AgentRuntime.Workflow.WorkspaceDirty != nil {
+		b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.ForgetSession(sid)
+	}
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) { m.ForgetSession(sid); delete(b.ackedSessions, sid) })
+}
+
 // OnSessionDeleted 在会话删除时清理全部插件 session_store（并推送 state.sync）、清除消费水位并销毁会话 MCP 桥。
 func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
@@ -109,8 +118,15 @@ func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID str
 	}
 	ctx = cmp.Or(ctx, context.Background())
 	b.deps.Resets.Clear(sid)
-	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) { m.ForgetSession(sid) })
-	b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool { t.ForgetSession(sid); return false })
+	var hadAck bool
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
+		m.ForgetSession(sid)
+		_, hadAck = b.ackedSessions[sid]
+		delete(b.ackedSessions, sid)
+	})
+	if hadAck || b.runtime() == nil || !b.runtime().HasDispatch() {
+		b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool { t.ForgetSession(sid); return false })
+	}
 	runner := b.runner()
 	if runner == nil {
 		return
@@ -192,6 +208,11 @@ func (b *SessionSyncBarrier) ConsumeDirtyIfAcceptedForSession(cwd, sessionID str
 	var consumed bool
 	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
 		consumed = m.ConsumeIfAcceptedForSessionKey(key, sessionID, snap)
+		if consumed {
+			if sid := strings.TrimSpace(sessionID); sid != "" {
+				b.ackedSessions[sid] = struct{}{}
+			}
+		}
 	})
 	copied := statewf.DirtySnapshot{Version: snap.Version, Paths: append([]string(nil), snap.Paths...)}
 	return b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool {
@@ -365,34 +386,4 @@ func (b *SessionSyncBarrier) lookupCapabilities(runner Runner, agentID, pluginID
 		}
 	}
 	return pluginapi.EngineCapabilities{}, false
-}
-
-func (b *SessionSyncBarrier) collectResetTargetPluginIDs(runner Runner, cont RetainedAgentContinuity, sum session.Summary) []string {
-	var out []string
-	seen := map[string]struct{}{}
-	add := func(pid string) {
-		if pid = strings.TrimSpace(pid); pid != "" {
-			if _, dup := seen[pid]; !dup {
-				seen[pid], out = struct{}{}, append(out, pid)
-			}
-		}
-	}
-	for _, pid := range cont.ExternalPlugins {
-		add(pid)
-	}
-	for _, candidate := range []string{strings.TrimSpace(sum.HarnessID), func() string { p, _, _ := strings.Cut(sum.Model, "/"); return p }()} {
-		if candidate != "" && candidate != extproviders.DefaultHarnessID {
-			if pid, _, ok := runner.ResolveEngine(candidate, ""); ok {
-				add(pid)
-			}
-		}
-	}
-	if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
-		for _, info := range regProv.AgentRegistry().ListAgents() {
-			if !info.Builtin {
-				add(info.PluginID)
-			}
-		}
-	}
-	return out
 }

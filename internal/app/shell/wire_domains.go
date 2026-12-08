@@ -60,6 +60,7 @@ func (a *app) wireSettingsHosts() {
 		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
 		ExternalEngines: &setproviders.ExternalEngineSource{
 			CatalogVersion: func() uint64 { return 0 },
+			RegistryGen:    func() uint64 { return 0 },
 			Snapshot:       func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
 			WarmupAll:      func() {},
 		},
@@ -98,6 +99,7 @@ func (a *app) wireSettingsHosts() {
 		OnSessionArchivedOrDeleted: func(sid string, deleted, wasArchived bool) {
 			if deleted {
 				turnhost.OnSessionDeletedUI(s, sid)
+				a.turns.SyncBarrier().ForgetSessionOnUI(sid)
 				s.RT.OnSessionDeleted(sid)
 			} else if !wasArchived {
 				turnhost.OnSessionArchivedRuntime(s, sid)
