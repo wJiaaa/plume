@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -239,4 +240,73 @@ func resolveRailMeterVisualIcon(iconName string, fallback *ui.SVG) (*ui.SVG, boo
 		return fallback, true
 	}
 	return icons.Puzzle, true
+}
+
+// makeStickyBgApplier 构造侧栏吸顶分组头的背景遮挡绑定器：
+// 在未滚动态与毛玻璃外圈零色差；一旦滚动吸顶（含子树重建/窗口缩放后仍处于吸顶位），
+// 于首帧布局完成后精确采样真实 Bounds 淡入高不透明磨砂底板，防止下方会话与浅灰选中胶囊穿帮压字。
+func makeStickyBgApplier(
+	p theme.Palette,
+	scroll *ui.ScrollState,
+	stickyBg s.Color,
+	vibrantOuter ui.Reader[bool],
+	scrollTopYSig *ui.Signal[float32],
+	scrollElRef *ui.Element,
+	reduced bool,
+) func(ui.Element) {
+	return func(el ui.Element) {
+		if vibrantOuter == nil {
+			el.Style(s.Background(stickyBg))
+			return
+		}
+		c := ui.Current()
+		pinnedSig := ui.NewSignal(false)
+		checkPinned := func() {
+			if !el.Valid() || !vibrantOuter.Peek() {
+				if pinnedSig.Peek() {
+					pinnedSig.Set(false)
+				}
+				return
+			}
+			topY := scrollTopYSig.Peek()
+			if topY <= 0 && scrollElRef != nil && scrollElRef.Valid() {
+				topY = scrollElRef.Bounds().Y
+			}
+			r := el.Bounds()
+			want := scroll != nil && ui.Untrack(scroll.Y) > 1 && r.H > 0 && topY > 0 && r.Y <= topY+14
+			if pinnedSig.Peek() != want {
+				pinnedSig.Set(want)
+			}
+		}
+		c.Post(checkPinned)
+		ui.Watch(func() [3]float32 {
+			sy, v := float32(0), float32(0)
+			if scroll != nil {
+				sy = scroll.Y()
+			}
+			if vibrantOuter.Get() {
+				v = 1
+			}
+			return [3]float32{sy, scrollTopYSig.Get(), v}
+		}, func(_, _ [3]float32) {
+			checkPinned()
+			c.Post(checkPinned)
+		})
+		alpha := anim.AnimateToOrJump(func() float32 {
+			if pinnedSig.Get() {
+				return 1
+			}
+			return 0
+		}, anim.HoverFadeAnimation(), func() bool { return reduced })
+		el.Style(s.Dynamic(func() s.Attr {
+			if !vibrantOuter.Get() {
+				return s.Background(stickyBg)
+			}
+			av := alpha.Get()
+			if av <= 0.005 {
+				return s.Attr{}
+			}
+			return s.Of(s.Radius(p.RBtn), s.Background(p.WindowBg.Alpha(theme.Lerp(0.94, 0.96, p.DarkMix)*av)))
+		}))
+	}
 }

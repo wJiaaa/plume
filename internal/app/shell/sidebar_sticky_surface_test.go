@@ -170,6 +170,30 @@ func TestSidebarVibrancyStickyBackdropOnlyWhenPinned(t *testing.T) {
 		t.Fatalf("滚动吸顶压字时「聊天」标题应淡入遮挡底色防止文字重影：pinned=%v outer=%v", pxPinned, outerTop)
 	}
 
+	// 在吸顶状态下触发侧栏结构重建（例如会话列表更新或切换会话），重建后的「聊天」吸顶头仍须保持遮挡底色，不得退化为透明压字。
+	extra, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Rename(ctx, extra.ID, "新增触发结构重建会话"); err != nil {
+		t.Fatal(err)
+	}
+	listAfter, err := h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Sessions = listAfter
+	h.app.Signals.Notify(kit.DomainSidebar)
+	h.settle()
+	hdrRebuilt, ok := h.tester.Find("聊天")
+	if !ok {
+		t.Fatal("结构重建后找不到吸顶的「聊天」分组标题")
+	}
+	pxRebuilt := h.tester.Image().RGBAAt(int(hdrRebuilt.X+hdrRebuilt.W-20), int(hdrRebuilt.Y+hdrRebuilt.H/2))
+	if pxRebuilt.A <= outerTop.A+40 {
+		t.Fatalf("吸顶态结构重建后「聊天」标题不得退化为透明压字：rebuilt=%v outer=%v", pxRebuilt, outerTop)
+	}
+
 	// 滚回顶部后，自动恢复 100% 透明与外圈零色差。
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, -600)
 	h.settle()

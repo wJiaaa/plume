@@ -67,34 +67,9 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 
 		a.buildSidebarTopZone(p, keyPrefix, max(float32(0), sidebarW-20))
 		// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
+		var scrollEl ui.Element
 		scrollTopYSig := ui.NewSignal[float32](0)
-		applyStickyBg := func(el ui.Element) {
-			if vibrantOuter == nil {
-				el.Style(s.Background(stickyBg))
-				return
-			}
-			alpha := anim.AnimateToOrJump(func() float32 {
-				if !vibrantOuter.Get() {
-					return 0
-				}
-				if scroll != nil && scroll.Y() > 1 {
-					if r := el.Bounds(); r.H > 0 && r.Y <= scrollTopYSig.Get()+14 {
-						return 1
-					}
-				}
-				return 0
-			}, anim.HoverFadeAnimation(), func() bool { return reduced })
-			el.Style(s.Dynamic(func() s.Attr {
-				if !vibrantOuter.Get() {
-					return s.Background(stickyBg)
-				}
-				av := alpha.Get()
-				if av <= 0.005 {
-					return s.Attr{}
-				}
-				return s.Of(s.Radius(p.RBtn), s.Background(p.WindowBg.Alpha(theme.Lerp(0.84, 0.86, p.DarkMix)*av)))
-			}))
-		}
+		applyStickyBg := makeStickyBgApplier(p, scroll, stickyBg, vibrantOuter, scrollTopYSig, &scrollEl, reduced)
 
 		timeTickSig := ui.NewSignal[uint64](0)
 		c := ui.Current()
@@ -117,7 +92,9 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 		anim.NativeScroll(p, keyPrefix+"sidebar-scroll", scroll, anim.NativeScrollOptions{
 			Reduced: reduced, TopInset: 4, BottomInset: 4,
 			OnScrollElement: func(sc ui.Element) {
-				ui.Watch(sc.Size().Get, func(sz, _ ui.Size) {
+				scrollEl = sc
+				scSize := sc.Size()
+				ui.Watch(scSize.Get, func(sz, _ ui.Size) {
 					if sz.Height > 0 {
 						scrollTopYSig.Set(sc.Bounds().Y)
 					}
