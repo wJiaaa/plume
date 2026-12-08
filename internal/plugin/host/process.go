@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,7 +24,8 @@ type runningInstance struct {
 	host           *Host
 	plugin         *externalPlugin
 	imageGen       string
-	instanceGen    string
+	instanceGen    uint64
+	instanceGenTag string
 	origin         trust.PluginOrigin
 	originDir      string
 	manifestSHA256 string
@@ -79,7 +81,7 @@ func newRunningInstance(
 	p *externalPlugin,
 	snap trust.DiscoveredPlugin,
 	img VerifiedImage,
-	instanceGen string,
+	instanceGen uint64,
 	tempDir string,
 	child Child,
 	initialToolConc int,
@@ -88,11 +90,13 @@ func newRunningInstance(
 ) *runningInstance {
 	now := host.clock.Now()
 	toolCap := clampToolConcurrency(initialToolConc)
+	instanceGenTag := fmt.Sprintf("inst:%s:%d", p.id, instanceGen)
 	inst := &runningInstance{
 		host:              host,
 		plugin:            p,
 		imageGen:          img.Generation,
 		instanceGen:       instanceGen,
+		instanceGenTag:    instanceGenTag,
 		origin:            snap.Origin,
 		originDir:         snap.DirPath,
 		manifestSHA256:    snap.ManifestSHA256,
@@ -123,16 +127,17 @@ func newRunningInstance(
 		instanceFailToken: fmt.Sprintf("inst:%s:%d:%d", p.id, child.PID(), now.UnixNano()),
 	}
 
-	inst.transport = transport.NewHostTransport(child, buildTransportCallbacks(host, p, inst, instanceGen))
+	inst.transport = transport.NewHostTransport(child, buildTransportCallbacks(host, p, inst))
 
 	// 在启动唯一 Wait 协程前先将实例登记到宿主全局受管表，确保 Close 绝不漏掉已被摘表或仍在握手的实例。
 	if bindInst != nil {
 		bindInst(inst)
 	}
 
-	// 唯一 Wait 协程：对每个子进程恰调用一次 Wait()，完成后才释放原子预留的全局进程名额。
+	// 唯一 Wait 协程：对每个子进程恰调用一次 Wait()，先摘除实例绑定再触发退出回调，最后释放全局名额。
 	go func() {
 		defer func() {
+			inst.plugin.detachInstance(inst)
 			inst.notifyClosed()
 			if inst.tempDir != "" {
 				_ = os.RemoveAll(inst.tempDir)
@@ -146,11 +151,12 @@ func newRunningInstance(
 	return inst
 }
 
-func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstance, instanceGen string) transport.Callbacks {
+func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstance) transport.Callbacks {
 	return transport.Callbacks{
 		PluginID:         p.id,
 		DisplayName:      inst.manifest.DisplayName,
-		Generation:       instanceGen,
+		Generation:       inst.instanceGenTag,
+		InstanceGen:      inst.instanceGen,
 		AllowUIPublish:   hasCapabilityGrant(inst.manifest.Capabilities, pluginapi.CapUIPublish),
 		UIBatch:          host.uiBatch,
 		Clock:            host.clock,
@@ -160,7 +166,8 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 			st := host.StewardState()
 			return capgate.CallerIdentity{
 				PluginID:      p.id,
-				Generation:    instanceGen,
+				Generation:    inst.instanceGenTag,
+				InstanceGen:   inst.instanceGen,
 				Origin:        string(inst.origin),
 				DirPath:       inst.originDir,
 				Capabilities:  cloneCapabilityGrants(inst.manifest.Capabilities),
@@ -252,8 +259,14 @@ func (inst *runningInstance) forceKill() {
 	}()
 }
 
-// terminate 幂等关闭子进程并确保 Wait 回收完成。graceful=true 时先发 shutdown 最多等 grace。
+// terminate 幂等关闭子进程并确保 Wait 回收完成。graceful=true 时先发 shutdown 最多等 grace；
+// graceful=false 时立即触发 forceKillCh 抢占在途优雅关停并强杀子进程。
 func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error {
+	if !graceful {
+		inst.forceKillOnce.Do(func() {
+			close(inst.forceKillCh)
+		})
+	}
 	var waitTimeoutErr error
 	inst.stopOnce.Do(func() {
 		inst.mu.Lock()
@@ -262,7 +275,7 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 
 		close(inst.stopSupervisor)
 		if inst.host.uiBatch != nil {
-			inst.host.uiBatch.InvalidatePlugin(inst.plugin.id, inst.instanceGen)
+			inst.host.uiBatch.InvalidatePlugin(inst.plugin.id, inst.instanceGenTag)
 		}
 
 		if graceful && grace > 0 {
@@ -335,65 +348,53 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 func (inst *runningInstance) notifyClosed() {
 	inst.closedNotifyOnce.Do(func() {
 		if cb := loadCallback(&inst.host.cbMu, &inst.host.onInstanceClosed); cb != nil {
+			cb(inst.plugin.id, inst.instanceGenTag)
+		}
+		if cb := loadCallback(&inst.host.cbMu, &inst.host.onInstanceStopped); cb != nil {
 			cb(inst.plugin.id, inst.instanceGen)
 		}
 	})
 }
 
-func (h *Host) activePluginInst(pluginID, engineID string, checkEngine, requireRunning bool) (*runningInstance, error) {
-	ep, err := h.lookupExternal(pluginID)
-	if err != nil {
-		return nil, err
+func (p *externalPlugin) ownsInstanceLocked(inst *runningInstance) bool {
+	return inst != nil && (p.activeInst == inst || slices.Contains(p.retired, inst))
+}
+
+func (p *externalPlugin) bindTurn(turnID string, inst *runningInstance) *pluginapi.Error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.ownsInstanceLocked(inst) {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance is no longer active")
 	}
-	ep.mu.Lock()
-	defer ep.mu.Unlock()
-	if checkEngine {
-		if cand, cerr := ep.checkCallableLocked(); cerr != nil {
-			return nil, cerr
-		} else if cerr = checkEngineDecl(cand.Manifest.Engines, engineID); cerr != nil {
-			return nil, cerr
+	if p.turnInst == nil {
+		p.turnInst = make(map[string]*runningInstance)
+	}
+	p.turnInst[turnID] = inst
+	return nil
+}
+
+func (p *externalPlugin) unbindTurn(turnID string, inst *runningInstance) {
+	p.mu.Lock()
+	if p.turnInst[turnID] == inst {
+		delete(p.turnInst, turnID)
+	}
+	p.mu.Unlock()
+}
+
+func (p *externalPlugin) clearTurnsForInstanceLocked(inst *runningInstance) {
+	for tid, owner := range p.turnInst {
+		if owner == inst {
+			delete(p.turnInst, tid)
 		}
 	}
-	if ep.state == StateReady && ep.activeInst != nil && ep.activeInst.transport != nil {
-		return ep.activeInst, nil
-	}
-	if requireRunning {
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance is not running")
-	}
-	return nil, nil
 }
 
-// StartEngineTurn 在工具通道按需拉起插件并发起外部引擎流式回合执行（engine.turn_start）。
-func (h *Host) StartEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
-	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" {
-		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId and engineId are required")
+func checkEngineDecl(engines []pluginapi.EngineDecl, engineID string) *pluginapi.Error {
+	if len(engines) == 0 {
+		return pluginapi.NewError(pluginapi.CodeUnsupported, "plugin does not declare engines")
 	}
-	if _, err := h.activePluginInst(pluginID, req.EngineID, true, false); err != nil {
-		return pluginapi.EngineTurnResult{}, err
+	if engineID != "" && !slices.ContainsFunc(engines, func(e pluginapi.EngineDecl) bool { return e.ID == engineID }) {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "engine not declared by plugin")
 	}
-	return dispatchChannelRPC(h, ctx, pluginID, slotTool, pluginapi.MaxTimeoutMs, "engt", func(c context.Context, inst *runningInstance) (pluginapi.EngineTurnResult, error) {
-		return inst.transport.StartEngineTurn(c, req, onEvent)
-	})
-}
-
-// SteerEngineTurn 向运行中外部引擎回合追加指令，经同步钩子并发通道避免被当前回合工具槽阻塞。
-func (h *Host) SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" || req.Text == "" {
-		return pluginapi.EngineTurnSteerResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId, engineId and text are required")
-	}
-	inst, err := h.activePluginInst(pluginID, req.EngineID, true, true)
-	if err != nil {
-		return pluginapi.EngineTurnSteerResponse{}, err
-	}
-	callCtx, cancel := context.WithTimeout(ctx, time.Duration(defaultEngineSteerTimeoutMs)*time.Millisecond)
-	defer cancel()
-	if err := inst.acquireHook(callCtx); err != nil {
-		return pluginapi.EngineTurnSteerResponse{}, err
-	}
-	resp, callErr := inst.transport.SteerEngineTurn(callCtx, req)
-	inst.releaseHook(callErr == nil)
-	return resp, callErr
+	return nil
 }

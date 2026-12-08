@@ -59,6 +59,7 @@ type Callbacks struct {
 	PluginID          string
 	DisplayName       string
 	Generation        string
+	InstanceGen       uint64
 	AllowUIPublish    bool
 	UIBatch           *uibatch.UIBatch
 	Clock             uibatch.Clock
@@ -311,11 +312,15 @@ func (t *HostTransport) callerIdentity() capgate.CallerIdentity {
 		if id.Generation == "" {
 			id.Generation = t.cb.Generation
 		}
+		if id.InstanceGen == 0 {
+			id.InstanceGen = t.cb.InstanceGen
+		}
 		return id
 	}
 	return capgate.CallerIdentity{
-		PluginID:   t.cb.PluginID,
-		Generation: t.cb.Generation,
+		PluginID:    t.cb.PluginID,
+		Generation:  t.cb.Generation,
+		InstanceGen: t.cb.InstanceGen,
 	}
 }
 

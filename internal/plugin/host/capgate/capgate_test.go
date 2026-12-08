@@ -453,3 +453,39 @@ func TestQuotaLimiterProcessStdioWriteStreamBucket(t *testing.T) {
 		t.Fatalf("expected Reset to clear stream write bucket: %v", err)
 	}
 }
+
+func TestInstanceGenContextAndGatePropagation(t *testing.T) {
+	if gen, ok := InstanceGenFromContext(context.Background()); ok || gen != 0 {
+		t.Fatalf("empty context should have no instanceGen, got (%d, %v)", gen, ok)
+	}
+	if gen, ok := InstanceGenFromContext(WithInstanceGen(context.Background(), 0)); ok || gen != 0 {
+		t.Fatalf("zero instanceGen should report ok=false, got (%d, %v)", gen, ok)
+	}
+
+	var gotCtxGen uint64
+	var gotCallerGen uint64
+	gate := NewGate(nil, QuotaConfig{})
+	gate.Register(pluginapi.CapStoreRead, func(ctx context.Context, req Request) (json.RawMessage, error) {
+		gotCtxGen, _ = InstanceGenFromContext(ctx)
+		gotCallerGen = req.Caller.InstanceGen
+		return json.RawMessage(`{"ok":true}`), nil
+	})
+
+	caller := CallerIdentity{
+		PluginID:     "demo.gen",
+		Generation:   "inst:demo.gen:42",
+		InstanceGen:  42,
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapStoreRead}},
+	}
+	if _, err := gate.Invoke(context.Background(), Request{
+		Caller:     caller,
+		Capability: pluginapi.CapStoreRead,
+		Action:     "get",
+		Payload:    json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatalf("Gate.Invoke failed: %v", err)
+	}
+	if gotCtxGen != 42 || gotCallerGen != 42 {
+		t.Fatalf("expected InstanceGen=42 in both ctx and caller, got ctx=%d caller=%d", gotCtxGen, gotCallerGen)
+	}
+}

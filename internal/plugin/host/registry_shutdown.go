@@ -96,6 +96,7 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 			instSet[ri] = struct{}{}
 		}
 		ep.retired = nil
+		clear(ep.turnInst)
 		ep.state = StateStopping
 		ep.mu.Unlock()
 	}
@@ -239,6 +240,22 @@ func (h *Host) InstanceGeneration(pluginID string) (string, bool) {
 	if ep.activeInst == nil {
 		return "", false
 	}
+	return ep.activeInst.instanceGenTag, true
+}
+
+// InstanceGen 返回指定插件当前活跃运行实例的单调数值代际（无运行实例时返回 0, false）。
+func (h *Host) InstanceGen(pluginID string) (uint64, bool) {
+	h.mu.RLock()
+	ep := h.externals[pluginID]
+	h.mu.RUnlock()
+	if ep == nil {
+		return 0, false
+	}
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.activeInst == nil {
+		return 0, false
+	}
 	return ep.activeInst.instanceGen, true
 }
 
@@ -372,7 +389,7 @@ func (h *Host) RestartPlugin(ctx context.Context, pluginID string) error {
 	h.rebuildCatalogLocked()
 	h.mu.Unlock()
 
-	h.stopInstancesAsync(toCancels, toStop)
+	h.stopInstances(toCancels, toStop, nil)
 	if !shouldAutoStart {
 		return nil
 	}

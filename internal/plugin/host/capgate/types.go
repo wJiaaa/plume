@@ -13,12 +13,32 @@ import (
 type CallerIdentity struct {
 	PluginID      string
 	Generation    string
+	InstanceGen   uint64
 	Origin        string
 	DirPath       string
 	Capabilities  []pluginapi.CapabilityGrant
 	Observe       pluginapi.StewardObserveScope
 	Manage        pluginapi.StewardManageScope
 	StewardActive bool
+}
+
+type instanceGenCtxKey struct{}
+
+// WithInstanceGen 将插件运行实例单调代际号写入上下文，供下游能力处理器按代际隔离资源。
+func WithInstanceGen(ctx context.Context, gen uint64) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, instanceGenCtxKey{}, gen)
+}
+
+// InstanceGenFromContext 读取上下文中绑定的插件运行实例代际号（未绑定或为 0 时返回 0, false）。
+func InstanceGenFromContext(ctx context.Context) (uint64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	gen, ok := ctx.Value(instanceGenCtxKey{}).(uint64)
+	return gen, ok && gen > 0
 }
 
 // Request 封装单次经宿主鉴权后的插件能力调用请求。

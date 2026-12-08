@@ -14,83 +14,56 @@ import (
 )
 
 // SetCapabilityRouter 动态绑定或替换受控能力下游路由器（经宿主 capgate 统一鉴权与限流）。
-func (h *Host) SetCapabilityRouter(r capgate.Router) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.capRouter = r
-	h.cbMu.Unlock()
-}
+func (h *Host) SetCapabilityRouter(r capgate.Router) { storeCallback(h, &h.capRouter, r) }
 
 // SetToolsSyncCallback 注册插件运行期 tools.sync 动态工具变更回调。
 func (h *Host) SetToolsSyncCallback(fn func(pluginID string, tools []pluginapi.ToolDef)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onToolsSync = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.onToolsSync, fn)
 }
 
 // SetHostActionCallback 注册插件 ui.host_action 宿主界面动作回调。
 func (h *Host) SetHostActionCallback(fn func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onHostAction = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.onHostAction, fn)
 }
 
 // SetUIHTMLPublishCallback 注册插件 HTML 视图增量状态推送回调。
 func (h *Host) SetUIHTMLPublishCallback(fn func(pluginID string, body pluginapi.UIPublishBody)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onUIHTMLPublish = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.onUIHTMLPublish, fn)
 }
 
 // SetServiceCallCallback 注册跨插件命名服务调用路由器回调。
 func (h *Host) SetServiceCallCallback(fn func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onServiceCall = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.onServiceCall, fn)
 }
 
 // SetProviderChangedCallback 注册插件模型供应商源变更通知回调。
 func (h *Host) SetProviderChangedCallback(fn func(pluginID string, body pluginapi.ProviderChangedBody)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onProviderChanged = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.onProviderChanged, fn)
 }
 
 // SetStateSyncCallback 注册插件 state.sync 状态同步回调。
 func (h *Host) SetStateSyncCallback(fn func(pluginID string, body pluginapi.StateSyncBody)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onStateSync = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.onStateSync, fn)
+}
+
+// SetDiagnosticCallback 注册宿主后台诊断告警回调（用于本地信任库异常、常驻自启失败与服务冲突诊断）。
+func (h *Host) SetDiagnosticCallback(fn func(op, pluginID string, err error)) {
+	storeCallback(h, &h.onDiagnostic, fn)
+}
+
+// SetInstanceClosedCallback 注册插件实例退出收尾回调（在释放全部宿主锁后精确触发一次）。
+func (h *Host) SetInstanceClosedCallback(fn func(pluginID, instanceGen string)) {
+	storeCallback(h, &h.onInstanceClosed, fn)
+}
+
+// SetInstanceStoppedCallback 注册按单调数值代际触发的插件实例停止回调（在释放全部宿主锁后精确触发一次）。
+func (h *Host) SetInstanceStoppedCallback(fn func(pluginID string, instanceGen uint64)) {
+	storeCallback(h, &h.onInstanceStopped, fn)
 }
 
 // SetNodeBinaryResolver 注入托管 Node 可执行文件解析器（透传启动 ctx 供 Node 轨插件按需下载并填充 LaunchPolicy.NodeBinaryPath）。
 func (h *Host) SetNodeBinaryResolver(fn func(context.Context) (string, error)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.nodeBinaryResolver = fn
-	h.cbMu.Unlock()
+	storeCallback(h, &h.nodeBinaryResolver, fn)
 }
 
 // SetUserEnabled 按用户意图启用或停用指定外部插件。
@@ -140,7 +113,7 @@ func (h *Host) SetUserEnabled(_ context.Context, pluginID string, enabled bool) 
 	h.mu.Unlock()
 
 	if !enabled {
-		h.stopInstancesAsync(toCancels, toStop)
+		h.stopInstances(toCancels, nil, toStop)
 		if h.uiBatch != nil {
 			h.uiBatch.InvalidatePlugin(id, "")
 		}
@@ -195,7 +168,7 @@ func (h *Host) SetWaitingDeps(pluginID string, waiting bool, reason string) {
 	h.mu.Unlock()
 
 	if waiting {
-		h.stopInstancesAsync(toCancels, toStop)
+		h.stopInstances(toCancels, toStop, nil)
 		h.reconcileStewardAfterRefresh()
 		if trimmedReason != "" && trimmedReason != prevReason {
 			h.reportDiagnostic("waiting_deps", id, errors.New(trimmedReason))
@@ -379,4 +352,48 @@ func (h *Host) applyToolsSync(pluginID string, inst *runningInstance, tools []pl
 	if cb != nil {
 		cb(pluginID, cloneToolDefs(cloned))
 	}
+}
+
+// SendProcessStdioEvent 向当前活跃插件实例推送受控子进程 stdio 流式事件，未运行时返回 process_exited。
+func (h *Host) SendProcessStdioEvent(pluginID string, ev pluginapi.ProcessStdioEvent) error {
+	return h.SendProcessStdioEventToGeneration(pluginID, 0, ev)
+}
+
+// SendProcessStdioEventToGeneration 按 (pluginID, instanceGen) 精准投递受控子进程 stdio 事件（覆盖 activeInst 与 ep.retired）。
+func (h *Host) SendProcessStdioEventToGeneration(pluginID string, instanceGen uint64, ev pluginapi.ProcessStdioEvent) error {
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return err
+	}
+	ep.mu.Lock()
+	var inst *runningInstance
+	if instanceGen == 0 {
+		if ep.state == StateReady && ep.activeInst != nil && ep.activeInst.transport != nil {
+			inst = ep.activeInst
+		}
+	} else if ep.activeInst != nil && ep.activeInst.instanceGen == instanceGen && ep.activeInst.transport != nil {
+		inst = ep.activeInst
+	} else {
+		for _, ri := range ep.retired {
+			if ri.instanceGen == instanceGen && ri.transport != nil {
+				inst = ri
+				break
+			}
+		}
+	}
+	ep.mu.Unlock()
+	if inst == nil {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance is not running")
+	}
+	return inst.transport.SendProcessStdioEvent(ev)
+}
+
+func checkPreAbortedContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "request deadline already exceeded")
+		}
+		return pluginapi.NewError(pluginapi.CodeCancelled, "request context already cancelled")
+	}
+	return nil
 }

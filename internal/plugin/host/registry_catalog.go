@@ -4,7 +4,6 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -197,7 +196,7 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Resources:    slices.Clone(m.Resources),
 		Provides:     slices.Clone(m.Provides),
 		Inject:       slices.Clone(m.Inject),
-		Engines:      slices.Clone(m.Engines),
+		Engines:      cloneEngineDecls(m.Engines),
 		Providers:    m.Providers,
 		HasSettings:  hasSettingsSlot(m.UISlots),
 	}
@@ -231,16 +230,6 @@ func hasCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Cap
 	return false
 }
 
-func checkEngineDecl(engines []pluginapi.EngineDecl, engineID string) *pluginapi.Error {
-	if len(engines) == 0 {
-		return pluginapi.NewError(pluginapi.CodeUnsupported, "plugin does not declare engines")
-	}
-	if engineID != "" && !slices.ContainsFunc(engines, func(e pluginapi.EngineDecl) bool { return e.ID == engineID }) {
-		return pluginapi.NewError(pluginapi.CodeNotFound, "engine not declared by plugin")
-	}
-	return nil
-}
-
 func isIdentityStillTrusted(
 	policy TrustPolicy,
 	pluginID, dirPath, manifestSHA, artifactSHA, uiDigest, keyID string,
@@ -254,16 +243,6 @@ func isIdentityStillTrusted(
 		return err == nil
 	}
 	return trust.IsPolicyTrustingManifest(policy, keyID, pluginID, unsigned)
-}
-
-func checkPreAbortedContext(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "request deadline already exceeded")
-		}
-		return pluginapi.NewError(pluginapi.CodeCancelled, "request context already cancelled")
-	}
-	return nil
 }
 
 func splitQualifiedTool(qualified string) (pluginID, localName string, ok bool) {
@@ -336,7 +315,20 @@ func cloneCapabilityGrants(grants []pluginapi.CapabilityGrant) []pluginapi.Capab
 		cp := g
 		cp.Domains = slices.Clone(g.Domains)
 		cp.Binaries = slices.Clone(g.Binaries)
+		cp.SearchHints = slices.Clone(g.SearchHints)
 		out[i] = cp
+	}
+	return out
+}
+
+func cloneEngineDecls(engines []pluginapi.EngineDecl) []pluginapi.EngineDecl {
+	if len(engines) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.EngineDecl, len(engines))
+	for i, e := range engines {
+		e.NativeTools = slices.Clone(e.NativeTools)
+		out[i] = e
 	}
 	return out
 }
@@ -392,7 +384,7 @@ func cloneCatalog(c Catalog) Catalog {
 		cp.Resources = slices.Clone(p.Resources)
 		cp.Provides = slices.Clone(p.Provides)
 		cp.Inject = slices.Clone(p.Inject)
-		cp.Engines = slices.Clone(p.Engines)
+		cp.Engines = cloneEngineDecls(p.Engines)
 		out.Plugins[i] = cp
 	}
 	return out

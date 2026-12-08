@@ -104,7 +104,7 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 
 	ext.mu.Lock()
 	inst := ext.activeInst
-	if inst == nil || inst.instanceGen != expectedGeneration || ext.state != StateReady {
+	if inst == nil || inst.instanceGenTag != expectedGeneration || ext.state != StateReady {
 		ext.mu.Unlock()
 		ext.finishNeutralProbe(isProbe)
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
@@ -288,9 +288,42 @@ func (h *Host) EmitSessionEventTo(pluginID string, body pluginapi.SessionEventBo
 	return nil
 }
 
+func (h *Host) resolveTurnInst(pluginID, turnID, engineID string, checkEngine, requireRunning bool) (*runningInstance, error) {
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return nil, err
+	}
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if turnID != "" {
+		if inst := ep.turnInst[turnID]; inst != nil && inst.transport != nil {
+			if checkEngine {
+				if cerr := checkEngineDecl(inst.manifest.Engines, engineID); cerr != nil {
+					return nil, cerr
+				}
+			}
+			return inst, nil
+		}
+	}
+	if checkEngine {
+		if cand, cerr := ep.checkCallableLocked(); cerr != nil {
+			return nil, cerr
+		} else if cerr = checkEngineDecl(cand.Manifest.Engines, engineID); cerr != nil {
+			return nil, cerr
+		}
+	}
+	if ep.state == StateReady && ep.activeInst != nil && ep.activeInst.transport != nil {
+		return ep.activeInst, nil
+	}
+	if requireRunning {
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance is not running")
+	}
+	return nil, nil
+}
+
 // ListEngineModels 在同步钩子通道按需拉起插件并查询外部引擎模型列表（engine.models）。
 func (h *Host) ListEngineModels(ctx context.Context, pluginID string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
-	if _, err := h.activePluginInst(pluginID, req.EngineID, true, false); err != nil {
+	if _, err := h.resolveTurnInst(pluginID, "", req.EngineID, true, false); err != nil {
 		return pluginapi.EngineModelsResponse{}, err
 	}
 	return dispatchChannelRPC(h, ctx, pluginID, slotHook, defaultEngineModelsTimeoutMs, "engm", func(c context.Context, inst *runningInstance) (pluginapi.EngineModelsResponse, error) {
@@ -298,11 +331,57 @@ func (h *Host) ListEngineModels(ctx context.Context, pluginID string, req plugin
 	})
 }
 
-// SendProcessStdioEvent 向当前活跃插件实例推送受控子进程 stdio 流式事件，未运行时返回 process_exited。
-func (h *Host) SendProcessStdioEvent(pluginID string, ev pluginapi.ProcessStdioEvent) error {
-	inst, err := h.activePluginInst(pluginID, "", false, true)
+// StartEngineTurn 在工具通道按需拉起插件并发起外部引擎流式回合执行（engine.turn_start），
+// 期间将 turnID 绑定到执行实例以支持热重载后经 ep.retired 精准排空路由。
+func (h *Host) StartEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" {
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId and engineId are required")
+	}
+	if _, err := h.resolveTurnInst(pluginID, "", req.EngineID, true, false); err != nil {
+		return pluginapi.EngineTurnResult{}, err
+	}
+	return dispatchChannelRPC(h, ctx, pluginID, slotTool, pluginapi.MaxTimeoutMs, "engt", func(c context.Context, inst *runningInstance) (pluginapi.EngineTurnResult, error) {
+		if berr := inst.plugin.bindTurn(req.TurnID, inst); berr != nil {
+			return pluginapi.EngineTurnResult{}, berr
+		}
+		defer inst.plugin.unbindTurn(req.TurnID, inst)
+		return inst.transport.StartEngineTurn(c, req, onEvent)
+	})
+}
+
+// SteerEngineTurn 优先按 turnInst[turnID]（含已退居 ep.retired 的旧代际实例）向运行中回合追加指令。
+func (h *Host) SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" || req.Text == "" {
+		return pluginapi.EngineTurnSteerResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId, engineId and text are required")
+	}
+	inst, err := h.resolveTurnInst(pluginID, req.TurnID, req.EngineID, true, true)
 	if err != nil {
+		return pluginapi.EngineTurnSteerResponse{}, err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, time.Duration(defaultEngineSteerTimeoutMs)*time.Millisecond)
+	defer cancel()
+	if err := inst.acquireHook(callCtx); err != nil {
+		return pluginapi.EngineTurnSteerResponse{}, err
+	}
+	resp, callErr := inst.transport.SteerEngineTurn(callCtx, req)
+	inst.releaseHook(callErr == nil)
+	return resp, callErr
+}
+
+// CancelEngineTurn 优先按 turnInst[turnID]（含 ep.retired）精准投递回合取消通知；插件未运行时静默返回 nil。
+func (h *Host) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error {
+	if h == nil || h.closed.Load() {
+		return nil
+	}
+	inst, err := h.resolveTurnInst(pluginID, body.TurnID, "", false, false)
+	if err != nil || inst == nil {
 		return err
 	}
-	return inst.transport.SendProcessStdioEvent(ev)
+	if err := checkEngineDecl(inst.manifest.Engines, ""); err != nil {
+		return err
+	}
+	return inst.transport.CancelEngineTurn(body)
 }

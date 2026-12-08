@@ -103,6 +103,7 @@ type Config struct {
 	OnProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
 	OnStateSync        func(pluginID string, body pluginapi.StateSyncBody)
 	OnInstanceClosed   func(pluginID, instanceGen string)
+	OnInstanceStopped  func(pluginID string, instanceGen uint64)
 	OnDiagnostic       func(op, pluginID string, err error)
 	InitialEnabledFn   func(pluginID string) bool
 	NodeBinaryResolver func(context.Context) (string, error)
@@ -141,6 +142,7 @@ type externalPlugin struct {
 
 	activeInst          *runningInstance
 	retired             []*runningInstance
+	turnInst            map[string]*runningInstance
 	startCancel         context.CancelFunc
 	startDone           chan struct{}
 	lastStartErr        *pluginapi.Error
@@ -180,6 +182,15 @@ func loadCallback[T any](mu *sync.RWMutex, p *T) T {
 	return *p
 }
 
+func storeCallback[T any](h *Host, dst *T, val T) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	*dst = val
+	h.cbMu.Unlock()
+}
+
 func (r hostDynamicRouter) Invoke(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	downstream := loadCallback(&r.host.cbMu, &r.host.capRouter)
 	if downstream == nil {
@@ -211,6 +222,7 @@ type Host struct {
 	onProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
 	onStateSync        func(pluginID string, body pluginapi.StateSyncBody)
 	onInstanceClosed   func(pluginID, instanceGen string)
+	onInstanceStopped  func(pluginID string, instanceGen uint64)
 	onDiagnostic       func(op, pluginID string, err error)
 	nodeBinaryResolver func(context.Context) (string, error)
 
@@ -347,6 +359,7 @@ func New(cfg Config) *Host {
 		onProviderChanged:  cfg.OnProviderChanged,
 		onStateSync:        cfg.OnStateSync,
 		onInstanceClosed:   cfg.OnInstanceClosed,
+		onInstanceStopped:  cfg.OnInstanceStopped,
 		onDiagnostic:       cfg.OnDiagnostic,
 		nodeBinaryResolver: cfg.NodeBinaryResolver,
 		externals:          make(map[string]*externalPlugin),
@@ -361,26 +374,6 @@ func New(cfg Config) *Host {
 
 // UIBatch 返回宿主关联的纯 Go 按帧 UI 合批器。
 func (h *Host) UIBatch() *UIBatch { return h.uiBatch }
-
-// SetDiagnosticCallback 注册宿主后台诊断告警回调（用于本地信任库异常、常驻自启失败与服务冲突诊断）。
-func (h *Host) SetDiagnosticCallback(fn func(op, pluginID string, err error)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onDiagnostic = fn
-	h.cbMu.Unlock()
-}
-
-// SetInstanceClosedCallback 注册插件实例退出收尾回调（在释放全部宿主锁后精确触发一次）。
-func (h *Host) SetInstanceClosedCallback(fn func(pluginID, instanceGen string)) {
-	if h == nil {
-		return
-	}
-	h.cbMu.Lock()
-	h.onInstanceClosed = fn
-	h.cbMu.Unlock()
-}
 
 func (h *Host) reportDiagnostic(op, pluginID string, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {

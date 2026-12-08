@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -44,7 +45,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	if h.closed.Load() {
 		cat := h.catalog
 		h.mu.RUnlock()
-		return cat, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+		return cloneCatalog(cat), pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
 	for _, cand := range discovered {
 		ep, ok := h.externals[cand.ID]
@@ -89,15 +90,16 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 
 	// 第二阶段（L1 -> L2 原子交接）：绝不违反锁序。
 	var (
-		toStop    []*runningInstance
-		toCancels []context.CancelFunc
+		toStop      []*runningInstance
+		toForceKill []*runningInstance
+		toCancels   []context.CancelFunc
 	)
 
 	h.mu.Lock()
 	if h.closed.Load() {
 		cat := h.catalog
 		h.mu.Unlock()
-		return cat, pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+		return cloneCatalog(cat), pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
 
 	seen := make(map[string]struct{}, len(discovered))
@@ -123,26 +125,17 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}
 
 		existing.mu.Lock()
-		h.reconcileExistingPluginLocked(existing, cand, preStaged, oldStagedValid, &toStop, &toCancels)
+		h.reconcileExistingPluginLocked(existing, cand, preStaged, oldStagedValid, &toStop, &toForceKill, &toCancels)
 		existing.mu.Unlock()
 	}
 
-	// 已从磁盘删除的插件：立即停止接单、撤销在途启动并终止其存活进程。
+	// 已从磁盘删除的插件：立即停止接单、撤销在途启动并强杀含 ep.retired 在内的全部存活进程。
 	for id, ep := range h.externals {
 		if _, stillThere := seen[id]; stillThere {
 			continue
 		}
 		ep.mu.Lock()
-		if ep.startCancel != nil {
-			toCancels = append(toCancels, ep.startCancel)
-			ep.clearStartingLocked()
-		}
-		if ep.activeInst != nil {
-			toStop = append(toStop, ep.activeInst)
-			ep.activeInst = nil
-		}
-		toStop = append(toStop, ep.retired...)
-		ep.retired = nil
+		collectAndClearRunningLocked(ep, &toCancels, &toForceKill)
 		ep.stagedImage = nil
 		ep.mu.Unlock()
 		delete(h.externals, id)
@@ -157,7 +150,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	cat := h.catalog
 	h.mu.Unlock()
 
-	h.stopInstancesAsync(toCancels, toStop)
+	h.stopInstances(toCancels, toStop, toForceKill)
 	h.reconcileStewardAfterRefresh()
 	if scheduleAutoStart {
 		go func() {
@@ -165,7 +158,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			h.StartAutoPlugins(h.lifeCtx)
 		}()
 	}
-	return cat, nil
+	return cloneCatalog(cat), nil
 }
 
 func (h *Host) hasAutoStartCandidatesLocked() bool {
@@ -197,16 +190,18 @@ func (h *Host) reconcileExistingPluginLocked(
 	preStaged map[string]preStageResult,
 	oldStagedValid map[string]bool,
 	toStop *[]*runningInstance,
+	toForceKill *[]*runningInstance,
 	toCancels *[]context.CancelFunc,
 ) {
 	policy := h.cfg.TrustPolicy
 
-	// 1. 按各代自身签名/本地指纹身份独立重核：无论磁盘新候选如何，已撤销/不再受信的退役、活跃与在途实例必须立即摘除停止。
+	// 1. 按各代自身签名/本地指纹身份独立重核：已撤销/不再受信的退役、活跃与在途实例必须立即强杀并清理回合映射。
 	if len(existing.retired) > 0 {
 		keptRetired := existing.retired[:0]
 		for _, ri := range existing.retired {
 			if !isIdentityStillTrusted(policy, existing.id, ri.originDir, ri.manifestSHA256, ri.artifactSHA256, ri.uiAssetsDigest, ri.signerKeyID, ri.devUnsigned, ri.localTrusted) {
-				*toStop = append(*toStop, ri)
+				existing.clearTurnsForInstanceLocked(ri)
+				*toForceKill = append(*toForceKill, ri)
 			} else {
 				keptRetired = append(keptRetired, ri)
 			}
@@ -218,7 +213,8 @@ func (h *Host) reconcileExistingPluginLocked(
 		existing.clearStartingLocked()
 	}
 	if existing.activeInst != nil && !isIdentityStillTrusted(policy, existing.id, existing.activeInst.originDir, existing.activeInst.manifestSHA256, existing.activeInst.artifactSHA256, existing.activeInst.uiAssetsDigest, existing.activeInst.signerKeyID, existing.activeInst.devUnsigned, existing.activeInst.localTrusted) {
-		*toStop = append(*toStop, existing.activeInst)
+		existing.clearTurnsForInstanceLocked(existing.activeInst)
+		*toForceKill = append(*toForceKill, existing.activeInst)
 		existing.activeInst = nil
 		if existing.state == StateReady {
 			existing.state = existing.idleFallbackStateLocked()
@@ -237,12 +233,12 @@ func (h *Host) reconcileExistingPluginLocked(
 		isIdentityStillTrusted(policy, existing.id, existing.startingDirPath, existing.startingManifestSHA, existing.startingArtifactSHA, existing.startingUIDigest, existing.startingKeyID, existing.startingUnsigned, existing.startingLocalTrust)
 	oldUsable := oldTrustOK && (existing.activeInst != nil || oldStagedValid[cand.ID] || inFlightVerified)
 
-	// 2. 独立评估磁盘新候选 cand。
-	// 若本地非开发插件目录内容发生变更（local_digest_changed / local_approval_required），必须立即挂起并要求重新审阅权限，绝不静默继续运行旧版。
+	// 2. 独立评估磁盘新候选 cand：本地信任内容被改或签名被篡改验签失败时立即隔离并强杀全代际实例。
 	if cand.Disabled() {
-		localMutated := cand.LocalTrustPending && oldCand != nil && oldCand.LocalTrusted && oldCand.DirPath == cand.DirPath
-		if !oldUsable || localMutated {
-			quarantineExistingLocked(existing, cand, toStop, toCancels)
+		localCompromised := oldCand != nil && oldCand.LocalTrusted && oldCand.DirPath == cand.DirPath
+		sigTampered := cand.DisabledCode == pluginapi.CodeUntrusted && isSignatureTamperReason(cand.DisabledReason)
+		if !oldUsable || localCompromised || sigTampered {
+			quarantineExistingLocked(existing, cand, toForceKill, toCancels)
 		}
 		return
 	}
@@ -258,7 +254,7 @@ func (h *Host) reconcileExistingPluginLocked(
 				bad := *cand
 				bad.DisabledCode = trust.CodeFromErr(ps.err, pluginapi.CodeUntrusted)
 				bad.DisabledReason = ps.err.Error()
-				quarantineExistingLocked(existing, &bad, toStop, toCancels)
+				quarantineExistingLocked(existing, &bad, toForceKill, toCancels)
 				return
 			}
 			imgCopy := ps.img
@@ -307,16 +303,22 @@ func (h *Host) reconcileExistingPluginLocked(
 	}
 }
 
+func isSignatureTamperReason(reason string) bool {
+	return strings.Contains(reason, "Ed25519 signature") ||
+		strings.Contains(reason, "manifest.sig") ||
+		strings.Contains(reason, "signature file") ||
+		strings.Contains(reason, "signature JSON") ||
+		strings.Contains(reason, "signature field") ||
+		strings.Contains(reason, "signature algorithm")
+}
+
 func quarantineExistingLocked(
 	existing *externalPlugin,
 	cand *trust.DiscoveredPlugin,
-	toStop *[]*runningInstance,
+	toForceKill *[]*runningInstance,
 	toCancels *[]context.CancelFunc,
 ) {
-	if existing.startCancel != nil {
-		*toCancels = append(*toCancels, existing.startCancel)
-		existing.clearStartingLocked()
-	}
+	collectAndClearRunningLocked(existing, toCancels, toForceKill)
 	existing.current = cand
 	existing.stagedImage = nil
 	existing.hasDynamicTools = false
@@ -325,31 +327,35 @@ func quarantineExistingLocked(
 	existing.toolAliases = nil
 	existing.events = nil
 	existing.state = StateQuarantined
-	if existing.activeInst != nil {
-		*toStop = append(*toStop, existing.activeInst)
-		existing.activeInst = nil
-	}
 }
 
-func (h *Host) stopInstancesAsync(toCancels []context.CancelFunc, toStop []*runningInstance) {
+func (h *Host) stopInstances(toCancels []context.CancelFunc, toGraceful, toForceKill []*runningInstance) {
 	for _, cancel := range toCancels {
 		cancel()
 	}
-	if len(toStop) == 1 {
-		_ = toStop[0].terminate(true, h.cfg.ShutdownGrace)
+	total := len(toGraceful) + len(toForceKill)
+	if total == 0 {
 		return
 	}
-	if len(toStop) > 1 {
-		var stopWG sync.WaitGroup
-		for _, inst := range toStop {
-			stopWG.Add(1)
-			go func(ri *runningInstance) {
-				defer stopWG.Done()
-				_ = ri.terminate(true, h.cfg.ShutdownGrace)
-			}(inst)
+	var stopWG sync.WaitGroup
+	stopOne := func(inst *runningInstance, graceful bool) {
+		if total == 1 {
+			_ = inst.terminate(graceful, h.cfg.ShutdownGrace)
+			return
 		}
-		stopWG.Wait()
+		stopWG.Add(1)
+		go func() {
+			defer stopWG.Done()
+			_ = inst.terminate(graceful, h.cfg.ShutdownGrace)
+		}()
 	}
+	for _, inst := range toGraceful {
+		stopOne(inst, true)
+	}
+	for _, inst := range toForceKill {
+		stopOne(inst, false)
+	}
+	stopWG.Wait()
 }
 
 // CurrentLocale 返回宿主当前解析后的界面语言（zh-Hans 或 en），供新启动插件注入 PLUME_LOCALE。

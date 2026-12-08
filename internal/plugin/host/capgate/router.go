@@ -61,6 +61,9 @@ func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error)
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if req.Caller.InstanceGen > 0 {
+		ctx = WithInstanceGen(ctx, req.Caller.InstanceGen)
+	}
 	if err := CheckAccess(req.Caller, req.Capability, req.Action, req.Payload); err != nil {
 		return nil, err
 	}

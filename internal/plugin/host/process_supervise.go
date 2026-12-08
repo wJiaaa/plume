@@ -90,6 +90,7 @@ func (inst *runningInstance) releaseUIEvent(touchActivity bool) {
 
 func (inst *runningInstance) finishBusinessOp(touchActivity bool) {
 	now := inst.host.clock.Now()
+	shouldRecycle := false
 	inst.mu.Lock()
 	if inst.inflightBusiness > 0 {
 		inst.inflightBusiness--
@@ -97,7 +98,13 @@ func (inst *runningInstance) finishBusinessOp(touchActivity bool) {
 	if touchActivity {
 		inst.lastBusinessAt = now
 	}
+	if inst.retired && !inst.stopping && inst.inflightBusiness == 0 {
+		shouldRecycle = true
+	}
 	inst.mu.Unlock()
+	if shouldRecycle {
+		go inst.gracefulRecycle()
+	}
 }
 
 func (inst *runningInstance) isBusyLocked() bool {
@@ -379,19 +386,4 @@ func (h *Host) StartAutoPlugins(ctx context.Context) {
 			h.reportDiagnostic("auto_start", ep.id, err)
 		}
 	}
-}
-
-// CancelEngineTurn 向当前活跃引擎插件发送回合取消通知，插件未运行时静默返回 nil。
-func (h *Host) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error {
-	if h == nil || h.closed.Load() {
-		return nil
-	}
-	inst, err := h.activePluginInst(pluginID, "", false, false)
-	if err != nil || inst == nil {
-		return err
-	}
-	if err := checkEngineDecl(inst.manifest.Engines, ""); err != nil {
-		return err
-	}
-	return inst.transport.CancelEngineTurn(body)
 }

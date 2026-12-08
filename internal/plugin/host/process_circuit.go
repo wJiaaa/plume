@@ -219,7 +219,7 @@ func (p *externalPlugin) recordCallOutcome(inst *runningInstance, isProbe bool, 
 	now := p.host.clock.Now()
 	p.mu.Lock()
 	opened := p.breaker.recordInfraFailure(now, token, isProbe)
-	if opened {
+	if opened && p.state != StateQuarantined && p.state != StateDisabledByUser && p.state != StateWaitingDeps && p.state != StateStopping {
 		p.state = StateOpenCircuit
 	}
 	p.mu.Unlock()
@@ -233,12 +233,14 @@ func (p *externalPlugin) onInstanceFailure(inst *runningInstance, token string, 
 		p.resetDynamicToolsLocked()
 	}
 	p.removeRetiredLocked(inst)
+	p.clearTurnsForInstanceLocked(inst)
 	opened := p.breaker.recordInfraFailure(now, token, false)
-	if opened {
+	terminal := p.state == StateQuarantined || p.state == StateDisabledByUser || p.state == StateWaitingDeps || p.state == StateStopping
+	if opened && !terminal {
 		p.state = StateOpenCircuit
-	} else if open, _ := p.breaker.isOpen(now); open {
+	} else if open, _ := p.breaker.isOpen(now); open && !terminal {
 		p.state = StateOpenCircuit
-	} else if p.activeInst == nil && p.state != StateQuarantined && p.state != StateDisabledByUser && p.state != StateWaitingDeps {
+	} else if p.activeInst == nil && !terminal {
 		p.state = p.idleFallbackStateLocked()
 	}
 	p.mu.Unlock()
@@ -256,6 +258,7 @@ func (p *externalPlugin) detachInstance(inst *runningInstance) {
 		}
 	}
 	p.removeRetiredLocked(inst)
+	p.clearTurnsForInstanceLocked(inst)
 	p.mu.Unlock()
 }
 
@@ -324,6 +327,7 @@ func collectAndClearRunningLocked(ep *externalPlugin, toCancels *[]context.Cance
 		*toStop = append(*toStop, ep.retired...)
 		ep.retired = nil
 	}
+	clear(ep.turnInst)
 }
 
 func (p *externalPlugin) isAutoStartCandidateLocked() bool {

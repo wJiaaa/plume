@@ -1,4 +1,4 @@
-// manager.go 管理受控子进程全生命周期、按插件所有权强隔离、双层并发配额与 capgate.Handler 能力路由适配。
+// manager.go 管理受控子进程全生命周期、按 (pluginID, instanceGen) 代际所有权强隔离、双层并发配额与 capgate.Handler 能力路由适配。
 package procstdio
 
 import (
@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,11 +24,13 @@ const (
 )
 
 // Config 配置通用受控子进程管道引擎的宿主数据目录、并发配额与流式通知回调。
+// 当同时配置 OnInstanceEvent 与 OnEvent 时，优先通过 OnInstanceEvent 投递带单调代际号的事件。
 type Config struct {
-	DataDir      string
-	MaxPerPlugin int
-	MaxGlobal    int
-	OnEvent      func(pluginID string, ev pluginapi.ProcessStdioEvent)
+	DataDir         string
+	MaxPerPlugin    int
+	MaxGlobal       int
+	OnEvent         func(pluginID string, ev pluginapi.ProcessStdioEvent)
+	OnInstanceEvent func(pluginID string, instanceGen uint64, ev pluginapi.ProcessStdioEvent)
 }
 
 // KillResult 描述终止受控子进程后的退出证明载荷。
@@ -37,43 +40,46 @@ type KillResult struct {
 	ExitCode int  `json:"exitCode,omitempty"`
 }
 
-// Manager 统一管理所有插件名下的受控长生命周期子进程，并实现 capgate.Handler 接入能力网关。
-type Manager struct {
-	dataDir      string
-	maxPerPlugin int
-	maxGlobal    int
-	onEvent      func(pluginID string, ev pluginapi.ProcessStdioEvent)
+type instanceKey struct {
+	pluginID string
+	gen      uint64
+}
 
+type managedEntry struct {
+	proc *managedProc
+	gen  uint64
+}
+
+// Manager 统一管理所有插件按 (pluginID, instanceGen) 代际隔离的受控长生命周期子进程，并实现 capgate.Handler 接入能力网关。
+type Manager struct {
+	cfg Config
 	seq atomic.Uint64
 
-	mu              sync.Mutex
-	closed          bool
-	procs           map[string]*managedProc
-	pendingGlobal   int
-	pendingByPlugin map[string]int
-	pluginEpoch     map[string]uint64
+	mu            sync.Mutex
+	closed        bool
+	procs         map[string]managedEntry
+	pendingByInst map[instanceKey]int
+	pluginEpoch   map[string]uint64
+	instanceEpoch map[instanceKey]uint64
 }
 
 var _ capgate.Handler = (*Manager)(nil).HandleCapability
 
 // New 构造受控子进程管道引擎管理器。
 func New(cfg Config) *Manager {
-	maxPer := cfg.MaxPerPlugin
-	if maxPer <= 0 {
-		maxPer = DefaultMaxPerPlugin
+	cfg.DataDir = strings.TrimSpace(cfg.DataDir)
+	if cfg.MaxPerPlugin <= 0 {
+		cfg.MaxPerPlugin = DefaultMaxPerPlugin
 	}
-	maxGlob := cfg.MaxGlobal
-	if maxGlob <= 0 {
-		maxGlob = DefaultMaxGlobal
+	if cfg.MaxGlobal <= 0 {
+		cfg.MaxGlobal = DefaultMaxGlobal
 	}
 	return &Manager{
-		dataDir:         strings.TrimSpace(cfg.DataDir),
-		maxPerPlugin:    maxPer,
-		maxGlobal:       maxGlob,
-		onEvent:         cfg.OnEvent,
-		procs:           make(map[string]*managedProc),
-		pendingByPlugin: make(map[string]int),
-		pluginEpoch:     make(map[string]uint64),
+		cfg:           cfg,
+		procs:         make(map[string]managedEntry),
+		pendingByInst: make(map[instanceKey]int),
+		pluginEpoch:   make(map[string]uint64),
+		instanceEpoch: make(map[instanceKey]uint64),
 	}
 }
 
@@ -83,13 +89,13 @@ func (m *Manager) Resolve(req ResolveRequest) (ResolveResult, error) {
 	if err != nil {
 		return ResolveResult{}, err
 	}
-	if m != nil && m.dataDir != "" {
-		res.ProtectedDirs = []string{workspace.Canonical(m.dataDir)}
+	if m != nil && m.cfg.DataDir != "" {
+		res.ProtectedDirs = []string{workspace.Canonical(m.cfg.DataDir)}
 	}
 	return res, nil
 }
 
-// Spawn 在双层并发配额与安全沙箱护栏下为指定插件拉起受控子进程并开始保序流式转发。
+// Spawn 在双层并发配额与安全沙箱护栏下按 (pluginID, ctx.InstanceGen) 代际归属拉起受控子进程并开始保序流式转发。
 func (m *Manager) Spawn(ctx context.Context, pluginID string, req SpawnRequest) (SpawnResult, error) {
 	if err := contextError(ctx); err != nil {
 		return SpawnResult{}, err
@@ -98,48 +104,59 @@ func (m *Manager) Spawn(ctx context.Context, pluginID string, req SpawnRequest) 
 		return SpawnResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "caller pluginId is required")
 	}
 
-	startEpoch, err := m.reserveQuota(pluginID)
+	gen, _ := capgate.InstanceGenFromContext(ctx)
+	key := instanceKey{pluginID: pluginID, gen: gen}
+	startPluginEpoch, startInstEpoch, err := m.reserveQuota(key)
 	if err != nil {
 		return SpawnResult{}, err
 	}
 	slotReleased := false
 	defer func() {
 		if !slotReleased {
-			m.releasePendingQuota(pluginID)
+			m.mu.Lock()
+			m.decrementPendingLocked(key)
+			m.mu.Unlock()
 		}
 	}()
 
-	prep, err := prepareSpawn(req, m.dataDir)
+	prep, err := prepareSpawn(req, m.cfg.DataDir)
 	if err != nil {
 		return SpawnResult{}, err
 	}
+	emit := m.cfg.OnEvent
+	if m.cfg.OnInstanceEvent != nil {
+		emit = func(id string, ev pluginapi.ProcessStdioEvent) { m.cfg.OnInstanceEvent(id, gen, ev) }
+	}
 	procID := fmt.Sprintf("proc-%d", m.seq.Add(1))
-	proc, outR, errR, err := startManagedProc(prep, procID, pluginID, m.onEvent)
+	proc, outR, errR, err := startManagedProc(prep, procID, pluginID, emit)
 	if err != nil {
 		return SpawnResult{}, err
 	}
 
 	m.mu.Lock()
-	m.decrementPendingLocked(pluginID)
-	committed := !m.closed && m.pluginEpoch[pluginID] == startEpoch
+	committed := !m.closed && m.pluginEpoch[pluginID] == startPluginEpoch && m.instanceEpoch[key] == startInstEpoch
+	m.decrementPendingLocked(key)
 	if committed {
-		m.procs[proc.id] = proc
+		m.procs[proc.id] = managedEntry{proc: proc, gen: gen}
 	}
 	m.mu.Unlock()
 	slotReleased = true
+	proc.startStreamPumps(outR, errR)
 	if !committed {
-		proc.startStreamPumps(outR, errR)
 		go proc.reap(nil, false)
 		proc.terminate(true)
 		return SpawnResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "process manager closed during spawn")
 	}
 
-	proc.startStreamPumps(outR, errR)
-	go proc.reap(m.unregisterProc, true)
+	go proc.reap(func(id string) {
+		m.mu.Lock()
+		delete(m.procs, id)
+		m.mu.Unlock()
+	}, true)
 	return SpawnResult{ProcID: procID, PID: proc.pid, ResolvedCwd: prep.resolvedCwd, TempDir: prep.tempDir}, nil
 }
 
-// Write 校验所有权后向指定受控子进程 stdin 串行写入单块 Base64 数据。
+// Write 校验 (pluginID, ctx.InstanceGen) 所有权后向指定受控子进程 stdin 串行写入单块 Base64 数据。
 func (m *Manager) Write(ctx context.Context, pluginID, procID, dataBase64 string) (WriteResult, error) {
 	proc, err := m.requireOwnedProc(ctx, pluginID, procID, "write")
 	if err != nil {
@@ -148,7 +165,7 @@ func (m *Manager) Write(ctx context.Context, pluginID, procID, dataBase64 string
 	return proc.writeStdin(ctx, dataBase64)
 }
 
-// CloseStdin 校验所有权后幂等关闭指定受控子进程的 stdin 管道。
+// CloseStdin 校验 (pluginID, ctx.InstanceGen) 所有权后幂等关闭指定受控子进程的 stdin 管道。
 func (m *Manager) CloseStdin(ctx context.Context, pluginID, procID string) error {
 	proc, err := m.requireOwnedProc(ctx, pluginID, procID, "close_stdin")
 	if err != nil {
@@ -158,7 +175,7 @@ func (m *Manager) CloseStdin(ctx context.Context, pluginID, procID string) error
 	return nil
 }
 
-// Kill 校验所有权后终止指定受控子进程树，并等待真实退出与清理完成。
+// Kill 校验 (pluginID, ctx.InstanceGen) 所有权后终止指定受控子进程树，并等待真实退出与清理完成。
 func (m *Manager) Kill(ctx context.Context, pluginID, procID string, force bool) (KillResult, error) {
 	proc, err := m.requireOwnedProc(ctx, pluginID, procID, "kill")
 	if err != nil {
@@ -168,52 +185,79 @@ func (m *Manager) Kill(ctx context.Context, pluginID, procID string, force bool)
 	return KillResult{OK: true, Exited: true, ExitCode: proc.finalExitCode()}, nil
 }
 
-// ClosePlugin 强杀并等待指定插件名下所有受控子进程树退出，回收全部临时目录。
+// CloseInstance 仅强杀并等待指定 (pluginID, instanceGen) 代际名下的受控子进程退出，绝不干扰同插件其他代际。
+func (m *Manager) CloseInstance(pluginID string, instanceGen uint64) {
+	if strings.TrimSpace(pluginID) == "" {
+		return
+	}
+	key := instanceKey{pluginID: pluginID, gen: instanceGen}
+	m.terminateMatching(func() {
+		if m.pendingByInst[key] > 0 {
+			m.instanceEpoch[key]++
+		}
+	}, func(e managedEntry) bool { return e.proc.pluginID == pluginID && e.gen == instanceGen })
+}
+
+// ClosePlugin 强杀并等待指定插件全部代际名下的受控子进程树退出，回收全部临时目录。
 func (m *Manager) ClosePlugin(pluginID string) {
-	if m == nil || strings.TrimSpace(pluginID) == "" {
+	if strings.TrimSpace(pluginID) == "" {
+		return
+	}
+	m.terminateMatching(func() { m.pluginEpoch[pluginID]++ }, func(e managedEntry) bool { return e.proc.pluginID == pluginID })
+}
+
+// CloseAll 关闭管理器并并发强杀回收全宿主所有活跃子进程树与临时目录。
+func (m *Manager) CloseAll() {
+	m.terminateMatching(func() { m.closed = true }, func(managedEntry) bool { return true })
+}
+
+func (m *Manager) terminateMatching(mutateLocked func(), match func(managedEntry) bool) {
+	if m == nil {
 		return
 	}
 	m.mu.Lock()
-	m.pluginEpoch[pluginID]++
+	mutateLocked()
 	var targets []*managedProc
-	for _, p := range m.procs {
-		if p.pluginID == pluginID {
-			targets = append(targets, p)
+	for _, e := range m.procs {
+		if match(e) {
+			targets = append(targets, e.proc)
 		}
 	}
 	m.mu.Unlock()
 	terminateBatch(targets)
 }
 
-// CloseAll 关闭管理器并并发强杀回收全宿主所有活跃子进程树与临时目录。
-func (m *Manager) CloseAll() {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	m.closed = true
-	targets := make([]*managedProc, 0, len(m.procs))
-	for _, p := range m.procs {
-		targets = append(targets, p)
-	}
-	m.mu.Unlock()
-	terminateBatch(targets)
+// ActiveCount 返回指定插件全部代际当前活跃的子进程总数；pluginID 为空时返回全局活跃总数。
+func (m *Manager) ActiveCount(pluginID string) int { return m.countProcs(pluginID, 0, false) }
+
+// ActiveCountForGeneration 返回指定 (pluginID, instanceGen) 代际当前活跃的受控子进程数。
+func (m *Manager) ActiveCountForGeneration(pluginID string, instanceGen uint64) int {
+	return m.countProcs(pluginID, instanceGen, true)
 }
 
-// ActiveCount 返回指定插件当前活跃的子进程数；pluginID 为空时返回全局活跃总数。
-func (m *Manager) ActiveCount(pluginID string) int {
-	if m == nil {
+func (m *Manager) countProcs(pluginID string, gen uint64, filterGen bool) int {
+	if m == nil || (filterGen && pluginID == "") {
 		return 0
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if pluginID == "" {
-		return len(m.procs)
-	}
-	return m.pluginCountLocked(pluginID)
+	return m.countProcsLocked(pluginID, gen, filterGen)
 }
 
-// HandleCapability 实现 capgate.Handler，分发 process.stdio 的 5 个动作并强校验插件身份与白名单。
+func (m *Manager) countProcsLocked(pluginID string, gen uint64, filterGen bool) int {
+	if pluginID == "" && !filterGen {
+		return len(m.procs)
+	}
+	n := 0
+	for _, e := range m.procs {
+		if e.proc.pluginID == pluginID && (!filterGen || e.gen == gen) {
+			n++
+		}
+	}
+	return n
+}
+
+// HandleCapability 实现 capgate.Handler，按 (pluginID, instanceGen) 隔离分发 process.stdio 的 5 个动作。
 func (m *Manager) HandleCapability(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	if m == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "process.stdio manager is nil")
@@ -225,7 +269,15 @@ func (m *Manager) HandleCapability(ctx context.Context, req capgate.Request) (js
 	if pluginID == "" {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "caller pluginId is required")
 	}
+	if req.Caller.InstanceGen > 0 {
+		ctx = capgate.WithInstanceGen(ctx, req.Caller.InstanceGen)
+	}
 
+	type procActionReq struct {
+		ProcID     string `json:"procId"`
+		DataBase64 string `json:"dataBase64"`
+		Force      bool   `json:"force,omitempty"`
+	}
 	switch req.Action {
 	case "resolve":
 		return runJSONAction(req.Payload, func(in ResolveRequest) (ResolveResult, error) {
@@ -242,67 +294,48 @@ func (m *Manager) HandleCapability(ctx context.Context, req capgate.Request) (js
 			return m.Spawn(ctx, pluginID, in)
 		})
 	case "write":
-		type writeReq struct {
-			ProcID     string `json:"procId"`
-			DataBase64 string `json:"dataBase64"`
-		}
-		return runJSONAction(req.Payload, func(in writeReq) (WriteResult, error) { return m.Write(ctx, pluginID, in.ProcID, in.DataBase64) })
+		return runJSONAction(req.Payload, func(in procActionReq) (WriteResult, error) { return m.Write(ctx, pluginID, in.ProcID, in.DataBase64) })
 	case "close_stdin":
-		type closeReq struct {
-			ProcID string `json:"procId"`
-		}
-		return runJSONAction(req.Payload, func(in closeReq) (map[string]bool, error) {
+		return runJSONAction(req.Payload, func(in procActionReq) (map[string]bool, error) {
 			return map[string]bool{"ok": true}, m.CloseStdin(ctx, pluginID, in.ProcID)
 		})
 	case "kill":
-		type killReq struct {
-			ProcID string `json:"procId"`
-			Force  bool   `json:"force,omitempty"`
-		}
-		return runJSONAction(req.Payload, func(in killReq) (KillResult, error) { return m.Kill(ctx, pluginID, in.ProcID, in.Force) })
+		return runJSONAction(req.Payload, func(in procActionReq) (KillResult, error) { return m.Kill(ctx, pluginID, in.ProcID, in.Force) })
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown process.stdio action %q", req.Action))
 	}
 }
 
-func (m *Manager) reserveQuota(pluginID string) (uint64, error) {
+func (m *Manager) reserveQuota(key instanceKey) (uint64, uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return 0, pluginapi.NewError(pluginapi.CodeProcessExited, "process.stdio manager is closed")
+		return 0, 0, pluginapi.NewError(pluginapi.CodeProcessExited, "process.stdio manager is closed")
 	}
-	if len(m.procs)+m.pendingGlobal >= m.maxGlobal {
-		return 0, pluginapi.NewError(pluginapi.CodeBusy, "global process.stdio subprocess quota exceeded")
+	pendingGlobal, pendingPlugin := 0, 0
+	for k, n := range m.pendingByInst {
+		pendingGlobal += n
+		if k.pluginID == key.pluginID {
+			pendingPlugin += n
+		}
 	}
-	if m.pluginCountLocked(pluginID)+m.pendingByPlugin[pluginID] >= m.maxPerPlugin {
-		return 0, pluginapi.NewError(pluginapi.CodeBusy, "per-plugin process.stdio subprocess quota exceeded")
+	if len(m.procs)+pendingGlobal >= m.cfg.MaxGlobal {
+		return 0, 0, pluginapi.NewError(pluginapi.CodeBusy, "global process.stdio subprocess quota exceeded")
 	}
-	m.pendingGlobal++
-	m.pendingByPlugin[pluginID]++
-	return m.pluginEpoch[pluginID], nil
+	if m.countProcsLocked(key.pluginID, 0, false)+pendingPlugin >= m.cfg.MaxPerPlugin {
+		return 0, 0, pluginapi.NewError(pluginapi.CodeBusy, "per-plugin process.stdio subprocess quota exceeded")
+	}
+	m.pendingByInst[key]++
+	return m.pluginEpoch[key.pluginID], m.instanceEpoch[key], nil
 }
 
-func (m *Manager) decrementPendingLocked(pluginID string) {
-	if m.pendingGlobal > 0 {
-		m.pendingGlobal--
+func (m *Manager) decrementPendingLocked(key instanceKey) {
+	if cur := m.pendingByInst[key]; cur > 1 {
+		m.pendingByInst[key] = cur - 1
+		return
 	}
-	if cur := m.pendingByPlugin[pluginID]; cur > 1 {
-		m.pendingByPlugin[pluginID] = cur - 1
-	} else {
-		delete(m.pendingByPlugin, pluginID)
-	}
-}
-
-func (m *Manager) releasePendingQuota(pluginID string) {
-	m.mu.Lock()
-	m.decrementPendingLocked(pluginID)
-	m.mu.Unlock()
-}
-
-func (m *Manager) unregisterProc(procID string) {
-	m.mu.Lock()
-	delete(m.procs, procID)
-	m.mu.Unlock()
+	delete(m.pendingByInst, key)
+	delete(m.instanceEpoch, key)
 }
 
 func (m *Manager) requireOwnedProc(ctx context.Context, pluginID, procID, action string) (*managedProc, error) {
@@ -315,24 +348,15 @@ func (m *Manager) requireOwnedProc(ctx context.Context, pluginID, procID, action
 	if strings.TrimSpace(pluginID) == "" {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "process not accessible")
 	}
+	gen, _ := capgate.InstanceGenFromContext(ctx)
 	m.mu.Lock()
-	proc := m.procs[procID]
+	entry, ok := m.procs[procID]
 	m.mu.Unlock()
-	// 缺失与跨插件归属返回完全一致的权限错误，绝不泄露目标 procId 是否存在或归属谁。
-	if proc == nil || proc.pluginID != pluginID {
+	// 缺失、跨插件与跨代际归属返回完全一致的权限错误，绝不泄露目标 procId 是否存在或归属谁。
+	if !ok || entry.proc == nil || entry.proc.pluginID != pluginID || entry.gen != gen {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "process not accessible")
 	}
-	return proc, nil
-}
-
-func (m *Manager) pluginCountLocked(pluginID string) int {
-	n := 0
-	for _, p := range m.procs {
-		if p.pluginID == pluginID {
-			n++
-		}
-	}
-	return n
+	return entry.proc, nil
 }
 
 func checkCallerBinaryGrant(caller capgate.CallerIdentity, binary string) error {
@@ -343,10 +367,8 @@ func checkCallerBinaryGrant(caller capgate.CallerIdentity, binary string) error 
 		if g.Name != pluginapi.CapProcessStdio {
 			continue
 		}
-		for _, allowed := range g.Binaries {
-			if strings.EqualFold(allowed, binary) {
-				return nil
-			}
+		if slices.ContainsFunc(g.Binaries, func(a string) bool { return strings.EqualFold(a, binary) }) {
+			return nil
 		}
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("binary %q is not in process.stdio allowlist", binary))
 	}

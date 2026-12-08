@@ -297,8 +297,8 @@ func (p *externalPlugin) runSingleflightStart(
 	}
 	wantConc = clampToolConcurrency(wantConc)
 
-	instanceGen := fmt.Sprintf("inst:%s:%d", p.id, h.nextInstanceGen.Add(1))
-	inst := newRunningInstance(h, p, snap, img, instanceGen, childTmp, child, wantConc, bindInst, releaseGlobal)
+	genSeq := h.nextInstanceGen.Add(1)
+	inst := newRunningInstance(h, p, snap, img, genSeq, childTmp, child, wantConc, bindInst, releaseGlobal)
 	handedOffToInstance = true
 
 	// 6. 首请求 v2 hello 握手与工具并发度协商（计入调用者总预算，最多 3s）。
