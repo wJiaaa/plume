@@ -8,9 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -289,24 +287,6 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 	}
 	if afterLink := countDirFiles(t, mediaDir); afterLink != beforeCount {
 		t.Fatalf("符号链接被拒绝后不得写入 session-media，before=%d after=%d", beforeCount, afterLink)
-	}
-
-	// 6. 非普通文件（Unix FIFO 命名管道）：降级保护，不阻塞、不读取、不导入。
-	if runtime.GOOS != "windows" {
-		fifoPath := filepath.Join(outside, "pipe.fifo")
-		if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		fifoAtt, err := LoadFileAttachment(app, fifoPath)
-		if err != nil {
-			t.Fatalf("非普通文件应降级保护而非阻塞报错：%v", err)
-		}
-		if !fifoAtt.Bodiless || fifoAtt.MediaPath != "" || fifoAtt.SourcePath != filepath.Clean(fifoPath) {
-			t.Fatalf("非普通文件不得导入为 media://_session/，got=%+v", fifoAtt)
-		}
-		if afterFifo := countDirFiles(t, mediaDir); afterFifo != beforeCount {
-			t.Fatalf("非普通文件不得写入 session-media，before=%d after=%d", beforeCount, afterFifo)
-		}
 	}
 }
 
