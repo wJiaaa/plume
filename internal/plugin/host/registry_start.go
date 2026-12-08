@@ -360,6 +360,11 @@ func (p *externalPlugin) runSingleflightStart(
 		p.stagedImage = &imgCopy
 		p.activeInst = inst
 		p.state = StateReady
+		p.helloFeatureGen = snap.Generation
+		p.helloFeatures = make(map[string]struct{}, len(helloResp.Features))
+		for _, f := range helloResp.Features {
+			p.helloFeatures[f] = struct{}{}
+		}
 		p.clearStartingLocked()
 	}
 	p.mu.Unlock()

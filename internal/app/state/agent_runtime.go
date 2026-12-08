@@ -98,6 +98,7 @@ type Runtime struct {
 	MarketAutoUpdater  *market.AutoUpdater
 	IsStewardActiveFn  func() bool
 	OnSessionTruncated func(sessionID string)
+	OnSessionForked    func(sourceSessionID, forkedSessionID string)
 	dispatchMu         sync.Mutex
 	dispatch           func(fn func())
 	pendingDispatch    []func()

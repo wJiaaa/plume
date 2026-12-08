@@ -14,8 +14,12 @@ const (
 	MaxEngineDiffBytes = 256 * 1024
 	// MaxEngineSlashCommands 为 engine.models 响应允许返回的最大斜杠命令条数。
 	MaxEngineSlashCommands = 128
+	// MaxEngineExtraRoots 为 engine.turn_start 允许透传的最大额外工作区根目录条数。
+	MaxEngineExtraRoots = 32
 	// MaxAskHumanActionURLLen 为 human.request 中 actionUrl 的最大字节长度。
 	MaxAskHumanActionURLLen = 2048
+	// FeatureEngineExtV1 宣告外部引擎插件支持 v2.1 扩展字段（engine.models.cwd、extraRoots、keepTurns、sourceSessionId、revert/fork 与 warning）。
+	FeatureEngineExtV1 = "engine.ext.v1"
 )
 
 // EngineDecl 描述插件在清单中声明的外部智能体引擎。
@@ -56,6 +60,7 @@ type EngineSlashCommand struct {
 // EngineModelsRequest 是宿主查询引擎模型列表的 engine.models 请求载荷。
 type EngineModelsRequest struct {
 	EngineID string `json:"engineId,omitempty"`
+	CWD      string `json:"cwd,omitempty"`
 }
 
 // EngineModelsResponse 是插件返回可用引擎模型与斜杠命令列表的 engine.models 响应载荷。
@@ -80,12 +85,15 @@ type EngineTurnRequest struct {
 	Text               string            `json:"text,omitempty"`
 	DisplayText        string            `json:"displayText,omitempty"`
 	CWD                string            `json:"cwd,omitempty"`
+	ExtraRoots         []string          `json:"extraRoots,omitempty"`
 	PermissionMode     string            `json:"permissionMode,omitempty"`
 	ThinkingEffort     string            `json:"thinkingEffort,omitempty"`
 	ReadOnly           bool              `json:"readOnly,omitempty"`
 	Continue           bool              `json:"continue,omitempty"`
 	Action             string            `json:"action,omitempty"`
 	ResetSession       bool              `json:"resetSession,omitempty"`
+	KeepTurns          int               `json:"keepTurns,omitempty"`
+	SourceSessionID    string            `json:"sourceSessionId,omitempty"`
 	Attachments        []MediaRef        `json:"attachments,omitempty"`
 	SystemPromptAppend string            `json:"systemPromptAppend,omitempty"`
 	Briefing           string            `json:"briefing,omitempty"`
@@ -153,16 +161,16 @@ func ValidEngineTurnEventKind(kind string) bool {
 	switch kind {
 	case "thinking", "text", "tool_use_start", "tool_use_delta", "tool_start",
 		"tool_output_delta", "tool_done", "retry", "context_estimate", "step_start",
-		"compaction", "session_title":
+		"compaction", "session_title", "warning":
 		return true
 	}
 	return false
 }
 
-// ValidEngineTurnAction 报告 action 是否为 v2.1 支持的引擎回合动作枚举（"" / "compact" / "title"）。
+// ValidEngineTurnAction 报告 action 是否为 v2.1 支持的引擎回合动作枚举（"" / "compact" / "title" / "revert" / "fork"）。
 func ValidEngineTurnAction(action string) bool {
 	switch action {
-	case "", "compact", "title":
+	case "", "compact", "title", "revert", "fork":
 		return true
 	}
 	return false
@@ -213,7 +221,7 @@ func readOptNonNegInts(n *strictjson.Node, keys []string, dsts ...*int) error {
 
 // DecodeEngineModelsRequest 严格解码 v2.1 engine.models 请求载荷。
 func DecodeEngineModelsRequest(raw json.RawMessage) (EngineModelsRequest, error) {
-	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.models", nil, []string{"engineId"})
+	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.models", nil, []string{"engineId", "cwd"})
 	if err != nil {
 		return EngineModelsRequest{}, err
 	}
@@ -221,7 +229,11 @@ func DecodeEngineModelsRequest(raw json.RawMessage) (EngineModelsRequest, error)
 	if err != nil || (engineID != "" && !isValidTagName(engineID)) {
 		return EngineModelsRequest{}, NewError(CodeInvalidArgument, "invalid engine.models engineId")
 	}
-	return EngineModelsRequest{EngineID: engineID}, nil
+	cwd, err := root.OptString("cwd")
+	if err != nil || len(cwd) > 4096 || strings.IndexByte(cwd, 0) >= 0 {
+		return EngineModelsRequest{}, NewError(CodeInvalidArgument, "invalid engine.models cwd")
+	}
+	return EngineModelsRequest{EngineID: engineID, CWD: cwd}, nil
 }
 
 // DecodeEngineModelsResponse 严格解码 v2.1 engine.models 响应载荷。
@@ -244,8 +256,8 @@ func DecodeEngineModelsResponse(raw json.RawMessage) (EngineModelsResponse, erro
 // DecodeEngineTurnRequest 严格解码 v2.1 engine.turn_start 请求载荷。
 func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	opt := []string{
-		"modelId", "text", "displayText", "cwd", "permissionMode", "thinkingEffort",
-		"readOnly", "continue", "action", "resetSession",
+		"modelId", "text", "displayText", "cwd", "extraRoots", "permissionMode", "thinkingEffort",
+		"readOnly", "continue", "action", "resetSession", "keepTurns", "sourceSessionId",
 		"attachments", "systemPromptAppend", "briefing", "mcpServers",
 	}
 	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_start", []string{"turnId", "sessionId", "engineId"}, opt)
@@ -256,19 +268,36 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	out := EngineTurnRequest{
 		TurnID: r.ReqStr("turnId"), SessionID: r.ReqStr("sessionId"), EngineID: r.ReqStr("engineId"),
 		ModelID: r.OptStr("modelId"), Text: r.OptStr("text"), DisplayText: r.OptStr("displayText"),
-		CWD: r.OptStr("cwd"), PermissionMode: r.OptStr("permissionMode"), ThinkingEffort: r.OptStr("thinkingEffort"),
+		CWD: r.OptStr("cwd"), ExtraRoots: r.OptStrs("extraRoots"),
+		PermissionMode: r.OptStr("permissionMode"), ThinkingEffort: r.OptStr("thinkingEffort"),
 		ReadOnly: r.OptBool("readOnly"), Continue: r.OptBool("continue"),
 		Action: r.OptStr("action"), ResetSession: r.OptBool("resetSession"),
+		SourceSessionID:    r.OptStr("sourceSessionId"),
 		SystemPromptAppend: r.OptStr("systemPromptAppend"), Briefing: r.OptStr("briefing"),
+	}
+	if err := readOptNonNegInts(root, []string{"keepTurns"}, &out.KeepTurns); err != nil {
+		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "engine.turn_start: "+err.Error())
 	}
 	if r.Err != nil || !isValidOpaqueRef(out.TurnID) || !isValidOpaqueRef(out.SessionID) || !isValidTagName(out.EngineID) ||
 		!ValidEngineTurnAction(out.Action) ||
 		(out.ModelID != "" && !isValidOpaqueRef(out.ModelID)) ||
+		(out.SourceSessionID != "" && !isValidOpaqueRef(out.SourceSessionID)) ||
 		(out.PermissionMode != "" && !isValidDisplayText(out.PermissionMode, 1, 64)) ||
 		(out.ThinkingEffort != "" && !isValidDisplayText(out.ThinkingEffort, 1, 64)) ||
-		len(out.Text) > MaxPayloadBytes || len(out.DisplayText) > MaxPayloadBytes || len(out.CWD) > 4096 ||
+		len(out.Text) > MaxPayloadBytes || len(out.DisplayText) > MaxPayloadBytes ||
+		len(out.CWD) > 4096 || strings.IndexByte(out.CWD, 0) >= 0 || len(out.ExtraRoots) > MaxEngineExtraRoots ||
 		len(out.SystemPromptAppend) > MaxEngineSystemPromptBytes || len(out.Briefing) > MaxEngineBriefingBytes {
 		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_start request")
+	}
+	if (out.Action == "fork" && (out.SourceSessionID == "" || out.SourceSessionID == out.SessionID)) ||
+		(out.Action != "fork" && out.SourceSessionID != "") ||
+		(out.Action != "revert" && out.Action != "fork" && out.KeepTurns > 0) {
+		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_start action fields")
+	}
+	for _, rootPath := range out.ExtraRoots {
+		if strings.TrimSpace(rootPath) == "" || len(rootPath) > 4096 || strings.IndexByte(rootPath, 0) >= 0 {
+			return EngineTurnRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_start extraRoots")
+		}
 	}
 	if out.Attachments, err = strictjson.DecodeArrayField(root, "attachments", decodeMediaRefNode); err != nil || len(out.Attachments) > 16 {
 		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_start attachments")

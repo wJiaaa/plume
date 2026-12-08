@@ -202,8 +202,12 @@ func (t *Controller) ExecuteCompactForSession(sessionID, note string, clearDraft
 
 // TruncateAndRunTurn 从指定消息序号截断历史并原位启动新一轮对话。
 func (t *Controller) TruncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+	ctx := context.Background()
+	if t.App != nil && t.App.RT != nil && t.App.RT.LifeCtx != nil {
+		ctx = t.App.RT.LifeCtx
+	}
 	sessionops.TruncateAndRunTurnWithHook(t.App, view, fromSeq, text, images, model, t.StartTurn, func(sid string) {
-		t.MarkEngineSessionReset(context.Background(), sid)
+		t.HandleEngineSessionTruncated(ctx, sid)
 	}, fileRefs...)
 }
 

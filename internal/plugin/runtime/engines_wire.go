@@ -5,7 +5,6 @@ package pluginruntime
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -16,90 +15,6 @@ import (
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/plugin/runtime/procstdio"
 )
-
-// EngineMediaRef 描述随外部引擎回合传递的媒体附件引用（纯 Go 标量契约）。
-type EngineMediaRef struct {
-	Ref      string
-	MediaURI string
-	MIME     string
-	Filename string
-	Bytes    int64
-}
-
-// EngineMCPServer 描述宿主向外部引擎透传的单条 HTTP MCP 服务器配置（纯 Go 标量契约）。
-type EngineMCPServer struct {
-	Name    string
-	URL     string
-	Headers map[string]string
-}
-
-// EngineSlashCommand 描述外部执行引擎暴露的单条 `/` 斜杠命令元数据（纯 Go 标量契约）。
-type EngineSlashCommand struct {
-	EngineID     string
-	Name         string
-	Description  string
-	ArgumentHint string
-}
-
-// EngineTurnInput 描述发起外部执行引擎单回合流式执行所需的全部参数。
-type EngineTurnInput struct {
-	TurnID             string
-	SessionID          string
-	EngineID           string
-	ModelID            string
-	Text               string
-	DisplayText        string
-	CWD                string
-	PermissionMode     string
-	ThinkingEffort     string
-	ReadOnly           bool
-	Continue           bool
-	Action             string
-	ResetSession       bool
-	Attachments        []EngineMediaRef
-	SystemPromptAppend string
-	Briefing           string
-	MCPServers         []EngineMCPServer
-}
-
-// EngineTurnEvent 描述外部执行引擎回合执行期间上行的单条流式事件。
-type EngineTurnEvent struct {
-	TurnID       string
-	SessionID    string
-	Kind         string
-	Text         string
-	ToolCallID   string
-	ToolName     string
-	ToolInput    json.RawMessage
-	ToolOutput   string
-	DiffPath     string
-	DiffOld      string
-	DiffNew      string
-	IsError      bool
-	Attempt      int
-	MaxAttempts  int
-	RetryAfterMs int
-	UsedTokens   int
-	WindowTokens int
-}
-
-// EngineTurnOutput 描述外部执行引擎单回合结束后的终态结果与 token 用量。
-type EngineTurnOutput struct {
-	StopReason       string
-	ErrorMessage     string
-	Text             string
-	Thinking         string
-	InputTokens      int
-	OutputTokens     int
-	CacheReadTokens  int
-	CacheWriteTokens int
-}
-
-// EngineTurnSteerInput 描述向运行中的外部引擎回合追加指令的输入参数。
-type EngineTurnSteerInput struct {
-	TurnID, SessionID, EngineID, Text, PermissionMode string
-	ReadOnly                                          *bool
-}
 
 func (rt *Runtime) initEngineAndProcSubsystems() {
 	rt.procMgr = procstdio.New(procstdio.Config{
@@ -127,6 +42,8 @@ func (rt *Runtime) wireEngineHostCallbacks() {
 		return
 	}
 	rt.engineHub = extproviders.NewEngineHub(nil, rt.host)
+	rt.engineHub.SetBaseContext(rt.workerBaseCtx())
+	rt.engineHub.OnCWDCommandsChanged(rt.notifyEngineCommandsChanged)
 	rt.host.SetInstanceClosedCallback(func(pluginID, instanceGen string) {
 		if rt.procMgr != nil {
 			rt.procMgr.ClosePlugin(pluginID)
@@ -237,22 +154,6 @@ func (rt *Runtime) ResolveEngineProvider(providerID, managedBy string) (pluginID
 	return rt.engineHub.ResolveProvider(providerID, managedBy)
 }
 
-// EngineSlashCommands 返回指定外部引擎供应商最近一次同步缓存的斜杠命令快照。
-func (rt *Runtime) EngineSlashCommands(providerID, managedBy string) []EngineSlashCommand {
-	if rt == nil || rt.engineHub == nil {
-		return nil
-	}
-	raw := rt.engineHub.Commands(providerID, managedBy)
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]EngineSlashCommand, len(raw))
-	for i, c := range raw {
-		out[i] = EngineSlashCommand{EngineID: c.EngineID, Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint}
-	}
-	return out
-}
-
 // RunEngineTurn 发起一次外部执行引擎流式回合，并将上行流事件转换为纯 Go 标量结构投递给 onEvent。
 func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, in EngineTurnInput, onEvent func(EngineTurnEvent)) (EngineTurnOutput, error) {
 	if rt == nil || rt.engineHub == nil {
@@ -266,12 +167,15 @@ func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, in Engine
 		Text:               in.Text,
 		DisplayText:        in.DisplayText,
 		CWD:                in.CWD,
+		ExtraRoots:         sanitizeEngineExtraRoots(in.ExtraRoots),
 		PermissionMode:     in.PermissionMode,
 		ThinkingEffort:     in.ThinkingEffort,
 		ReadOnly:           in.ReadOnly,
 		Continue:           in.Continue,
 		Action:             strings.TrimSpace(in.Action),
 		ResetSession:       in.ResetSession,
+		KeepTurns:          in.KeepTurns,
+		SourceSessionID:    strings.TrimSpace(in.SourceSessionID),
 		SystemPromptAppend: in.SystemPromptAppend,
 		Briefing:           in.Briefing,
 	}
@@ -326,7 +230,22 @@ func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, in Engine
 			})
 		}
 	}
+	extKnown := false
+	if rt.host != nil {
+		supported, known := rt.host.PluginHasFeature(pluginID, pluginapi.FeatureEngineExtV1)
+		extKnown = known
+		if known && !supported {
+			if req.Action == "revert" || req.Action == "fork" {
+				return EngineTurnOutput{}, pluginapi.NewError(pluginapi.CodeUnsupported, "engine plugin does not advertise engine.ext.v1")
+			}
+			req.ExtraRoots = nil
+		}
+	}
 	res, err := rt.engineHub.RunTurn(ctx, pluginID, req, wireEvent)
+	if err != nil && !extKnown && len(req.ExtraRoots) > 0 && isUnknownExtraRootsErr(err) {
+		req.ExtraRoots = nil
+		res, err = rt.engineHub.RunTurn(ctx, pluginID, req, wireEvent)
+	}
 	if err != nil {
 		return EngineTurnOutput{}, err
 	}
@@ -387,13 +306,4 @@ func (rt *Runtime) UnbindTurnToolContext(turnID string) {
 		return
 	}
 	rt.capRouter.UnbindCall(turnID)
-}
-
-// ClearPluginSessionStore 清理指定会话下全部插件持久化在 session_store 中的条目并推送 state.sync 通知。
-func (rt *Runtime) ClearPluginSessionStore(ctx context.Context, sessionID string) error {
-	if rt == nil || rt.capRouter == nil {
-		return nil
-	}
-	_, err := rt.capRouter.ClearSessionStore(ctx, sessionID)
-	return err
 }

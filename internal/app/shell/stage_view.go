@@ -362,9 +362,9 @@ func (r *pluginEngineRunner) RunEngineTurn(ctx context.Context, pid string, req 
 	}
 	res, err := r.rt.RunEngineTurn(ctx, pid, pluginruntime.EngineTurnInput{
 		TurnID: req.TurnID, SessionID: req.SessionID, EngineID: req.EngineID, ModelID: req.ModelID,
-		Text: req.Text, DisplayText: req.DisplayText, CWD: req.CWD, PermissionMode: req.PermissionMode,
+		Text: req.Text, DisplayText: req.DisplayText, CWD: req.CWD, ExtraRoots: req.ExtraRoots, PermissionMode: req.PermissionMode,
 		ThinkingEffort: req.ThinkingEffort, ReadOnly: req.ReadOnly, Continue: req.Continue,
-		Action: req.Action, ResetSession: req.ResetSession, Attachments: atts,
+		Action: req.Action, ResetSession: req.ResetSession, KeepTurns: req.KeepTurns, SourceSessionID: req.SourceSessionID, Attachments: atts,
 		SystemPromptAppend: req.SystemPromptAppend, Briefing: req.Briefing, MCPServers: mcps,
 	}, emit)
 	return turnctl.EngineTurnResult(res), err

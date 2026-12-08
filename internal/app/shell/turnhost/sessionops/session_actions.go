@@ -313,7 +313,7 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		restoreMsg = &cp
 	}
 	rt, store, sid := a.RT, a.RT.Store, view.Id
-	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	presets, lifeCtx, onForked := rt.PromptPresets, rt.LifeCtx, rt.OnSessionForked
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
@@ -322,6 +322,9 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		if err == nil && presets != nil {
 			// 分叉成功即刻锁定父会话身份副本，防止原会话随后被删除导致继承丢失。
 			presets.ForRequest(forked.ID, sid, true)
+		}
+		if err == nil && onForked != nil && sid != "" && forked.ID != "" {
+			onForked(sid, forked.ID)
 		}
 		apply := func() {
 			a.Overlays.ForkingSession = false

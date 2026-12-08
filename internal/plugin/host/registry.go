@@ -154,6 +154,8 @@ type externalPlugin struct {
 	startingImage       *VerifiedImage
 	breaker             circuitBreaker
 	restarts            uint64
+	helloFeatureGen     string
+	helloFeatures       map[string]struct{}
 }
 
 func (p *externalPlugin) clearStartingLocked() {

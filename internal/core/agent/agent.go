@@ -85,6 +85,7 @@ type TurnCallbacks struct {
 	OnToolOutputDelta    func(id, chunk string)
 	OnToolDone           func(call llm.Content, result llm.Content)
 	OnRetry              func(llm.RetryNotice)
+	OnWarning            func(string)
 }
 
 // TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号、停下原因与最终回复。

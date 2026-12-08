@@ -360,3 +360,15 @@ func bindEngineTurnMCP(runner EngineRunner, req agent.TurnRequest, turnID string
 	}
 	return []EngineMCPServer{srv}, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
 }
+
+func isToolResultOnlyMessage(m llm.Message) bool {
+	if len(m.Content) == 0 {
+		return false
+	}
+	for _, c := range m.Content {
+		if c.Type != "tool_result" {
+			return false
+		}
+	}
+	return true
+}

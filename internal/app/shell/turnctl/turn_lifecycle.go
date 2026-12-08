@@ -4,6 +4,7 @@ package turnctl
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -351,4 +352,41 @@ func (t *Controller) StopSession(sessionID string) {
 	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})
 	}
+}
+
+// resolveEngineLifecycleTarget 校验保留历史是否由单一外部引擎按 1:1 完成回合构成；遇异常或混合引擎保守返回 false。
+func resolveEngineLifecycleTarget(runner EngineRunner, msgs []llm.Message) (pluginID, engineID string, keepTurns int, ok bool) {
+	if runner == nil || len(msgs) == 0 {
+		return "", "", 0, false
+	}
+	var inTurn, turnHasAssistant, prevWasAssistant bool
+	for _, m := range msgs {
+		switch m.Role {
+		case llm.RoleUser:
+			prevWasAssistant = false
+			if m.Steered || m.MidTurn || isToolResultOnlyMessage(m) {
+				continue
+			}
+			if m.Synthetic || (inTurn && !turnHasAssistant) {
+				return "", "", 0, false
+			}
+			inTurn, turnHasAssistant, keepTurns = true, false, keepTurns+1
+		case llm.RoleAssistant:
+			if !inTurn || prevWasAssistant {
+				return "", "", 0, false
+			}
+			if prov := strings.TrimSpace(m.Provider); prov != "" {
+				mpid, meid, mok := runner.ResolveEngine(prov, "")
+				if !mok || (pluginID != "" && (pluginID != mpid || engineID != meid)) {
+					return "", "", 0, false
+				}
+				pluginID, engineID = mpid, meid
+			}
+			turnHasAssistant, prevWasAssistant = true, true
+		}
+	}
+	if !inTurn || !turnHasAssistant || pluginID == "" || keepTurns <= 0 {
+		return "", "", 0, false
+	}
+	return pluginID, engineID, keepTurns, true
 }

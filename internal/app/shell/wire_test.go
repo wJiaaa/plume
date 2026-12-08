@@ -206,7 +206,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	if a.chat.composer.EngineSlashCommands == nil {
 		t.Fatal("composer.Host.EngineSlashCommands 未装配")
 	}
-	if got := a.chat.composer.EngineSlashCommands("prov", "plug"); len(got) != 0 {
+	if got := a.chat.composer.EngineSlashCommands("s1", "prov", "plug"); len(got) != 0 {
 		t.Fatalf("无 pluginRT 时 EngineSlashCommands 应返回空切片，got=%+v", got)
 	}
 	mapped := mapEngineSlashCommands([]pluginruntime.EngineSlashCommand{

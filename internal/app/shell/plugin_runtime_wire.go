@@ -169,11 +169,12 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 	}
 	provReg, rt := providers.NewRegistry(setproviders.EnsureProviderStore(&a.App)), a.RT
 	a.ProviderRegistry = provReg
-	pluginRT.SetProvidersChangedCallback(func(_ string) {
-		if rt != nil {
+	if rt != nil {
+		pluginRT.SetProvidersChangedCallback(func(_ string) {
 			rt.Dispatch(func() { setproviders.SyncPluginProviders(&a.App, &a.settings.providers) })
-		}
-	})
+		})
+		pluginRT.SetEngineCommandsChangedCallback(func(_ string) { rt.Dispatch(func() {}) })
+	}
 	pluginRT.BindProviderRegistry(provReg)
 	if rt != nil && rt.Agent != nil {
 		pluginRT.BindMCPBridgeAgent(rt.Agent)

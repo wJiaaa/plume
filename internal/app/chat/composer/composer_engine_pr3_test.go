@@ -201,10 +201,10 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 
 	called := 0
 	host := &Host{
-		EngineSlashCommands: func(providerID, managedBy string) []commands.Entry {
+		EngineSlashCommands: func(sessionID, providerID, managedBy string) []commands.Entry {
 			called++
-			if providerID != "eng-vendor-coder" || managedBy != "com.vendor.coder" {
-				t.Fatalf("unexpected EngineSlashCommands args: providerID=%q managedBy=%q", providerID, managedBy)
+			if sessionID != "s1" || providerID != "eng-vendor-coder" || managedBy != "com.vendor.coder" {
+				t.Fatalf("unexpected EngineSlashCommands args: sessionID=%q providerID=%q managedBy=%q", sessionID, providerID, managedBy)
 			}
 			return []commands.Entry{
 				{Name: "compact", Description: "should be ignored"},

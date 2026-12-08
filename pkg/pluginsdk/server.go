@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -327,11 +328,10 @@ func (s *Server) validateRegisteredToolSchemasLocked() error {
 func (s *Server) copyFeatures() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if len(s.features) == 0 {
-		return nil
+	cp := append([]string(nil), s.features...)
+	if len(s.engines) > 0 && !slices.Contains(cp, pluginapi.FeatureEngineExtV1) && len(cp) < 32 {
+		cp = append(cp, pluginapi.FeatureEngineExtV1)
 	}
-	cp := make([]string, len(s.features))
-	copy(cp, s.features)
 	return cp
 }
 

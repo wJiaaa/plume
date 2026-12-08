@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -36,8 +37,11 @@ type EngineMCPServer struct {
 type EngineTurnRequest struct {
 	TurnID, SessionID, EngineID, ModelID string
 	Text, DisplayText, CWD               string
+	ExtraRoots                           []string
 	PermissionMode, ThinkingEffort       string
 	ReadOnly, Continue, ResetSession     bool
+	KeepTurns                            int
+	SourceSessionID                      string
 	Action, SystemPromptAppend, Briefing string
 	Attachments                          []EngineMediaRef
 	MCPServers                           []EngineMCPServer
@@ -143,7 +147,7 @@ func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Sto
 	resetSession := t.TakeEngineSessionReset(req.SessionID)
 	engRes, runErr := runner.RunEngineTurn(ctx, pluginID, EngineTurnRequest{
 		TurnID: turnID, SessionID: req.SessionID, EngineID: engineID, ModelID: cmp.Or(req.ModelID, model.ModelID),
-		Text: req.Text, DisplayText: req.DisplayText, CWD: req.Scope.CWD,
+		Text: req.Text, DisplayText: req.DisplayText, CWD: req.Scope.CWD, ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
 		PermissionMode: string(agent.NormalizePermissionMode(req.Permission)), ThinkingEffort: string(req.Options.Thinking),
 		ReadOnly: effReadOnly, Continue: req.Continue, ResetSession: resetSession,
 		Attachments:        resolveEngineMediaRefs(req.Options.MediaDir, req.Attachments, req.FileRefs),
@@ -253,6 +257,10 @@ func (acc *engineTurnAcc) applyEventLocked(ctx context.Context, ev EngineTurnEve
 		}
 	case "step_start":
 		return acc.advanceStepLocked(ctx)
+	case "warning":
+		if msg := strings.TrimSpace(ev.Text); msg != "" {
+			return func() { callIf(acc.cb.OnWarning, msg) }
+		}
 	}
 	return nil
 }
@@ -284,6 +292,7 @@ func (acc *engineTurnAcc) applyToolEventLocked(ctx context.Context, ev EngineTur
 			tc.startedAt = time.Now()
 		}
 		call := tc.callBlock()
+		acc.fileObs.recordToolStartIfNeeded(call)
 		return func() { callIf(acc.cb.OnToolStart, call) }
 	case "tool_output_delta":
 		if chunk := cmp.Or(ev.ToolOutput, ev.Text); chunk != "" {

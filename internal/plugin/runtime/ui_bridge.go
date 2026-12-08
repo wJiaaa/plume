@@ -17,10 +17,11 @@ import (
 )
 
 type uiBridgeCallbacks struct {
-	toolLines          manifestRuleSyncer[uischema.ToolLineRule]
-	skins              manifestRuleSyncer[uischema.SkinManifest]
-	replyTransforms    manifestRuleSyncer[uischema.ReplyTransformRule]
-	onProvidersChanged func(pluginID string)
+	toolLines               manifestRuleSyncer[uischema.ToolLineRule]
+	skins                   manifestRuleSyncer[uischema.SkinManifest]
+	replyTransforms         manifestRuleSyncer[uischema.ReplyTransformRule]
+	onProvidersChanged      func(pluginID string)
+	onEngineCommandsChanged func(pluginID string)
 }
 
 // InvokeUIRPC 将 HTML 插件视图发起的远端调用转发至目标插件后端。
@@ -141,6 +142,16 @@ func (rt *Runtime) SetProvidersChangedCallback(fn func(pluginID string)) {
 	rt.mu.Unlock()
 }
 
+// SetEngineCommandsChangedCallback 绑定外部引擎按工作目录斜杠命令缓存就绪后的轻量刷新回调。
+func (rt *Runtime) SetEngineCommandsChangedCallback(fn func(pluginID string)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.uiBridge.onEngineCommandsChanged = fn
+	rt.mu.Unlock()
+}
+
 // PublishObservationEvent 向跨会话观察中心投递会话事件或草稿流快照；草稿流自动经 50ms 节流合批窗口投递。
 func (rt *Runtime) PublishObservationEvent(kind, sessionID, text string, isDraft bool) {
 	if rt == nil || rt.obsHub == nil {
@@ -178,6 +189,18 @@ func (rt *Runtime) notifyProvidersChanged(pluginID string) {
 	}
 	rt.mu.RLock()
 	fn := rt.uiBridge.onProvidersChanged
+	rt.mu.RUnlock()
+	if fn != nil {
+		fn(pluginID)
+	}
+}
+
+func (rt *Runtime) notifyEngineCommandsChanged(pluginID string) {
+	if rt == nil {
+		return
+	}
+	rt.mu.RLock()
+	fn := rt.uiBridge.onEngineCommandsChanged
 	rt.mu.RUnlock()
 	if fn != nil {
 		fn(pluginID)

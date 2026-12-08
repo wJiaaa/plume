@@ -28,6 +28,9 @@ type engineFileObserver struct {
 	cmdObs                  *filechanges.CommandObserver
 	nonGitRefs              []*llm.FileChangeRef
 	lastAfterStatByPath     map[string]*filechanges.FileIdentity
+	pendingPreSnaps         map[string][]filechanges.PreWriteSnapshot
+	pendingPreCount         int
+	pendingPreBytes         int64
 }
 
 func (t *Controller) beginEngineFileObservation(ctx context.Context, req agent.TurnRequest, effReadOnly bool) (*engineFileObserver, error) {
@@ -76,21 +79,84 @@ func (o *engineFileObserver) close() {
 		o.releasePrompt()
 		o.releasePrompt = nil
 	}
+	o.pendingPreSnaps, o.pendingPreCount, o.pendingPreBytes = nil, 0, 0
 }
 
-// recordToolResultIfNeeded 在非 Git 目录下捕获工具结果携带的 DiffPath 作为兜底可撤回快照（前瞻兼容后续流式 Diff 字段）。
-func (o *engineFileObserver) recordToolResultIfNeeded(tr llm.Content) {
-	if o == nil || o.gitObserved || tr.IsError {
+// recordToolStartIfNeeded 在非 Git 目录下为 edit/write 类外部引擎工具提前采样写前磁盘状态，
+// 使仅返回 unified diff（无 DiffOld/DiffNew）的外部引擎（如 Codex）在 tool_done 时仍可落盘可撤回快照。
+func (o *engineFileObserver) recordToolStartIfNeeded(call llm.Content) {
+	if o == nil || o.gitObserved || o.fcMgr == nil || call.ID == "" {
 		return
 	}
-	if strings.TrimSpace(tr.DiffPath) == "" || (tr.DiffOld == "" && tr.DiffNew == "") {
+	if call.Name != "edit" && call.Name != "write" {
+		return
+	}
+	paths := filechanges.ExtractObservedToolPaths(call.Input)
+	if len(paths) == 0 {
+		return
+	}
+	if o.pendingPreSnaps == nil {
+		o.pendingPreSnaps = map[string][]filechanges.PreWriteSnapshot{}
+	}
+	existing := o.pendingPreSnaps[call.ID]
+	seen := make(map[string]bool, len(existing))
+	for _, s := range existing {
+		seen[s.CanonPath] = true
+	}
+	for _, rawPath := range paths {
+		if o.pendingPreCount >= filechanges.MaxObservedFiles {
+			break
+		}
+		snap := filechanges.CaptureObservedPreWrite(o.cwd, o.dataDir, rawPath)
+		if snap.CanonPath == "" || seen[snap.CanonPath] {
+			continue
+		}
+		if snap.Before != nil && o.pendingPreBytes+int64(len(*snap.Before)) > filechanges.MaxObservedTotalBytes {
+			snap.Before = nil
+			snap.Warning = "本回合写前快照总大小超过上限，未保存快照"
+		}
+		seen[snap.CanonPath] = true
+		existing = append(existing, snap)
+		o.pendingPreCount++
+		if snap.Before != nil {
+			o.pendingPreBytes += int64(len(*snap.Before))
+		}
+	}
+	if len(existing) > 0 {
+		o.pendingPreSnaps[call.ID] = existing
+	}
+}
+
+// recordToolResultIfNeeded 在非 Git 目录下捕获工具结果携带的 DiffPath 或 tool_start 写前采样作为可撤回快照。
+func (o *engineFileObserver) recordToolResultIfNeeded(tr llm.Content) {
+	if o == nil || o.gitObserved {
+		return
+	}
+	var preSnaps []filechanges.PreWriteSnapshot
+	if o.pendingPreSnaps != nil && tr.ToolUseID != "" {
+		preSnaps = o.pendingPreSnaps[tr.ToolUseID]
+		delete(o.pendingPreSnaps, tr.ToolUseID)
+	}
+	if tr.IsError {
 		return
 	}
 	if o.lastAfterStatByPath == nil {
 		o.lastAfterStatByPath = map[string]*filechanges.FileIdentity{}
 	}
-	if ref := recordNonGitEngineDiffWithStats(o.fcMgr, o.sessionID, o.cwd, o.dataDir, tr.DiffPath, tr.DiffOld, tr.DiffNew, o.lastAfterStatByPath); ref != nil {
-		o.nonGitRefs = append(o.nonGitRefs, ref)
+	var explicitCanon string
+	if strings.TrimSpace(tr.DiffPath) != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
+		explicitCanon = workspace.ExpandAndAbs(o.cwd, tr.DiffPath)
+		if ref := recordNonGitEngineDiffWithStats(o.fcMgr, o.sessionID, o.cwd, o.dataDir, tr.DiffPath, tr.DiffOld, tr.DiffNew, o.lastAfterStatByPath); ref != nil {
+			o.nonGitRefs = append(o.nonGitRefs, ref)
+		}
+	}
+	for _, pre := range preSnaps {
+		if explicitCanon != "" && pre.CanonPath == explicitCanon {
+			continue
+		}
+		if ref := filechanges.CommitObservedToolWrite(o.fcMgr, o.sessionID, o.cwd, o.dataDir, pre, o.lastAfterStatByPath); ref != nil {
+			o.nonGitRefs = append(o.nonGitRefs, ref)
+		}
 	}
 }
 
@@ -110,6 +176,7 @@ func (o *engineFileObserver) finish(ctx context.Context) *llm.FileChangeRef {
 			refs = append(refs, promoted)
 		}
 	}
+	o.pendingPreSnaps, o.pendingPreCount, o.pendingPreBytes = nil, 0, 0
 	refs = append(refs, o.nonGitRefs...)
 	return mergeFileChangeRefs(refs...)
 }

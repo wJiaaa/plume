@@ -321,3 +321,63 @@ func persistSteeredEngineUserMessage(ctx context.Context, store *session.Store, 
 	}
 	return seq
 }
+
+const engineLifecycleActionTimeout = 5 * time.Second
+
+// HandleEngineSessionTruncated 在会话截断后优先调用外部引擎原生 revert 保留前序上下文，失败或归零时退回 MarkEngineSessionReset。
+func (t *Controller) HandleEngineSessionTruncated(ctx context.Context, sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
+		return
+	}
+	if !t.tryEngineLifecycleAction(cmp.Or(ctx, context.Background()), sid, "", "revert") {
+		t.MarkEngineSessionReset(ctx, sid)
+	}
+}
+
+// HandleEngineSessionForked 在会话分叉后尽力通知外部引擎执行原生 fork，失败时静默留待首轮 Briefing 交接。
+func (t *Controller) HandleEngineSessionForked(ctx context.Context, sourceSessionID, forkedSessionID string) {
+	srcID, dstID := strings.TrimSpace(sourceSessionID), strings.TrimSpace(forkedSessionID)
+	if t == nil || srcID == "" || dstID == "" {
+		return
+	}
+	t.tryEngineLifecycleAction(cmp.Or(ctx, context.Background()), dstID, srcID, "fork")
+}
+
+func (t *Controller) tryEngineLifecycleAction(ctx context.Context, targetSessionID, sourceSessionID, action string) bool {
+	if t.EngineRunner == nil || t.App == nil || t.App.RT == nil || t.App.RT.Store == nil {
+		return false
+	}
+	store := t.App.RT.Store
+	sum, err := store.Get(ctx, targetSessionID)
+	if err != nil {
+		return false
+	}
+	msgs, err := store.Messages(ctx, targetSessionID)
+	if err != nil {
+		return false
+	}
+	pluginID, engineID, keepTurns, ok := resolveEngineLifecycleTarget(t.EngineRunner, msgs)
+	if !ok || keepTurns <= 0 {
+		return false
+	}
+	timeout := engineLifecycleActionTimeout
+	if action == "fork" {
+		timeout = 2 * time.Second
+	}
+	actCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req := EngineTurnRequest{
+		TurnID:    fmt.Sprintf("eng-%s-%s-%d", action, targetSessionID, engineTurnSeq.Add(1)),
+		SessionID: targetSessionID, EngineID: engineID, CWD: strings.TrimSpace(sum.CWD),
+		Action: action, KeepTurns: keepTurns, SourceSessionID: sourceSessionID,
+	}
+	res, runErr := runEngineActionTurn(actCtx, t.EngineRunner, pluginID, req, action, false, nil)
+	if runErr != nil || res.StopReason != "done" {
+		if runErr != nil {
+			log.Printf("plume: engine %s action for %q fell back: %v", action, targetSessionID, runErr)
+		}
+		return false
+	}
+	return true
+}

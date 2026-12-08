@@ -35,21 +35,6 @@ func EngineProviderID(pluginID, engineID string) string {
 	return "eng-" + slugifyEnginePart(pluginID, "plugin") + "-" + slugifyEnginePart(engineID, "engine")
 }
 
-func slugifyEnginePart(raw, fallback string) string {
-	var b strings.Builder
-	lastDash := false
-	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			lastDash = false
-		} else if b.Len() > 0 && !lastDash {
-			b.WriteByte('-')
-			lastDash = true
-		}
-	}
-	return cmp.Or(strings.Trim(b.String(), "-"), fallback)
-}
-
 type engineTarget struct{ pluginID, engineID string }
 
 var _ providers.ProviderSource = (*pluginEngineSource)(nil)
@@ -78,15 +63,19 @@ type EngineHub struct {
 	order          []string
 	byProvider     map[string]engineTarget
 	commandsByProv map[string][]pluginapi.EngineSlashCommand
+	cwdCache       *cwdCommandCache
+	baseCtx        context.Context
 	listTimeout    time.Duration
 	changedHub
+	cwdChanged changedHub
 }
 
 // NewEngineHub 创建外部执行引擎中心；registry 可为 nil（支持后续经 BindRegistry 延迟绑定）。
 func NewEngineHub(registry *providers.Registry, invoker EngineInvoker) *EngineHub {
 	return &EngineHub{
 		invoker: invoker, registry: registry, listTimeout: defaultEngineModelsTimeout,
-		decls: make(map[string][]pluginapi.EngineDecl), byProvider: make(map[string]engineTarget), commandsByProv: make(map[string][]pluginapi.EngineSlashCommand),
+		decls: make(map[string][]pluginapi.EngineDecl), byProvider: make(map[string]engineTarget),
+		commandsByProv: make(map[string][]pluginapi.EngineSlashCommand), cwdCache: newCWDCommandCache(),
 	}
 }
 
@@ -172,8 +161,10 @@ func (h *EngineHub) setPluginDecls(pid string, clean []pluginapi.EngineDecl) (bo
 	}
 	h.byProvider = idx
 	maps.DeleteFunc(h.commandsByProv, func(k string, _ []pluginapi.EngineSlashCommand) bool { _, ok := idx[k]; return !ok })
-	reg := h.registry
+	prefixes := providerPrefixesFromDecls(pid, prev, clean)
+	reg, cache := h.registry, h.cwdCache
 	h.mu.Unlock()
+	cache.invalidatePrefixes(prefixes)
 	if reg == nil {
 		return true, nil
 	}
@@ -239,10 +230,11 @@ func (h *EngineHub) ListEngineProviders(ctx context.Context) []llm.ProviderConfi
 func (h *EngineHub) OnProviderChanged(pluginID string) {
 	if pid := strings.TrimSpace(pluginID); h != nil && pid != "" {
 		h.mu.RLock()
-		_, ok := h.decls[pid]
-		reg := h.registry
+		decls, ok := h.decls[pid]
+		reg, cache := h.registry, h.cwdCache
 		h.mu.RUnlock()
 		if ok {
+			cache.invalidatePrefixes(providerPrefixesFromDecls(pid, decls))
 			if reg != nil {
 				_, _ = reg.Reload() // 尽力刷新合并视图，单源加载异常由 Registry.Warnings 留痕
 			}
@@ -257,11 +249,12 @@ func (h *EngineHub) RefreshAll() []string {
 		return nil
 	}
 	h.mu.RLock()
-	pids, reg := slices.Clone(h.order), h.registry
+	pids, reg, cache := slices.Clone(h.order), h.registry, h.cwdCache
 	h.mu.RUnlock()
 	if len(pids) == 0 {
 		return nil
 	}
+	cache.invalidateAll()
 	if reg != nil {
 		_, _ = reg.Reload() // 尽力刷新合并视图，单源加载异常由 Registry.Warnings 留痕
 	}

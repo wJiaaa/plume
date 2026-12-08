@@ -167,8 +167,9 @@ func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk
 		}
 	}
 	if a.host.EngineSlashCommands != nil {
-		if model, ok := a.contextTargetModel(cmp.Or(sessionID, a.CurrentID)); ok && model.Route == llm.ProviderRoutePluginEngine {
-			raw := a.host.EngineSlashCommands(model.ProviderID, model.ManagedBy)
+		targetSID := cmp.Or(sessionID, a.CurrentID)
+		if model, ok := a.contextTargetModel(targetSID); ok && model.Route == llm.ProviderRoutePluginEngine {
+			raw := a.host.EngineSlashCommands(targetSID, model.ProviderID, model.ManagedBy)
 			specs := make([]kit.EngineSlashCommandSpec, len(raw))
 			for i, e := range raw {
 				specs[i] = kit.EngineSlashCommandSpec{Name: e.Name, Description: e.Description, ArgumentHint: e.ArgumentHint}

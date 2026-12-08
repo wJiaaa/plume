@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,6 +163,28 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 		}
 		if len(step2.ToolCalls) != 0 {
 			t.Fatalf("跨步事件不得污染当前正文步: got=%+v", step2.ToolCalls)
+		}
+	})
+
+	t.Run("on_warning_dedups_truncates_and_suppresses_subsession", func(t *testing.T) {
+		deps, app, _ := newDeps(func(bool) {})
+		cb := BuildTurnCallbacks(deps)
+		longMsg := "line1\n" + strings.Repeat("警", 220)
+		cb.OnWarning(longMsg)
+		cb.OnWarning(longMsg)
+		if len(app.PendingToasts) != 1 {
+			t.Fatalf("重复告警应按去重 ID 合并，got=%d toasts", len(app.PendingToasts))
+		}
+		if gotRunes := len([]rune(app.PendingToasts[0].Title)); gotRunes > 180 || strings.Contains(app.PendingToasts[0].Title, "\n") {
+			t.Fatalf("告警 Toast 应压单行且截断至 180 字符内，got len=%d title=%q", gotRunes, app.PendingToasts[0].Title)
+		}
+		// 后台子会话不得弹全局 Toast。
+		subDeps, subApp, _ := newDeps(func(bool) {})
+		subDeps.SessionID = "sub-1"
+		subApp.Sessions = append(subApp.Sessions, session.Summary{ID: "sub-1", ParentSessionID: "s-1", Owner: "subagents"})
+		BuildTurnCallbacks(subDeps).OnWarning("background warning")
+		if len(subApp.PendingToasts) != 0 {
+			t.Fatalf("后台子会话告警不应弹出全局 Toast，got=%+v", subApp.PendingToasts)
 		}
 	})
 }

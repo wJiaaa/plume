@@ -2,6 +2,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -362,9 +363,9 @@ func (a *app) wireSidebarHosts() {
 	a.sessions.SidebarSess = &a.sidebar.sessions
 	a.turns.SidebarSess = &a.sidebar.sessions
 	if s.RT != nil {
-		s.RT.OnSessionTruncated = func(sid string) {
-			a.turns.MarkEngineSessionReset(context.Background(), sid)
-		}
+		lifeCtx := cmp.Or(s.RT.LifeCtx, context.Background())
+		s.RT.OnSessionTruncated = func(sid string) { a.turns.HandleEngineSessionTruncated(lifeCtx, sid) }
+		s.RT.OnSessionForked = func(src, dst string) { a.turns.HandleEngineSessionForked(lifeCtx, src, dst) }
 	}
 }
 
@@ -376,12 +377,12 @@ func bindOverlay3[H any](s *state.App, h *H, fn func(*state.App, *H, *ui.Context
 	return func(c *ui.Context, p theme.Palette, v float32) { fn(s, h, c, p, v) }
 }
 
-func (a *app) engineSlashCommands(providerID, managedBy string) []commands.Entry {
+func (a *app) engineSlashCommands(sessionID, providerID, managedBy string) []commands.Entry {
 	if a == nil {
 		return nil
 	}
 	if rt := a.pluginRT.Load(); rt != nil {
-		return mapEngineSlashCommands(rt.EngineSlashCommands(providerID, managedBy))
+		return mapEngineSlashCommands(rt.EngineSlashCommandsForCWD(providerID, managedBy, a.App.SessionCWD(cmp.Or(sessionID, a.App.CurrentID))))
 	}
 	return nil
 }

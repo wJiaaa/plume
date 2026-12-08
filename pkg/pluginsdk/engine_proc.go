@@ -13,11 +13,12 @@ import (
 
 // EngineHandler 汇总单个外部智能体引擎的生命周期回调（模型与斜杠命令列举、回合执行、运行中引导与中止通知）。
 type EngineHandler struct {
-	ListModels   func(context.Context, *Host) ([]pluginapi.EngineModel, error)
-	ListCommands func(context.Context, *Host) ([]pluginapi.EngineSlashCommand, error)
-	RunTurn      func(context.Context, EngineTurnRun) (pluginapi.EngineTurnResult, error)
-	SteerTurn    func(context.Context, pluginapi.EngineTurnSteerRequest, *Host) (pluginapi.EngineTurnSteerResponse, error)
-	CancelTurn   func(context.Context, pluginapi.EngineTurnCancelBody, *Host) error
+	ListModels         func(context.Context, *Host) ([]pluginapi.EngineModel, error)
+	ListCommands       func(context.Context, *Host) ([]pluginapi.EngineSlashCommand, error)
+	ListCommandsForCWD func(context.Context, string, *Host) ([]pluginapi.EngineSlashCommand, error)
+	RunTurn            func(context.Context, EngineTurnRun) (pluginapi.EngineTurnResult, error)
+	SteerTurn          func(context.Context, pluginapi.EngineTurnSteerRequest, *Host) (pluginapi.EngineTurnSteerResponse, error)
+	CancelTurn         func(context.Context, pluginapi.EngineTurnCancelBody, *Host) error
 }
 
 // EngineTurnRun 封装单次外部引擎回合执行请求与宿主通信客户端，自动绑定 turnId 与 sessionId。
@@ -57,6 +58,14 @@ func (r EngineTurnRun) AskHuman(ctx context.Context, req AskHumanRequest) (AskHu
 // SessionStore 返回绑定当前回合上下文的会话级 KV 存储客户端。
 func (r EngineTurnRun) SessionStore() *SessionKVClient {
 	return &SessionKVClient{host: r.Host, callID: r.Request.TurnID, sessionID: r.Request.SessionID}
+}
+
+// SessionStoreFor 返回绑定当前回合调用上下文但面向指定会话 ID 的 KV 客户端（如 action=="fork" 时读取 SourceSessionID）。
+func (r EngineTurnRun) SessionStoreFor(sessionID string) *SessionKVClient {
+	if sessionID == "" {
+		sessionID = r.Request.SessionID
+	}
+	return &SessionKVClient{host: r.Host, callID: r.Request.TurnID, sessionID: sessionID}
 }
 
 // Store 返回绑定当前回合上下文的插件持久化 KV 存储客户端。
@@ -175,17 +184,20 @@ func (p *peer) execEngineModels(reqCtx context.Context, env pluginapi.Envelope) 
 			}
 			models = append(models, m)
 		}
-		if h.ListCommands != nil {
-			cmds, err := h.ListCommands(ctx, p.host)
-			if err != nil {
-				return nil, mapHandlerError(reqCtx, err)
+		var cmds []pluginapi.EngineSlashCommand
+		if h.ListCommandsForCWD != nil {
+			cmds, err = h.ListCommandsForCWD(ctx, req.CWD, p.host)
+		} else if h.ListCommands != nil {
+			cmds, err = h.ListCommands(ctx, p.host)
+		}
+		if err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		for _, cmd := range cmds {
+			if cmd.EngineID == "" {
+				cmd.EngineID = id
 			}
-			for _, cmd := range cmds {
-				if cmd.EngineID == "" {
-					cmd.EngineID = id
-				}
-				commands = append(commands, cmd)
-			}
+			commands = append(commands, cmd)
 		}
 	}
 	return encodeEngineResult(pluginapi.EngineModelsResponse{Models: models, Commands: commands}, func(raw json.RawMessage) error {

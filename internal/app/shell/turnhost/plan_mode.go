@@ -4,6 +4,7 @@ package turnhost
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"strings"
 	"sync/atomic"
@@ -272,4 +273,25 @@ func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) 
 		}
 	}
 	return state.ComposerModel{}, false
+}
+
+// pushEngineWarningToast 将外部引擎告警规范为单行截断并带去重 ID 的非阻断提示；后台子会话静默记录不弹全局 Toast。
+func pushEngineWarningToast(a *state.App, sessionID, raw string) {
+	if a == nil {
+		return
+	}
+	if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
+		log.Printf("plume: engine warning suppressed for subsession %q: %.200s", sessionID, strings.TrimSpace(raw))
+		return
+	}
+	text := strings.Join(strings.Fields(raw), " ")
+	if text == "" {
+		return
+	}
+	if runes := []rune(text); len(runes) > 180 {
+		text = string(runes[:177]) + "..."
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(text))
+	a.PushToast(ui.Toast{ID: fmt.Sprintf("engine-warn:%s:%08x", sessionID, h.Sum32()), Title: text, Type: "warning"})
 }

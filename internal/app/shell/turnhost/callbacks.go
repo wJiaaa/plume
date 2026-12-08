@@ -373,6 +373,11 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		cp := est
 		d.UpdateAndNotify(func() { d.View.ContextEstimate = &cp })
 	}
+	cb.OnWarning = func(msg string) {
+		if text := strings.TrimSpace(msg); text != "" && d.App != nil {
+			d.UpdateAndNotify(func() { pushEngineWarningToast(d.App, d.SessionID, text) })
+		}
+	}
 }
 
 func upsertCompactionRun(view *state.SessionView, run session.CompactionRun) {

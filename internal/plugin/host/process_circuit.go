@@ -369,3 +369,23 @@ func (h *Host) startAutoPlugin(ctx context.Context, ep *externalPlugin) error {
 	ep.recordCallSuccess(isProbe)
 	return nil
 }
+
+// PluginHasFeature 查询指定外部插件最近一次（当前代际）hello 握手是否宣告某项特性；尚未握手或已升级换代时 known 返回 false。
+func (h *Host) PluginHasFeature(pluginID, feature string) (supported, known bool) {
+	if h == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(feature) == "" {
+		return false, false
+	}
+	h.mu.Lock()
+	ep := h.externals[strings.TrimSpace(pluginID)]
+	h.mu.Unlock()
+	if ep == nil {
+		return false, false
+	}
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.current == nil || ep.helloFeatureGen == "" || ep.helloFeatureGen != ep.current.Generation {
+		return false, false
+	}
+	_, ok := ep.helloFeatures[feature]
+	return ok, true
+}
