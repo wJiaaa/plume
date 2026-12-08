@@ -31,7 +31,27 @@ type sessionMessageHarvest struct {
 	skillNames    []string
 }
 
-func harvestSessionCached(a *state.App, sid, cwd string) *sessionMessageHarvest {
+func sessionScratchRoot(a *state.App, sid string) string {
+	sid = strings.TrimSpace(sid)
+	if a == nil || sid == "" || strings.ContainsAny(sid, `/\`) || sid == "." || sid == ".." {
+		return ""
+	}
+	if a.RT != nil && a.RT.ScratchMgr != nil {
+		if root := strings.TrimSpace(a.RT.ScratchMgr.Root()); root != "" {
+			return filepath.Clean(filepath.Join(root, sid))
+		}
+	}
+	dataDir := strings.TrimSpace(a.DataDir)
+	if dataDir == "" && a.RT != nil {
+		dataDir = strings.TrimSpace(a.RT.DataDir)
+	}
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Clean(filepath.Join(dataDir, "scratch", sid))
+}
+
+func harvestSessionCached(a *state.App, sid, cwd, scratchRoot string) *sessionMessageHarvest {
 	if a == nil || sid == "" || a.Views == nil {
 		return &sessionMessageHarvest{}
 	}
@@ -44,21 +64,21 @@ func harvestSessionCached(a *state.App, sid, cwd string) *sessionMessageHarvest 
 	if last != nil {
 		lastSig = last.Seq*31 + len(last.Text) + len(last.ToolCalls)*7 + len(last.Images)*3 + len(last.FileRefs)*5
 	}
-	sig := fmt.Sprintf("m:%d:l:%d:t:%d:c:%s", len(sv.Messages), lastSig, len(sv.TouchedFiles), cwd)
+	sig := fmt.Sprintf("m:%d:l:%d:t:%d:c:%s:s:%s", len(sv.Messages), lastSig, len(sv.TouchedFiles), cwd, scratchRoot)
 	if a.Panels.StartPane.CacheSessionID == sid && a.Panels.StartPane.CacheSignature == sig {
 		if cached, ok := a.Panels.StartPane.CacheData.(*sessionMessageHarvest); ok && cached != nil {
 			return cached
 		}
 	}
 
-	out := harvestSessionMessages(sv, cwd)
+	out := harvestSessionMessages(sv, cwd, scratchRoot)
 	a.Panels.StartPane.CacheSessionID = sid
 	a.Panels.StartPane.CacheSignature = sig
 	a.Panels.StartPane.CacheData = out
 	return out
 }
 
-func harvestSessionMessages(sv *state.SessionView, cwd string) *sessionMessageHarvest {
+func harvestSessionMessages(sv *state.SessionView, cwd, scratchRoot string) *sessionMessageHarvest {
 	h := &sessionMessageHarvest{}
 	seenDoc := map[string]struct{}{}
 	seenArt := map[string]struct{}{}
@@ -80,7 +100,7 @@ func harvestSessionMessages(sv *state.SessionView, cwd string) *sessionMessageHa
 		*dst = append(*dst, val)
 	}
 	addPath := func(raw string, edited bool) {
-		abs := ResolveAbsPath(raw, cwd)
+		abs := ResolveSessionPath(raw, cwd, scratchRoot)
 		if abs == "" {
 			return
 		}
@@ -110,7 +130,7 @@ func harvestSessionMessages(sv *state.SessionView, cwd string) *sessionMessageHa
 				addUnique(&h.skillNames, seenSkill, sk)
 			}
 			for _, f := range msg.FileRefs {
-				abs := ResolveAbsPath(f.Path, cwd)
+				abs := ResolveSessionPath(f.Path, cwd, scratchRoot)
 				addUnique(&h.uploadFiles, seenUpFile, abs)
 				addPath(abs, false)
 			}

@@ -161,6 +161,54 @@ func attachTodoEnterEffect(card ui.Element, mst *todoCardMotionState, reduced bo
 	ui.OnCleanup(cancel)
 }
 
+type todoFloatSnap struct {
+	visible  bool
+	sid      string
+	top      float32
+	right    float32
+	width    float32
+	listMaxH float32
+}
+
+type todoContentKey struct {
+	sid       string
+	todoSig   string
+	step      todoStepState
+	hasAction bool
+	listMaxH  float32
+}
+
+// TodoPlacement 枚举待办清单卡的唯一合法落位，架构层保证同屏严格互斥（至多显示 1 张）。
+type TodoPlacement uint8
+
+const (
+	TodoPlacementNone TodoPlacement = iota
+	TodoPlacementTranscript
+	TodoPlacementDocked
+	TodoPlacementFloating
+	TodoPlacementInline
+)
+
+// ResolveTodoPlacement 按偏好设置、环境停靠态与实时主列宽唯一判定待办卡归属位。
+func ResolveTodoPlacement(a *state.App, envDocked bool, colWidth float32) TodoPlacement {
+	if a == nil {
+		return TodoPlacementNone
+	}
+	if a.Prefs.TodoInTranscript() {
+		return TodoPlacementTranscript
+	}
+	if envDocked {
+		return TodoPlacementDocked
+	}
+	if colWidth >= TodoFloatMinColumnWidth {
+		return TodoPlacementFloating
+	}
+	if colWidth > 0 {
+		return TodoPlacementInline
+	}
+	return TodoPlacementNone
+}
+
 func clampTodoListMaxH(viewportH, availH float32) float32 {
 	capH := todoCardListMaxHeight
 	if viewportH > 0 {

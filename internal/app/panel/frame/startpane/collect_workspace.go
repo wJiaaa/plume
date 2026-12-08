@@ -11,13 +11,13 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-func collectDocumentsSection(paths []string, cwd string, cb CollectCallbacks) SectionSnapshot {
+func collectDocumentsSection(paths []string, cwd, scratchRoot string, cb CollectCallbacks) SectionSnapshot {
 	if len(paths) == 0 {
 		return SectionSnapshot{ID: SectionDocuments}
 	}
 	items := make([]SectionItem, 0, len(paths))
 	for _, p := range paths {
-		items = append(items, BuildFileItem("doc", p, cwd, "", ToneNeutral, cb.OpenFilePreview))
+		items = append(items, BuildFileItemWithScratch("doc", p, cwd, scratchRoot, "", ToneNeutral, cb.OpenFilePreview))
 	}
 	return SectionSnapshot{
 		ID:         SectionDocuments,
@@ -26,7 +26,7 @@ func collectDocumentsSection(paths []string, cwd string, cb CollectCallbacks) Se
 	}
 }
 
-func collectArtifactsSection(cwd string, plug state.StartPanePluginSnapshot, artifactPaths []string, cb CollectCallbacks) SectionSnapshot {
+func collectArtifactsSection(cwd, scratchRoot string, plug state.StartPanePluginSnapshot, artifactPaths []string, cb CollectCallbacks) SectionSnapshot {
 	var items []SectionItem
 	for _, raw := range plug.PreviewArtifacts {
 		art := raw
@@ -81,7 +81,7 @@ func collectArtifactsSection(cwd string, plug state.StartPanePluginSnapshot, art
 		}
 	}
 	for _, fp := range artifactPaths {
-		items = append(items, BuildFileItem("art", fp, cwd, "", ToneNeutral, cb.OpenFilePreview))
+		items = append(items, BuildFileItemWithScratch("art", fp, cwd, scratchRoot, "", ToneNeutral, cb.OpenFilePreview))
 	}
 	return SectionSnapshot{
 		ID:         SectionArtifacts,
@@ -136,11 +136,11 @@ func collectLinksSection(a *state.App, sid, cwd string, browserLinks []state.Sta
 	}
 }
 
-func collectModifiedFilesSection(a *state.App, sid, cwd string, editedPaths []string, cb CollectCallbacks) SectionSnapshot {
+func collectModifiedFilesSection(a *state.App, sid, cwd, scratchRoot string, editedPaths []string, cb CollectCallbacks) SectionSnapshot {
 	seen := map[string]struct{}{}
 	var items []SectionItem
 	addMod := func(absPath, tag string, tone ItemTone) {
-		abs := ResolveAbsPath(absPath, cwd)
+		abs := ResolveSessionPath(absPath, cwd, scratchRoot)
 		if abs == "" {
 			return
 		}
@@ -148,7 +148,7 @@ func collectModifiedFilesSection(a *state.App, sid, cwd string, editedPaths []st
 			return
 		}
 		seen[abs] = struct{}{}
-		items = append(items, BuildFileItem("mod", abs, cwd, tag, tone, cb.OpenFilePreview))
+		items = append(items, BuildFileItemWithScratch("mod", abs, cwd, scratchRoot, tag, tone, cb.OpenFilePreview))
 	}
 
 	if a != nil && a.AgentRuntime.Workflow.Delivery != nil && sid != "" {
@@ -213,7 +213,7 @@ func gitChangeBadge(ch gitutil.FileChange) (string, ItemTone) {
 	return "M", ToneWarn
 }
 
-func collectUploadsSection(cwd string, images []llm.Content, files []string, cb CollectCallbacks) SectionSnapshot {
+func collectUploadsSection(cwd, scratchRoot string, images []llm.Content, files []string, cb CollectCallbacks) SectionSnapshot {
 	var items []SectionItem
 	for idx, raw := range images {
 		img := raw
@@ -258,7 +258,7 @@ func collectUploadsSection(cwd string, images []llm.Content, files []string, cb 
 		})
 	}
 	for _, fp := range files {
-		items = append(items, BuildFileItem("up-file", fp, cwd, "", ToneNeutral, cb.OpenFilePreview))
+		items = append(items, BuildFileItemWithScratch("up-file", fp, cwd, scratchRoot, "", ToneNeutral, cb.OpenFilePreview))
 	}
 	return SectionSnapshot{
 		ID:         SectionUploads,

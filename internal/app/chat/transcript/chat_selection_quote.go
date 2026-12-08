@@ -380,3 +380,16 @@ func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (
 func hoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
 	return cards.HoverColor(hovered, idle, hover)
 }
+
+func resolveTranscriptStageH(wrapSize ui.Reader[ui.Size], cp *pane.ChatPane, isLegacy bool, legacyPane ui.Element) float32 {
+	if h := wrapSize.Get().Height; h > 0 {
+		return h
+	}
+	if cp != nil && cp.PaneHandle.Valid() {
+		return cp.PaneHandle.Bounds().H
+	}
+	if isLegacy && legacyPane.Valid() {
+		return legacyPane.Bounds().H
+	}
+	return 0
+}

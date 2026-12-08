@@ -32,31 +32,18 @@ const (
 	todoActionHoverDelay            = 1000 * time.Millisecond
 )
 
-type todoFloatSnap struct {
-	visible  bool
-	sid      string
-	top      float32
-	right    float32
-	width    float32
-	listMaxH float32
-}
-
-type todoContentKey struct {
-	sid       string
-	todoSig   string
-	step      todoStepState
-	hasAction bool
-	listMaxH  float32
-}
-
 // HasOpenSessionTodos 报告指定会话是否存在尚未全部完成的待办清单。
 func HasOpenSessionTodos(a *state.App, view *state.SessionView) bool {
 	return workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
-// BuildFloatingTodoCard 在对话列宽 >= 772px 且环境卡片未并排停靠时渲染右上角待办浮卡（对齐 Electron top-3 right-4 w-[320px]）：
-// 同会话从无待办首次出现时以右上角为锚点 150ms 柔和弹出；悬浮环境卡开合时 Top/Right/Width 150ms 平滑让位与归位。
+// BuildFloatingTodoCard 在对话列宽 >= 772px 且环境卡片未并排停靠时渲染右上角待办浮卡（静态宽兼容入口）。
 func BuildFloatingTodoCard(a *state.App, h *Host, view *state.SessionView, colWidth, colHeight float32, p theme.Palette) {
+	BuildFloatingTodoCardLive(a, h, view, func() float32 { return colWidth }, func() float32 { return colHeight }, p)
+}
+
+// BuildFloatingTodoCardLive 订阅主列实时响应式宽/高信号，经 ResolveTodoPlacement 与内联待办卡架构级严格互斥。
+func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn, colHeightFn func() float32, p theme.Palette) {
 	if a == nil {
 		return
 	}
@@ -65,11 +52,17 @@ func BuildFloatingTodoCard(a *state.App, h *Host, view *state.SessionView, colWi
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainChat)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		if a.Prefs.TodoInTranscript() {
-			return todoFloatSnap{}
-		}
+		_ = a.Signals.Watch(kit.DomainLayout)
 		envState := a.EnvCardStateFor(a.Overlays.RenderPane)
-		if (envState != nil && envState.DockedActive) || colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
+		docked := envState != nil && envState.DockedActive
+		cw, ch := float32(0), float32(0)
+		if colWidthFn != nil {
+			cw = colWidthFn()
+		}
+		if colHeightFn != nil {
+			ch = colHeightFn()
+		}
+		if ResolveTodoPlacement(a, docked, cw) != TodoPlacementFloating {
 			return todoFloatSnap{}
 		}
 		sid := ""
@@ -86,7 +79,7 @@ func BuildFloatingTodoCard(a *state.App, h *Host, view *state.SessionView, colWi
 		if envState != nil {
 			envVisible, envH = envState.OverlayVisible, envState.LastCardHeight
 		}
-		return computeFloatingTodoGeom(envVisible, envH, sid, colHeight)
+		return computeFloatingTodoGeom(envVisible, envH, sid, ch)
 	})
 
 	ui.Box().Key("todo-float-slot").Style(
@@ -122,15 +115,33 @@ func BuildDockedTodoCard(a *state.App, h *Host, view *state.SessionView, stageHe
 		func() float32 { return listMaxH }, p)
 }
 
-// BuildInlineTodoCard 在对话列宽 < 772px 时于输入框上方紧凑渲染待办卡片（card 实底、无浮层阴影、底中锚点弹出）。
+// BuildInlineTodoCard 在对话列宽 < 772px 时于输入框上方紧凑渲染待办卡片（静态宽兼容入口）。
 func BuildInlineTodoCard(a *state.App, h *Host, view *state.SessionView, colWidth float32, p theme.Palette) {
+	BuildInlineTodoCardLive(a, h, view, func() float32 { return colWidth }, nil, p)
+}
+
+// BuildInlineTodoCardLive 订阅主列实时响应式宽信号，与右上角浮卡经 ResolveTodoPlacement 严格互斥，并在审批浮层弹出时自动避让。
+func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn func() float32, suppressedFn func() bool, p theme.Palette) {
 	if a == nil {
 		return
 	}
 	mst := &todoCardMotionState{}
 	winSize := ui.Current().Size()
 	buildTodoSlot(a, h, view, mst, "todo-inline-slot", false, 0.5, 1,
-		func() bool { return !a.Prefs.TodoInTranscript() && colWidth > 0 && colWidth < TodoFloatMinColumnWidth },
+		func() bool {
+			_ = a.Signals.Watch(kit.DomainLayout)
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			if suppressedFn != nil && suppressedFn() {
+				return false
+			}
+			envState := a.EnvCardStateFor(a.Overlays.RenderPane)
+			docked := envState != nil && envState.DockedActive
+			cw := float32(0)
+			if colWidthFn != nil {
+				cw = colWidthFn()
+			}
+			return ResolveTodoPlacement(a, docked, cw) == TodoPlacementInline
+		},
 		func() float32 { return clampTodoListMaxH(winSize.Get().Height, todoCardListMaxHeight) }, p)
 }
 
@@ -297,7 +308,7 @@ func buildTodoItemRow(a *state.App, h *Host, c *ui.Context, sid, sessionID strin
 	ui.OnCleanup(stopHover)
 
 	row := ui.Row().Key(fmt.Sprintf("todo-row-%s-%d", sid, idx)).Style(
-		s.Width(s.Fill), s.Padding(5, 4), s.Gap(10), s.Radius(p.RSM), s.Align(s.Center),
+		s.Width(s.Fill), s.Padding(5, 8, 5, 4), s.Gap(10), s.Radius(p.RSM), s.Align(s.Center),
 	)
 	row.OnHover(func(in bool) {
 		hoveredSig.Set(in)
@@ -325,16 +336,9 @@ func buildTodoItemRow(a *state.App, h *Host, c *ui.Context, sid, sessionID strin
 			txtCol = p.Ink
 			weight = theme.WeightMedium
 		}
-		anim.PlumeScrollTextStyled(
-			fmt.Sprintf("todo-txt-%s-%d", sid, idx),
-			it.Content,
-			theme.FontBody,
-			weight,
-			txtCol,
-			hoveredSig,
-			reduced,
-			false,
-			s.Color{},
+		ui.Text(it.Content).Key(fmt.Sprintf("todo-txt-%s-%d", sid, idx)).Style(
+			s.FontSize(theme.FontBody), s.FontWeight(weight), s.TextColor(txtCol),
+			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 		)
 	})
 }

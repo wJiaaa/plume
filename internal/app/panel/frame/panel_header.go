@@ -41,11 +41,6 @@ type panelTopRowMetrics struct {
 // buildPanelTopRowLive 响应式渲染 macOS 顶行里右侧面板上方的标签条与右端操作区：
 // 拖拽调宽与滑行期间仅更新宽度/内边距/透明度和分隔线重绘，零重建保留横向滚动位置与动画连续性。
 func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout) {
-	vibrant := false
-	if c := currentUIContext(); c != nil {
-		vibrant = c.Vibrancy().Peek()
-	}
-	fadeBg := p.WindowOuterColor(vibrant)
 	readF := func(fn func() float32) float32 {
 		if fn != nil {
 			return fn()
@@ -99,7 +94,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
 				).DragWindow().Children(func() {
-					a.buildPanelHeaderControls(p, mode.compact, fadeBg, func() bool { return false })
+					a.buildPanelHeaderControls(p, mode.compact, func() bool { return false })
 				})
 			})
 			return
@@ -140,7 +135,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					_ = a.Signals.Watch(kit.DomainPanel)
 					return !a.Panels.PanelOpen
 				}).Children(func() {
-					a.buildPanelHeaderControls(p, mode.compact, fadeBg, animatingFn)
+					a.buildPanelHeaderControls(p, mode.compact, animatingFn)
 				})
 			})
 		})
@@ -158,7 +153,7 @@ func (a *view) hasAddablePanel(m locales.Messages) bool {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.Color, maxMoving func() bool) {
+func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, maxMoving func() bool) {
 	m := locales.In(currentLocale())
 	reduced := p.Reduced || a.ReduceMotion()
 	scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
@@ -196,13 +191,13 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.
 						multiTab := len(a.Panels.PanelTabs) > 1
 						for idx, tab := range a.Panels.PanelTabs {
 							current := tab.Id == activeID
-							isLast := idx == len(a.Panels.PanelTabs)-1
-							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isLast, scroll, scrollSt, wrapSize, p)
+							isFirst, isLast := idx == 0, idx == len(a.Panels.PanelTabs)-1
+							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isFirst, isLast, scroll, scrollSt, wrapSize, p)
 						}
 					})
 				})
 			})
-			a.buildPanelTabFadeEdges(scrollSt, wrapSize, fadeBg)
+			a.bindPanelTabFadeMask(wrap, scrollSt, wrapSize)
 		})
 
 		ui.Dynamic(func() {

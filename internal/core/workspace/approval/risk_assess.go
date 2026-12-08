@@ -164,7 +164,9 @@ func commandTouchesDataDir(command string, scope workspace.Scope, homeDir string
 		if workspace.IsScratchPath(scope.ScratchDirs, abs) {
 			continue
 		}
-		if workspace.IsDataDirPath(scope.DataDir, abs) || matchesDataDirAlias(expanded, scope.DataDir) || matchesDataDirAlias(abs, scope.DataDir) {
+		if workspace.IsDataDirPath(scope.DataDir, abs) ||
+			tokenTouchesProtectedDataDir(expanded, homeDir, scope.DataDir, scope.ScratchDirs) ||
+			tokenTouchesProtectedDataDir(abs, homeDir, scope.DataDir, scope.ScratchDirs) {
 			return true
 		}
 	}

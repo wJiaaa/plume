@@ -181,7 +181,7 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 								s.Padding(func() s.Edges { return s.Pad(0, metricsMemo.Get().toggleRightPad, 0, 10) }),
 							).Children(func() {
-								a.buildPanelHeaderControls(p, mode.compact, p.Shell, animatingFn)
+								a.buildPanelHeaderControls(p, mode.compact, animatingFn)
 							})
 							return
 						}
@@ -199,7 +199,7 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 								}),
 								s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
 							).Children(func() {
-								a.buildPanelHeaderControls(p, mode.compact, p.Shell, animatingFn)
+								a.buildPanelHeaderControls(p, mode.compact, animatingFn)
 							})
 						})
 					})

@@ -66,9 +66,59 @@ func expandShellHomePrefix(tok, homeDir string) string {
 }
 
 func matchesDataDirAlias(tok, dataDir string) bool {
-	normData := strings.ToLower(filepath.ToSlash(workspace.Canonical(dataDir)))
+	normData := strings.ToLower(strings.TrimRight(filepath.ToSlash(workspace.Canonical(dataDir)), "/"))
 	normTok := strings.ToLower(filepath.ToSlash(tok))
 	return normData != "" && strings.Contains(normTok, normData)
+}
+
+func isPathSegmentBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '"', '\'', '`', ',', ';', ')', ']', '}', '|', '&', '<', '>':
+		return true
+	}
+	return false
+}
+
+// tokenTouchesProtectedDataDir 逐段扫描词元中所有命中 Plume 数据目录的路径片段（支持粘连引号/括号如 Path("...") 与 ~/、$HOME/ 展开）：
+// 仅当全部命中片段均严格落在当前会话允许的 ScratchDirs 且无 .. 越界时才豁免；任意非 scratch DataDir 引用均返回 true 强拦。
+func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []string) bool {
+	canonData := strings.TrimRight(filepath.ToSlash(workspace.Canonical(dataDir)), "/")
+	normData := strings.ToLower(canonData)
+	if normData == "" || strings.TrimSpace(tok) == "" {
+		return false
+	}
+	expanded := tok
+	if homeDir != "" {
+		homeSlash := strings.TrimRight(filepath.ToSlash(homeDir), "/")
+		expanded = strings.ReplaceAll(expanded, "${HOME}/", homeSlash+"/")
+		expanded = strings.ReplaceAll(expanded, "$HOME/", homeSlash+"/")
+		expanded = strings.ReplaceAll(expanded, "~/", homeSlash+"/")
+		expanded = strings.ReplaceAll(expanded, `~\`, homeSlash+"/")
+	}
+	slashTok := filepath.ToSlash(expanded)
+	lowTok := strings.ToLower(slashTok)
+	for offset := 0; offset < len(lowTok); {
+		rel := strings.Index(lowTok[offset:], normData)
+		if rel < 0 {
+			return false
+		}
+		idx := offset + rel
+		afterData := idx + len(normData)
+		if afterData < len(lowTok) && lowTok[afterData] != '/' && !isPathSegmentBoundary(lowTok[afterData]) {
+			offset = afterData
+			continue
+		}
+		end := afterData
+		for end < len(slashTok) && !isPathSegmentBoundary(slashTok[end]) {
+			end++
+		}
+		seg := filepath.FromSlash(slashTok[idx:end])
+		if !workspace.IsScratchPath(scratchDirs, seg) {
+			return true
+		}
+		offset = end
+	}
+	return false
 }
 
 // CommandWriteTargets 提取 shell 命令中明确声明的写目标绝对路径（逐段追踪 cd、递归展开包装器，支持 POSIX 与 PowerShell）。
@@ -283,11 +333,12 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 	if scope.DataDir == "" {
 		return false
 	}
+	homeDir, _ := os.UserHomeDir()
 	for _, abs := range CommandWriteTargets(command, scope.CWD) {
 		if workspace.IsScratchPath(scope.ScratchDirs, abs) {
 			continue
 		}
-		if workspace.IsDataDirPath(scope.DataDir, abs) || matchesDataDirAlias(abs, scope.DataDir) {
+		if workspace.IsDataDirPath(scope.DataDir, abs) || tokenTouchesProtectedDataDir(abs, homeDir, scope.DataDir, scope.ScratchDirs) {
 			return true
 		}
 	}

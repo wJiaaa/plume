@@ -5,16 +5,30 @@ package startpane
 import (
 	"encoding/json"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 var (
-	reHTTPURL      = regexp.MustCompile(`https?://[^\s<>()\[\]"'` + "`" + `\p{Han}，。；：！？、“”‘’（）【】《》]+`)
-	reDollarSkill  = regexp.MustCompile(`(?:^|[\s(（\[【])\$([A-Za-z0-9][A-Za-z0-9_.:/-]{0,63})`)
-	reTrailingPunc = regexp.MustCompile(`[.,;:!?'"）)】》>]+$`)
+	reHTTPURL       = regexp.MustCompile(`https?://[^\s<>()\[\]"'` + "`" + `\p{Han}，。；：！？、“”‘’（）【】《》]+`)
+	reDollarSkill   = regexp.MustCompile(`(?:^|[\s(（\[【])\$([A-Za-z0-9][A-Za-z0-9_.:/-]{0,63})`)
+	reTrailingPunc  = regexp.MustCompile(`[.,;:!?'"）)】》>]+$`)
+	reLineRangeTail = regexp.MustCompile(`:\d+(?:-\d+)?$`)
+	cachedHomeOnce  sync.Once
+	cachedHomeDir   string
 )
+
+func userHomeDirCached() string {
+	cachedHomeOnce.Do(func() {
+		if h, err := os.UserHomeDir(); err == nil {
+			cachedHomeDir = strings.TrimSpace(h)
+		}
+	})
+	return cachedHomeDir
+}
 
 // ExtractURLs 从一段文本或 Markdown 中提取去重后的规范 http(s) URL。
 func ExtractURLs(text string) []string {
@@ -87,6 +101,81 @@ func SplitFileDisplay(filePath, cwd string) (name, dir string) {
 		return name, ""
 	}
 	return name, parent
+}
+
+// SplitFileDisplayWithScratch 优先识别会话 scratch 目录并展示简洁的 `scratch/...` 相对路径，否则回落到 cwd 相对展示。
+func SplitFileDisplayWithScratch(filePath, cwd, scratchRoot string) (name, dir string) {
+	clean := strings.TrimSpace(filePath)
+	if clean == "" {
+		return "", ""
+	}
+	if sr := strings.TrimSpace(scratchRoot); sr != "" && filepath.IsAbs(clean) {
+		if r, err := filepath.Rel(sr, clean); err == nil && r != "." && !strings.HasPrefix(r, "..") {
+			rel := filepath.ToSlash(filepath.Clean(r))
+			name = filepath.Base(rel)
+			parent := filepath.Dir(rel)
+			if parent == "." || parent == "/" || parent == name {
+				return name, "scratch"
+			}
+			return name, "scratch/" + parent
+		}
+	}
+	if rel, ok := trimScratchScheme(clean); ok {
+		rel = filepath.ToSlash(filepath.Clean(rel))
+		name = filepath.Base(rel)
+		parent := filepath.Dir(rel)
+		if parent == "." || parent == "/" || parent == name {
+			return name, "scratch"
+		}
+		return name, "scratch/" + parent
+	}
+	return SplitFileDisplay(clean, cwd)
+}
+
+func trimScratchScheme(raw string) (string, bool) {
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.HasPrefix(lower, "scratch://"):
+		return strings.TrimLeft(raw[len("scratch://"):], "/\\"), true
+	case strings.HasPrefix(lower, "scratch:/"):
+		return strings.TrimLeft(raw[len("scratch:/"):], "/\\"), true
+	default:
+		return "", false
+	}
+}
+
+// ResolveSessionPath 将原始路径（含 `scratch://`、`scratch:/`、`~/` 与 `:from-to` 行区间后缀）统一规范化为物理绝对路径，
+// 确保同一会话内虚拟 scratch URI 与物理绝对路径映射至完全一致的路径键。
+func ResolveSessionPath(path, cwd, scratchRoot string) string {
+	clean := strings.TrimSpace(path)
+	if clean == "" {
+		return ""
+	}
+	if loc := reLineRangeTail.FindStringIndex(clean); loc != nil && loc[0] > 1 {
+		base := clean[:loc[0]]
+		if filepath.Ext(base) != "" || strings.ContainsAny(base, "/\\") {
+			clean = base
+		}
+	}
+	if rel, ok := trimScratchScheme(clean); ok {
+		relClean := filepath.Clean(filepath.FromSlash(rel))
+		if relClean == "" || relClean == "." || relClean == ".." || strings.HasPrefix(relClean, ".."+string(filepath.Separator)) || filepath.IsAbs(relClean) {
+			return ""
+		}
+		if sr := strings.TrimSpace(scratchRoot); sr != "" {
+			return filepath.Clean(filepath.Join(sr, relClean))
+		}
+		return "scratch://" + filepath.ToSlash(relClean)
+	}
+	if strings.HasPrefix(clean, "~/") || clean == "~" {
+		if home := userHomeDirCached(); home != "" {
+			if clean == "~" {
+				return filepath.Clean(home)
+			}
+			return filepath.Clean(filepath.Join(home, clean[2:]))
+		}
+	}
+	return ResolveAbsPath(clean, cwd)
 }
 
 // ResolveAbsPath 若 path 为相对路径且 cwd 非空，拼接为规范绝对路径。

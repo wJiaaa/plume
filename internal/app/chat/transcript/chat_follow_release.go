@@ -8,9 +8,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -100,7 +103,10 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 		settled, pinned := true, false
 		pending := natural - st.ramp.At
 		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
-		if !st.measured || !active || a.ReduceMotion() || pending < 0 || pending > followJumpMax {
+		// 流式输出期间 Markdown 临时块重排导致高度小幅回缩（<=48px）时维持单调高水位防整屏下坠抖动，待输出结束再贴合真实高。
+		if st.measured && live && !a.ReduceMotion() && pending < 0 && -pending <= 48 {
+			pinned = true
+		} else if !st.measured || !active || a.ReduceMotion() || pending < 0 || pending > followJumpMax {
 			st.ramp, st.release, st.catching = display.Spring{At: natural}, natural, false
 			if !output {
 				st.seenLive = false
@@ -344,4 +350,48 @@ func snapReplyMeta(sn transcriptSnap, msgID int) replyRowMeta {
 		}
 	}
 	return replyRowMeta{running: sn.tail.running}
+}
+
+func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
+	if !followSet {
+		return true
+	}
+	if prev.Spring == next.Spring && prev.Duration == next.Duration {
+		return false
+	}
+	if prev.Spring.Duration > 0 && next.Spring.Duration > 0 {
+		return prev.Spring.Duration-next.Spring.Duration >= 15*time.Millisecond || next.Spring.Duration-prev.Spring.Duration >= 15*time.Millisecond
+	}
+	if prev.Spring.Stiffness > 0 && next.Spring.Stiffness > 0 {
+		r := next.Spring.Stiffness / prev.Spring.Stiffness
+		return r > 1.06 || r < 0.94
+	}
+	return true
+}
+
+// buildFloatingApprovalOverlay 将审批/问答卡提升至主对话列底部绝对定位浮动覆盖层（悬于输入区正上方，0px 挤压消息流视口）。
+func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette) {
+	dockHSig, colWFn, maxW, isCompactPad, toolsHost := cp.EnsureComposerDockH(), cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout(), a.host.Tools
+	if toolsHost == nil && a.host.Composer != nil {
+		toolsHost = a.host.Composer.Tools
+	}
+	ui.Show(func() bool {
+		a.watchDomains(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
+		return tools.HasVisibleApprovalBannerFor(a.App, cp)
+	}, func() {
+		ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.ZIndex(35), s.Justify(s.Center),
+			s.Bottom(func() s.Length { return s.Px(dockHSig.Get() + 8) }),
+			s.Dynamic(func() s.Attr {
+				a.watchDomains(kit.DomainLayout)
+				if isCompactPad {
+					return s.Padding(0, 16)
+				}
+				pl, pr := kit.ChatColumnInsets(colWFn(), maxW)
+				return s.Padding(0, pr, 0, pl)
+			}),
+		).PassThrough(true).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, p, cp) })
+		})
+	})
 }

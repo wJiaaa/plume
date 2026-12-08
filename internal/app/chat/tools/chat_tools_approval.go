@@ -112,8 +112,6 @@ func (a *view) hasPendingApprovalForCurrent() bool {
 	}
 	return false
 }
-
-// pendingPlanApprovalForSession 仅在指定会话待处理队首即为计划审批卡时返回该卡片及后续排队数。
 func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingApproval, int) {
 	if a == nil || len(a.Overlays.Approvals) == 0 {
 		return nil, 0
@@ -160,33 +158,38 @@ type approvalBannerKey struct {
 	pluginRev  uint64
 }
 
+// HasVisibleApprovalBannerFor 报告指定窗格当前是否正在展示审批/问答/他话待审卡（供内联待办卡自动避让防堆叠）。
+func HasVisibleApprovalBannerFor(a *state.App, cp *state.ChatPane) bool {
+	return a != nil && len(a.Overlays.Approvals) > 0 && (&view{App: a}).computeApprovalBannerKey(cp, 0).mode != 0
+}
+
+func (a *view) computeApprovalBannerKey(cp *state.ChatPane, plugRev uint64) approvalBannerKey {
+	if len(a.Overlays.Approvals) == 0 {
+		return approvalBannerKey{}
+	}
+	sid, isActive := paneSessionID(a.App, cp), a.IsActivePane(cp)
+	current, other := collectPaneApprovals(a.App, cp, sid, isActive)
+	if len(current) == 0 {
+		if other != nil && isActive && (cp == nil || !cp.IsChild()) {
+			return approvalBannerKey{mode: 1, reqID: other.Req.ID, pluginRev: plugRev}
+		}
+		return approvalBannerKey{}
+	}
+	pa := current[0]
+	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
+		if v := a.ViewForPane(cp); v != nil && len(v.Messages) > 0 {
+			return approvalBannerKey{}
+		}
+	}
+	return approvalBannerKey{mode: 2, reqID: pa.Req.ID, kind: pa.Kind, extraCount: len(current) - 1, srcLabel: approvalSourceLabel(a.App, sid, pa.Req.SessionID), pluginRev: plugRev}
+}
+
 // buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并排除全部可见窗格会话防双屏误报「其他会话待审批」。
 func (a *view) buildApprovalBannerFor(p theme.Palette, cp *state.ChatPane) {
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainChat)
-		plugRev := a.Signals.Watch(kit.DomainPlugins)
-		if len(a.Overlays.Approvals) == 0 {
-			return approvalBannerKey{}
-		}
-		sid, isActive := paneSessionID(a.App, cp), a.IsActivePane(cp)
-		current, other := collectPaneApprovals(a.App, cp, sid, isActive)
-		if len(current) == 0 {
-			if other != nil && isActive && (cp == nil || !cp.IsChild()) {
-				return approvalBannerKey{mode: 1, reqID: other.Req.ID, pluginRev: plugRev}
-			}
-			return approvalBannerKey{}
-		}
-		pa := current[0]
-		if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
-			if v := a.ViewForPane(cp); v != nil && len(v.Messages) > 0 {
-				return approvalBannerKey{}
-			}
-		}
-		return approvalBannerKey{
-			mode: 2, reqID: pa.Req.ID, kind: pa.Kind, extraCount: len(current) - 1,
-			srcLabel: approvalSourceLabel(a.App, sid, pa.Req.SessionID), pluginRev: plugRev,
-		}
+		return a.computeApprovalBannerKey(cp, a.Signals.Watch(kit.DomainPlugins))
 	})
 
 	ui.DynamicOn(targetMemo.Get, func(key approvalBannerKey) {

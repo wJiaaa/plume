@@ -172,6 +172,53 @@ func VerticalFadeMaskWithCutout(topClearFrac, topFadeFrac, bottomFadeFrac float3
 	return ui.LinearGradient{Angle: 180, Stops: stops}
 }
 
+// HorizontalFadeMask 生成横向滚动左右两端 ease-out 真 Alpha 渐隐羽化遮罩（兼容动态毛玻璃且命中 GPU ClipMask 缓存）。
+func HorizontalFadeMask(leftFadeFrac, rightFadeFrac float32) ui.LinearGradient {
+	solid := s.RGB(0, 0, 0)
+	leftFade := max(float32(0), min(float32(0.5), leftFadeFrac))
+	rightFade := max(float32(0), min(float32(0.5), rightFadeFrac))
+	rStart := max(leftFade, 1-rightFade)
+
+	stops := make([]ui.GradientStop, 0, 12)
+	if leftFade > 0.002 {
+		stops = append(stops,
+			ui.GradientStop{Color: s.Transparent, At: 0},
+			ui.GradientStop{Color: solid.Alpha(0.19), At: leftFade * 0.26},
+			ui.GradientStop{Color: solid.Alpha(0.60), At: leftFade * 0.57},
+			ui.GradientStop{Color: solid.Alpha(0.94), At: leftFade * 0.86},
+			ui.GradientStop{Color: solid, At: leftFade},
+		)
+	} else {
+		stops = append(stops, ui.GradientStop{Color: solid, At: 0})
+	}
+	if 1-rStart > 0.002 {
+		span := 1 - rStart
+		stops = append(stops,
+			ui.GradientStop{Color: solid, At: rStart},
+			ui.GradientStop{Color: solid.Alpha(0.94), At: rStart + span*0.14},
+			ui.GradientStop{Color: solid.Alpha(0.60), At: rStart + span*0.43},
+			ui.GradientStop{Color: solid.Alpha(0.19), At: rStart + span*0.74},
+			ui.GradientStop{Color: s.Transparent, At: 1},
+		)
+	} else {
+		stops = append(stops, ui.GradientStop{Color: solid, At: 1})
+	}
+	return ui.LinearGradient{Angle: 90, Stops: stops}
+}
+
+// ApplyHorizontalFadeMask 按视口宽度为横向滚动容器挂载或清除单梯度 GPU 真 Alpha 边缘羽化遮罩。
+// 调用方应仅在离散量化键变化时调用，保证滚动稳态 100% 命中 ClipMask 缓存且完美透出毛玻璃底色。
+func ApplyHorizontalFadeMask(el ui.Element, viewW, leftFadePx, rightFadePx float32) {
+	if !el.Valid() {
+		return
+	}
+	if viewW <= 1 || (leftFadePx <= 0.5 && rightFadePx <= 0.5) {
+		el.Mask()
+		return
+	}
+	el.Mask(ui.Mask{Image: HorizontalFadeMask(max(float32(0), leftFadePx)/viewW, max(float32(0), rightFadePx)/viewW)})
+}
+
 // ApplyVerticalFadeMask 按视口像素高度为滚动容器挂载或清除单梯度 GPU Alpha 边缘虚化/挖空遮罩。
 // 调用方应仅在离散状态键变化时调用，保证滚动期间 100% 命中 ClipMask 缓存。
 func ApplyVerticalFadeMask(el ui.Element, viewH, topClearPx, topFadePx, botFadePx float32) {

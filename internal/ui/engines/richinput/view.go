@@ -25,6 +25,7 @@ type Options struct {
 	Key               string
 	Label             string
 	Placeholder       string
+	PlaceholderFunc   func() string // 可选响应式占位文案（优先于 Placeholder，按列宽与运行态实时切换）
 	FontSize          float32
 	LineHeight        float32
 	CodeFont          string
@@ -238,7 +239,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		rtTheme.Padding = [2]float32{padX, editorMinPadY}
 	}
 	effectivePlaceholder := opts.Placeholder
-	if opts.GhostSuggestion != nil {
+	if opts.GhostSuggestion != nil || opts.PlaceholderFunc != nil {
 		effectivePlaceholder = ""
 	}
 

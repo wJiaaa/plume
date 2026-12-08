@@ -38,7 +38,8 @@ func CollectAllSections(
 	plug state.StartPanePluginSnapshot,
 	cb CollectCallbacks,
 ) []SectionSnapshot {
-	h := harvestSessionCached(a, sid, cwd)
+	scratchRoot := sessionScratchRoot(a, sid)
+	h := harvestSessionCached(a, sid, cwd, scratchRoot)
 	return []SectionSnapshot{
 		BuildPRSection(p, plug.PullRequests, cb.OpenPullRequest, func() {
 			if cb.OpenPullRequest != nil {
@@ -49,11 +50,11 @@ func CollectAllSections(
 		collectSideQuestionsSection(a, sid, cb),
 		collectBgTasksSection(a, sid, cb),
 		collectGoalsSection(a, sid, h.plans, cb),
-		collectDocumentsSection(h.docPaths, cwd, cb),
-		collectArtifactsSection(cwd, plug, h.artifactPaths, cb),
+		collectDocumentsSection(h.docPaths, cwd, scratchRoot, cb),
+		collectArtifactsSection(cwd, scratchRoot, plug, h.artifactPaths, cb),
 		collectLinksSection(a, sid, cwd, plug.BrowserLinks, h.links, cb),
-		collectModifiedFilesSection(a, sid, cwd, h.modifiedPaths, cb),
-		collectUploadsSection(cwd, h.uploadImages, h.uploadFiles, cb),
+		collectModifiedFilesSection(a, sid, cwd, scratchRoot, h.modifiedPaths, cb),
+		collectUploadsSection(cwd, scratchRoot, h.uploadImages, h.uploadFiles, cb),
 		collectSkillsUsedSection(a, h.skillNames, cb),
 	}
 }

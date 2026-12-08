@@ -69,74 +69,96 @@ func (a *view) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) bool {
 	return true
 }
 
-// buildPanelTabFadeEdges 用纯 GPU 渐变叠加条为溢出的标签条左右两端绘制最多 20px 的柔和渐隐，避免 CPU ClipMask 开销。
-func (a *view) buildPanelTabFadeEdges(scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size], fadeBg s.Color) {
-	renderFade := func(key string, atLeft bool, angle float32, widthMemo *ui.Memo[float32]) {
-		edge := s.Right(0)
-		if atLeft {
-			edge = s.Left(0)
-		}
-		ui.Show(func() bool { return widthMemo.Get() > 0.5 }, func() {
-			ui.Box().Key(key).Style(
-				s.Position(s.Absolute), s.Top(0), s.Bottom(0), edge,
-				s.Width(func() s.Length { return s.Px(widthMemo.Get()) }),
-				s.ZIndex(10),
-			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.FillGradient(r, layout.EdgeFadeGradient(fadeBg, angle), 0)
-			})
-		})
-	}
-	renderFade("panel-tabs-fade-left", true, 90, ui.NewMemo(func() float32 {
-		viewW, maxX, curX := wrapSize.Get().Width, scrollSt.MaxX(), scrollSt.X()
-		if viewW <= 1 || maxX <= 1 || curX <= 0.5 {
-			return 0
-		}
-		return min(panelTabFadeWidth, min(viewW/2, curX))
-	}))
-	renderFade("panel-tabs-fade-right", false, 270, ui.NewMemo(func() float32 {
-		viewW, maxX, curX := wrapSize.Get().Width, scrollSt.MaxX(), scrollSt.X()
-		rem := maxX - curX
-		if viewW <= 1 || maxX <= 2 || rem <= 2 {
-			return 0
-		}
-		return min(panelTabFadeWidth, min(viewW/2, rem))
-	}))
+type panelTabFadeMaskKey struct {
+	viewWQ int
+	leftQ  int
+	rightQ int
 }
 
-// revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开右缘渐隐条避免切成半截残影。
-func revealPanelTabInScroll(chip, scroll ui.Element, scrollSt *ui.ScrollState, isLast bool) {
+func quantizeTabFadePx(v float32) int {
+	if v <= 0.5 {
+		return 0
+	}
+	return (int(v+1.5) + 1) &^ 1
+}
+
+// bindPanelTabFadeMask 使用 GPU 真 Alpha 渐变遮罩对横向滚动溢出的标签条两端做柔和羽化，
+// 避免在毛玻璃或异色顶栏上叠加实色补丁造成刺眼纯白切块，并通过离散量化防抖保持 ClipMask 缓存命中。
+func (a *view) bindPanelTabFadeMask(target ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+	maskMemo := ui.NewMemo(func() panelTabFadeMaskKey {
+		viewW, maxX, curX := wrapSize.Get().Width, scrollSt.MaxX(), scrollSt.X()
+		if viewW <= 1 || maxX <= 1 {
+			return panelTabFadeMaskKey{}
+		}
+		var leftPx, rightPx float32
+		if curX > 0.5 {
+			leftPx = min(panelTabFadeWidth, min(viewW/2, curX))
+		}
+		if rem := maxX - curX; maxX > 2 && rem > 2 {
+			rightPx = min(panelTabFadeWidth, min(viewW/2, rem))
+		}
+		if leftPx <= 0.5 && rightPx <= 0.5 {
+			return panelTabFadeMaskKey{}
+		}
+		viewWQ := (int(viewW+2) / 4) * 4
+		if viewWQ < 4 {
+			viewWQ = 4
+		}
+		return panelTabFadeMaskKey{
+			viewWQ: viewWQ,
+			leftQ:  quantizeTabFadePx(leftPx),
+			rightQ: quantizeTabFadePx(rightPx),
+		}
+	})
+	apply := func(k panelTabFadeMaskKey) {
+		layout.ApplyHorizontalFadeMask(target, float32(k.viewWQ), float32(k.leftQ), float32(k.rightQ))
+	}
+	apply(ui.Untrack(maskMemo.Get))
+	ui.Watch(maskMemo.Get, func(next, _ panelTabFadeMaskKey) { apply(next) })
+}
+
+// revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开左右缘渐隐羽化区避免切成半截残影。
+// 返回 false 表示当前尚未完成有效布局测量，调用方可回落到原生 ScrollIntoView。
+func revealPanelTabInScroll(chip, scroll ui.Element, scrollSt *ui.ScrollState, isFirst, isLast bool) bool {
 	if !chip.Valid() || !scroll.Valid() || scrollSt == nil {
-		return
+		return false
 	}
 	sr, cr := scroll.Bounds(), chip.Bounds()
 	if sr.W <= 1 || cr.W <= 1 {
-		return
+		return false
 	}
 	curX, maxX := ui.Untrack(scrollSt.X), ui.Untrack(scrollSt.MaxX)
 	if maxX <= 1 {
-		return
+		return true
+	}
+	if isFirst {
+		if curX > 0.5 {
+			scrollSt.ScrollTo(0, 0)
+		}
+		return true
 	}
 	if isLast {
 		if maxX-curX > 0.5 {
 			scrollSt.ScrollTo(maxX, 0)
 		}
-		return
+		return true
 	}
 	rightPad := panelTabFadeWidth + 4
 	if cr.X+cr.W > sr.X+sr.W-rightPad {
 		delta := (cr.X + cr.W) - (sr.X + sr.W - rightPad)
 		scrollSt.ScrollTo(min(maxX, curX+delta), 0)
-		return
+		return true
 	}
 	leftPad := panelTabFadeWidth + 4
 	if curX > 0.5 && cr.X < sr.X+leftPad {
 		delta := (sr.X + leftPad) - cr.X
 		scrollSt.ScrollTo(max(float32(0), curX-delta), 0)
 	}
+	return true
 }
 
 // buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（窄面板下非激活标签适度收窄优先保障激活标签完整展示）+ 关闭按钮 + 中键关闭。
-func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab, isLast bool, scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size], p theme.Palette) {
+func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab, isFirst, isLast bool, scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size], p theme.Palette) {
 	m := locales.In(currentLocale())
 	label := a.panelTabLabelFor(tab, m)
 	tabID := tab.Id
@@ -184,9 +206,8 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab,
 				didReveal = true
 			}
 			runReveal := func() {
-				if chip.Valid() {
+				if chip.Valid() && !revealPanelTabInScroll(chip, scroll, scrollSt, isFirst, isLast) {
 					chip.ScrollIntoView(ui.ScrollIntoViewOptions{})
-					revealPanelTabInScroll(chip, scroll, scrollSt, isLast)
 				}
 			}
 			if c != nil {

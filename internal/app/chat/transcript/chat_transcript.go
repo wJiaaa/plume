@@ -74,6 +74,7 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 		return transcriptColMetrics{pl, pr, max(minColW, min(maxW, max(minColW, w-pl-pr)))}
 	})
 	wrap, initialMsgIDs := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)), make(map[int]bool, len(view.Messages))
+	wrapSize := wrap.Size()
 	for _, msg := range view.Messages {
 		if msg != nil {
 			initialMsgIDs[msg.Id] = true
@@ -153,7 +154,7 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 			var lastFollow ui.Animation
 			followSet := false
 			setFollowAnim := func(an ui.Animation) {
-				if !followSet || lastFollow.Spring != an.Spring || lastFollow.Duration != an.Duration {
+				if shouldUpdateFollowAnim(followSet, lastFollow, an) {
 					listEl.FollowAnimation(an)
 					lastFollow, followSet = an, true
 				}
@@ -272,13 +273,7 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					if st[0] && a.host.BuildEnvironmentCard != nil {
 						a.host.BuildEnvironmentCard(view, listW.Peek(), p)
 					}
-					stageH := wrap.Bounds().H
-					if stageH <= 0 && cp.PaneHandle.Valid() {
-						stageH = cp.PaneHandle.Bounds().H
-					} else if stageH <= 0 && isLegacy && a.ChatPaneHandle.Valid() {
-						stageH = a.ChatPaneHandle.Bounds().H
-					}
-					cards.BuildFloatingTodoCard(a.App, a.host.Cards, view, listW.Peek(), stageH, p)
+					cards.BuildFloatingTodoCardLive(a.App, a.host.Cards, view, cp.MainColWidthReader(listW.Get), func() float32 { return resolveTranscriptStageH(wrapSize, cp, isLegacy, a.ChatPaneHandle) }, p)
 					a.Overlays.RenderPane = prev
 				})
 			}

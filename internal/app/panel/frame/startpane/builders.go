@@ -95,7 +95,16 @@ func BuildFileItem(
 	tone ItemTone,
 	onOpen func(path string),
 ) SectionItem {
-	name, dir := SplitFileDisplay(absPath, cwd)
+	return BuildFileItemWithScratch(keyPrefix, absPath, cwd, "", statusTag, tone, onOpen)
+}
+
+// BuildFileItemWithScratch 在 BuildFileItem 基础上识别当前会话 scratch 根目录，将副标题简洁展示为 `scratch/...` 且点击直达磁盘路径。
+func BuildFileItemWithScratch(
+	keyPrefix, absPath, cwd, scratchRoot, statusTag string,
+	tone ItemTone,
+	onOpen func(path string),
+) SectionItem {
+	name, dir := SplitFileDisplayWithScratch(absPath, cwd, scratchRoot)
 	if name == "" {
 		name = absPath
 	}

@@ -30,25 +30,97 @@ const (
 
 // ChatPane 封装单个聊天窗格的会话绑定、导航历史、输入框状态与全部窗格级 UI 锚点元素引用。
 type ChatPane struct {
-	ID                  string
-	Mode                PaneMode
-	SessionID           string
-	History             []string
-	HistoryIdx          int
-	StageW              float32
-	StageH              float32
-	PaneHandle          ui.Element
-	PaneRect            ui.Rect
-	TitleMenuHandle     ui.Element
-	Composer            ComposerUIState
-	Child               ChildHooks
-	CollapsedApprovalID string
-	ModelBtnHandle      ui.Element
-	ThinkingBtnHandle   ui.Element
-	PermBtnHandle       ui.Element
-	ContextBtnHandle    ui.Element
-	ProjectPickerHandle ui.Element
-	BranchChipHandle    ui.Element
+	ID                   string
+	Mode                 PaneMode
+	SessionID            string
+	History              []string
+	HistoryIdx           int
+	StageW               float32
+	StageH               float32
+	PaneHandle           ui.Element
+	PaneRect             ui.Rect
+	TitleMenuHandle      ui.Element
+	Composer             ComposerUIState
+	Child                ChildHooks
+	CollapsedApprovalID  string
+	ModelBtnHandle       ui.Element
+	ThinkingBtnHandle    ui.Element
+	PermBtnHandle        ui.Element
+	ContextBtnHandle     ui.Element
+	ProjectPickerHandle  ui.Element
+	BranchChipHandle     ui.Element
+	MainColWidthSig      *ui.Signal[float32]
+	ComposerDockHSig     *ui.Signal[float32]
+	FloatingApprovalHost bool
+}
+
+// EnsureMainColWidth 返回主对话列的响应式宽度信号（供消息流与输入框共用的单一列宽事实源）。
+func (p *ChatPane) EnsureMainColWidth() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.MainColWidthSig == nil {
+		initW := p.StageW
+		if initW <= 0 {
+			initW = p.PaneRect.W
+		}
+		p.MainColWidthSig = ui.NewSignal(initW)
+	}
+	return p.MainColWidthSig
+}
+
+// SetMainColWidth 更新主对话列实时宽度（阈值 0.5px 防抖，仅在 Watch 回调中调用）。
+func (p *ChatPane) SetMainColWidth(w float32) {
+	if p == nil || w <= 0 {
+		return
+	}
+	sig := p.EnsureMainColWidth()
+	if cur := sig.Peek(); cur-w > 0.5 || w-cur > 0.5 {
+		sig.Set(w)
+	}
+}
+
+// MainColWidthReader 返回响应式主对话列宽读取器，未测量首帧时自动回退 fallback。
+func (p *ChatPane) MainColWidthReader(fallback func() float32) func() float32 {
+	sig := p.EnsureMainColWidth()
+	return func() float32 {
+		if sig != nil {
+			if w := sig.Get(); w > 0 {
+				return w
+			}
+		}
+		if fallback != nil {
+			if w := fallback(); w > 0 {
+				return w
+			}
+		}
+		if p != nil && p.StageW > 0 {
+			return p.StageW
+		}
+		return 0
+	}
+}
+
+// EnsureComposerDockH 返回底部输入区总高度的响应式信号（供审批浮动覆盖层精准锚定在输入区正上方）。
+func (p *ChatPane) EnsureComposerDockH() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.ComposerDockHSig == nil {
+		p.ComposerDockHSig = ui.NewSignal(float32(0))
+	}
+	return p.ComposerDockHSig
+}
+
+// SetComposerDockH 更新底部输入区实时高度（阈值 0.5px 防抖）。
+func (p *ChatPane) SetComposerDockH(h float32) {
+	if p == nil || h < 0 {
+		return
+	}
+	sig := p.EnsureComposerDockH()
+	if cur := sig.Peek(); cur-h > 0.5 || h-cur > 0.5 {
+		sig.Set(h)
+	}
 }
 
 // NewChatPane 创建带有稳定标识与默认输入框游标的聊天窗格。

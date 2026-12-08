@@ -58,16 +58,19 @@ func updateSessionFollowAnimation(vp *state.TranscriptViewport, now time.Time) *
 		f.Since = now
 	}
 	f.Amount, f.At, f.LastMaxY = kept+added, now, maxY
-
 	elapsedMs := max(150.0, float64(now.Sub(f.Since))/float64(time.Millisecond))
-	rate := f.Amount / (followFlowTauMs * (1 - math.Exp(-elapsedMs/followFlowTauMs)))
-	lag := max(0.0, float64(maxY-curY))
+	rate, lag := f.Amount/(followFlowTauMs*(1-math.Exp(-elapsedMs/followFlowTauMs))), max(0.0, float64(maxY-curY))
 	omega := min(1.0/followTauMinMs, max(1.0/followTauMaxMs, (3.0*rate)/followChaseLag, (lag-followChaseLag)/followBoost))
-	dur := min(FollowDurMax, max(FollowDurMin, time.Duration(math.Round((2*math.Pi*1.15)/omega))*time.Millisecond))
+	dur := min(FollowDurMax, max(FollowDurMin, time.Duration(math.Round((2*math.Pi*1.15)/omega/10.0)*10.0)*time.Millisecond))
 	f.Anim = ui.Animation{Spring: ui.SpringOptions{Duration: dur}}
-	if !f.ChaseAt.IsZero() && now.Sub(f.ChaseAt) <= 100*time.Millisecond {
-		w := 2 * f.ChaseOmega * 1000
-		f.Anim = ui.Animation{Spring: ui.SpringOptions{Stiffness: w * w, Damping: 2 * w}}
+	if !f.ChaseAt.IsZero() {
+		if age := now.Sub(f.ChaseAt); age <= 300*time.Millisecond {
+			w, wFlow := 2*f.ChaseOmega*1000, (2*math.Pi)/dur.Seconds()
+			if age > 100*time.Millisecond {
+				w += (wFlow - w) * float64(age-100*time.Millisecond) / float64(200*time.Millisecond)
+			}
+			f.Anim = ui.Animation{Spring: ui.SpringOptions{Stiffness: w * w, Damping: 2 * w}}
+		}
 	}
 	return &f.Anim
 }
@@ -79,16 +82,16 @@ type chatPaneStageKey struct {
 }
 
 func (a *view) paneInitialWidth(cp *pane.ChatPane, isLegacy bool, fallback float32) float32 {
-	if cp.StageW > 0 {
+	switch {
+	case cp.StageW > 0:
 		return cp.StageW
-	}
-	if isLegacy && a.ChatSplit.StageW > 0 {
+	case isLegacy && a.ChatSplit.StageW > 0:
 		return a.ChatSplit.StageW
-	}
-	if cp.PaneRect.W > 0 {
+	case cp.PaneRect.W > 0:
 		return cp.PaneRect.W
+	default:
+		return fallback
 	}
-	return fallback
 }
 
 // buildChatPaneFor 为目标 ChatPane 渲染对话卡片：单/双屏空态进欢迎页，子会话模式跳过欢迎大卡直接进对话与输入框。
@@ -229,11 +232,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, m locales.Messages, p the
 		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(p.Accent.Alpha(0.11)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.Accent.Alpha(0.28)), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
 			ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.NoShrink(true))
 			ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
-			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(
-				s.Height(24), s.Padding(0, 10), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(p.Line), theme.HoverAttr(p.Animating),
-				s.Background(hoverColor(stopHovered, p.Card, p.CardHover)),
-			).Label("停止代管").OnHover(stopHovered.Set).OnClick(func() {
+			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(s.Height(24), s.Padding(0, 10), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(p.Line), theme.HoverAttr(p.Animating), s.Background(hoverColor(stopHovered, p.Card, p.CardHover))).Label("停止代管").OnHover(stopHovered.Set).OnClick(func() {
 				if a.host.StopSteward != nil {
 					a.host.StopSteward()
 				}
@@ -285,12 +284,18 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 			envState.DockedActive = shown
 		}
 	})
-
-	// 始终保留稳定的 chat-stage-row -> chat-main-col 容器树，避免切换并排态时消息流与输入框重挂载丢焦点。
 	ui.Row().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
-		ui.Column().Key(paneScopedKey(cp, "chat-main-col")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+		mainCol := ui.Column().Key(paneScopedKey(cp, "chat-main-col")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+		mainColSize := mainCol.Size()
+		cp.FloatingApprovalHost = true
+		cp.EnsureMainColWidth()
+		cp.EnsureComposerDockH()
+		ui.OnCleanup(func() { cp.FloatingApprovalHost = false })
+		ui.Watch(mainColSize.Get, func(sz, _ ui.Size) { cp.SetMainColWidth(sz.Width) })
+		mainCol.Children(func() {
 			a.buildTranscriptFor(sv, cp, p)
 			composer.BuildComposerFor(a.App, a.host.Composer, p, cp)
+			a.buildFloatingApprovalOverlay(cp, p)
 		})
 		ui.Show(dockShownMemo.Get, func() {
 			ui.Row().Key(paneScopedKey(cp, "env-dock-shell")).Style(
@@ -329,14 +334,8 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 // BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
 func BuildFileDropOverlay(key string, p theme.Palette) {
 	m := locales.In(ui.Current().Locale())
-	ui.Box().Key(key).Style(
-		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(50),
-		s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)), theme.MotionAttr(motion.BackdropFadeSpec()),
-	).IgnoreInput(true).Children(func() {
-		ui.Box().Style(
-			s.Padding(7, 16), s.Radius(p.RBtn), s.Background(p.Accent.Mix(s.RGB(0, 0, 0), 0.28)),
-			s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.60)), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}),
-		).Children(func() {
+	ui.Box().Key(key).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(50), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)), theme.MotionAttr(motion.BackdropFadeSpec())).IgnoreInput(true).Children(func() {
+		ui.Box().Style(s.Padding(7, 16), s.Radius(p.RBtn), s.Background(p.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.60)), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)})).Children(func() {
 			ui.Text(m.ChatDropToAttach()).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
 		})
 	})

@@ -62,14 +62,11 @@ func (pc paneComposer) scoped(name string) string {
 	return name
 }
 
-func composerColWidth(stageW float32, outer ui.Element) float32 {
-	if stageW > 0 {
-		return stageW
+func composerLivePlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane, cardW float32) string {
+	if running && (cp == nil || !cp.Child.SteerMode) && cardW > 0 && cardW < 460 {
+		return "正在生成…（Enter 插话 · Esc 停止）"
 	}
-	if outer.Valid() {
-		return outer.Bounds().W
-	}
-	return 0
+	return composerPlaceholderFor(m, running, cp)
 }
 
 func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {

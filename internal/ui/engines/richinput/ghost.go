@@ -24,6 +24,13 @@ func canShowGhostSuggestion(doc *richtext.Document, value *ui.Signal[string], op
 	return doc == nil || doc.Text().Len() == 0
 }
 
+func (o Options) placeholder() string {
+	if o.PlaceholderFunc != nil {
+		return o.PlaceholderFunc()
+	}
+	return o.Placeholder
+}
+
 func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string], opts Options, composing bool) bool {
 	if composing {
 		return false
@@ -37,7 +44,7 @@ func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string],
 	if strings.TrimSpace(opts.ghostSuggestion()) != "" {
 		return true
 	}
-	return opts.GhostSuggestion != nil && strings.TrimSpace(opts.Placeholder) != ""
+	return (opts.GhostSuggestion != nil || opts.PlaceholderFunc != nil) && strings.TrimSpace(opts.placeholder()) != ""
 }
 
 func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts Options, fontSize, lineHeight float32) {
@@ -78,19 +85,18 @@ func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts 
 				).Unselectable()
 			})
 		}, func() {
-			if strings.TrimSpace(opts.Placeholder) == "" {
-				return
-			}
 			lineH := fontSize * lineHeight
-			attr := s.Of(s.FontSize(fontSize), s.LineHeight(lineHeight), s.SingleLine(true))
-			ph := ui.Box().Key(key+"-placeholder").Style(s.Grow(1), s.MinWidth(0), s.Height(lineH))
+			attr := s.Of(s.FontSize(fontSize), s.LineHeight(lineHeight), s.SingleLine(true), s.Ellipsis("…"))
+			ph := ui.Box().Key(key+"-placeholder").Style(s.Grow(1), s.MinWidth(0), s.Height(lineH), s.Overflow(s.Clip))
 			ui.Effect(func() {
 				_ = pal.Get().InkFaint
+				_ = opts.placeholder()
 				ph.Repaint()
 			})
 			ph.Draw(func(painter *ui.Painter, r ui.Rect) {
-				if r.W > 0 {
-					painter.Text(c.ShapeText(opts.Placeholder, attr, r.W), r.X, r.Y, pal.Peek().InkFaint)
+				text := strings.TrimSpace(ui.Untrack(opts.placeholder))
+				if r.W > 0 && text != "" {
+					painter.Text(c.ShapeText(text, attr, r.W), r.X, r.Y, pal.Peek().InkFaint)
 				}
 			})
 		})
