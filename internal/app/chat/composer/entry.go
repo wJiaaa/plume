@@ -132,6 +132,9 @@ func (a *view) hasModelForPane(pc paneComposer) bool {
 
 func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionView, later bool) {
 	sid := pc.sid()
+	if a.guardUnsupportedCompactFor(sid, pc.draft.Input) {
+		return
+	}
 	if pc.cp.IsPopout() {
 		if a.host.SubmitPopoutComposer != nil {
 			a.host.SubmitPopoutComposer(sid, pc.draft.Input, later, func(s string) {
@@ -236,7 +239,7 @@ func BuildComposerAutocompletePopover(a *state.App, h *Host, p theme.Palette) {
 }
 
 func CaptureComposerExpandSnapshot(a *state.App, raw string) (ComposerExpandSnapshot, bool) {
-	return newView(a, nil).captureComposerExpandSnapshot(raw)
+	return newView(a, nil).captureComposerExpandSnapshotForSession(a.CurrentID, raw)
 }
 
 func ClearComposerDraft(a *state.App, h *Host, setText func(string)) {
@@ -296,12 +299,14 @@ func HandleAutocompleteKey(a *state.App, h *Host, key ui.Key, mods ui.Modifiers)
 
 // ApplyAutocompleteFromClick 将点击选中的自动补全项应用到输入框或直接执行内置命令。
 func ApplyAutocompleteFromClick(a *state.App, h *Host, item state.AcItem) {
-	newView(a, h).applyAutocompleteFromClick(item)
+	v := newView(a, h)
+	v.applyAutocompleteFromClickFor(v.composerBinding(state.AnchorPane(a)), item)
 }
 
 // ActiveCommandArgHint 返回当前输入斜杠命令的参数提示（名称、提示文案与是否命中）。
 func ActiveCommandArgHint(a *state.App, h *Host, m locales.Messages) (string, string, bool) {
-	return newView(a, h).activeCommandArgHint(m)
+	v := newView(a, h)
+	return v.activeCommandArgHintFor(m, v.composerBinding(a.ActivePane()))
 }
 
 func InvalidateAutocompleteCaches(a *state.App) {

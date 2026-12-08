@@ -4,22 +4,24 @@ package modelmenu
 import (
 	"testing"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/state"
-	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
 func newEngineLockTestApp() *state.App {
+	lockedCaps := pluginapi.EngineCapabilities{SessionLock: true}
 	a := &state.App{
 		Models: []state.ComposerModel{
 			{Id: "magpie/claude-sonnet", ProviderID: "magpie", Provider: "Magpie", ModelID: "claude-sonnet", Name: "Claude Sonnet"},
 			{Id: "magpie/gpt-5", ProviderID: "magpie", Provider: "Magpie", ModelID: "gpt-5", Name: "GPT-5"},
-			{Id: "eng-com-plumeai-acp-antigravity/gemini-4", ProviderID: "eng-com-plumeai-acp-antigravity", Provider: "Antigravity (ACP)", ModelID: "gemini-4", Name: "Gemini 4", Route: llm.ProviderRoutePluginEngine, ManagedBy: "com.plumeai.acp"},
-			{Id: "eng-com-plumeai-acp-antigravity/claude-opus", ProviderID: "eng-com-plumeai-acp-antigravity", Provider: "Antigravity (ACP)", ModelID: "claude-opus", Name: "Claude Opus", Route: llm.ProviderRoutePluginEngine, ManagedBy: "com.plumeai.acp"},
-			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex", Name: "GPT-5 Codex", Route: llm.ProviderRoutePluginEngine, ManagedBy: "com.plumeai.codex"},
-			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex-mini", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex-mini", Name: "GPT-5 Codex Mini", Route: llm.ProviderRoutePluginEngine, ManagedBy: "com.plumeai.codex"},
+			{Id: "eng-com-plumeai-acp-antigravity/gemini-4", ProviderID: "eng-com-plumeai-acp-antigravity", Provider: "Antigravity (ACP)", ModelID: "gemini-4", Name: "Gemini 4", ManagedBy: "com.plumeai.acp", PluginID: "com.plumeai.acp", AgentID: "antigravity", EngineCaps: lockedCaps},
+			{Id: "eng-com-plumeai-acp-antigravity/claude-opus", ProviderID: "eng-com-plumeai-acp-antigravity", Provider: "Antigravity (ACP)", ModelID: "claude-opus", Name: "Claude Opus", ManagedBy: "com.plumeai.acp", PluginID: "com.plumeai.acp", AgentID: "antigravity", EngineCaps: lockedCaps},
+			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex", Name: "GPT-5 Codex", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
+			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex-mini", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex-mini", Name: "GPT-5 Codex Mini", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 		},
 		Gateway: magpie.Gateway{DefaultModel: "claude-sonnet"},
 	}
@@ -166,5 +168,96 @@ func TestStartedSessionWithUninstalledEngineDoesNotDeadlock(t *testing.T) {
 	ChooseModel(a, nil, 4)
 	if got, _ := ModelForSession(a, nil, "s-orphan"); got.Id != a.Models[4].Id {
 		t.Fatalf("原引擎卸载后应允许切到可用模型，got=%q", got.Id)
+	}
+}
+
+func TestExternalEngineWithoutSessionLockRemainsUnlocked(t *testing.T) {
+	a := newEngineLockTestApp()
+	a.Models = append(a.Models, state.ComposerModel{
+		Id:         "eng-stateless/fast",
+		ProviderID: "eng-stateless",
+		Provider:   "Stateless Engine",
+		ModelID:    "fast",
+		Name:       "Fast",
+		PluginID:   "com.vendor.stateless",
+		AgentID:    "stateless",
+		EngineCaps: pluginapi.EngineCapabilities{SessionLock: false},
+	})
+	statelessIdx := len(a.Models) - 1
+	a.Sessions = []session.Summary{{ID: "s-free", Model: a.Models[statelessIdx].Id, MessageCount: 3}}
+	a.CurrentID = "s-free"
+	a.Composer.Panes.Primary.SessionID = "s-free"
+	a.ModelIdx = statelessIdx
+
+	v := &view{App: a}
+	if lock := v.sessionEngineLockFor("s-free"); lock.Locked {
+		t.Fatalf("未声明 SessionLock 的外部引擎不应锁定会话，got=%+v", lock)
+	}
+	ChooseModel(a, nil, 0)
+	if got, _ := ModelForSession(a, nil, "s-free"); got.Id != a.Models[0].Id {
+		t.Fatalf("无锁外部引擎会话应允许切回原生模型，got=%q", got.Id)
+	}
+	// 已有原生会话也允许切入无锁外部引擎，但仍拦截声明了 SessionLock 的引擎。
+	ChooseModel(a, nil, statelessIdx)
+	if got, _ := ModelForSession(a, nil, "s-free"); got.Id != a.Models[statelessIdx].Id {
+		t.Fatalf("已有原生会话应允许切入未声明 SessionLock 的外部引擎，got=%q", got.Id)
+	}
+}
+
+func TestStartedPluginEngineSeparatesDistinctAgentsUnderSamePlugin(t *testing.T) {
+	lockedCaps := pluginapi.EngineCapabilities{SessionLock: true}
+	a := newEngineLockTestApp()
+	a.Models = append(a.Models, state.ComposerModel{
+		Id:         "eng-com-plumeai-acp-claude/sonnet",
+		ProviderID: "eng-com-plumeai-acp-claude",
+		Provider:   "Claude (ACP)",
+		ModelID:    "sonnet",
+		Name:       "Sonnet",
+		PluginID:   "com.plumeai.acp",
+		AgentID:    "claude",
+		EngineCaps: lockedCaps,
+	})
+	claudeIdx := len(a.Models) - 1
+	a.Sessions = []session.Summary{{ID: "s-agy-agent", Model: a.Models[2].Id, MessageCount: 2}}
+	a.CurrentID = "s-agy-agent"
+	a.Composer.Panes.Primary.SessionID = "s-agy-agent"
+	a.ModelIdx = 2
+
+	// 同一 PluginID（com.plumeai.acp）下不同 AgentID（antigravity vs claude）必须隔离锁定。
+	ChooseModel(a, nil, claudeIdx)
+	if got, _ := ModelForSession(a, nil, "s-agy-agent"); got.Id != a.Models[2].Id {
+		t.Fatalf("同插件不同 AgentID 不得跨引擎切换，got=%q", got.Id)
+	}
+	// 同 PluginID 且同 AgentID 允许切换。
+	ChooseModel(a, nil, 3)
+	if got, _ := ModelForSession(a, nil, "s-agy-agent"); got.Id != a.Models[3].Id {
+		t.Fatalf("同插件同 AgentID 应允许切换模型，got=%q", got.Id)
+	}
+}
+
+func TestStartedSessionAutoUnlocksAfterPluginUninstall(t *testing.T) {
+	a := newEngineLockTestApp()
+	a.Sessions = []session.Summary{{ID: "s-codex-live", Model: a.Models[4].Id, MessageCount: 4}}
+	a.CurrentID = "s-codex-live"
+	a.Composer.Panes.Primary.SessionID = "s-codex-live"
+	a.ModelIdx = 4
+
+	v := &view{App: a}
+	if lock := v.sessionEngineLockFor("s-codex-live"); !lock.Locked || !lock.IsPlugin || lock.AgentID != "codex" || lock.PluginID != "com.plumeai.codex" {
+		t.Fatalf("卸载前应锁定在 Codex 引擎，got=%+v", lock)
+	}
+
+	// 模拟卸载 Codex 插件：将其模型从候选目录移除，并刷新主会话下标。
+	a.Models = a.Models[:4]
+	SyncSessionModelAndEffortOnSwitch(a, nil)
+
+	lockAfter := v.sessionEngineLockFor("s-codex-live")
+	if lockAfter.Locked {
+		t.Fatalf("绑定插件卸载后主会话应自动解锁，got=%+v", lockAfter)
+	}
+	// 解锁后用户可显式改选其他可用引擎（Antigravity）或原生模型。
+	ChooseModel(a, nil, 2)
+	if got, _ := ModelForSession(a, nil, "s-codex-live"); got.Id != a.Models[2].Id || a.ModelIdx != 2 {
+		t.Fatalf("卸载解锁后应允许显式改选 Antigravity，got=%q ModelIdx=%d", got.Id, a.ModelIdx)
 	}
 }

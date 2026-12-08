@@ -10,7 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/llm"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -18,10 +18,39 @@ import (
 
 // sessionEngineLock 描述指定会话在当前状态下的跨引擎切换约束。
 type sessionEngineLock struct {
-	Locked       bool   // 仅在会话已有消息且当前绑定模型可用时为 true
-	IsPlugin     bool   // true 表示锁定在单个外部插件引擎内；false 表示锁定在原生模型集合内
-	ProviderID   string // 锁定的外部引擎 ProviderID（IsPlugin=true 时有效）
+	Locked       bool   // 仅在会话已有消息且当前绑定模型可用且受锁定时为 true
+	IsPlugin     bool   // true 表示锁定在单个外部插件引擎内；false 表示锁定在宿主原生模型集合内
+	PluginID     string // 锁定的外部引擎 PluginID（空时回落 ManagedBy）
+	AgentID      string // 锁定的外部引擎 AgentID
+	ProviderID   string // 锁定的外部引擎 ProviderID（无 AgentID 时作兜底区分）
 	ProviderName string // 用于 UI 提示的外部引擎名称
+}
+
+func externalEngineIdentity(m state.ComposerModel) (pluginID, agentID, providerID string) {
+	return cmp.Or(strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ManagedBy)),
+		strings.TrimSpace(m.AgentID),
+		strings.TrimSpace(m.ProviderID)
+}
+
+func (l sessionEngineLock) matchesExternalEngine(m state.ComposerModel) bool {
+	if !enginecaps.IsExternalEngine(m) {
+		return false
+	}
+	pluginID, agentID, providerID := externalEngineIdentity(m)
+	if l.PluginID != "" || l.AgentID != "" {
+		if l.PluginID != "" && pluginID != l.PluginID {
+			return false
+		}
+		if l.AgentID != "" && agentID != l.AgentID {
+			return false
+		}
+		// 同插件暴露多个独立引擎且未填写 AgentID 时，用 ProviderID 兜底区分。
+		if l.AgentID == "" && l.ProviderID != "" && providerID != "" && providerID != l.ProviderID {
+			return false
+		}
+		return true
+	}
+	return l.ProviderID != "" && providerID == l.ProviderID
 }
 
 // Allows 判断目标模型是否允许在当前会话的锁定约束下使用。
@@ -30,9 +59,9 @@ func (l sessionEngineLock) Allows(m state.ComposerModel) bool {
 		return true
 	}
 	if l.IsPlugin {
-		return m.Route == llm.ProviderRoutePluginEngine && m.ProviderID == l.ProviderID
+		return l.matchesExternalEngine(m)
 	}
-	return m.Route != llm.ProviderRoutePluginEngine
+	return !enginecaps.SupportsSessionLock(m)
 }
 
 // sessionHasStarted 判断目标会话（或空白页草稿）是否已产生消息，未发过消息的新会话不施加引擎锁定。
@@ -51,15 +80,16 @@ func (a *view) sessionHasStarted(sessionID string) bool {
 
 // sessionEngineLockFor 解析目标会话当前的引擎锁定策略：
 // - 未产生消息的新会话不锁定，原生模型与外部引擎可自由选择；
-// - 已有消息的外部引擎会话仅允许在同一外部引擎内切换模型；
-// - 已有消息的原生模型会话仅允许在原生模型之间切换，禁止中途切入外部引擎；
-// - 若原绑定模型已不可用（如插件被卸载），解除锁定避免会话卡死。
+// - 若原绑定模型已不在候选列表（如插件已卸载），自动解锁允许用户显式改选；
+// - 已有消息且要求 SessionLock 的外部引擎会话仅允许在同一外部引擎内切换模型；
+// - 未声明 SessionLock 的外部引擎会话不锁定；
+// - 已有消息的原生模型会话仅允许留在原生模型或无锁引擎，禁止中途切入要求 SessionLock 的外部引擎。
 func (a *view) sessionEngineLockFor(sessionID string) sessionEngineLock {
 	if !a.sessionHasStarted(sessionID) {
 		return sessionEngineLock{}
 	}
 	if explicitID := a.explicitSessionModelIDFor(sessionID); explicitID != "" && a.ModelIndexByID(explicitID) < 0 {
-		// 原绑定模型已下线或对应插件已卸载，不按回退默认模型施加锁定，避免会话卡死。
+		// 原绑定模型已下线或对应插件已卸载，不按回退默认模型施加锁定，允许用户显式改选。
 		return sessionEngineLock{}
 	}
 	curIdx := a.modelIndexForSession(sessionID)
@@ -67,12 +97,18 @@ func (a *view) sessionEngineLockFor(sessionID string) sessionEngineLock {
 		return sessionEngineLock{}
 	}
 	cur := a.Models[curIdx]
-	if cur.Route == llm.ProviderRoutePluginEngine {
+	if enginecaps.IsExternalEngine(cur) {
+		if !enginecaps.SupportsSessionLock(cur) {
+			return sessionEngineLock{}
+		}
+		pluginID, agentID, providerID := externalEngineIdentity(cur)
 		return sessionEngineLock{
 			Locked:       true,
 			IsPlugin:     true,
-			ProviderID:   cur.ProviderID,
-			ProviderName: cmp.Or(strings.TrimSpace(cur.Provider), cur.ProviderID),
+			PluginID:     pluginID,
+			AgentID:      agentID,
+			ProviderID:   providerID,
+			ProviderName: cmp.Or(strings.TrimSpace(cur.Provider), agentID, providerID),
 		}
 	}
 	return sessionEngineLock{Locked: true}

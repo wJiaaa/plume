@@ -14,6 +14,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -40,9 +41,13 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 	if view == nil || len(view.Messages) == 0 {
 		return state.ContextUsageInfo{}, false
 	}
-	model, _ := a.contextTargetModel(sessionID)
+	model, hasModel := a.contextTargetModel(sessionID)
+	if hasModel && !enginecaps.SupportsContextEstimate(model) {
+		return state.ContextUsageInfo{}, false
+	}
+	isExternal := hasModel && enginecaps.IsExternalEngine(model)
 	winTotal := model.ContextTokens
-	if (model.Route == llm.ProviderRoutePluginEngine || winTotal <= 0) && view.ContextEstimate != nil && view.ContextEstimate.WindowTokens > 0 {
+	if (isExternal || winTotal <= 0) && view.ContextEstimate != nil && view.ContextEstimate.WindowTokens > 0 {
 		winTotal = view.ContextEstimate.WindowTokens
 	}
 	if winTotal <= 0 {
@@ -58,14 +63,14 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 	if lastUsage != nil && !compactedAfterUsage {
 		extra := 0
 		for i := lastUsageIdx + 1; i < len(view.Messages); i++ {
-			if model.Route == llm.ProviderRoutePluginEngine && view.ContextEstimate != nil && view.ContextEstimate.At > 0 && view.Messages[i].CreatedAt.UnixMilli() <= view.ContextEstimate.At {
+			if isExternal && view.ContextEstimate != nil && view.ContextEstimate.At > 0 && view.Messages[i].CreatedAt.UnixMilli() <= view.ContextEstimate.At {
 				continue
 			}
 			extra += chatrun.EstimateTokens(view.Messages[i].Text)
 		}
 		// 外部引擎单回合可能含多次工具调用，Usage.Total 为整轮累计消耗，实时上下文水位以 ContextEstimate 为准。
 		used = lastUsage.Total + extra
-		if model.Route == llm.ProviderRoutePluginEngine && estTotal > 0 {
+		if isExternal && estTotal > 0 {
 			used = estTotal + extra
 		}
 		segments, measured = mergePostUsageDelta(segments, extra), true
@@ -276,11 +281,6 @@ func (a *view) userInputHistoryFor(view *state.SessionView) []composerHistoryEnt
 		out = append(out, composerHistoryEntry{Text: t, Attachments: atts})
 	}
 	return out
-}
-
-// activeCommandArgHint 在输入行首已构成无参数 /命令且该命令声明了 argument-hint 时返回提示内容。
-func (a *view) activeCommandArgHint(m locales.Messages) (string, string, bool) {
-	return a.activeCommandArgHintFor(m, a.composerBinding(a.ActivePane()))
 }
 
 func (a *view) activeCommandArgHintFor(m locales.Messages, pc paneComposer) (string, string, bool) {

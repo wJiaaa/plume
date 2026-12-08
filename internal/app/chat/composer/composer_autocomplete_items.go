@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/nativeui"
@@ -294,7 +295,9 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		if q == "" || strings.Contains("浏览本机文件browse local files file", lq) || strings.Contains(strings.ToLower(m.AcBrowseFilesTitle()), lq) {
 			out = append(out, state.AcItem{Id: "pick-local-file", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindPickFile, Title: m.AcBrowseFilesTitle(), Subtitle: m.AcBrowseFilesSubtitle(), Icon: icons.Paperclip})
 		}
-		out = appendAtCompactItem(out, m, q)
+		if model, ok := a.contextTargetModel(sid); !ok || enginecaps.SupportsCompact(model) {
+			out = appendAtCompactItem(out, m, q)
+		}
 		return a.appendAtSkillAcItems(ac, out, m, q)
 	}
 	return nil

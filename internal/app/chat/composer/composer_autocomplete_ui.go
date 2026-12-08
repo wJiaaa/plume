@@ -3,6 +3,8 @@ package composer
 
 import (
 	"cmp"
+	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -12,8 +14,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/commands"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -48,44 +50,25 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 	return false
 }
 
-func completionInsertText(item state.AcItem) string {
-	if item.Insert != "" {
-		return item.Insert
-	}
-	switch item.Kind {
-	case state.AcKindClear:
-		return "/clear"
-	case state.AcKindManage:
-		return "/commands"
-	}
-	return ""
-}
-
-func itemCommandName(item state.AcItem) string {
-	if item.CommandName != "" {
-		return item.CommandName
-	}
-	switch item.Kind {
-	case state.AcKindClear:
-		return "clear"
-	case state.AcKindManage:
-		return "commands"
-	}
-	return ""
-}
-
 func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.ComposerTrigger, item state.AcItem) {
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	plain := pc.draft.ComposerField.PlainText()
 	n := utf8.RuneCountInString(plain)
 	start := min(max(trig.StartRune, 0), n)
 	end := min(max(trig.EndRune, start), n)
-	rep := completionInsertReplacement(plain, end, completionInsertText(item))
+	insert := item.Insert
+	if insert == "" {
+		if item.Kind == state.AcKindClear {
+			insert = "/clear"
+		} else if item.Kind == state.AcKindManage {
+			insert = "/commands"
+		}
+	}
+	rep := completionInsertReplacement(plain, end, insert)
 	cur := start + utf8.RuneCountInString(rep)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, rep, cur, &pc.draft.Input)
 	a.syncDraftCrossWindow(pc)
-	nextPlain := pc.draft.ComposerField.PlainText()
-	if nextTrig := ParseComposerTrigger(nextPlain, cur); nextTrig.Kind != state.TriggerNone {
+	if nextTrig := ParseComposerTrigger(pc.draft.ComposerField.PlainText(), cur); nextTrig.Kind != state.TriggerNone {
 		pc.ac.Dismissed = nextTrig
 	}
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
@@ -95,8 +78,7 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	n := utf8.RuneCountInString(pc.draft.ComposerField.PlainText())
 	start := min(max(trig.StartRune, 0), n)
-	end := min(max(trig.EndRune, start), n)
-	pc.draft.ComposerField.ReplacePlainRange(start, end, "", start, &pc.draft.Input)
+	pc.draft.ComposerField.ReplacePlainRange(start, min(max(trig.EndRune, start), n), "", start, &pc.draft.Input)
 	a.syncDraftCrossWindow(pc)
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
@@ -113,8 +95,14 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	}
 	// Tab 始终仅补全填词（除本机文件选择动作外），不直接触发发送或内置命令动作。
 	if key != ui.KeyTab && (item.Kind == state.AcKindClear || item.Kind == state.AcKindManage || item.Kind == state.AcKindCommand) {
+		cmdName := item.CommandName
+		if cmdName == "" && item.Kind == state.AcKindClear {
+			cmdName = "clear"
+		} else if cmdName == "" && item.Kind == state.AcKindManage {
+			cmdName = "commands"
+		}
 		entries := a.slashCommandEntriesFor(pc.sid(), locales.In(i18n.Locale()), ac.Commands)
-		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok && strings.EqualFold(resolved.Name, itemCommandName(item)) {
+		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok && strings.EqualFold(resolved.Name, cmdName) {
 			ac.Dismissed = trig
 			pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 			a.submitComposerForPane(pc, a.ViewForPane(pc.cp), false)
@@ -124,9 +112,16 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	a.applyAutocompleteInsertRichFor(pc, trig, item)
 }
 
-// slashCommandEntriesFor 汇总内置、磁盘、内置插件与当前活动外部引擎暴露的斜杠命令（按小写名称去重）。
+// slashCommandEntriesFor 汇总内置、磁盘、内置插件与当前活动外部引擎暴露的斜杠命令（按能力矩阵过滤并按小写名称去重）。
 func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
+	targetSID := cmp.Or(sessionID, a.CurrentID)
+	model, hasModel := a.contextTargetModel(targetSID)
 	all := kit.SlashCommandEntries(m, disk)
+	if hasModel && !enginecaps.SupportsCompact(model) {
+		all = slices.DeleteFunc(all, func(e commands.Entry) bool {
+			return e.Action == commands.ActionCompact || strings.EqualFold(strings.TrimSpace(e.Name), "compact")
+		})
+	}
 	if a.RT != nil && a.RT.Plugins != nil {
 		if extra := a.RT.Plugins.SlashCommands(m); len(extra) > 0 {
 			seen := make(map[string]struct{}, len(all))
@@ -141,22 +136,36 @@ func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk
 			}
 		}
 	}
-	if a.host.EngineSlashCommands != nil {
-		targetSID := cmp.Or(sessionID, a.CurrentID)
-		if model, ok := a.contextTargetModel(targetSID); ok && model.Route == llm.ProviderRoutePluginEngine {
-			raw := a.host.EngineSlashCommands(targetSID, model.ProviderID, model.ManagedBy)
-			specs := make([]kit.EngineSlashCommandSpec, len(raw))
-			for i, e := range raw {
-				specs[i] = kit.EngineSlashCommandSpec{Name: e.Name, Description: e.Description, ArgumentHint: e.ArgumentHint}
-			}
-			all = kit.MergeEngineSlashCommands(all, model.Provider, specs)
+	if a.host.EngineSlashCommands != nil && hasModel && enginecaps.IsExternalEngine(model) && enginecaps.SupportsCWDCommands(model) {
+		raw := a.host.EngineSlashCommands(targetSID, model.ProviderID, cmp.Or(model.PluginID, model.ManagedBy))
+		specs := make([]kit.EngineSlashCommandSpec, len(raw))
+		for i, e := range raw {
+			specs[i] = kit.EngineSlashCommandSpec{Name: e.Name, Description: e.Description, ArgumentHint: e.ArgumentHint}
 		}
+		all = kit.MergeEngineSlashCommands(all, model.Provider, specs)
 	}
 	return all
 }
 
-func (a *view) applyAutocompleteFromClick(item state.AcItem) {
-	a.applyAutocompleteFromClickFor(a.composerBinding(state.AnchorPane(a.App)), item)
+// guardUnsupportedCompactFor 在当前目标模型不支持 Compact 能力时拦截手敲 /compact 或 @compact 并弹出明确提示。
+func (a *view) guardUnsupportedCompactFor(sessionID, raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	inv, isSlash := commands.ParseInvocation(trimmed)
+	_, isAt := commands.ParseAtCompactCommand(trimmed)
+	if !(isSlash && inv.Trigger == '/' && inv.Name == "compact") && !isAt {
+		return false
+	}
+	model, ok := a.contextTargetModel(cmp.Or(sessionID, a.CurrentID))
+	if !ok || enginecaps.SupportsCompact(model) {
+		return false
+	}
+	name := cmp.Or(strings.TrimSpace(model.Provider), strings.TrimSpace(model.Name), model.Id)
+	msg := fmt.Sprintf("当前引擎 %s 不支持 /compact 上下文压缩", name)
+	if loc := strings.ToLower(strings.TrimSpace(i18n.Locale())); loc != "" && !strings.HasPrefix(loc, "zh") {
+		msg = fmt.Sprintf("Current engine %s does not support /compact", name)
+	}
+	a.PushToast(ui.Toast{Title: msg, Type: "warning"})
+	return true
 }
 
 func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem) {
@@ -183,11 +192,10 @@ func (a *view) dismissAc(ac *state.ComposerAutocompleteState) {
 }
 
 func (a *view) resolveAcPopoverPane() paneComposer {
-	pc := a.composerBinding(state.AnchorPane(a.App))
-	if !pc.ac.Open && a.Composer.Ac.Open {
-		pc = a.composerBinding(a.ActivePane())
+	if pc := a.composerBinding(state.AnchorPane(a.App)); pc.ac.Open || !a.Composer.Ac.Open {
+		return pc
 	}
-	return pc
+	return a.composerBinding(a.ActivePane())
 }
 
 func (a *view) resolveAcAnchorEl(pc paneComposer) ui.Element {
@@ -200,12 +208,19 @@ func (a *view) resolveAcAnchorEl(pc paneComposer) ui.Element {
 	return ui.Element{}
 }
 
+func (a *view) bindAcCardEscape(pc paneComposer, ac *state.ComposerAutocompleteState) func(ui.Element) {
+	return func(card ui.Element) {
+		ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
+			card.OverlayShortcut(0, ui.KeyEscape, func() { a.dismissAc(ac) })
+		})
+	}
+}
+
 func (a *view) buildComposerAutocompletePopover(p theme.Palette) {
-	openMemo := ui.NewMemo(func() bool {
+	ui.Show(ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
 		return a.resolveAcPopoverPane().ac.Open
-	})
-	ui.Show(openMemo, func() {
+	}), func() {
 		kindMemo := ui.NewMemo(func() state.ComposerTriggerKind {
 			a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
 			return a.resolveAcPopoverPane().ac.Trigger.Kind
@@ -231,10 +246,8 @@ func (a *view) buildSlashCommandMenuPopover(p theme.Palette) {
 			return
 		}
 		m, anchorEl, popWidth := locales.In(c.Locale()), a.resolveAcAnchorEl(pc), kit.CommandMenuDefaultWidth
-		if anchorEl.Valid() {
-			if bw := anchorEl.Bounds().W; bw > 0 {
-				popWidth = min(bw, kit.CommandMenuMaxWidth)
-			}
+		if anchorEl.Valid() && anchorEl.Bounds().W > 0 {
+			popWidth = min(anchorEl.Bounds().W, kit.CommandMenuMaxWidth)
 		}
 		ac.MenuWidth = min(popWidth, max(float32(160), winSize.Get().Width-kit.PopoverEdgeMargin*2))
 		ac.MenuViewH = kit.CommandMenuMaxHeight - 82
@@ -246,11 +259,7 @@ func (a *view) buildSlashCommandMenuPopover(p theme.Palette) {
 			ShowGroups: ac.Trigger.Query == "", Active: ac.Active, ScrollState: ac.EnsureScroll(), HandleEscape: true,
 			Items:   ac.SlashCommandMenuItems(func(id string) string { return pc.scoped("ac-item-" + id) }),
 			OnClose: func() { a.dismissAc(ac) },
-			OnCard: func(card ui.Element) {
-				ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
-					card.OverlayShortcut(0, ui.KeyEscape, func() { a.dismissAc(ac) })
-				})
-			},
+			OnCard:  a.bindAcCardEscape(pc, ac),
 			OnHover: func(idx int) {
 				if idx >= 0 && idx < len(ac.Items) && ac.Active != idx {
 					ac.Active = idx
@@ -272,10 +281,8 @@ func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 	headerTitle, popWidth, maxH := m.AcHeaderRefs(), float32(340), float32(280)
 	if ac.Trigger.Kind == state.TriggerDollar {
 		headerTitle, maxH = m.AcGroupSkills(), 340
-		if anchorEl.Valid() {
-			if bw := anchorEl.Bounds().W; bw > 0 {
-				popWidth = bw
-			}
+		if anchorEl.Valid() && anchorEl.Bounds().W > 0 {
+			popWidth = anchorEl.Bounds().W
 		}
 	}
 	kit.Popover(p, kit.PopoverSpec{
@@ -283,11 +290,7 @@ func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 		Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: popWidth, MaxHeight: maxH,
 		Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: true,
 		OnClose: func() { a.dismissAc(ac) },
-		OnCard: func(card ui.Element) {
-			ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
-				card.OverlayShortcut(0, ui.KeyEscape, func() { a.dismissAc(ac) })
-			})
-		},
+		OnCard:  a.bindAcCardEscape(pc, ac),
 		Header: func() {
 			ui.Row().Key(pc.scoped("ac-header")).Style(
 				s.Width(s.Fill), s.Padding(8, 10, 6, 10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
@@ -376,8 +379,7 @@ func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 	if ac.Trigger.Kind == state.TriggerDollar {
 		viewH = 270
 	}
-	y, top := scroll.Y(), float32(ac.Active)*estRowH
-	if top < y {
+	if y, top := scroll.Y(), float32(ac.Active)*estRowH; top < y {
 		scroll.ScrollTo(0, top)
 	} else if bot := top + estRowH; bot > y+viewH {
 		scroll.ScrollTo(0, max(float32(0), bot-viewH))

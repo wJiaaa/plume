@@ -68,10 +68,6 @@ func (a *view) finishAsyncComposerSend(originAc *state.ComposerAutocompleteState
 	}
 }
 
-func (a *view) captureComposerExpandSnapshot(raw string) (ComposerExpandSnapshot, bool) {
-	return a.captureComposerExpandSnapshotForSession(a.CurrentID, raw)
-}
-
 func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (ComposerExpandSnapshot, bool) {
 	cwd := a.SessionCWD(sessionID)
 	extKey := cwd + "\x00" + a.DataDir
@@ -351,17 +347,20 @@ func (a *view) expandComposerText(raw string) (expanded string, handled bool) {
 	if trimmed == "" {
 		return "", false
 	}
+	if a.guardUnsupportedCompactFor(a.CurrentID, trimmed) {
+		return "", true
+	}
 	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' {
-		switch inv.Name {
-		case "clear":
+		if inv.Name == "clear" {
 			a.executeBuiltinClear(inv.Rest, nil)
 			return "", true
-		case "commands":
+		}
+		if inv.Name == "commands" {
 			a.executeBuiltinManage(inv.Rest, nil)
 			return "", true
 		}
 	}
-	snap, _ := a.captureComposerExpandSnapshot(raw)
+	snap, _ := a.captureComposerExpandSnapshotForSession(a.CurrentID, raw)
 	res := ExpandComposerTextWithSnapshot(raw, snap)
 	if res.Scanned {
 		a.applyScannedLocalExtensions(snap.ExtKey, res.Cmds, res.Skills)

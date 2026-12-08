@@ -27,7 +27,6 @@ func TestComposerModelEngineMetadataFields(t *testing.T) {
 		Id:              "eng-codex/gpt-5-codex",
 		ProviderID:      "eng-codex",
 		ModelID:         "gpt-5-codex",
-		Route:           llm.ProviderRoutePluginEngine,
 		ManagedBy:       "com.plumeai.codex",
 		AgentID:         "codex",
 		PluginID:        "com.plumeai.codex",

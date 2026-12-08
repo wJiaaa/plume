@@ -123,6 +123,11 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 // - 其余二进制、未知或超大（> 512 KiB）非图片普通文件以零全量读取 Bodiless 挂接，发送时只传名/类型/路径。
 func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) {
 	cleanPath := filepath.Clean(path)
+	linfo, err := os.Lstat(cleanPath)
+	if err != nil {
+		return state.PendingAttachment{}, err
+	}
+	isSymlink := linfo.Mode()&os.ModeSymlink != 0
 	info, err := os.Stat(cleanPath)
 	if err != nil {
 		return state.PendingAttachment{}, err
@@ -143,8 +148,14 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 		return a.makeBodilessAttachment(name, kit.AttachmentKindBinary, "application/octet-stream", cleanPath), nil
 	}
 
+	outsideWorkspace, _ := a.isOutsideWorkspaceForAttachment(cleanPath)
 	kind := kit.DetectAttachmentKind(name, "")
 	if kind == kit.AttachmentKindImage && info.Size() <= MaxImageAttachmentBytes {
+		if outsideWorkspace {
+			if err := a.checkOutsideWorkspaceAttachmentSafety(cleanPath, isSymlink); err != nil {
+				return state.PendingAttachment{}, err
+			}
+		}
 		raw, err := os.ReadFile(cleanPath)
 		if err != nil {
 			return state.PendingAttachment{}, err
@@ -158,18 +169,34 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 			return att, nil
 		}
 		// 非位图图片（如 .svg/.ico/.heic/.avif）：SVG 按可读文本抽字，其余降级 bodiless。
+		var att state.PendingAttachment
 		if strings.EqualFold(filepath.Ext(name), ".svg") && len(raw) <= maxTextAttachmentBytes && utf8.Valid(raw) && !kit.LooksBinary(raw) {
 			text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
 			a.Composer.NextAttachmentID++
-			return state.PendingAttachment{
+			att = state.PendingAttachment{
 				Id: fmt.Sprintf("att-%d", a.Composer.NextAttachmentID), Name: name, Kind: kit.AttachmentKindImage,
 				MediaType: "image/svg+xml", SourcePath: cleanPath, TextBody: text, TotalChars: totalChars,
 				Truncated: truncated || totalChars > InlineTextChars,
-			}, nil
+			}
+		} else {
+			att = a.makeBodilessAttachment(name, kind, sniffFileMIME(raw, name), cleanPath)
 		}
-		return a.makeBodilessAttachment(name, kind, sniffFileMIME(raw, name), cleanPath), nil
+		return a.maybeImportOutsideWorkspaceFile(att, cleanPath, info, outsideWorkspace)
 	}
 
+	if outsideWorkspace {
+		if err := a.checkOutsideWorkspaceAttachmentSafety(cleanPath, isSymlink); err != nil {
+			return state.PendingAttachment{}, err
+		}
+	}
+	att, err := a.loadNonImageRegularAttachment(cleanPath, name, kind, info)
+	if err != nil {
+		return state.PendingAttachment{}, err
+	}
+	return a.maybeImportOutsideWorkspaceFile(att, cleanPath, info, outsideWorkspace)
+}
+
+func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.AttachmentKind, info os.FileInfo) (state.PendingAttachment, error) {
 	// 支持抽字的文档（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP_LIKE）；损坏或无法抽取的归档自动降级 Bodiless。
 	ext := strings.ToLower(filepath.Ext(name))
 	if doctext.IsExtractableExt(ext) {

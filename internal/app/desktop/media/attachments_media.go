@@ -177,13 +177,13 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 		}
 	}
 	for _, att := range a.Composer.Attachments {
-		if att.IsImage {
+		if att.MediaPath != "" {
 			addPath(att.MediaPath)
 		}
 	}
 	for _, d := range a.Drafts {
 		for _, att := range d.Attachments {
-			if att.IsImage {
+			if att.MediaPath != "" {
 				addPath(att.MediaPath)
 			}
 		}

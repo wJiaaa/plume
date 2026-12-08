@@ -3,8 +3,11 @@ package composer
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
 	"plume/internal/core/commands"
@@ -17,7 +20,11 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
 		Models: []state.ComposerModel{
-			{Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro", ContextTokens: 200000, Route: llm.ProviderRoutePluginEngine},
+			{
+				Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
+				ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
+				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
+			},
 		},
 		ModelIdx: 0,
 		Views: map[string]*state.SessionView{
@@ -72,7 +79,12 @@ func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing
 	a := &state.App{
 		CurrentID: "s-codex",
 		Models: []state.ComposerModel{
-			{Id: "eng-com-plumeai-codex-codex/gpt-6.2-sol", ProviderID: "eng-com-plumeai-codex-codex", ModelID: "gpt-6.2-sol", Name: "GPT-6.2-Sol", ContextTokens: 0, Route: llm.ProviderRoutePluginEngine},
+			{
+				Id: "eng-com-plumeai-codex-codex/gpt-6.2-sol", ProviderID: "eng-com-plumeai-codex-codex",
+				ModelID: "gpt-6.2-sol", Name: "GPT-6.2-Sol", ContextTokens: 0,
+				AgentID: "codex", PluginID: "com.plumeai.codex",
+				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
+			},
 		},
 		ModelIdx: 0,
 		Views: map[string]*state.SessionView{
@@ -133,9 +145,13 @@ func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
 		Models: []state.ComposerModel{
-			{Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro", ContextTokens: 200000, Route: llm.ProviderRoutePluginEngine},
-			{Id: "openai/gpt-mini", ProviderID: "openai", ModelID: "gpt-mini", Name: "GPT Mini", ContextTokens: 128000, Route: ""},
-			{Id: "custom/unknown", ProviderID: "custom", ModelID: "unknown", Name: "Unknown", ContextTokens: 0, Route: ""},
+			{
+				Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro",
+				ContextTokens: 200000, AgentID: "coder", PluginID: "com.vendor.coder",
+				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: true},
+			},
+			{Id: "openai/gpt-mini", ProviderID: "openai", ModelID: "gpt-mini", Name: "GPT Mini", ContextTokens: 128000},
+			{Id: "custom/unknown", ProviderID: "custom", ModelID: "unknown", Name: "Unknown", ContextTokens: 0},
 		},
 		ModelIdx: 1, // 切回 128K 普通 API 模型
 		Views: map[string]*state.SessionView{
@@ -182,8 +198,10 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 				ModelID:    "pro",
 				Name:       "Pro",
 				Provider:   "Coder CLI",
-				Route:      llm.ProviderRoutePluginEngine,
+				AgentID:    "coder",
+				PluginID:   "com.vendor.coder",
 				ManagedBy:  "com.vendor.coder",
+				EngineCaps: pluginapi.EngineCapabilities{CWDCommands: true, Compact: true},
 			},
 			{
 				Id:         "openai/gpt-5",
@@ -191,7 +209,16 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 				ModelID:    "gpt-5",
 				Name:       "GPT-5",
 				Provider:   "OpenAI",
-				Route:      "",
+			},
+			{
+				Id:         "eng-minimal/basic",
+				ProviderID: "eng-minimal",
+				ModelID:    "basic",
+				Name:       "Basic",
+				Provider:   "Minimal Engine",
+				AgentID:    "minimal",
+				PluginID:   "com.vendor.minimal",
+				EngineCaps: pluginapi.EngineCapabilities{CWDCommands: false, Compact: false},
 			},
 		},
 		ModelIdx: 0,
@@ -252,5 +279,92 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 		if it.CommandName == "review" || it.CommandName == "audit" {
 			t.Fatalf("切换到普通 API 模型后不应残留外部引擎命令：%+v", it)
 		}
+	}
+
+	// 切换到不支持 CWDCommands 与 Compact 的外部引擎：不拉取外部斜杠命令，且隐藏 /compact 与 @compact。
+	a.ModelIdx = 2
+	minItems := BuildAutocompleteItems(a, host, m, trig, time.Now())
+	if called != 1 {
+		t.Fatalf("CWDCommands=false 的外部引擎不应调用 EngineSlashCommands，called=%d", called)
+	}
+	for _, it := range minItems {
+		if it.CommandName == "compact" || it.CommandName == "review" || it.CommandName == "audit" {
+			t.Fatalf("不支持 CWDCommands/Compact 的引擎不应暴露对应命令：%+v", it)
+		}
+	}
+	atItems := BuildAutocompleteItems(a, host, m, state.ComposerTrigger{Kind: state.TriggerAt, StartRune: 0, EndRune: 1, Query: "compact"}, time.Now())
+	for _, it := range atItems {
+		if it.Id == "at-compact" {
+			t.Fatalf("不支持 Compact 的引擎不应暴露 @compact 快捷项：%+v", it)
+		}
+	}
+}
+
+func TestContextUsageHiddenWhenEngineDisablesContextEstimate(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s-no-est",
+		Models: []state.ComposerModel{
+			{
+				Id: "eng-minimal/basic", ProviderID: "eng-minimal", ModelID: "basic", Name: "Basic",
+				ContextTokens: 200000, AgentID: "minimal", PluginID: "com.vendor.minimal",
+				EngineCaps: pluginapi.EngineCapabilities{ContextEstimate: false},
+			},
+		},
+		ModelIdx: 0,
+		Views: map[string]*state.SessionView{
+			"s-no-est": {
+				Id: "s-no-est",
+				Messages: []*state.ChatMessage{
+					{Mine: true, Text: "hello"},
+					{Mine: false, Done: true, Usage: &llm.Usage{Input: 1000, Output: 500, Total: 1500}},
+				},
+				ContextEstimate: &session.ContextEstimate{Messages: 1500, WindowTokens: 200000},
+			},
+		},
+	}
+	if info, ok := ContextUsageForSession(a, nil, "s-no-est"); ok {
+		t.Fatalf("ContextEstimate=false 的外部引擎应隐藏上下文估算，got=%+v", info)
+	}
+}
+
+func TestManualCompactGuardedWhenEngineDisablesCompact(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s-no-compact",
+		Models: []state.ComposerModel{
+			{
+				Id: "eng-minimal/basic", ProviderID: "eng-minimal", Provider: "Minimal Engine",
+				ModelID: "basic", Name: "Basic", AgentID: "minimal", PluginID: "com.vendor.minimal",
+				EngineCaps: pluginapi.EngineCapabilities{Compact: false},
+			},
+		},
+		ModelIdx: 0,
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s-no-compact"
+
+	submitted := false
+	host := &Host{
+		SubmitComposer: func(string, bool, func(string)) {
+			submitted = true
+		},
+	}
+	v := newView(a, host)
+	pc := v.composerBinding(cp)
+	pc.draft.Input = "/compact keep decisions"
+	v.submitComposerForPane(pc, nil, false)
+	if submitted {
+		t.Fatal("不支持 Compact 的引擎手敲 /compact 必须被守卫拦截，不得触发发送")
+	}
+	if len(a.PendingToasts) == 0 || !strings.Contains(a.PendingToasts[len(a.PendingToasts)-1].Title, "/compact") {
+		t.Fatalf("拦截 /compact 时应给出清晰守卫提示 Toast，got=%+v", a.PendingToasts)
+	}
+
+	// ExpandComposerText 路径同样应拦截并提示。
+	a.PendingToasts = nil
+	if _, handled := ExpandComposerText(a, host, "/compact"); !handled {
+		t.Fatal("ExpandComposerText 对不支持 Compact 的引擎应返回 handled=true 拦截发送")
+	}
+	if len(a.PendingToasts) == 0 || !strings.Contains(a.PendingToasts[len(a.PendingToasts)-1].Title, "Minimal Engine") {
+		t.Fatalf("ExpandComposerText 守卫 Toast 应指明当前引擎名，got=%+v", a.PendingToasts)
 	}
 }
