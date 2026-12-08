@@ -377,9 +377,14 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	}
 }
 
-type failingModel struct{}
+type failingModel struct {
+	gate <-chan struct{}
+}
 
-func (failingModel) Stream(_ context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+func (m failingModel) Stream(_ context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+	if m.gate != nil {
+		<-m.gate
+	}
 	return llm.Message{
 		Role:         llm.RoleAssistant,
 		Content:      []llm.Content{{Type: "text", Text: ""}},
@@ -441,14 +446,16 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 		t.Fatalf("打开会话后应清除未查看记号，实际 %q", got)
 	}
 
-	// 验证后台出错记为 activityFailed。
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return failingModel{} }
+	// 验证后台出错记为 activityFailed（通过门控通道确保先切离当前会话再触发失败，消除并发抢跑）。
+	failGate := make(chan struct{})
+	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return failingModel{gate: failGate} }
 	h.app.sessions.OpenSession("")
 	h.tester.Frame()
 	h.sendByEnter("会失败的问话")
 	h.applyUntil("失败会话建好", func() bool { return h.app.CurrentID != "" })
 	failID := h.app.CurrentID
 	h.app.sessions.OpenSession(sOther.ID)
+	close(failGate)
 	h.applyUntil("失败结束", func() bool { return !h.app.IsRunning(failID) })
 	if got := h.app.SessionActivity(failID); got != state.ActivityFailed {
 		t.Fatalf("后台出错应记为 activityFailed，实际 %q", got)

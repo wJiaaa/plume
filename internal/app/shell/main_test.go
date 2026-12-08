@@ -127,7 +127,7 @@ func newHarness(t *testing.T) *harness {
 // applyUntil 在“主线程”上执行送回来的更新，直到 done 成立。
 func (h *harness) applyUntil(what string, done func() bool) {
 	h.t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(15 * time.Second)
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for !done() {

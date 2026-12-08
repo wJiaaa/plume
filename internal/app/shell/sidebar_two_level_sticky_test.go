@@ -36,6 +36,16 @@ func seedNamedSession(t *testing.T, h *harness, title string) session.Summary {
 	return s
 }
 
+func seedNamedProjectSession(t *testing.T, h *harness, projID, projPath, title string) session.Summary {
+	t.Helper()
+	s := seedNamedSession(t, h, title)
+	updated, err := h.store.MoveToProject(context.Background(), s.ID, projID, projPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return updated
+}
+
 func refreshHarnessSessions(t *testing.T, h *harness) {
 	t.Helper()
 	list, err := h.store.List(context.Background())
@@ -53,8 +63,7 @@ func TestSidebarTwoLevelStickyProjectsSectionCollapseAndExpand(t *testing.T) {
 	h.tester.SetVibrancy(true)
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AlphaProj", []string{t.TempDir()})
 	for i := 1; i <= 5; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("项目内超长测试会话验证两级吸顶 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, proj.ID)
+		seedNamedProjectSession(t, h, proj.ID, proj.Path, fmt.Sprintf("项目内超长测试会话验证两级吸顶 %02d", i))
 	}
 	for i := 1; i <= 16; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("自由聊天会话验证收起不挖没 %02d", i))
@@ -132,16 +141,13 @@ func TestSidebarTwoLevelStickyMultiProjectsMixedCollapseAndPush(t *testing.T) {
 	projB := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "ProjB", []string{t.TempDir()})
 	projC := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "ProjC", []string{t.TempDir()})
 	for i := 1; i <= 4; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("甲项目长标题防叠字与零硬切检验 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, projA.ID)
+		seedNamedProjectSession(t, h, projA.ID, projA.Path, fmt.Sprintf("甲项目长标题防叠字与零硬切检验 %02d", i))
 	}
 	for i := 1; i <= 2; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("乙折叠项目会话 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, projB.ID)
+		seedNamedProjectSession(t, h, projB.ID, projB.Path, fmt.Sprintf("乙折叠项目会话 %02d", i))
 	}
 	for i := 1; i <= 4; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("丙项目长标题接力吸顶检验 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, projC.ID)
+		seedNamedProjectSession(t, h, projC.ID, projC.Path, fmt.Sprintf("丙项目长标题接力吸顶检验 %02d", i))
 	}
 	for i := 1; i <= 14; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("自由聊天多项目垫底会话 %02d", i))
@@ -222,8 +228,7 @@ func TestSidebarTwoLevelStickyBidirectionalPushAndSoftTopFade(t *testing.T) {
 	h.tester.SetVibrancy(true)
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "LastProj", []string{t.TempDir()})
 	for i := 1; i <= 3; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("末项目超长标题防叠字与零硬切 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, proj.ID)
+		seedNamedProjectSession(t, h, proj.ID, proj.Path, fmt.Sprintf("末项目超长标题防叠字与零硬切 %02d", i))
 	}
 	for i := 1; i <= 20; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("自由聊天长列表检验双向拉回 %02d", i))
@@ -307,8 +312,7 @@ func TestSidebarTwoLevelStickyPinnedAndChatCollapseAndShortList(t *testing.T) {
 	}
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "PinFlowProj", []string{t.TempDir()})
 	for i := 1; i <= 2; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("项目会话 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, proj.ID)
+		seedNamedProjectSession(t, h, proj.ID, proj.Path, fmt.Sprintf("项目会话 %02d", i))
 	}
 	for i := 1; i <= 18; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("自由聊天吸顶折叠测试会话 %02d", i))
@@ -371,8 +375,7 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 	h.tester.SetVibrancy(true)
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AnchorProj", []string{t.TempDir()})
 	for i := 1; i <= 5; i++ {
-		s := seedNamedSession(t, h, fmt.Sprintf("锚点验证项目会话 %02d", i))
-		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, proj.ID)
+		seedNamedProjectSession(t, h, proj.ID, proj.Path, fmt.Sprintf("锚点验证项目会话 %02d", i))
 	}
 	for i := 1; i <= 14; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("锚点验证自由会话 %02d", i))

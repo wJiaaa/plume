@@ -173,7 +173,9 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 				if _, err := h.store.Rename(ctx, s.ID, title); err != nil {
 					t.Fatal(err)
 				}
-				sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, proj.ID)
+				if _, err := h.store.MoveToProject(ctx, s.ID, proj.ID, proj.Path); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var selectedLooseID string
 			for i := 1; i <= 26; i++ {
