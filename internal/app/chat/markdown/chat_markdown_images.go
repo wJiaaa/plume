@@ -237,7 +237,7 @@ func fetchSafeHTTPSImageWithClient(baseClient *http.Client, rawURL string) (ui.I
 	if strings.Contains(ct, "image/svg+xml") || isSVGPayload(trimmed, data) {
 		return ui.ParseSVG(data)
 	}
-	return ui.DecodeBitmap(data)
+	return markdown.DecodeScaledBitmap(data)
 }
 
 func isSVGPayload(rawURL string, data []byte) bool {

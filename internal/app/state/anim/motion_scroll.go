@@ -29,6 +29,12 @@ func PlumeSubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.Scrollbar
 // NativeScrollOptions 透传 L2 原子层原生滚动与独立 Overlay 滚动块配置。
 type NativeScrollOptions = layout.NativeScrollOptions
 
+// ResizeScrollAnchor 透传 L2 原子层虚拟列表宽度拖拽重排阅读锚点锁定器。
+type ResizeScrollAnchor = layout.ResizeScrollAnchor
+
+// NewResizeScrollAnchor 创建用于虚拟列表宽度拖拽重排的阅读锚点锁定器。
+func NewResizeScrollAnchor() *ResizeScrollAnchor { return layout.NewResizeScrollAnchor() }
+
 // NativeScrollHorizontalOptions 透传 L2 原子层横向原生滚动配置。
 type NativeScrollHorizontalOptions = layout.NativeScrollHorizontalOptions
 

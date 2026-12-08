@@ -22,10 +22,10 @@ import (
 const (
 	// mediaDecodeWorkers 限制并发图片解码/降采样协程数，避免快速滚动 20 张大图时打满 CPU 与内存。
 	mediaDecodeWorkers = 4
-	// maxMediaBitmapBytes 限制全局缩略图/位图内存 LRU 总像素字节预算（96 MiB）。
-	maxMediaBitmapBytes int64 = 96 << 20
-	// maxMediaBitmapEntries 限制全局位图内存 LRU 最多常驻张数。
-	maxMediaBitmapEntries = 96
+	// maxMediaBitmapBytes 限制全局缩略图/位图内存 LRU 总像素字节预算（192 MiB）。
+	maxMediaBitmapBytes int64 = 192 << 20
+	// maxMediaBitmapEntries 限制全局位图内存 LRU 最多常驻张数（覆盖 60-200+ 高清多图滚动零反复淘汰）。
+	maxMediaBitmapEntries = 256
 	// MediaThumbCardMax 为工具结果缩略图与卡片网格提供 256px Retina 清晰档位。
 	MediaThumbCardMax = 256
 )
@@ -148,6 +148,7 @@ func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSou
 			entry.Loading = false
 			entry.Source = svgImageSource(svg)
 			entry.Failed = svg == nil || err != nil
+			a.Composer.MediaBitmaps.BumpKey(key)
 			a.Composer.MediaBitmaps.Bump()
 		})
 	})
@@ -162,6 +163,7 @@ func finishMediaBitmapCacheOnly(a *state.App, key string, bmp *ui.Bitmap, err er
 	} else {
 		a.Composer.MediaBitmaps.PutWithBudget(key, bmp, maxMediaBitmapEntries, maxMediaBitmapBytes)
 	}
+	a.Composer.MediaBitmaps.BumpKey(key)
 	a.Composer.MediaBitmaps.Bump()
 }
 
@@ -242,6 +244,7 @@ func (a *view) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
 	} else {
 		a.Composer.MediaBitmaps.PutWithBudget(key, bmp, maxMediaBitmapEntries, maxMediaBitmapBytes)
 	}
+	a.Composer.MediaBitmaps.BumpKey(key)
 	a.Composer.MediaBitmaps.Bump()
 }
 

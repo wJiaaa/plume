@@ -271,7 +271,11 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	st.mountChildren(c, root)
 	st.followResolvers()
 
+	hasImages := chunkContainsImages(prep.doc, ch.BlockIndices)
 	ui.Watch(func() chunkInput {
+		if !hasImages {
+			return chunkInput{tick: st.tick.Get()}
+		}
 		return chunkInput{tick: st.tick.Get(), imgTick: st.imgTick.Get()}
 	}, func(_, _ chunkInput) {
 		st.pass++
@@ -317,6 +321,20 @@ func (st *viewState) syncBlockIndices(indices []int, base spanStyle) {
 		first = false
 	}
 	st.setKids(st.root, &kids)
+}
+
+func chunkContainsImages(doc *parser.Document, indices []int) bool {
+	for _, j := range indices {
+		end := doc.Block(j).Next
+		for k := j; k < end; k++ {
+			for _, in := range doc.Inlines(k) {
+				if in.Kind == parser.Image {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func rowSliceEqual(a, b []*blockRow) bool { return slices.Equal(a, b) }

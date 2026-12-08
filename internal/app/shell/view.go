@@ -215,7 +215,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			prevDocked, prevOverlay := a.Overlays.EnvCard.DockedActive, a.Overlays.EnvCard.OverlayOpen
 			a.Overlays.EnvCard.SyncStageWidth(g.stageW)
 			if a.Overlays.EnvCard.DockedActive != prevDocked || a.Overlays.EnvCard.OverlayOpen != prevOverlay {
-				a.Signals.Notify(kit.DomainOverlays)
+				c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 			}
 		}
 	})
@@ -279,13 +279,20 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 	if vs.hasHeaderBar {
 		ui.Column().Key("app-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			outerBackdrop()
-			ui.Dynamic(func() {
+			type headerKey struct {
+				topH, start, end float32
+				railID           string
+				inExt            bool
+			}
+			ui.DynamicOn(func() headerKey {
 				ls := vs.layoutMemo.Get()
-				ui.Row().Key("window-header").Style(s.Height(ls.topInsetH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(2), s.Padding(0, ls.headerEnd, 0, ls.headerStart)).DragWindow().Children(func() {
+				return headerKey{ls.topInsetH, ls.headerStart, ls.headerEnd, ls.railPageID, ls.inExtensions}
+			}, func(hk headerKey) {
+				ui.Row().Key("window-header").Style(s.Height(hk.topH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(2), s.Padding(0, hk.end, 0, hk.start)).DragWindow().Children(func() {
 					sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, p, true, a.resolvePageToolbarFn(p, m, a.resolveActiveRailPage(m)))
 					if runtime.GOOS == "windows" {
 						ui.Spacer()
-						deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, p, ls.topInsetH)
+						deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, p, hk.topH)
 					}
 				})
 			})

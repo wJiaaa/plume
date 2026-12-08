@@ -25,11 +25,9 @@ import (
 
 type transcriptColMetrics struct{ padLeft, padRight, bubbleMaxW float32 }
 
-// buildTranscriptFor 为目标 ChatPane 渲染 1.0 Retained Mode 虚拟化消息流列表。
 func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
 	a.buildTranscriptForWithDock(view, cp, p, nil, false)
 }
-
 func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.ChatPane, p theme.Palette, readDockW func() float32, floatingComposer bool) {
 	if cp == nil {
 		if cp = a.ActivePane(); cp == nil {
@@ -83,17 +81,18 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			initialMsgIDs[msg.Id] = true
 		}
 	}
-
 	wrap.Children(func() {
 		sessionHost := ui.Box().Key(paneScopedKey(cp, "transcript-session-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
 		sessionHost.Children(func() {
 			var listEl *ui.ListElement[state.TranscriptItem, string]
+			resizeAnchor := anim.NewResizeScrollAnchor()
 			selectHost := ui.Box().Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
 			selectHost.Children(func() {
 				listEl = ui.List(
 					func() []state.TranscriptItem { return snapMemo.Get().listItems },
 					func(it state.TranscriptItem) string { return it.Key },
-					func(it state.TranscriptItem, _ ui.ListRow) {
+					func(it state.TranscriptItem, r ui.ListRow) {
+						resizeAnchor.TrackRow(r.Index, r.Element())
 						if it.Kind == state.ItemSlack {
 							slackMeasured = vp.Slack
 							ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
@@ -129,20 +128,22 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						})
 						rowEl.Children(func() {
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
-								fresh := it.Msg != nil && initialMsgIDs[it.Msg.Id]
-								a.renderTranscriptRow(view, cp, vp, mdOpts, it, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, lastReplyRevealed, fresh, arriveTracker, chipCopyMap, bumpWindow, p)
+								a.renderTranscriptRow(view, cp, vp, mdOpts, it, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, lastReplyRevealed, it.Msg != nil && initialMsgIDs[it.Msg.Id], arriveTracker, chipCopyMap, bumpWindow, p)
 							})
 						})
 					},
-				).RowStyle(s.Of(s.Radius(0), s.Padding(0))).FollowEnd().OnWidth(func(w float32) {
+				).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(1).FollowEnd().OnWidth(func(w float32) {
 					if w > 0 {
+						resizeAnchor.OnWidth(w)
 						setIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
 					return s.Pad(20, 0, cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, dockHSig.Get(), transcriptBottomInset, 34, transcriptAgentsBarExtraInset), 0)
 				}))
 			})
-
+			listEl.HoldRow(func() (int, float32, bool) {
+				return resizeAnchor.Resolve(listEl.Bounds, listEl.Visible, func() float32 { return ui.Untrack(scrollSt.Y) }, func() bool { return !listEl.AtEnd() && !vp.Returning })
+			})
 			prevY, prevMaxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
 			listEl.TrackScroll(scrollSt).Scrollbars(false)
 			if vp.PendingScrollToEnd {
@@ -195,10 +196,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			}, nil)
 			listEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { vp.SelQuote.ListRect = r })
 			listEl.ObserveInput(func(ev ui.InputEvent) {
-				vp.SelQuote.ObserveListInput(ev, scrollSt.Y())
-				quoteTick.Set(quoteTick.Peek() + 1)
+				if vp.SelQuote.ObserveListInput(ev, scrollSt.Y()) {
+					quoteTick.Set(quoteTick.Peek() + 1)
+				}
 			})
-			anim.AttachNativeListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, anim.NativeScrollOptions{Reduced: reduced, ReducedFn: a.ReduceMotion, TopInset: 6, BottomInset: 10})
+			anim.AttachNativeListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, anim.NativeScrollOptions{Reduced: reduced, ReducedFn: a.ReduceMotion, TopInset: 6, BottomInset: 10, OnScrollEvent: func(_ ui.ScrollEvent) { resizeAnchor.ClearLock() }})
 			selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data { return display.CopyDataForSelection(parts, chipCopyMap) })
 			selectHost.ContextMenu(func(menu *ui.Menu) {
 				if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap); selQuote != "" {
@@ -212,6 +214,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				menu.EditItems()
 			})
 			ui.Watch(func() [3]float32 { return [3]float32{scrollSt.Y(), scrollSt.MaxY(), boolFloat(scrollSt.Scrolling())} }, func(_, _ [3]float32) {
+				if scrollSt.Scrolling() {
+					resizeAnchor.ClearLock()
+				}
 				now, sn, wasRet := c.Now(), ui.Untrack(snapMemo.Get), vp.Returning
 				a.syncReturnToBottom(vp, now)
 				if wasRet && !vp.Returning {
@@ -361,7 +366,6 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)
 	})
 }
-
 func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptViewport, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, readSnap func() transcriptSnap, bumpWindow func(), reduced bool, msgs locales.Messages, p theme.Palette, readDockW func() float32, floatingComposer bool, dockHSig *ui.Signal[float32]) {
 	away := func() bool {
 		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
@@ -371,13 +375,12 @@ func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptVi
 		ui.Show(away, func() {
 			hovered := ui.NewSignal(false)
 			tip := func() string {
-				a.watchDomains(kit.DomainChat)
-				if vp.UnreadWhileAway > 0 {
+				if a.watchDomains(kit.DomainChat); vp.UnreadWhileAway > 0 {
 					return msgs.ChatScrollNewContent()
 				}
 				return msgs.ChatScrollLatest()
 			}
-			back := ui.ButtonBase().Key(paneScopedKey(cp, "scroll-bottom")).Style(s.Width(32), s.Height(32), s.Radius(16), s.Background(p.Float), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(hoverColor(hovered, p.LineSoft, p.Ink.Alpha(0.15))), s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}), theme.MotionAttr(anim.BackToLatestTransition())).Label(msgs.ChatScrollBottomLabel()).Tooltip(tip).OnHover(hovered.Set).OnClick(func() {
+			ui.ButtonBase().Key(paneScopedKey(cp, "scroll-bottom")).Style(s.Width(32), s.Height(32), s.Radius(16), s.Background(p.Float), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(hoverColor(hovered, p.LineSoft, p.Ink.Alpha(0.15))), s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}), theme.MotionAttr(anim.BackToLatestTransition())).Label(msgs.ChatScrollBottomLabel()).Tooltip(tip).OnHover(hovered.Set).OnClick(func() {
 				if ui.Untrack(readSnap).hasLater {
 					vp.ResetToLatest()
 				} else {
@@ -386,8 +389,7 @@ func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptVi
 					a.returnToBottom(vp, ui.Current().Now(), reduced || a.ReduceMotion())
 				}
 				bumpWindow()
-			})
-			back.Children(func() {
+			}).Children(func() {
 				ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), theme.HoverAttr(p.Animating), s.TextColor(hoverColor(hovered, p.InkMuted, p.Ink)))
 				ui.Show(func() bool { a.watchDomains(kit.DomainChat); return vp.UnreadWhileAway > 0 }, func() {
 					ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(p.Accent)).IgnoreInput(true)

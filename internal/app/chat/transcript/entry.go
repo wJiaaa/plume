@@ -138,16 +138,7 @@ func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindo
 }
 
 // ApplyCompactionProgressToView 将压缩阶段进度事件实时合入 SessionView.CompactionRuns（经 transcript 转发，满足 shell 导入白名单）。
-func ApplyCompactionProgressToView(
-	sv *state.SessionView,
-	stage string,
-	manual bool,
-	via, reason string,
-	attempt int,
-	errText string,
-	beforeMsgs, afterMsgs int,
-	run *session.CompactionRun,
-) {
+func ApplyCompactionProgressToView(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun) {
 	cards.ApplyCompactionProgressToView(sv, stage, manual, via, reason, attempt, errText, beforeMsgs, afterMsgs, run)
 }
 
@@ -230,6 +221,27 @@ func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
 
 const userBubbleBudgetCapRunes = 600
 
+// transcriptRoundWeightsCached 按轻量整型签名缓存每回合字符权重，避免滚动/切窗热路径全量重复 utf8.RuneCountInString 扫描。
+func transcriptRoundWeightsCached(v *state.SessionView) []int {
+	if v == nil || len(v.Messages) == 0 {
+		return nil
+	}
+	sig := uint64(14695981039346656037)
+	for _, m := range v.Messages {
+		if m == nil {
+			sig = kit.FnvMixUint64(sig, 0)
+			continue
+		}
+		sig = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixBool(sig, m.Mine), m.BubbleExpanded), uint64(m.Id)), uint64(len(m.Text))), uint64(len(m.DisplayText)))
+	}
+	if v.RoundWeights.Valid && v.RoundWeights.Count == len(v.Messages) && v.RoundWeights.Sig == sig {
+		return v.RoundWeights.Values
+	}
+	w := transcriptRoundWeights(v.Messages)
+	v.RoundWeights.Valid, v.RoundWeights.Sig, v.RoundWeights.Count, v.RoundWeights.Values = true, sig, len(v.Messages), w
+	return w
+}
+
 // transcriptRoundWeights 计算每个回合的有效展示字符权重，供双上限动态窗口在长文会话里自动收紧默认轮数。
 func transcriptRoundWeights(messages []*state.ChatMessage) []int {
 	if len(messages) == 0 {
@@ -243,22 +255,19 @@ func transcriptRoundWeights(messages []*state.ChatMessage) []int {
 		}
 		w := 0
 		for k := roundStart; k < roundEnd; k++ {
-			m := messages[k]
-			if m == nil {
+			if m := messages[k]; m == nil {
 				continue
-			}
-			if m.Mine {
+			} else if m.Mine {
 				r := utf8.RuneCountInString(m.SpokenText())
 				if !m.BubbleExpanded && r > userBubbleBudgetCapRunes {
 					r = userBubbleBudgetCapRunes
 				}
 				w += r
-				continue
+			} else {
+				w += utf8.RuneCountInString(m.Text)
 			}
-			w += utf8.RuneCountInString(m.Text)
 		}
-		weights = append(weights, w)
-		roundStart = roundEnd
+		weights, roundStart = append(weights, w), roundEnd
 	}
 	return weights
 }
@@ -274,13 +283,10 @@ func isHumanUserMsg(m *state.ChatMessage) bool {
 // countTranscriptRounds 按与 buildTranscriptItemsInternal 一致的切轮规则统计会话总回合数。
 func countTranscriptRounds(messages []*state.ChatMessage) int {
 	rounds := 0
-	for roundStart := 0; roundStart < len(messages); {
-		roundEnd := roundStart + 1
-		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
-			roundEnd++
+	for i, m := range messages {
+		if i == 0 || isRegularUserMsg(m) {
+			rounds++
 		}
-		rounds++
-		roundStart = roundEnd
 	}
 	return rounds
 }
@@ -350,13 +356,8 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 		}
 	}
 	return append(items, state.TranscriptItem{
-		Kind:          state.ItemTail,
-		Key:           "transcript-tail",
-		TopGap:        6,
-		RoundIdx:      -1,
-		TurnMessages:  lastTurn,
-		LastReplyMsg:  lastReply,
-		SessionActive: running,
+		Kind: state.ItemTail, Key: "transcript-tail", TopGap: 6, RoundIdx: -1,
+		TurnMessages: lastTurn, LastReplyMsg: lastReply, SessionActive: running,
 	})
 }
 

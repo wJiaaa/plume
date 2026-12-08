@@ -3,10 +3,6 @@ package markdown
 
 import (
 	"cmp"
-	"io"
-	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -40,6 +36,7 @@ type imageEntry struct {
 	src      ui.ImageSource
 	err      error
 	done     bool
+	bytes    atomic.Int64
 	lastUsed atomic.Int64
 }
 
@@ -49,9 +46,16 @@ type imageRef struct {
 }
 
 const (
-	maxMarkdownImageBytes   = 20 << 20
-	maxCachedMarkdownImages = 64
+	maxMarkdownImageBytes       = 20 << 20
+	maxMarkdownImageSide        = 1600
+	maxMarkdownImageDim         = 16384
+	maxMarkdownImagePixels      = 100_000_000
+	maxCachedMarkdownImages     = 256
+	maxCachedMarkdownImageBytes = 192 << 20
+	markdownImageWorkers        = 4
 )
+
+var markdownImageSem = make(chan struct{}, markdownImageWorkers)
 
 type allowRemoteImagesKey struct{}
 
@@ -85,44 +89,6 @@ func (o *Options) ImageRevision() uint64 {
 	return o.imageRevision.Load()
 }
 
-func checkRegularImageFile(resolved string) (string, error) {
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxMarkdownImageBytes {
-		return "", os.ErrPermission
-	}
-	return resolved, nil
-}
-
-// FileImagePath 解析 dir 内的相对图片路径并执行防穿越、软链逃逸与常规文件/大小校验。
-func FileImagePath(dir, rawURL string) (string, error) {
-	if dir == "" || strings.Contains(rawURL, "://") || strings.HasPrefix(rawURL, "data:") {
-		return "", os.ErrNotExist
-	}
-	baseAbs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	if resolved, evalErr := filepath.EvalSymlinks(baseAbs); evalErr == nil {
-		baseAbs = resolved
-	}
-	raw := filepath.FromSlash(strings.TrimPrefix(rawURL, "file:"))
-	if filepath.IsAbs(raw) {
-		return "", os.ErrPermission
-	}
-	resolved, err := filepath.EvalSymlinks(filepath.Clean(filepath.Join(baseAbs, raw)))
-	if err != nil {
-		return "", err
-	}
-	rel, err := filepath.Rel(baseAbs, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", os.ErrPermission
-	}
-	return checkRegularImageFile(resolved)
-}
-
 func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
 	return func(rawURL string) (ui.ImageSource, error) {
 		resolved, err := resolveFn(rawURL)
@@ -141,74 +107,6 @@ func FileImages(dir string) func(url string) (ui.ImageSource, error) {
 // LocalFileImages 返回支持本机绝对路径与本机软链（受 validate 安全校验）的图片加载器。
 func LocalFileImages(dir string, validate func(path string) error) func(url string) (ui.ImageSource, error) {
 	return imageLoaderFromPath(func(rawURL string) (string, error) { return LocalFileImagePath(dir, rawURL, validate) })
-}
-
-// LocalFileImagePath 解析本机图片路径（相对路径、绝对路径、~/、file:// 与本机软链），
-// 经 validate 安全校验后确认其为 ≤20 MiB 常规文件。
-func LocalFileImagePath(dir, rawURL string, validate func(path string) error) (string, error) {
-	cand := strings.TrimSpace(rawURL)
-	if cand == "" || strings.HasPrefix(cand, "data:") || isRemoteImageURL(cand) {
-		return "", os.ErrNotExist
-	}
-	if strings.HasPrefix(strings.ToLower(cand), "file:") {
-		if u, err := url.Parse(cand); err == nil && u.Scheme == "file" {
-			cand = u.Path
-			if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-				cand = "//" + u.Host + u.Path
-			}
-		} else {
-			cand = strings.TrimPrefix(cand, "file:")
-		}
-	} else if strings.Contains(cand, "://") {
-		return "", os.ErrNotExist
-	}
-	if strings.HasPrefix(cand, "~/") || strings.HasPrefix(cand, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			cand = filepath.Join(home, cand[2:])
-		}
-	}
-	cand = filepath.FromSlash(cand)
-	if !filepath.IsAbs(cand) {
-		if dir == "" {
-			return "", os.ErrNotExist
-		}
-		baseAbs, err := filepath.Abs(dir)
-		if err != nil {
-			return "", err
-		}
-		cand = filepath.Join(baseAbs, cand)
-	}
-	cand = filepath.Clean(cand)
-	if validate != nil && validate(cand) != nil {
-		return "", os.ErrPermission
-	}
-	resolved, err := filepath.EvalSymlinks(cand)
-	if err != nil {
-		return "", err
-	}
-	if validate != nil && validate(resolved) != nil {
-		return "", os.ErrPermission
-	}
-	return checkRegularImageFile(resolved)
-}
-
-func decodeLocalImageFile(resolved string) (ui.ImageSource, error) {
-	f, err := os.Open(resolved)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxMarkdownImageBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxMarkdownImageBytes {
-		return nil, os.ErrPermission
-	}
-	if strings.EqualFold(filepath.Ext(resolved), ".svg") {
-		return ui.ParseSVG(data)
-	}
-	return ui.DecodeBitmap(data)
 }
 
 func (st *viewState) syncImages(r *blockRow, j int) {
@@ -235,7 +133,7 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 	cacheKey := o.ImageScope + "\x00" + rawURL
 	value, loaded := o.images.Load(cacheKey)
 	if !loaded {
-		if o.imageCount.Load() >= maxCachedMarkdownImages {
+		if o.imageCount.Load() >= maxCachedMarkdownImages || o.imageBytes.Load() >= maxCachedMarkdownImageBytes {
 			o.evictOldestImages(maxCachedMarkdownImages / 4)
 		}
 		entry := &imageEntry{}
@@ -249,10 +147,17 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 	if !loaded {
 		load := o.LoadImage
 		go func() {
+			markdownImageSem <- struct{}{}
 			src, err := load(rawURL)
+			<-markdownImageSem
+			sz := estimateImageSourceBytes(src)
 			entry.mu.Lock()
 			entry.src, entry.err, entry.done = src, err, true
+			entry.bytes.Store(sz)
 			entry.mu.Unlock()
+			if sz > 0 && o.imageBytes.Add(sz) > maxCachedMarkdownImageBytes {
+				o.evictOldestImages(maxCachedMarkdownImages / 4)
+			}
 			o.imageRevision.Add(1)
 			o.notifyImageChange()
 		}()
@@ -291,15 +196,21 @@ func (o *Options) evictOldestImages(count int) {
 		return
 	}
 	slices.SortFunc(items, func(a, b agedKey) int { return cmp.Compare(a.used, b.used) })
-	evicted := int32(0)
+	evicted, freed := int32(0), int64(0)
 	for _, it := range items[:min(count, len(items))] {
-		if _, existed := o.images.LoadAndDelete(it.key); existed {
+		if raw, existed := o.images.LoadAndDelete(it.key); existed {
 			evicted++
+			if e, ok := raw.(*imageEntry); ok {
+				freed += e.bytes.Swap(0)
+			}
 		}
 	}
 	if evicted > 0 {
 		if o.imageCount.Add(-evicted) < 0 {
 			o.imageCount.Store(0)
+		}
+		if freed > 0 && o.imageBytes.Add(-freed) < 0 {
+			o.imageBytes.Store(0)
 		}
 		o.imageRevision.Add(1)
 	}
@@ -357,6 +268,9 @@ func (st *viewState) images(c *ui.Context, r *blockRow) {
 				return
 			}
 			ui.DynamicOn(func() ImageState {
+				if st := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State; st == ImageReady {
+					return ImageReady
+				}
 				_ = st.imgTick.Get()
 				return st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State
 			}, func(state ImageState) {

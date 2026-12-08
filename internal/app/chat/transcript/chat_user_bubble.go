@@ -156,12 +156,19 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 					composer.BuildSentAttachmentContextMenu(a.App, a.host.Composer, sentImg, previewImg, menu)
 				})
 			tile.Children(func() {
-				ui.Dynamic(func() {
-					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
-					var bmp *ui.Bitmap
-					if a.host.MediaThumbBitmapState != nil {
-						bmp, _ = a.host.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax)
+				bmpMemo := ui.NewMemo(func() *ui.Bitmap {
+					if a.host.MediaThumbBitmapState == nil {
+						return nil
 					}
+					if bmp, _ := a.host.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax); bmp != nil {
+						return bmp
+					}
+					// 仅未就绪时订阅版本信号；解码完成后提前返回自动退订，避免同屏已就绪图片被其他图解码引发 O(N²) 重建。
+					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+					bmp, _ := a.host.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax)
+					return bmp
+				})
+				ui.DynamicOn(bmpMemo.Get, func(bmp *ui.Bitmap) {
 					if bmp != nil {
 						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					} else {
@@ -203,12 +210,15 @@ func (a *view) buildUserBubbleBodyFor(
 	}
 	initMaxW := ui.Untrack(calcMaxW)
 	innerTextW := max(float32(140), initMaxW-32)
-	if m.BubbleMeasureText != spoken || math.Abs(float64(m.BubbleMeasureWidth-innerTextW)) > 0.5 || m.BubbleMeasureSize != bodySize {
-		m.BubbleMeasuredH = c.ShapeText(spoken, s.FontSize(bodySize), innerTextW).Height
-		m.BubbleMeasureText, m.BubbleMeasureWidth, m.BubbleMeasureSize = spoken, innerTextW, bodySize
-	}
 	explicitLines := strings.Count(spoken, "\n") + 1
-	estLines := max(float32(explicitLines), m.BubbleMeasuredH/max(float32(12), bodySize*1.25))
+	estLines := float32(explicitLines)
+	if explicitLines > bubbleFoldAt || len(spoken) >= 240 {
+		if m.BubbleMeasureText != spoken || math.Abs(float64(m.BubbleMeasureWidth-innerTextW)) > 0.5 || m.BubbleMeasureSize != bodySize {
+			m.BubbleMeasuredH = c.ShapeText(spoken, s.FontSize(bodySize), innerTextW).Height
+			m.BubbleMeasureText, m.BubbleMeasureWidth, m.BubbleMeasureSize = spoken, innerTextW, bodySize
+		}
+		estLines = max(estLines, m.BubbleMeasuredH/max(float32(12), bodySize*1.25))
+	}
 	foldable := estLines > bubbleFoldAt
 	expandedSig := ui.NewSignal(m.BubbleExpanded)
 	foldedFn := func() bool { return foldable && !expandedSig.Get() }

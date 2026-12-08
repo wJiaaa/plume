@@ -50,15 +50,14 @@ func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView,
 }
 
 func inlineDataFingerprint(data string) string {
-	n := len(data)
-	if n == 0 {
+	if n := len(data); n == 0 {
 		return ""
-	}
-	if n <= 96 {
+	} else if n <= 96 {
 		return data
+	} else {
+		mid := n / 2
+		return fmt.Sprintf("b%d:%s:%s:%s", n, data[:32], data[mid-16:mid+16], data[n-32:])
 	}
-	mid := n / 2
-	return fmt.Sprintf("b%d:%s:%s:%s", n, data[:32], data[mid-16:mid+16], data[n-32:])
 }
 
 // ToolMediaStripSignature 为工具组关联媒体与文档生成 O(1) 轻量稳定签名，供外层 ui.DynamicOn 精确去重，
@@ -243,23 +242,23 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 	for i, img := range images {
 		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
 	}
-	ui.Row().Key(keyPrefix+"-imgs").Style(
-		s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center),
-	).Children(func() {
+	ui.Row().Key(keyPrefix+"-imgs").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 		for idx, item := range images {
-			img := item
-			imgIdx := idx
+			img, imgIdx := item, idx
 			tile := ui.ButtonBase().Key(fmt.Sprintf("%s-img-%d", keyPrefix, idx)).Style(
-				s.Width(76), s.Height(76), s.Radius(p.RBtn),
-				s.BorderWidth(1), s.BorderColor(p.Line), s.Background(p.Card), s.Overflow(s.Clip),
-				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
-				s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)),
-				theme.HoverAttr(p.Animating),
+				s.Width(76), s.Height(76), s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.Line), s.Background(p.Card), s.Overflow(s.Clip),
+				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)), theme.HoverAttr(p.Animating),
 			).Label(img.Title).Tooltip(img.Title)
 			tile.Children(func() {
-				ui.Dynamic(func() {
-					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+				srcMemo := ui.NewMemo(func() ui.ImageSource {
 					if src := resolveToolMediaImageSource(a, h, img); src != nil {
+						return src
+					}
+					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+					return resolveToolMediaImageSource(a, h, img)
+				})
+				ui.DynamicOn(srcMemo.Get, func(src ui.ImageSource) {
+					if src != nil {
 						ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					} else {
 						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkMuted))
@@ -312,7 +311,7 @@ func resolveToolMediaImageSource(a *state.App, h *Host, img toolMediaImage) ui.I
 	}
 	if bmp, err := ui.DecodeBitmapScaled(raw, state.MediaThumbCardMax); err == nil && bmp != nil {
 		if cacheKey != "" {
-			a.Composer.MediaBitmaps.Put(cacheKey, bmp, 96)
+			a.Composer.MediaBitmaps.Put(cacheKey, bmp, 256)
 		}
 		return bmp
 	}
