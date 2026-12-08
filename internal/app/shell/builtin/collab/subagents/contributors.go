@@ -103,7 +103,7 @@ func (p *Plugin) renderEnvironmentSection(
 					pal.Hover(btn)
 					btn.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-							display.AgentAvatar(avatarFor(avatars, t.Agent), 16, taskAvatarMood(t.State, waiting))
+							display.AgentAvatar(p.taskAvatar(sid, t.ID, t.Agent, avatars), 16, taskAvatarMood(t.State, waiting))
 							ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 							rightText, rightCol := msg.statusLabel(t.State), pal.InkFaint
 							if waiting {

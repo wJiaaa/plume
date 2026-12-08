@@ -41,35 +41,35 @@ func (v *SessionView) RecordUnreadIfAway() {
 
 // TranscriptViewport 封装单视口列表滚动、跟底弹簧、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
-	ListEl           *ui.ListElement[TranscriptItem, string]
-	ScrollState      *ui.ScrollState
-	FollowFlow       TranscriptFollowFlow
-	Returning   bool
-	ReturnEndAt time.Time
-	ReturnGoal  float32
-	HoldUntil   time.Time
-	Slack       float32
-	UnreadWhileAway  int
-	QnavHovered      int
-	QnavCenter       int
-	QnavEngaged      bool
-	QnavDismissed    bool
-	QnavKeyboard     bool
-	QnavLastCount    int
-	SelQuote         SelectionQuoteState
-	Window           kit.TranscriptWindow
-	WindowTotalTurns int
-	WindowLeftBottom bool
+	ListEl             *ui.ListElement[TranscriptItem, string]
+	ScrollState        *ui.ScrollState
+	FollowFlow         TranscriptFollowFlow
+	Returning          bool
+	ReturnEndAt        time.Time
+	ReturnGoal         float32
+	HoldUntil          time.Time
+	Slack              float32
+	UnreadWhileAway    int
+	QnavHovered        int
+	QnavCenter         int
+	QnavEngaged        bool
+	QnavDismissed      bool
+	QnavKeyboard       bool
+	QnavLastCount      int
+	SelQuote           SelectionQuoteState
+	Window             kit.TranscriptWindow
+	WindowTotalTurns   int
+	WindowLeftBottom   bool
 	PendingJumpMsgID   int
 	PendingAnchorKey   string
 	PendingScrollToEnd bool
 	WindowCacheValid   bool
-	WindowCacheSig   uint64
-	WindowCacheCount int
-	WindowCacheStart int
-	WindowCacheEnd   int
-	WindowCacheTotal int
-	WindowCacheItems []TranscriptItem
+	WindowCacheSig     uint64
+	WindowCacheCount   int
+	WindowCacheStart   int
+	WindowCacheEnd     int
+	WindowCacheTotal   int
+	WindowCacheItems   []TranscriptItem
 }
 
 type ChatMessage struct {

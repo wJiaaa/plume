@@ -187,7 +187,7 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 
 		clearFrac := min(float32(0.85), clearAnimPx/r.W)
 		fadeEnd := max(float32(0), 1-clearFrac)
-		rightFadeW := float32(22.0)
+		rightFadeW := float32(28.0)
 		if !clipped && clearAnimPx > 0 {
 			rightFadeW = min(rightFadeW, clearAnimPx+12)
 		}

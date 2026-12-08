@@ -135,7 +135,9 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					if w > 0 {
 						setIfChanged(listW, w)
 					}
-				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 0, transcriptBottomInset, 0))
+				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
+					return s.Pad(20, 0, cards.TranscriptBottomInset(a.App, cp.Mode == pane.ModeChild, view.Id, transcriptBottomInset, transcriptAgentsBarExtraInset), 0)
+				}))
 			})
 
 			prevY, prevMaxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
@@ -363,7 +365,7 @@ func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptVi
 	away := func() bool {
 		return readSnap().hasLater || (!listEl.AtEnd() && !vp.Returning && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold)
 	}
-	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(12), s.Height(32), s.Justify(s.Center), s.ZIndex(20)).PassThrough(true).Children(func() {
+	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(16), s.Height(32), s.Justify(s.Center), s.ZIndex(20)).PassThrough(true).Children(func() {
 		ui.Show(away, func() {
 			hovered := ui.NewSignal(false)
 			tip := func() string {

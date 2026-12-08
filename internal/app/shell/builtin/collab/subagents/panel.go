@@ -281,7 +281,7 @@ func (p *Plugin) buildCompactPanelHeaderLive(
 					singleRow := ui.Row().Key(hdrKey+"-single").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space2, theme.Space4), s.Align(s.Center), s.Gap(theme.Space8))
 					singleRow.OnHover(func(in bool) { triggerHover.Set(in) })
 					singleRow.Children(func() {
-						display.AgentAvatarAnimated(hdrKey+"-av", avatarFor(avatars, selected.Agent), 22, taskAvatarMood(selected.State, waiting), pal, triggerHover)
+						display.AgentAvatarAnimated(hdrKey+"-av", p.taskAvatar(req.SessionID, selected.ID, selected.Agent, avatars), 22, taskAvatarMood(selected.State, waiting), pal, triggerHover)
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 							ui.Text(desc).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"))
 							p.buildHeaderSubtitle(pal, msg, selected, waiting, metrics)
@@ -304,7 +304,7 @@ func (p *Plugin) buildCompactPanelHeaderLive(
 				}
 				pileItems := make([]display.AvatarPileItem, 0, len(pileTasks))
 				for _, t := range pileTasks {
-					pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: avatarFor(avatars, t.Agent), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
+					pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
 				}
 				trigger := ui.ButtonBase().Key(hdrKey+"-trigger").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space4, theme.Space6), s.Radius(pal.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)), s.When(menuOpenSig, s.Background(pal.CardHover))).Label(fmt.Sprintf("@%s %s", selected.Agent, desc)).Expanded(menuOpenSig)
 				pal.Hover(trigger)

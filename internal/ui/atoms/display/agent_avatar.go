@@ -104,6 +104,22 @@ func FormatAvatar(a Avatar) string {
 	return string(a.Shape) + "-" + string(a.Color)
 }
 
+// DistinctAvatarVariant 为同角色多实例任务分配不撞色的派生形象：
+// slot <= 0 保持角色默认形象，slot > 0 保留角色家族形状并按与色盘长度互质的步长错开颜料色。
+func DistinctAvatarVariant(base Avatar, slot int) Avatar {
+	if slot <= 0 || len(AvatarColors) == 0 {
+		return base
+	}
+	baseIdx := 0
+	for i, c := range AvatarColors {
+		if c == base.Color {
+			baseIdx = i
+			break
+		}
+	}
+	return Avatar{Shape: base.Shape, Color: AvatarColors[(baseIdx+slot*3)%len(AvatarColors)]}
+}
+
 // avatarNameHash 使用与 Electron 完全一致的 UTF-16 FNV-1a 32 位哈希。
 func avatarNameHash(name string) uint32 {
 	var hash uint32 = 0x811c9dc5

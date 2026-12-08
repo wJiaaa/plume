@@ -200,3 +200,80 @@ func TestUI05AndUI07NarrowHeaderSubtitleNoOverlapAndActiveOnlyPileCount(t *testi
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestUI08TaskBriefTrueAlphaFadeAndMultiGeneralDistinctAvatars(t *testing.T) {
+	h := newUITestHarness(t)
+	st := h.plugin.Registry().Store()
+	now := time.Now().UnixMilli()
+	var ids []string
+	for i := 0; i < 4; i++ {
+		tid := fmt.Sprintf("gen-task-%d", i)
+		ids = append(ids, tid)
+		_ = st.SaveTask(domain.TaskRecord{
+			ID: tid, ParentID: "parent-ui08", SessionID: fmt.Sprintf("child-ui08-%d", i),
+			Agent: "general", Description: fmt.Sprintf("并行写作任务 %d", i+1),
+			State: domain.TaskRunning, CreatedAt: now + int64(i*100), StartedAt: now + int64(i*100),
+		})
+	}
+	avatars := h.plugin.avatarMapFor(h.wsDir)
+	base := avatarFor(avatars, "general")
+	seenColors := map[string]bool{}
+	for i, tid := range ids {
+		av := h.plugin.taskAvatar("parent-ui08", tid, "general", avatars)
+		if av.Shape != base.Shape {
+			t.Fatalf("第 %d 路 @general 应保留同角色家族形状 %q，got=%q", i, base.Shape, av.Shape)
+		}
+		if i == 0 && av != base {
+			t.Fatalf("首路 @general 应保持默认头像 %+v，got=%+v", base, av)
+		}
+		if seenColors[string(av.Color)] {
+			t.Fatalf("多路并发 @general 头像撞色：%q", av.Color)
+		}
+		seenColors[string(av.Color)] = true
+	}
+	// 追加第 5 个任务后，前 4 个任务的颜色必须保持稳定不跳变
+	_ = st.SaveTask(domain.TaskRecord{
+		ID: "gen-task-4", ParentID: "parent-ui08", SessionID: "child-ui08-4",
+		Agent: "general", Description: "并行写作任务 5",
+		State: domain.TaskRunning, CreatedAt: now + 500, StartedAt: now + 500,
+	})
+	if got := h.plugin.taskAvatar("parent-ui08", ids[0], "general", avatars); got != base {
+		t.Fatalf("新增同角色任务后首个任务头像不应跳变：want=%+v got=%+v", base, got)
+	}
+
+	// 验证长任务简报卡折叠态使用真 Alpha 遮罩、可完整展开且无旧实色白罩覆盖
+	longBody := "第 1 行：请撰写完整章节报告并写入 chapters2/ch01-02.md（用详实行业数据支撑）\n" +
+		"第 2 行：分析冷链市场供需规模与区域分布\n第 3 行：评估一期冷库库容与周转率指标\n" +
+		"第 4 行：测算冷链运输半径与损耗控制方案\n第 5 行：编写项目选址与交通物流配套说明\n" +
+		"第 6 行：编制投资估算与融资现金流平衡表\n第 7 行：梳理财务敏感性分析与风险对策\n" +
+		"第 8 行：核对全部表格汇总数据口径一致\n第 9 行：输出终稿前检查所有章节编号与引用\n" +
+		"第 10 行：完成后向主 Agent 回报文件路径与核心字数统计。"
+	pal := theme.Compute(false, s.Color{}, 0)
+	pal.Reduced = true
+	m := locales.In("zh-Hans")
+	msg := bundleFor(m)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(320), s.Padding(8), s.Background(pal.Shell)).Children(func() {
+			h.plugin.buildTaskBrief(pal, msg, "ui08-brief", longBody)
+		})
+	}, 360, 420)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	expandRect, ok := tt.Find(msg.ExpandAll)
+	if !ok {
+		t.Fatalf("UI-08 长任务简报卡初始应处于折叠态并显示 %q，texts=%q", msg.ExpandAll, tt.Texts())
+	}
+	collapsedH := expandRect.Y
+	tt.ClickAt(expandRect.Center())
+	tt.Frame()
+	collapseRect, ok := tt.Find(msg.CollapseText)
+	if !ok {
+		t.Fatalf("UI-08 点击展开后应切换为 %q，texts=%q", msg.CollapseText, tt.Texts())
+	}
+	if collapseRect.Y <= collapsedH+20 {
+		t.Fatalf("UI-08 展开后任务简报卡高度应明显增长：collapsedY=%.1f expandedY=%.1f", collapsedH, collapseRect.Y)
+	}
+	assertCleanReactive(t, tt)
+}

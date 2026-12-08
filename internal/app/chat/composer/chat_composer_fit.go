@@ -258,7 +258,7 @@ func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW f
 			}
 			ui.Dynamic(func() {
 				a.watchDomains(kit.DomainChat, kit.DomainComposer)
-				if info, hasCtx := a.contextUsageForPane(pc); hasCtx && (fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
+				if info, hasCtx := a.contextUsageForPane(pc); hasCtx && !disabled && (fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
 					a.buildContextRingTriggerFor(pc, info, p)
 				}
 			})

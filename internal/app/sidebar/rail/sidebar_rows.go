@@ -178,7 +178,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-			s.Width(s.Fill), s.Height(32), s.Padding(0, 6, 0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+			s.Width(s.Fill), s.Height(32), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
 		).Label(title)
 		mainBtn.OnPress(func(down bool) {
 			pressedSig.Set(down)
@@ -261,7 +261,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 					at := time.UnixMilli(summary.UpdatedAt)
 					ui.Show(func() bool { return !revealMemo.Get() }, func() {
 						ui.Text(kit.SessionAgeFor(m, at, now)).Style(
-							s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true),
+							s.FontSize(12), s.TextColor(p.InkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
 						).Tooltip(sidebarsess.SessionExactTime(at))
 					})
 				}

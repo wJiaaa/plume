@@ -340,12 +340,18 @@ func (a *view) buildReadOnlyModelBadgeFor(p theme.Palette, cp *state.ChatPane, t
 			s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(240),
 			s.Padding(0, 8), s.Gap(5), s.Align(s.Center), s.Overflow(s.Clip),
 		}
+		labelCol := p.InkMuted
 		if snap.disabled {
-			attrs = append(attrs, s.Opacity(0.55))
+			attrs = append(attrs, s.Opacity(0.65))
+			labelCol = p.InkFaint
 		}
 		ui.Row().Key(paneScopedKey(cp, "composer-model-readonly")).Style(attrs...).Tooltip(snap.tip).Children(func() {
-			kit.BuildModelBrandIcon(snap.brand, 13, p)
-			ui.Text(snap.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			if snap.disabled {
+				kit.BuildModelBrandIconMuted(snap.brand, 13, p)
+			} else {
+				kit.BuildModelBrandIcon(snap.brand, 13, p)
+			}
+			ui.Text(snap.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(labelCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if snap.thinkLabel != "" {
 				ui.Text("·").Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
 				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))

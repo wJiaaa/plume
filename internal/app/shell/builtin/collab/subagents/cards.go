@@ -53,7 +53,7 @@ func (p *Plugin) buildToolCardContent(pal theme.Palette, m locales.Messages, req
 	if meta.Description == "" {
 		meta.Description = chooseStr(strings.TrimSpace(req.Summary) != "", strings.TrimSpace(req.Summary), msg.DefaultTaskTitle)
 	}
-	av, st := avatarFor(p.avatarMapFor(p.sessionCWD(req.SessionID)), meta.Agent), domain.TaskState(meta.State)
+	av, st := p.taskAvatar(req.SessionID, meta.TaskID, meta.Agent, p.avatarMapFor(p.sessionCWD(req.SessionID))), domain.TaskState(meta.State)
 	if st == "" {
 		st = chooseTaskState(req.IsError, req.Pending || !req.Done)
 	}
@@ -167,7 +167,7 @@ func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req sta
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
 			if len(entries) == 1 {
 				mood, outcome, isFail := deliveryEntryMoodAndOutcome(first, msg)
-				display.AgentAvatar(avatarFor(avatars, first.Agent), 14, mood)
+				display.AgentAvatar(p.taskAvatar(req.SessionID, first.TaskID, first.Agent, avatars), 14, mood)
 				ui.Text(fmt.Sprintf(msg.DeliveryFromOne, first.Agent)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.GroupHover(s.TextColor(pal.Ink)), s.SingleLine(true), s.NoShrink(true))
 				if first.Description != "" {
 					flowDot()
@@ -180,7 +180,7 @@ func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req sta
 				pileItems, names := make([]display.AvatarPileItem, 0, len(entries)), make([]string, 0, len(entries))
 				for _, e := range entries {
 					mood, _, _ := deliveryEntryMoodAndOutcome(e, msg)
-					pileItems = append(pileItems, display.AvatarPileItem{ID: e.TaskID + ":" + e.Agent, Avatar: avatarFor(avatars, e.Agent), Mood: mood})
+					pileItems = append(pileItems, display.AvatarPileItem{ID: e.TaskID + ":" + e.Agent, Avatar: p.taskAvatar(req.SessionID, e.TaskID, e.Agent, avatars), Mood: mood})
 					names = append(names, "@"+e.Agent)
 				}
 				display.AvatarPile(pal, display.AvatarPileOptions{
@@ -351,7 +351,7 @@ func (p *Plugin) buildAgentsBarInner(
 					headline, sub := msg.barHeadline(running, queued, lead.Description)
 					if len(active) == 1 {
 						waiting := p.hasPendingApproval(lead.SessionID)
-						display.AgentAvatarAnimated(barKey+"-av", avatarFor(avatars, lead.Agent), 18, taskAvatarMood(lead.State, waiting), pal, frameHover)
+						display.AgentAvatarAnimated(barKey+"-av", p.taskAvatar(req.SessionID, lead.ID, lead.Agent, avatars), 18, taskAvatarMood(lead.State, waiting), pal, frameHover)
 						ui.Text(lead.Description).Style(headStyle...)
 						if act := p.liveTaskActivity(lead, msg); act != "" {
 							ui.Text(act).Style(s.FontSize(theme.FontLabel), s.TextColor(chooseColor(waiting, pal.Accent, pal.InkFaint)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
@@ -360,7 +360,7 @@ func (p *Plugin) buildAgentsBarInner(
 					}
 					pileItems := make([]display.AvatarPileItem, 0, len(active))
 					for _, t := range active {
-						pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: avatarFor(avatars, t.Agent), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
+						pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
 					}
 					display.AvatarPile(pal, display.AvatarPileOptions{
 						Key: barKey + "-pile", Items: pileItems, Size: 22, Max: 4, Surface: pileSurface,

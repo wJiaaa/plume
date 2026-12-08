@@ -344,7 +344,7 @@ func (a *view) sectionHeader(
 				ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 					ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(fgColor), s.SingleLine(true))
 					if collapsible {
-						anim.RotatingChevronReveal(open, hoveredSig, 12, p.InkMuted, reduced)
+						anim.RotatingChevronReveal(open, func() bool { return !open() || hoveredSig.Get() }, 12, p.InkMuted, reduced)
 					}
 					ui.Spacer()
 					ui.Show(func() bool { return !open() }, func() {

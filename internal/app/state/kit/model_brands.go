@@ -120,6 +120,18 @@ func BuildModelBrandIcon(brand ModelBrand, size float32, p theme.Palette) ui.Ele
 	return ui.Image(spec.SVG).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
 
+// BuildModelBrandIconMuted 渲染禁用态低饱和灰化厂商图标：纯轮廓厂商单色着 InkFaint，双色圆底标降透明。
+func BuildModelBrandIconMuted(brand ModelBrand, size float32, p theme.Palette) ui.Element {
+	spec, ok := BrandMarks[brand]
+	if !ok || spec.SVG == nil {
+		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(p.InkFaint), s.NoShrink(true))
+	}
+	if brand == BrandHunyuan || brand == BrandStepFun {
+		return ui.Image(spec.SVG).Style(s.Width(size), s.Height(size), s.Opacity(0.45), s.NoShrink(true))
+	}
+	return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(p.InkFaint), s.NoShrink(true))
+}
+
 var (
 	plumeBrandMarkOnce  sync.Once
 	plumeBrandMarkLight *ui.Bitmap

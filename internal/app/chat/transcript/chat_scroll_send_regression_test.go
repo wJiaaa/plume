@@ -146,3 +146,40 @@ func TestUI03TranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 		t.Fatalf("UI-03 真 Alpha 遮罩渲染结果异常")
 	}
 }
+
+func TestUI09TranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
+	if transcriptBottomInset < 56 {
+		t.Fatalf("UI-09 底部安全留白过窄（got=%.1f），至少应 >= 56px 以留出回底按钮与呼吸净空", transcriptBottomInset)
+	}
+	sv := makeMultiRoundView("sess-ui09-bottom", 18, false)
+	lastMsg := sv.Messages[len(sv.Messages)-1]
+	lastMsg.Text = "UI-09 最末交付校验锚点行"
+	a := &state.App{
+		CurrentID: sv.Id,
+		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-09 底部留白"}},
+		Views:     map[string]*state.SessionView{sv.Id: sv},
+	}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+
+	const viewH float32 = 460
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildTranscriptFor(a, &Host{}, sv, cp, p)
+		})
+	}, 800, viewH)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	rect, ok := tt.Find("UI-09 最末交付校验锚点行")
+	if !ok {
+		t.Fatalf("UI-09 未找到最末校验行，texts=%q", tt.Texts())
+	}
+	// 悬浮回底按钮位于 Bottom(16)、高 32px（覆盖 viewH-48 .. viewH-16）；滚到底时末行底边必须位于 viewH-56 之上，杜绝压字贴脸
+	if clearance := viewH - (rect.Y + rect.H); clearance < 54 {
+		t.Fatalf("UI-09 最末行底边距视口底边仅 %.1fpx（rect=%+v, viewH=%.0f），过近会与回底按钮及底栏贴脸挤压", clearance, rect, viewH)
+	}
+}

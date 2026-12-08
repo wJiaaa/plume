@@ -462,3 +462,73 @@ func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestUI08DisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testing.T) {
+	makeTester := func(disabled bool) (*pane.ChatPane, *ui.Tester) {
+		a := &state.App{
+			CurrentID: "child-done",
+			Prefs:     state.DefaultPreferences(),
+			Models:    []state.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
+			Views: map[string]*state.SessionView{
+				"child-done": {
+					Id: "child-done",
+					Messages: []*state.ChatMessage{
+						{Id: 1, Mine: true, Done: true, Text: "请帮我分析这份超长业务报告并整理全部关键数据指标"},
+						{Id: 2, Mine: false, Done: true, ModelID: "gemini-2.5-pro", Usage: &llm.Usage{Input: 45000, Output: 3200, Total: 48200}, Text: "已完成分析，核心指标汇总如下。"},
+					},
+				},
+			},
+		}
+		cp := pane.NewChatPane("sub-done", pane.ModeChild)
+		cp.SessionID = "child-done"
+		cp.Child.SteerMode = true
+		cp.Child.ComposerDisabled = disabled
+		cp.Child.ReadOnlyModelBadge = true
+		cp.Child.ModelBadgeTip = "子智能体已结束"
+		p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+		p.Reduced = true
+		v := newView(a, nil)
+
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(340), s.Background(p.Shell)).Children(func() {
+				v.buildComposerFor(p, false, cp)
+			})
+		}, 360, 220)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+		return cp, tt
+	}
+
+	// 对照：运行中可插话态仍正常渲染上下文进度圈
+	activeCP, activeTT := makeTester(false)
+	if !activeCP.ContextBtnHandle.Valid() {
+		t.Fatalf("对照失败：运行中子 Agent 输入框应渲染上下文进度圈按钮")
+	}
+	assertCleanReactive(t, activeTT)
+
+	// UI-08：已结束禁用态子 Agent 输入框严禁渲染右下角无意义的上下文进度圈
+	cp, tt := makeTester(true)
+	if cp.ContextBtnHandle.Valid() {
+		t.Fatalf("UI-08 禁用态子 Agent 输入框不应渲染上下文进度圈按钮")
+	}
+	// 只读模型名仍应清晰呈现（以灰化低饱和形态）
+	if !tt.HasText("Gemini 2.5 Pro") {
+		t.Fatalf("UI-08 禁用态只读模型徽章应保留模型名，texts=%q", tt.Texts())
+	}
+	// 验证图标已被单色灰化（模型徽章左侧小图标区域不应出现高饱和亮蓝色像素 B - R > 45）
+	if r, ok := tt.Find("Gemini 2.5 Pro"); ok {
+		img := tt.Image()
+		x0, x1 := max(0, int(r.X)-24), max(0, int(r.X)-2)
+		y0, y1 := max(0, int(r.Y)), min(img.Bounds().Dy(), int(r.Y+r.H))
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				rr, gg, bb, aa := img.At(x, y).RGBA()
+				if aa > 0x4000 && int(bb>>8)-int(rr>>8) > 45 && int(bb>>8) > 130 && int(gg>>8) < 220 {
+					t.Fatalf("UI-08 禁用态模型图标应灰化去饱和，仍在 (%d,%d) 检测到高饱和蓝像素 rgba=(%d,%d,%d,%d)", x, y, rr>>8, gg>>8, bb>>8, aa>>8)
+				}
+			}
+		}
+	}
+	assertCleanReactive(t, tt)
+}

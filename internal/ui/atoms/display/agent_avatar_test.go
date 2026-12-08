@@ -250,3 +250,21 @@ func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
 		assertCleanReactive(t, tester)
 	}
 }
+
+func TestUI08DistinctAvatarVariantAvoidsColorCollision(t *testing.T) {
+	base := Avatar{Shape: "squircle", Color: "blue"}
+	if got := DistinctAvatarVariant(base, 0); got != base {
+		t.Fatalf("slot=0 应保持角色默认头像，want=%+v got=%+v", base, got)
+	}
+	seenColors := map[AvatarColor]bool{}
+	for slot := 0; slot < len(AvatarColors); slot++ {
+		got := DistinctAvatarVariant(base, slot)
+		if got.Shape != base.Shape {
+			t.Fatalf("slot=%d 应保留同角色家族形状 %q，got=%q", slot, base.Shape, got.Shape)
+		}
+		if seenColors[got.Color] {
+			t.Fatalf("slot=%d 颜料色撞色：%q（已用=%v）", slot, got.Color, seenColors)
+		}
+		seenColors[got.Color] = true
+	}
+}

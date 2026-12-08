@@ -187,11 +187,11 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 			card.Style(
 				s.Width(s.Fill), s.Radius(p.RDialog), s.Background(p.Float), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverAttr(p.Animating),
 				s.Dynamic(func() s.Attr {
+					if pc.cp.Child.ComposerDisabled {
+						return s.Of(s.Background(p.Card), s.BorderColor(p.LineSoft))
+					}
 					focused := inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
 					borderCol := p.Ink.Alpha(theme.Lerp(0.13, 0.16, d))
-					if pc.cp.Child.ComposerDisabled {
-						borderCol = p.Ink.Alpha(0.08)
-					}
 					ca, aa, ab, ay := theme.Lerp(0.08, 0.34, d), theme.Lerp(0.11, 0.48, d), float32(28), float32(10)
 					if focused {
 						borderCol, ca, aa, ab, ay = p.Ink.Alpha(theme.Lerp(0.26, 0.36, d)), theme.Lerp(0.11, 0.42, d), theme.Lerp(0.15, 0.56, d), 32, 12

@@ -24,7 +24,7 @@ const (
 	panelChevronDur  = 150 * time.Millisecond
 	briefFoldRunes   = 420
 	briefFoldLines   = 8
-	briefCollapsedH  = float32(148)
+	briefCollapsedH  = float32(152)
 	reportCopiedHold = 1600 * time.Millisecond
 )
 
@@ -74,7 +74,7 @@ func (p *Plugin) buildRosterPopoverLive(
 								return fmt.Sprintf("%s|%s|%v", t.Agent, t.State, p.hasPendingApproval(t.SessionID))
 							}, func(string) {
 								t := curTask()
-								display.AgentAvatar(avatarFor(avatars, t.Agent), 20, taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)))
+								display.AgentAvatar(p.taskAvatar(parentID, t.ID, t.Agent, avatars), 20, taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)))
 							})
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
@@ -114,18 +114,22 @@ func (p *Plugin) buildTaskBrief(pal theme.Palette, msg msgBundle, idKey, body st
 			ui.Icon(icons.CornerRightDown).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.NoShrink(true))
 			ui.Text(msg.TaskBriefHeader).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true))
 		})
-		ui.Box().Key(keyBase+"-body").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		bodyEl := ui.Box().Key(keyBase+"-body").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
 			if expandedSig.Get() {
 				return s.Attr{}
 			}
 			return s.Of(s.MaxHeight(briefCollapsedH), s.Overflow(s.ClipY))
-		})).Children(func() {
-			childchat.BuildMarkdown(p.app, keyBase+"-md", body)
-			ui.Show(func() bool { return !expandedSig.Get() }, func() {
-				ui.Box().Key(keyBase+"-fade").Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(38), s.ZIndex(5)).
-					IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) { painter.FillGradient(r, layout.EdgeFadeGradient(pal.Card, 0), 0) })
-			})
+		}))
+		bodySize := bodyEl.Size()
+		var fadeKey layout.StickyMaskKey
+		ui.Effect(func() {
+			var botFade float32
+			if !expandedSig.Get() {
+				botFade = 44
+			}
+			layout.ApplyStickyFadeMask(bodyEl, &fadeKey, bodySize.Get().Height, 0, 0, botFade)
 		})
+		bodyEl.Children(func() { childchat.BuildMarkdown(p.app, keyBase+"-md", body) })
 		if long {
 			labelFn := func() string { return chooseStr(expandedSig.Get(), msg.CollapseText, msg.ExpandAll) }
 			toggle := ui.ButtonBase().Key(keyBase+"-toggle").Group().Style(s.AlignSelf(s.Start), s.Padding(theme.Space2, theme.Space4), s.Radius(pal.RSM), s.Cursor(s.CursorPointer)).Label(labelFn)

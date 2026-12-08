@@ -91,6 +91,17 @@ func BindTranscriptEdgeFadeMask(host ui.Element, listEl *ui.ListElement[state.Tr
 	ui.Effect(syncMask)
 }
 
+// TranscriptBottomInset 计算对话流底部安全留白：主会话挂有活跃子任务 AgentsBar 时自动追加缓冲，避免回底按钮或底栏压住末行。
+func TranscriptBottomInset(a *state.App, isChild bool, sessionID string, base, agentsBarExtra float32) float32 {
+	if !isChild && a != nil && a.RT != nil && a.RT.ChildTasks != nil && sessionID != "" {
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		if pending, _ := a.RT.ChildTasks.PendingSummary(sessionID); pending > 0 {
+			return base + agentsBarExtra
+		}
+	}
+	return base
+}
+
 // FormatTurnStatsBadge 按当前默认语言格式化轮次耗时与吞吐角标。
 func FormatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {
 	return FormatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)

@@ -386,3 +386,11 @@ func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
 		return display.AvatarMoodIdle
 	}
 }
+
+func (p *Plugin) taskAvatar(parentID, taskID, agent string, avatars map[string]display.Avatar) display.Avatar {
+	base := avatarFor(avatars, agent)
+	if taskID == "" || parentID == "" || p.Registry() == nil {
+		return base
+	}
+	return display.DistinctAvatarVariant(base, domain.TaskAgentSlot(p.Registry().Store().ListTasks(parentID), taskID, agent))
+}
