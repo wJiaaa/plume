@@ -215,7 +215,7 @@ func (a *view) buildSettingsNav(p theme.Palette, winSize ui.Reader[ui.Size], red
 								} else {
 									attrs = append(attrs, s.Padding(0, theme.Space8))
 								}
-								btn := ui.ButtonBase().Key("snav-" + string(item.ID)).Style(attrs...).Label(label).
+								btn := ui.ButtonBase().Key("snav-" + string(item.ID)).Style(attrs...).Label(label).FocusRing(false).
 									OnHover(func(in bool) { hovered.Set(in) })
 								if ui.Untrack(isSel) && a.Settings.SettingsOpen {
 									btn.AutoFocus()

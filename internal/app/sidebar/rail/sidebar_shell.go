@@ -132,7 +132,7 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 			}, func(_ uint64) {
 				groups := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
 				pinned, byProject, loose := groups.Pinned, groups.ByProject, groups.Loose
-				now := ui.Current().Now()
+				now := kit.WallNow(ui.Current())
 				firstSection := true
 				sectionWrapAttrs := func() []s.Attr {
 					if firstSection {

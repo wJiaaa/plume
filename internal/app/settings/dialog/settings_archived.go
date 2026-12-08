@@ -111,7 +111,7 @@ func (a *view) buildArchivedPage(p theme.Palette, m locales.Messages) {
 			})
 		}, func() {
 			scrollSt := kit.EnsureScroll(&a.Settings.ArchivedScroll)
-			now := ui.Current().Now()
+			now := kit.WallNow(ui.Current())
 			archWrap := ui.Box().Key("arch-groups-wrap").Style(
 				s.Shrink(1), s.MinHeight(0), s.Width(s.Fill),
 				s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),

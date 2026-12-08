@@ -299,7 +299,7 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		a.buildTranscriptWindowButtonFor(cp, vp, it, readSnap, bumpWindow, p)
 	case state.ItemUser:
 		if it.ShowTimeSep && !isChildFirstUserMsg(view, cp, it.Msg) {
-			a.buildConversationTime(it.Msg.CreatedAt, ui.Current().Now(), p)
+			a.buildConversationTime(it.Msg.CreatedAt, kit.WallNow(ui.Current()), p)
 		}
 		if it.Msg != nil && it.Msg.Peer != nil {
 			a.buildPeerLetterMessageFor(cp, it.Msg, p)

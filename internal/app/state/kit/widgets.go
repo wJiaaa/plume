@@ -2,6 +2,8 @@
 package kit
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -234,6 +236,17 @@ func (u *UISignals) Notify(domains ...UIDomain) {
 	if u.all != nil {
 		u.all.Set(u.all.Peek() + 1)
 	}
+}
+
+// WallNow 返回用于与持久化 Unix 时间戳做日历/相对时长比对的当前墙钟时间：
+// 真机或显式设置了墙钟起点的测试直接返回 c.Now()；无头 ui.NewTester 默认 1970 虚拟单调时钟下回退 time.Now()。
+func WallNow(c *ui.Context) time.Time {
+	if c != nil {
+		if now := c.Now(); now.Year() >= 2000 {
+			return now
+		}
+	}
+	return time.Now()
 }
 
 // StreamSignals 承载单条流式助手消息的高频热路径细粒度信号，
