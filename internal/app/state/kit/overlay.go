@@ -21,6 +21,11 @@ const (
 	PopoverWidthWide    = overlay.PopoverWidthWide
 	PopoverWidthPanel   = overlay.PopoverWidthPanel
 
+	CommandMenuMaxWidth          = overlay.CommandMenuMaxWidth
+	CommandMenuDefaultWidth      = overlay.CommandMenuDefaultWidth
+	CommandMenuMaxHeight         = overlay.CommandMenuMaxHeight
+	CommandMenuCompactBreakpoint = overlay.CommandMenuCompactBreakpoint
+
 	DialogOverlayEpsilon float32 = 0.001
 )
 
@@ -31,6 +36,8 @@ type (
 	PopoverSpec          = overlay.PopoverSpec
 	PopoverSearchBarSpec = form.PopoverSearchSpec
 	PopoverMenuItemSpec  = overlay.MenuItemSpec
+	CommandMenuItem      = overlay.CommandMenuItem
+	CommandMenuSpec      = overlay.CommandMenuSpec
 	DialogActionTone     = overlay.DialogActionTone
 	ModalDialogSpec      = overlay.ModalDialogSpec
 	ConfirmDialogSpec    = overlay.ConfirmDialogSpec
@@ -97,6 +104,16 @@ func PopoverMenuSectionLabel(c *ui.Context, key, title string, topPad float32, p
 	overlay.MenuSection(c, p, key, title, topPad)
 }
 func PopoverMenuEmpty(c *ui.Context, text string, p theme.Palette) { overlay.MenuEmpty(c, p, text) }
+
+// CommandMenu 渲染面向斜杠等前缀命令补全的专用浮层菜单。
+func CommandMenu(c *ui.Context, p theme.Palette, spec CommandMenuSpec) {
+	overlay.CommandMenu(c, p, spec)
+}
+
+// CommandMenuActiveScrollY 计算命令菜单当前选中项滚入视口所需的纵向滚动偏移。
+func CommandMenuActiveScrollY(items []CommandMenuItem, active int, showGroups, compactTwoLine bool, headerTitle string, viewH, curY float32) float32 {
+	return overlay.CommandMenuActiveScrollY(items, active, showGroups, compactTwoLine, headerTitle, viewH, curY)
+}
 
 // DialogOverlayMotion 在窗口根节点追踪常驻浮层（设置、Cmd+K）的统一开关轨迹。
 func DialogOverlayMotion(c *ui.Context, key string, open, reduced bool) (track *theme.DialogMotionTrack, progress float32, moving bool) {

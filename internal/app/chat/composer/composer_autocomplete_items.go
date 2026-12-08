@@ -37,12 +37,7 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		return
 	}
 	if pc.draft.ComposerField.CaretInCode() {
-		ac.Open = false
-		ac.Items = nil
-		ac.SlashWasActive = false
-		ac.Dismissed = state.ComposerTrigger{}
-		ac.LastTriggerKey = ""
-		ac.CachedItemsValid = false
+		clearAutocompleteState(ac)
 		return
 	}
 	plain := pc.draft.ComposerField.PlainText()
@@ -68,12 +63,7 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		trig = state.ComposerTrigger{}
 	}
 	if trig.Kind == state.TriggerNone {
-		ac.Open = false
-		ac.Items = nil
-		ac.SlashWasActive = false
-		ac.Dismissed = state.ComposerTrigger{}
-		ac.LastTriggerKey = ""
-		ac.CachedItemsValid = false
+		clearAutocompleteState(ac)
 		return
 	}
 	if ac.Dismissed == trig {
@@ -147,10 +137,8 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	}
 	if len(items) == 0 {
 		ac.Active = 0
-	} else if ac.Active >= len(items) {
-		ac.Active = len(items) - 1
-	} else if ac.Active < 0 {
-		ac.Active = 0
+	} else {
+		ac.Active = min(max(ac.Active, 0), len(items)-1)
 	}
 	ac.Open = true
 	a.SetAnchorPane(pc.cp)
@@ -172,72 +160,43 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 				continue
 			}
 			switch entry.Action {
-			case commands.ActionClear:
+			case commands.ActionClear, commands.ActionManage, commands.ActionCompact, commands.ActionPlan:
+				kind, ic := state.AcKindCommand, icons.ListChecks
+				switch entry.Action {
+				case commands.ActionClear:
+					kind, ic = state.AcKindClear, icons.Eraser
+				case commands.ActionManage:
+					kind, ic = state.AcKindManage, icons.Settings2
+				case commands.ActionCompact:
+					ic = icons.Minimize2
+				}
 				out = append(out, state.AcItem{
-					Id:          "cmd-clear",
+					Id:          "cmd-" + entry.Name,
 					GroupKey:    "builtin",
 					Group:       m.AcGroupCommands(),
-					Kind:        state.AcKindClear,
-					Title:       "/clear",
+					Kind:        kind,
+					Title:       "/" + entry.Name,
+					ArgHint:     entry.ArgumentHint,
 					Subtitle:    entry.Description,
-					Badge:       m.AcBadgeBuiltin(),
-					Insert:      "/clear",
+					Insert:      "/" + entry.Name,
 					CommandName: entry.Name,
-					Icon:        icons.Eraser,
-				})
-			case commands.ActionManage:
-				out = append(out, state.AcItem{
-					Id:          "cmd-commands",
-					GroupKey:    "builtin",
-					Group:       m.AcGroupCommands(),
-					Kind:        state.AcKindManage,
-					Title:       "/commands",
-					Subtitle:    entry.Description,
-					Badge:       m.AcBadgeBuiltin(),
-					Insert:      "/commands",
-					CommandName: entry.Name,
-					Icon:        icons.SquareTerminal,
-				})
-			case commands.ActionCompact:
-				out = append(out, state.AcItem{
-					Id:          "cmd-compact",
-					GroupKey:    "builtin",
-					Group:       m.AcGroupCommands(),
-					Kind:        state.AcKindCommand,
-					Title:       "/compact",
-					Subtitle:    entry.Description,
-					Badge:       m.AcBadgeBuiltin(),
-					Insert:      "/compact",
-					CommandName: entry.Name,
-					Icon:        icons.Minimize2,
-				})
-			case commands.ActionPlan:
-				out = append(out, state.AcItem{
-					Id:          "cmd-plan",
-					GroupKey:    "builtin",
-					Group:       m.AcGroupCommands(),
-					Kind:        state.AcKindCommand,
-					Title:       "/plan",
-					Subtitle:    entry.Description,
-					Badge:       m.AcBadgeBuiltin(),
-					Insert:      "/plan",
-					CommandName: entry.Name,
-					Icon:        icons.FileText,
+					Icon:        ic,
 				})
 			default:
 				subtitle := entry.Description
-				if entry.ArgumentHint != "" {
-					if subtitle != "" {
-						subtitle = entry.ArgumentHint + " · " + subtitle
-					} else {
-						subtitle = entry.ArgumentHint
-					}
-				} else if subtitle == "" {
+				if subtitle == "" && entry.ArgumentHint == "" {
 					subtitle = m.AcCommandDesc(entry.Source)
 				}
 				cmdPath := ""
 				if entry.Disk != nil {
 					cmdPath = entry.Disk.Path
+				}
+				ic := icons.Terminal
+				switch strings.ToLower(entry.Name) {
+				case "btw":
+					ic = icons.MessagesSquare
+				case "review":
+					ic = icons.FileSearch
 				}
 				out = append(out, state.AcItem{
 					Id:          "cmd-" + entry.Name,
@@ -245,12 +204,13 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 					Group:       m.CmdGroupCustom(),
 					Kind:        state.AcKindCommand,
 					Title:       "/" + entry.Name,
+					ArgHint:     entry.ArgumentHint,
 					Subtitle:    subtitle,
 					Badge:       entry.Source,
 					Insert:      "/" + entry.Name,
 					CommandName: entry.Name,
 					CommandPath: cmdPath,
-					Icon:        icons.SquareTerminal,
+					Icon:        ic,
 				})
 			}
 		}
@@ -396,4 +356,44 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		return out
 	}
 	return nil
+}
+
+func clearAutocompleteState(ac *state.ComposerAutocompleteState) {
+	ac.Open = false
+	ac.Items = nil
+	ac.SlashWasActive = false
+	ac.Dismissed = state.ComposerTrigger{}
+	ac.LastTriggerKey = ""
+	ac.CachedItemsValid = false
+}
+
+// isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/btw、/plan。
+func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) bool {
+	if action == commands.ActionClear || action == commands.ActionPlan {
+		return true
+	}
+	n := strings.ToLower(strings.TrimSpace(name))
+	return n == "clear" || n == "btw" || n == "plan"
+}
+
+// appendAtCompactItem 向 @ 自动补全候选追加 @compact 快捷压缩项。
+func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+	lq := strings.ToLower(strings.TrimSpace(q))
+	if lq != "" {
+		if _, ok := acMatchScore(lq, "compact"); !ok && !strings.Contains("压缩上下文compact", lq) {
+			return out
+		}
+	}
+	return append(out, state.AcItem{
+		Id:          "at-compact",
+		GroupKey:    "action",
+		Group:       m.CmdKGroupAction(),
+		Kind:        state.AcKindCommand,
+		Title:       "@compact",
+		Subtitle:    "压缩当前会话上下文",
+		Badge:       m.AcBadgeBuiltin(),
+		Insert:      "@compact",
+		CommandName: "compact",
+		Icon:        icons.Minimize2,
+	})
 }

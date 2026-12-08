@@ -240,6 +240,7 @@ type AcItem struct {
 	Group       string
 	Kind        AcItemKind
 	Title       string
+	ArgHint     string
 	Subtitle    string
 	Badge       string
 	Insert      string
@@ -293,6 +294,8 @@ type ComposerAutocompleteState struct {
 	Active         int
 	LastTriggerKey string
 	Scroll         ui.ScrollState
+	MenuWidth      float32
+	MenuViewH      float32
 	PendingCursor  int
 
 	// 帧间触发词与候选列表缓存：输入、光标与数据源版本号不变时直接复用，避免每帧对 2500 文件重排。
@@ -316,4 +319,28 @@ type ComposerAutocompleteState struct {
 	ExtCacheGen     int
 	Commands        []commands.DiskCommand
 	Skills          []LocalSkill
+}
+
+// SlashCommandMenuItems 将当前自动补全候选投影为 CommandMenu 所需的纯展示条目。
+func (ac *ComposerAutocompleteState) SlashCommandMenuItems(keyFn func(id string) string) []kit.CommandMenuItem {
+	out := make([]kit.CommandMenuItem, len(ac.Items))
+	for i, it := range ac.Items {
+		key := ""
+		if keyFn != nil {
+			key = keyFn(it.Id)
+		}
+		out[i] = kit.CommandMenuItem{
+			Key:         key,
+			GroupKey:    it.GroupKey,
+			Group:       it.Group,
+			Prefix:      "/",
+			Name:        strings.TrimPrefix(it.Title, "/"),
+			Title:       it.Title,
+			ArgHint:     it.ArgHint,
+			Description: it.Subtitle,
+			Source:      it.Badge,
+			Icon:        it.Icon,
+		}
+	}
+	return out
 }

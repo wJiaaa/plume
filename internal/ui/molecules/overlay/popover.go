@@ -72,6 +72,7 @@ type PopoverSpec struct {
 	ScrollState     *ui.ScrollState
 	Header          func()
 	NoHeaderDivider bool // 为 true 时隐藏 Header 下方 1px 分隔线，用于清爽轻量菜单标题
+	ScrollEdgeFade  bool // 为 true 时即便带有 Header/Footer 仍在滚动溢出边绘制柔和渐隐，防止文字被边线硬切
 	Aside           func()
 	Body            func(card ui.Element)
 	Footer          func()
@@ -311,14 +312,18 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 			overflowing := scrollState.MaxY > 0.5
 			var topFadeH, bottomFadeH float32
 			if spec.Surface == SurfaceMenu {
-				topFade := spec.Header == nil && scrollState.Y > 1
-				bottomFade := overflowing && spec.Footer == nil && (scrollState.MaxY-scrollState.Y) > 1
+				topFade := (spec.Header == nil || spec.ScrollEdgeFade) && scrollState.Y > 1
+				bottomFade := overflowing && (spec.Footer == nil || spec.ScrollEdgeFade) && (scrollState.MaxY-scrollState.Y) > 1
 				if wrapH := scrollWrap.Bounds().H; wrapH > 20 && (topFade || bottomFade) {
+					maxTop, maxBot := float32(36), float32(48)
+					if spec.ScrollEdgeFade && (spec.Header != nil || spec.Footer != nil) {
+						maxTop, maxBot = 24, 28
+					}
 					if topFade {
-						topFadeH = min(min(float32(36), wrapH/5), scrollState.Y)
+						topFadeH = min(min(maxTop, wrapH/5), scrollState.Y)
 					}
 					if bottomFade {
-						bottomFadeH = min(min(float32(48), wrapH/5), scrollState.MaxY-scrollState.Y)
+						bottomFadeH = min(min(maxBot, wrapH/5), scrollState.MaxY-scrollState.Y)
 					}
 				}
 			}

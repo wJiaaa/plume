@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -34,10 +33,7 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 		}
 	case ui.KeyUp:
 		if mods == 0 && len(ac.Items) > 0 {
-			ac.Active--
-			if ac.Active < 0 {
-				ac.Active = len(ac.Items) - 1
-			}
+			ac.Active = (ac.Active - 1 + len(ac.Items)) % len(ac.Items)
 			scrollAutocompleteActiveIntoViewFor(ac)
 			return true
 		}
@@ -215,36 +211,70 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 		return
 	}
 	m := locales.In(c.Locale())
+	anchorHandle := cmp.Or(*pc.compHandle, a.Composer.ComposerHandle)
+	onClose := func() {
+		ac.Dismissed = ac.Trigger
+		ac.Open = false
+		ac.SlashWasActive = false
+		a.ClearAnchorPane()
+	}
+	if ac.Trigger.Kind == state.TriggerSlash {
+		popWidth := kit.CommandMenuDefaultWidth
+		if bw := anchorHandle.Bounds(c).W; bw > 0 {
+			popWidth = min(bw, kit.CommandMenuMaxWidth)
+		}
+		winW, _ := c.Size()
+		ac.MenuWidth = min(popWidth, max(float32(160), winW-kit.PopoverEdgeMargin*2))
+		if vh := ac.Scroll.Bounds(c).H; vh > 0 {
+			ac.MenuViewH = vh
+		}
+		kit.CommandMenu(c, p, kit.CommandMenuSpec{
+			Key:          pc.scoped("composer-autocomplete"),
+			AnchorHandle: anchorHandle,
+			ColumnHandle: state.AnchorPaneHandle(a.App),
+			Width:        popWidth,
+			MaxHeight:    kit.CommandMenuMaxHeight,
+			Label:        m.AcGroupCommands(),
+			HeaderTitle:  m.AcGroupCommands(),
+			Query:        ac.Trigger.Query,
+			EmptyText:    m.AcEmptyCommands(),
+			FooterHints:  m.AcFooterHints(),
+			ShowGroups:   ac.Trigger.Query == "",
+			Items:        ac.SlashCommandMenuItems(func(id string) string { return pc.scoped("ac-item-" + id) }),
+			Active:       ac.Active,
+			ScrollState:  &ac.Scroll,
+			HandleEscape: pc.inputHandle.Focused(c),
+			OnClose:      onClose,
+			OnHover: func(idx int) {
+				if idx >= 0 && idx < len(ac.Items) {
+					ac.Active = idx
+					c.Invalidate()
+				}
+			},
+			OnSelect: func(idx int) {
+				if idx >= 0 && idx < len(ac.Items) {
+					a.applyAutocompleteFromClickFor(c, pc, ac.Items[idx])
+				}
+			},
+		})
+		return
+	}
+
 	headerTitle := m.AcHeaderRefs()
 	emptyText := m.AcEmptyRefs()
 	popWidth := float32(340)
 	maxH := float32(280)
-	switch ac.Trigger.Kind {
-	case state.TriggerSlash:
-		headerTitle = m.AcGroupCommands()
-		emptyText = m.AcEmptyCommands()
-		maxH = 340
-		if bw := pc.compHandle.Bounds(c).W; bw > 0 {
-			popWidth = bw
-		}
-	case state.TriggerDollar:
+	if ac.Trigger.Kind == state.TriggerDollar {
 		headerTitle = m.AcGroupSkills()
 		emptyText = m.AcEmptySkills()
 		maxH = 340
-		if bw := pc.compHandle.Bounds(c).W; bw > 0 {
+		if bw := anchorHandle.Bounds(c).W; bw > 0 {
 			popWidth = bw
 		}
-	case state.TriggerAt:
-		if ac.FileCacheLoading && len(ac.Items) == 0 {
-			emptyText = m.AcScanningWorkspace()
-		}
+	} else if ac.FileCacheLoading && len(ac.Items) == 0 {
+		emptyText = m.AcScanningWorkspace()
 	}
-	showGroups := ac.Trigger.Kind != state.TriggerSlash || ac.Trigger.Query == ""
 
-	anchorHandle := *pc.compHandle
-	if anchorHandle == (ui.Handle{}) {
-		anchorHandle = a.Composer.ComposerHandle
-	}
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          pc.scoped("composer-autocomplete"),
 		AnchorHandle: anchorHandle,
@@ -257,15 +287,9 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 		Label:        headerTitle,
 		ScrollState:  &ac.Scroll,
 		HandleEscape: pc.inputHandle.Focused(c),
-		OnClose: func() {
-			ac.Dismissed = ac.Trigger
-			ac.Open = false
-			ac.SlashWasActive = false
-			a.ClearAnchorPane()
-		},
+		OnClose:      onClose,
 		Header: func() {
-			ui.Row(pc.key(c, "ac-header")).FillWidth().Padding(8, 10, 6, 10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+			ui.Row(pc.key(c, "ac-header")).FillWidth().Padding(8, 10, 6, 10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, headerTitle).FontSize(11.5).FontWeight(500).TextColor(p.InkFaint).SingleLine()
 				ui.Spacer(c)
 				ui.Text(c, m.AcFooterHints()).FontSize(11).TextColor(p.InkFaint).SingleLine()
@@ -283,30 +307,28 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 			}
 			ptrSt := ui.Local(card, "ac-ptr-state", func() acPtrState { return acPtrState{} })
 			if ptrSt.trigger != ac.Trigger {
-				ptrSt.init = false
-				ptrSt.trigger = ac.Trigger
+				ptrSt.init, ptrSt.trigger = false, ac.Trigger
 			}
 			pointerMoved := false
 			if px, py, over := card.PointerPosition(); over {
 				if !ptrSt.init {
-					ptrSt.last = ui.Point{X: px, Y: py}
-					ptrSt.init = true
+					ptrSt.last, ptrSt.init = ui.Point{X: px, Y: py}, true
 				} else if dx, dy := px-ptrSt.last.X, py-ptrSt.last.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
-					ptrSt.last = ui.Point{X: px, Y: py}
-					pointerMoved = true
+					ptrSt.last, pointerMoved = ui.Point{X: px, Y: py}, true
 				}
 			}
 			lastGroupKey := ""
 			for i, item := range ac.Items {
-				idx := i
-				it := item
-				if showGroups && it.Group != "" && it.GroupKey != lastGroupKey {
+				idx, it := i, item
+				if it.Group != "" && it.GroupKey != lastGroupKey {
 					lastGroupKey = it.GroupKey
-					topPad := float32(4)
-					if i > 0 {
-						topPad = 8
+					if i > 0 || it.Group != headerTitle {
+						topPad := float32(4)
+						if i > 0 {
+							topPad = 8
+						}
+						kit.PopoverMenuSectionLabel(c, pc.scoped("ac-grp-"+it.GroupKey), it.Group, topPad, p)
 					}
-					kit.PopoverMenuSectionLabel(c, pc.scoped("ac-grp-"+it.GroupKey), it.Group, topPad, p)
 				}
 				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
 					Key:                   pc.scoped("ac-item-" + it.Id),
@@ -335,9 +357,18 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 }
 
 func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
+	if ac.Trigger.Kind == state.TriggerSlash {
+		viewH := cmp.Or(ac.MenuViewH, float32(290))
+		compact := ac.MenuWidth > 0 && ac.MenuWidth < kit.CommandMenuCompactBreakpoint
+		ac.Scroll.Y = kit.CommandMenuActiveScrollY(
+			ac.SlashCommandMenuItems(nil), ac.Active, ac.Trigger.Query == "",
+			compact, locales.In(i18n.Locale()).AcGroupCommands(), viewH, ac.Scroll.Y,
+		)
+		return
+	}
 	const estRowH float32 = 34
 	viewH := float32(224)
-	if ac.Trigger.Kind == state.TriggerSlash || ac.Trigger.Kind == state.TriggerDollar {
+	if ac.Trigger.Kind == state.TriggerDollar {
 		viewH = 270
 	}
 	top := float32(ac.Active) * estRowH
@@ -363,38 +394,4 @@ func (a *view) composerSessionRole(pc paneComposer) (isSubsession, isSidechat bo
 		return true, isSidechat
 	}
 	return false, false
-}
-
-// isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/btw、/plan。
-func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) bool {
-	if action == commands.ActionClear || action == commands.ActionPlan {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "clear", "btw", "plan":
-		return true
-	}
-	return false
-}
-
-// appendAtCompactItem 向 @ 自动补全候选追加 @compact 快捷压缩项。
-func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
-	lq := strings.ToLower(strings.TrimSpace(q))
-	if lq != "" {
-		if _, ok := acMatchScore(lq, "compact"); !ok && !strings.Contains("压缩上下文compact", lq) {
-			return out
-		}
-	}
-	return append(out, state.AcItem{
-		Id:          "at-compact",
-		GroupKey:    "action",
-		Group:       m.CmdKGroupAction(),
-		Kind:        state.AcKindCommand,
-		Title:       "@compact",
-		Subtitle:    "压缩当前会话上下文",
-		Badge:       m.AcBadgeBuiltin(),
-		Insert:      "@compact",
-		CommandName: "compact",
-		Icon:        icons.Minimize2,
-	})
 }
