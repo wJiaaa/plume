@@ -372,20 +372,24 @@ func (a *view) traceHost(shown bool, panelW float32) diagpanel.TraceHost {
 func (a *view) buildTasksPane(p theme.Palette) {
 	diagpanel.BuildTasksPanel(p, &a.AgentRuntime.JobsPanel, a.tasksHost(true))
 }
-func (a *view) buildTracePane(p theme.Palette, bodyW float32) {
-	diagpanel.BuildTracePanel(p, &a.AgentRuntime.TracePanel, a.traceHost(true, bodyW))
+func (a *view) buildTracePane(p theme.Palette, bodyW func() float32) {
+	w := float32(0)
+	if bodyW != nil {
+		w = ui.Untrack(bodyW)
+	}
+	host := a.traceHost(true, w)
+	if bodyW != nil {
+		host.PanelWidthFunc = func() float32 { return max(bodyW(), a.Panels.PanelRect.W) }
+	}
+	diagpanel.BuildTracePanel(p, &a.AgentRuntime.TracePanel, host)
 }
 
-// HasDiagnosticsModalOpen 报告右侧诊断面板（后台任务强杀二次确认弹窗或完整日志抽屉）当前是否打开全屏模态暗幕。
 func HasDiagnosticsModalOpen(s *state.App) bool {
 	return s != nil && (s.AgentRuntime.JobsPanel.ConfirmForceKill != nil || s.AgentRuntime.JobsPanel.FullLogDrawerOpen)
 }
-
-// HasDiagnosticsPopoverOpen 报告右侧诊断面板（调用轨迹筛选或导出下拉浮层）当前是否处于打开态。
 func HasDiagnosticsPopoverOpen(s *state.App) bool {
 	return s != nil && (s.AgentRuntime.TracePanel.FilterMenuOpen || s.AgentRuntime.TracePanel.Export.MenuOpen)
 }
-
 func (a *view) buildDiagnosticsOverlays(p theme.Palette) {
 	diagpanel.BuildTasksOverlays(p, &a.AgentRuntime.JobsPanel, a.tasksHost(true))
 	diagpanel.BuildTraceOverlays(p, &a.AgentRuntime.TracePanel, a.traceHost(true, 0))

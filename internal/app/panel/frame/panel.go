@@ -338,7 +338,6 @@ func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, p
 			w, _, _ := a.panelWidthFor(ww, liveSideW(ww))
 			return w
 		},
-		OnChange: func(float32) { a.Signals.Notify(kit.DomainLayout) },
 		OnReset:  onReset,
 		OnCommit: onCommit,
 	})

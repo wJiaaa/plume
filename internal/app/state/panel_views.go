@@ -264,7 +264,8 @@ type PreviewPanelState struct {
 	PendingScrollY         float32
 	ScrollState            *ui.ScrollState
 	// md 按预览标签页持久保留 Markdown 选项与图片缓存，避免每帧新建触发重复读盘重绘死循环。
-	Md markdown.Options
+	Md         markdown.Options
+	MdPrepared *markdown.PreparedDocument
 
 	// 顶栏文件名旁的快捷文件树下拉浮层（不启动文件系统 watcher，仅按需读取目录）。
 	TreePopoverOpen  bool

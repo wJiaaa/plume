@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,54 +14,10 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-func previewRelToRootLex(root, cleanPath string) (string, bool) {
-	cleanRoot := filepath.Clean(strings.TrimSpace(root))
-	if cleanRoot == "" || cleanRoot == "." {
-		return "", false
-	}
-	if rel, err := filepath.Rel(cleanRoot, cleanPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return rel, true
-	}
-	return "", false
-}
-
-func previewRelToRoot(root, cleanPath, canonPath string) (string, bool) {
-	if rel, ok := previewRelToRootLex(root, cleanPath); ok {
-		return rel, true
-	}
-	cleanRoot := filepath.Clean(strings.TrimSpace(root))
-	if cleanRoot == "" || cleanRoot == "." || canonPath == "" {
-		return "", false
-	}
-	if canonRoot := workspace.Canonical(cleanRoot); canonRoot != "" {
-		if rel, err := filepath.Rel(canonRoot, canonPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return rel, true
-		}
-	}
-	return "", false
-}
-
-func (a *view) previewRelPath(clean string) string {
-	return previewRelPathInRoots(clean, a.currentWorkspaceRoots())
-}
-
-func previewRelPathInRoots(clean string, roots []string) string {
-	canonClean := workspace.Canonical(clean)
-	for _, root := range roots {
-		if r, ok := previewRelToRoot(root, clean, canonClean); ok && r != "." {
-			return filepath.ToSlash(r)
-		}
-	}
-	return kit.ShortenHomePath(clean)
-}
 
 func (a *view) workspaceForTab(tab *state.PanelTab) (cwd string, extra []string, roots []string) {
 	sid := a.CurrentID
@@ -226,7 +181,34 @@ func (a *view) refreshPreviewIfChangedAt(st *state.PreviewPanelState, targetLine
 	}()
 }
 
-// buildPreviewPane 渲染右侧「文件预览」标签页。
+type previewBodyKey struct {
+	mode          state.PreviewMode
+	contentGen    int
+	showSource    bool
+	wrap          bool
+	textTruncated bool
+	textSlice     state.PreviewTextSlice
+	hasEd         bool
+	revealLine    int
+	pdfFailed     bool
+	docFailed     bool
+	pluginViewer  bool
+	textLen       int
+}
+
+const (
+	previewLargeWrapMinLines = 300
+	previewLargeWrapMinBytes = 16 * 1024
+)
+
+func isLargeSoftWrapPreview(st *state.PreviewPanelState) bool {
+	if st == nil || !st.Wrap || st.Ed == nil || st.Ed.Buffer == nil {
+		return false
+	}
+	return st.Ed.Buffer.LineCount() >= previewLargeWrapMinLines || len(st.Text) >= previewLargeWrapMinBytes
+}
+
+// buildPreviewPane 渲染右侧「文件预览」标签页：头部与正文隔离，正文仅在内容或视图模式变化时重建。
 func (a *view) buildPreviewPane(tab *state.PanelTab, p theme.Palette) {
 	st := tab.Preview
 	if st == nil {
@@ -237,10 +219,20 @@ func (a *view) buildPreviewPane(tab *state.PanelTab, p theme.Palette) {
 	).Children(func() {
 		ui.Dynamic(func() {
 			_ = a.Signals.Watch(kit.DomainPanel)
-			m := locales.In(ui.Current().Locale())
 			a.buildPreviewHeader(tab, st, p)
-
-			// 主体渲染区
+		})
+		ui.DynamicOn(func() previewBodyKey {
+			_ = a.Signals.Watch(kit.DomainPanel)
+			_ = a.Signals.Watch(kit.DomainPlugins)
+			return previewBodyKey{
+				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource, wrap: st.Wrap,
+				textTruncated: st.TextTruncated, textSlice: st.TextSlice, hasEd: st.Ed != nil,
+				revealLine: st.RevealLine, pdfFailed: st.PdfWebViewFailed, docFailed: st.DocWebViewFailed,
+				pluginViewer: st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.hasPluginDocumentViewer(st),
+				textLen:      len(st.Text),
+			}
+		}, func(_ previewBodyKey) {
+			m := locales.In(ui.Current().Locale())
 			if st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.tryBuildPluginDocumentViewer(tab, st, p) {
 				return
 			}
@@ -271,29 +263,7 @@ func (a *view) buildPreviewPane(tab *state.PanelTab, p theme.Palette) {
 				if st.ShowSource && st.Ed != nil {
 					a.renderPreviewEditor(tab, st, fmt.Sprintf("prev-md-ed-%d-%d", tab.Id, st.ContentGen), p)
 				} else {
-					// 复用标签页持久持有的 st.Md，使用文档专用配置（不把对话文件签画进普通 Markdown 文件预览）。
-					if a.host.ReplyMarkdownTheme != nil {
-						st.Md.Theme = a.host.ReplyMarkdownTheme(p)
-					}
-					st.Md.WrapCode = true
-					st.Md.ShareSelection = true
-					st.Md.Reveal = nil
-					if a.host.ConfigureDocumentMarkdownOptions != nil {
-						a.host.ConfigureDocumentMarkdownOptions(&st.Md, p, filepath.Dir(st.Path))
-					}
-					layout.NativeScroll(p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), kit.EnsureScroll(&st.ScrollState), layout.NativeScrollOptions{
-						Reduced:     a.ReduceMotion(),
-						TopInset:    6,
-						BottomInset: 6,
-					}, func() {
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-							ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id)).Style(
-								s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 32, 20),
-							).Children(func() {
-								markdown.View(st.Text, &st.Md).Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen))
-							})
-						})
-					})
+					a.renderPreviewMarkdown(tab, st, p)
 				}
 			case state.PreviewImage:
 				a.buildImagePreviewPane(tab, st, p)
@@ -335,7 +305,37 @@ func (a *view) renderPreviewEditor(tab *state.PanelTab, st *state.PreviewPanelSt
 	st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
 	st.Ed.SoftWrap = st.Wrap
 	a.applyPreviewRevealHighlight(st, p)
-	editor.View(kit.PrepareEditorMount(st.Ed)).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
+	if !isLargeSoftWrapPreview(st) {
+		editor.View(kit.PrepareEditorMount(st.Ed)).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
+		return
+	}
+	// 大软换行代码/文本文件在分屏拖拽期间冻结排版宽度并由外层实时裁切，避免每像素触发全缓冲重折行卡顿，松手后一次性重排。
+	clip := ui.Row().Key(key+"-clip").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip))
+	clipSize := clip.Size()
+	var lastStableW float32
+	ui.Effect(func() {
+		w := clipSize.Get().Width
+		if w > 0 && !a.Panels.PanelResizer.IsDragging() && !a.SidebarResizer.IsDragging() {
+			lastStableW = w
+		}
+	})
+	clip.Children(func() {
+		editor.View(kit.PrepareEditorMount(st.Ed)).Key(key).Style(
+			s.Height(s.Fill),
+			s.Dynamic(func() s.Attr {
+				if a.Panels.PanelResizer.IsDragging() || a.SidebarResizer.IsDragging() {
+					w := lastStableW
+					if w <= 0 {
+						w = a.Panels.PanelLastBodyW
+					}
+					if w > 0 {
+						return s.Of(s.Width(w), s.NoShrink(true))
+					}
+				}
+				return s.Of(s.Grow(1), s.MinWidth(0))
+			}),
+		).Ref(&tab.Handle)
+	})
 }
 
 func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {

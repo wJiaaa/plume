@@ -4,6 +4,7 @@ package preview
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -12,7 +13,10 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -138,4 +142,108 @@ func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.Previ
 	})
 	st.PluginDocViewerMounted = rendered
 	return rendered
+}
+
+func previewRelToRootLex(root, cleanPath string) (string, bool) {
+	cleanRoot := filepath.Clean(strings.TrimSpace(root))
+	if cleanRoot == "" || cleanRoot == "." {
+		return "", false
+	}
+	if rel, err := filepath.Rel(cleanRoot, cleanPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel, true
+	}
+	return "", false
+}
+
+func previewRelToRoot(root, cleanPath, canonPath string) (string, bool) {
+	if rel, ok := previewRelToRootLex(root, cleanPath); ok {
+		return rel, true
+	}
+	cleanRoot := filepath.Clean(strings.TrimSpace(root))
+	if cleanRoot == "" || cleanRoot == "." || canonPath == "" {
+		return "", false
+	}
+	if canonRoot := workspace.Canonical(cleanRoot); canonRoot != "" {
+		if rel, err := filepath.Rel(canonRoot, canonPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
+func (a *view) previewRelPath(clean string) string {
+	return previewRelPathInRoots(clean, a.currentWorkspaceRoots())
+}
+
+func previewRelPathInRoots(clean string, roots []string) string {
+	canonClean := workspace.Canonical(clean)
+	for _, root := range roots {
+		if r, ok := previewRelToRoot(root, clean, canonClean); ok && r != "." {
+			return filepath.ToSlash(r)
+		}
+	}
+	return kit.ShortenHomePath(clean)
+}
+
+func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+	if a.host.ReplyMarkdownTheme != nil {
+		st.Md.Theme = a.host.ReplyMarkdownTheme(p)
+	}
+	st.Md.WrapCode = true
+	st.Md.ShareSelection = true
+	st.Md.Reveal = nil
+	if a.host.ConfigureDocumentMarkdownOptions != nil {
+		a.host.ConfigureDocumentMarkdownOptions(&st.Md, p, filepath.Dir(st.Path))
+	}
+	scrollSt := kit.EnsureScroll(&st.ScrollState)
+	prep := st.MdPrepared
+	if (prep == nil || prep.Source() != st.Text) && len(st.Text) >= previewMdChunkMinBytes {
+		prep = preparePreviewMarkdown(st.Text)
+		st.MdPrepared = prep
+	}
+	if prep != nil && prep.ChunkCount() > 1 {
+		indices := make([]int, prep.ChunkCount())
+		for i := range indices {
+			indices[i] = i
+		}
+		wrap := ui.Box().Key(fmt.Sprintf("prev-md-list-wrap-%d-%d", tab.Id, st.ContentGen)).
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
+			Selectable()
+		wrap.Children(func() {
+			listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				topPad, botPad := float32(16), float32(0)
+				if i > 0 {
+					topPad = prep.ChunkTopGap(i, st.Md.Theme)
+				}
+				if i == prep.ChunkCount()-1 {
+					botPad = 32
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+					ui.Box().Key(fmt.Sprintf("prev-md-chunk-wrap-%d-%d", tab.Id, i)).Style(
+						s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 20, botPad, 20),
+					).Children(func() {
+						markdown.ViewChunk(prep, i, &st.Md).Key(fmt.Sprintf("prev-md-chunk-%d-%d-%d", tab.Id, st.ContentGen, i))
+					})
+				})
+			}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
+			listEl.Key(fmt.Sprintf("prev-md-list-%d-%d", tab.Id, st.ContentGen)).
+				TrackScroll(scrollSt).Scrollbars(false).
+				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+			layout.AttachNativeListPhysics(p, fmt.Sprintf("prev-md-scroll-%d-%d", tab.Id, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
+				Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+			})
+		})
+		return
+	}
+	layout.NativeScroll(p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), scrollSt, layout.NativeScrollOptions{
+		Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+	}, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+			ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id)).Style(
+				s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 32, 20),
+			).Children(func() {
+				markdown.View(st.Text, &st.Md).Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen))
+			})
+		})
+	})
 }

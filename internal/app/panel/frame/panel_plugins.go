@@ -236,7 +236,7 @@ func (a *view) launchPluginPanelKind(kind state.PanelTabKind) {
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
-func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW float32) {
+func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW func() float32) {
 	m := locales.In(currentLocale())
 	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
@@ -251,7 +251,10 @@ func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, 
 		winW, winH = sz.Width, sz.Height
 	}
 	// 停靠面板优先使用当前帧已确定的 bodyW，避免展开/折叠或拖拽调宽时读到上一帧滞后的 host.Bounds().W 造成内容右溢或留黑边。
-	panelW := bodyW
+	panelW := float32(0)
+	if bodyW != nil {
+		panelW = ui.Untrack(bodyW)
+	}
 	if popout || panelW <= 0 {
 		panelW = rect.W
 	}

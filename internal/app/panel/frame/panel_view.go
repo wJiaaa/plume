@@ -29,137 +29,183 @@ type panelPaneIdentity struct {
 	catalogSig string
 }
 
-// buildPanel 画合体圆角卡片右半边的侧边面板：常规与展开/折叠过渡期间按动画进度裁宽度并平滑淡隐左侧 1px 分隔线，
-// 拖拽或展开滑行期间冻结终端宽度以避免反复触发 SIGWINCH；完全落位全屏态后撑满工作区且隐藏左侧分隔线。
-func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
-	a.pruneDisabledPluginTabs(false)
-	fullyMaximized := maxProgress >= 1 && panelProgress >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
-	maxMoving := maxProgress > 0 && !fullyMaximized
-	fullInnerW := kit.SplitShellWidth(innerPanelW, 1)
-	width := kit.SplitShellWidth(innerPanelW, panelProgress)
-	if !fullyMaximized && width < 0.5 && !a.Panels.PanelOpen {
-		a.Panels.PanelLastBodyW = 0
-		a.Panels.PanelRect = ui.Rect{}
-		ui.Box().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(
-			s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
-		)
-		return
+type panelShellMode struct {
+	collapsed      bool
+	fullyMaximized bool
+	compact        bool
+}
+
+type panelLiveMetrics struct {
+	innerPanelW, panelProgress, maxProgress, toggleRightPad float32
+	fullInnerW, width, bodyW                                float32
+	fullyMaximized, maxMoving, collapsed, compact           bool
+}
+
+// buildPanelLive 按响应式几何源渲染右侧并排面板：常规展开与拖拽改宽期间壳层与正文子树零重建，
+// 仅通过响应式样式实时同步宽度、边框透明度与淡隐遮罩，并冻结终端/大文件重排至松手提交。
+func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
+	readF := func(fn func() float32) float32 {
+		if fn != nil {
+			return fn()
+		}
+		return 0
 	}
-	bodyW := max(float32(0), fullInnerW-1)
-	if fullyMaximized {
-		bodyW = max(float32(0), fullInnerW)
+	readB := func(fn func() bool) bool {
+		return fn != nil && fn()
 	}
-	shellAttrs := []s.Attr{
-		s.Height(s.Fill), s.Align(s.Stretch), s.Background(p.Shell), s.Overflow(s.Clip),
-	}
-	if fullyMaximized {
-		shellAttrs = append(shellAttrs, s.Grow(1), s.MinWidth(0))
-	} else {
-		borderAlpha := max(float32(0), 1-maxProgress)
-		shellAttrs = append(shellAttrs,
-			s.Width(width), s.NoShrink(true),
-			s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.LineFloat.Alpha(borderAlpha)),
-		)
-	}
-	shell := ui.Row().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(shellAttrs...)
-	shellSize := shell.Size()
-	layoutRev := a.Signals.Signal(kit.DomainLayout)
-	ui.Effect(func() {
-		_ = shellSize.Get()
-		_ = layoutRev.Get()
-		if shell.Valid() {
-			a.Panels.PanelRect = shell.Bounds()
-			if a.Panels.PanelRect.W > 0 && !a.Panels.PanelResizer.Dragging && !a.SidebarResizer.Dragging && !maxMoving {
-				if fullyMaximized {
-					a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
-				} else {
-					a.Panels.PanelLastBodyW = max(float32(0), a.Panels.PanelRect.W-1)
-				}
-			}
+	metricsMemo := ui.NewMemo(func() panelLiveMetrics {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		innerW, pp, mp, trp := readF(live.InnerPanelW), readF(live.PanelProgress), readF(live.MaxProgress), readF(live.ToggleRightPad)
+		fullInnerW := kit.SplitShellWidth(innerW, 1)
+		width := kit.SplitShellWidth(innerW, pp)
+		fullyMax := mp >= 1 && pp >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+		maxMoving := mp > 0 && !fullyMax
+		collapsed := !fullyMax && width < 0.5 && !a.Panels.PanelOpen
+		bodyW := max(float32(0), fullInnerW-1)
+		if fullyMax {
+			bodyW = max(float32(0), fullInnerW)
+		}
+		return panelLiveMetrics{
+			innerPanelW: innerW, panelProgress: pp, maxProgress: mp, toggleRightPad: trp,
+			fullInnerW: fullInnerW, width: width, bodyW: bodyW,
+			fullyMaximized: fullyMax, maxMoving: maxMoving, collapsed: collapsed, compact: readB(live.Compact),
 		}
 	})
+	modeMemo := ui.NewMemo(func() panelShellMode {
+		m := metricsMemo.Get()
+		return panelShellMode{collapsed: m.collapsed, fullyMaximized: m.fullyMaximized, compact: m.compact}
+	})
 
-	frozenTermW := float32(0)
-	if fullyMaximized {
-		if a.Panels.PanelRect.W > 0 {
-			a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
-		} else {
-			a.Panels.PanelLastBodyW = bodyW
+	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
+		a.pruneDisabledPluginTabs(false)
+		if mode.collapsed {
+			a.Panels.PanelLastBodyW = 0
+			a.Panels.PanelRect = ui.Rect{}
+			ui.Box().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(
+				s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
+			)
+			return
 		}
-	} else if a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging || maxMoving {
-		if maxMoving {
-			frozenTermW = a.Panels.PanelLastBodyW
+		fullyMaximized := mode.fullyMaximized
+		shellAttrs := []s.Attr{
+			s.Height(s.Fill), s.Align(s.Stretch), s.Background(p.Shell), s.Overflow(s.Clip),
 		}
-	} else {
-		a.Panels.PanelLastBodyW = bodyW
-	}
-
-	shell.Children(func() {
-		bodyAttrs := []s.Attr{s.Height(s.Fill), s.Background(p.Shell)}
 		if fullyMaximized {
-			bodyAttrs = append(bodyAttrs, s.Grow(1), s.MinWidth(0), s.Width(s.Fill))
+			shellAttrs = append(shellAttrs, s.Grow(1), s.MinWidth(0))
 		} else {
-			bodyAttrs = append(bodyAttrs, s.Width(bodyW), s.NoShrink(true))
+			shellAttrs = append(shellAttrs,
+				s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
+				s.BorderWidth(0, 0, 0, 1),
+				s.BorderColor(func() s.Color { return p.LineFloat.Alpha(max(float32(0), 1-metricsMemo.Get().maxProgress)) }),
+			)
 		}
-		body := ui.Column().Key("panel-body").Style(bodyAttrs...).IgnoreInput(func() bool {
-			_ = a.Signals.Watch(kit.DomainPanel)
-			return !a.Panels.PanelOpen
-		})
-		// 面板底色是不透明的 p.Shell：用 DrawOver 盖同色半透明遮罩与整组 Opacity 视觉等价，
-		// 同时彻底消除滑行期间每帧重建离屏 Canvas/Metal 纹理的显存与内存抖动。
-		if !fullyMaximized && panelProgress < 0.999 {
-			scrim := p.Shell.Alpha(1 - panelProgress)
-			body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				painter.Fill(r, scrim, 0)
-			})
-		}
-		body.Children(func() {
-			if inCardHeader {
-				topRow := ui.Row().Key("panel-top-row").Style(
-					s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
-					s.Align(s.Stretch), s.Overflow(s.Clip),
-					s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
-				)
-				topRow.Children(func() {
+		shell := ui.Row().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(shellAttrs...)
+		shellSize := shell.Size()
+		layoutRev := a.Signals.Signal(kit.DomainLayout)
+		ui.Effect(func() {
+			_ = shellSize.Get()
+			_ = layoutRev.Get()
+			m := metricsMemo.Get()
+			dragging := a.Panels.PanelResizer.IsDragging() || a.SidebarResizer.IsDragging()
+			if shell.Valid() {
+				a.Panels.PanelRect = shell.Bounds()
+				if a.Panels.PanelRect.W > 0 && !dragging && !m.maxMoving {
 					if fullyMaximized {
-						ui.Row().Key("panel-top-inner").Style(
-							s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
-							s.Padding(0, toggleRightPad, 0, 10),
-						).Children(func() {
-							a.buildPanelHeaderControls(p, compact, p.Shell, panelProgress < 1 || maxMoving)
-						})
-						return
+						a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
+					} else {
+						a.Panels.PanelLastBodyW = max(float32(0), a.Panels.PanelRect.W-1)
 					}
-					fullClipW := max(float32(0), bodyW-toggleRightPad)
-					clipW := max(float32(0), max(float32(0), width-1)-toggleRightPad)
-					ui.Row().Key("panel-top-clip").Style(
-						s.Width(clipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-					).Children(func() {
-						ui.Row().Key("panel-top-inner").Style(
-							s.Width(fullClipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
-							s.Padding(0, 0, 0, 10),
-						).Children(func() {
-							a.buildPanelHeaderControls(p, compact, p.Shell, panelProgress < 1 || maxMoving)
-						})
-					})
-				})
+				}
+			} else if !dragging && !m.maxMoving {
+				a.Panels.PanelLastBodyW = m.bodyW
 			}
-			a.buildPanelPane(p, bodyW, frozenTermW)
-			if panelProgress >= 1 && !maxMoving && a.Panels.PanelOpen && a.host.pendingTermFocusID != 0 {
+			if m.panelProgress >= 1 && !m.maxMoving && a.Panels.PanelOpen && a.host.pendingTermFocusID != 0 {
 				if tab := a.ActivePanelTab(); tab != nil && tab.Id == a.host.pendingTermFocusID && tab.Kind == state.PanelTerminal && tab.Term != nil {
 					a.host.pendingTermFocusID = 0
+					t := tab
 					if c := currentUIContext(); c != nil {
-						t := tab
 						c.Post(func() {
 							if t.Handle.Valid() {
 								t.Handle.Focus()
 							}
 						})
-					} else if tab.Handle.Valid() {
-						tab.Handle.Focus()
+					} else if t.Handle.Valid() {
+						t.Handle.Focus()
 					}
 				}
 			}
+		})
+
+		bodyWFn := func() float32 { return metricsMemo.Get().bodyW }
+		frozenTermWFn := func() float32 {
+			m := metricsMemo.Get()
+			if !m.fullyMaximized && m.maxMoving {
+				return a.Panels.PanelLastBodyW
+			}
+			return 0
+		}
+		animatingFn := func() bool {
+			m := metricsMemo.Get()
+			return m.panelProgress < 1 || m.maxMoving
+		}
+
+		shell.Children(func() {
+			bodyAttrs := []s.Attr{s.Height(s.Fill), s.Background(p.Shell)}
+			if fullyMaximized {
+				bodyAttrs = append(bodyAttrs, s.Grow(1), s.MinWidth(0), s.Width(s.Fill))
+			} else {
+				bodyAttrs = append(bodyAttrs, s.Width(func() s.Length { return s.Px(metricsMemo.Get().bodyW) }), s.NoShrink(true))
+			}
+			body := ui.Column().Key("panel-body").Style(bodyAttrs...).IgnoreInput(func() bool {
+				_ = a.Signals.Watch(kit.DomainPanel)
+				return !a.Panels.PanelOpen
+			})
+			if !fullyMaximized {
+				body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+					if pp := metricsMemo.Peek().panelProgress; pp < 0.999 {
+						painter.Fill(r, p.Shell.Alpha(1-pp), 0)
+					}
+				})
+				ui.Watch(func() float32 { return metricsMemo.Get().panelProgress }, func(_, _ float32) { body.Repaint() })
+			}
+			body.Children(func() {
+				if live.InCardHeader {
+					topRow := ui.Row().Key("panel-top-row").Style(
+						s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
+						s.Align(s.Stretch), s.Overflow(s.Clip),
+						s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
+					)
+					topRow.Children(func() {
+						if fullyMaximized {
+							ui.Row().Key("panel-top-inner").Style(
+								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
+								s.Padding(func() s.Edges { return s.Pad(0, metricsMemo.Get().toggleRightPad, 0, 10) }),
+							).Children(func() {
+								a.buildPanelHeaderControls(p, mode.compact, p.Shell, animatingFn)
+							})
+							return
+						}
+						ui.Row().Key("panel-top-clip").Style(
+							s.Width(func() s.Length {
+								m := metricsMemo.Get()
+								return s.Px(max(float32(0), max(float32(0), m.width-1)-m.toggleRightPad))
+							}),
+							s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+						).Children(func() {
+							ui.Row().Key("panel-top-inner").Style(
+								s.Width(func() s.Length {
+									m := metricsMemo.Get()
+									return s.Px(max(float32(0), m.bodyW-m.toggleRightPad))
+								}),
+								s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
+							).Children(func() {
+								a.buildPanelHeaderControls(p, mode.compact, p.Shell, animatingFn)
+							})
+						})
+					})
+				}
+				a.buildPanelPane(p, bodyWFn, frozenTermWFn)
+			})
 		})
 	})
 }
@@ -243,7 +289,7 @@ func (a *view) startCatalogSignature(sid string) string {
 	return sb.String()
 }
 
-func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW float32) {
+func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW func() float32) {
 	ui.DynamicOn(func() panelPaneIdentity {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		_ = a.Signals.Watch(kit.DomainPlugins)
@@ -295,7 +341,7 @@ func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW float32) {
 	})
 }
 
-func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW, frozenTermW float32) {
+func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW, frozenTermW func() float32) {
 	switch tab.Kind {
 	case state.PanelStart:
 		a.buildPanelStartPane(tab, p)
@@ -315,7 +361,7 @@ func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, p theme.Palette, 
 		a.buildTracePane(p, bodyW)
 	case state.PanelTerminal, "":
 		a.ensureTerminalToggleWiring()
-		terminal.BuildTerminalPane(a.App, a.host.Terminal, tab, p, frozenTermW)
+		terminal.BuildTerminalPaneLive(a.App, a.host.Terminal, tab, p, frozenTermW)
 	default:
 		a.buildPluginPanelTabContent(tab, p, bodyW)
 	}

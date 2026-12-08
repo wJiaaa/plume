@@ -246,17 +246,12 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
 			panelframe.BuildPanelResizer(&a.App, &a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen), ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress, topInset, vs.panelDragW, vs.panelEdge)
 		})
-		type sbKey struct {
-			narrow  bool
-			w, open float32
-		}
-		ui.DynamicOn(func() sbKey {
-			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-			return sbKey{ls.narrowDrawer, ls.sidebarW, g.inlineOpen}
-		}, func(k sbKey) {
-			if !k.narrow {
-				sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, p, k.w, k.open, topInset)
-			}
+		ui.Show(func() bool { return !vs.layoutMemo.Get().narrowDrawer }, func() {
+			sidebarrail.BuildSidebarLive(&a.App, &a.sidebar.rail, p, sidebarrail.SidebarLiveLayout{
+				SidebarW:     func() float32 { return vs.layoutMemo.Get().sidebarW },
+				OpenProgress: func() float32 { return vs.geomMemo.Get().inlineOpen },
+				TopSpacerH:   topInset,
+			})
 		})
 	}
 	outerBackdrop := func() {
@@ -335,7 +330,17 @@ func (a *app) buildMainFrame(p theme.Palette, m locales.Messages, vs *shellViewS
 			}
 		})
 	})
-	ui.Watch(func() [2]float32 { return [2]float32{vs.sidebarEdgeAlpha.Get(), vs.panelEdgeAlpha.Get()} }, func(_, _ [2]float32) { mainFrame.Repaint() })
+	ui.Watch(func() [4]float32 {
+		sA, pA, g := vs.sidebarEdgeAlpha.Get(), vs.panelEdgeAlpha.Get(), vs.geomMemo.Get()
+		var sw, pw float32
+		if sA > 0.005 {
+			sw = g.curSidebarW
+		}
+		if pA > 0.005 {
+			pw = g.geom.CurPanelW
+		}
+		return [4]float32{sA, pA, sw, pw}
+	}, func(_, _ [4]float32) { mainFrame.Repaint() })
 
 	type pageKey struct{ mode, railID string }
 	pageMemo := ui.NewMemo(func() pageKey {
@@ -368,9 +373,13 @@ func (a *app) buildMainFrame(p theme.Palette, m locales.Messages, vs *shellViewS
 					})
 				})
 				ui.Show(func() bool { return !vs.geomMemo.Get().slide.SingleStacked }, func() {
-					ui.Dynamic(func() {
-						ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-						panelframe.BuildPanel(&a.App, &a.panels.frame, p, g.geom.TargetInnerW, g.slide.PanelProgress, g.slide.MaxProgress, vs.hasHeaderBar, ls.narrowDrawer, ls.panelTogglePad)
+					panelframe.BuildPanelLive(&a.App, &a.panels.frame, p, panelframe.PanelLiveLayout{
+						InnerPanelW:    func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
+						PanelProgress:  func() float32 { return vs.geomMemo.Get().slide.PanelProgress },
+						MaxProgress:    func() float32 { return vs.geomMemo.Get().slide.MaxProgress },
+						InCardHeader:   vs.hasHeaderBar,
+						Compact:        func() bool { return vs.layoutMemo.Get().narrowDrawer },
+						ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
 					})
 				})
 			}

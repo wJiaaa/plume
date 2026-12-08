@@ -55,7 +55,7 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap
 }
 
 // buildSidebarTopNavOnly 渲染三段式常驻骨架顶部的横向胶囊导航栏（与默认对话页及插件自定义侧栏 0px 稳定对齐）。
-func (a *view) buildSidebarTopNavOnly(p theme.Palette, keyPrefix string, availW float32) {
+func (a *view) buildSidebarTopNavOnly(p theme.Palette, keyPrefix string, availW func() float32) {
 	if a.SessionList.Shortcuts.TopNavRects == nil {
 		a.SessionList.Shortcuts.TopNavRects = make(map[string]ui.Rect)
 	}
@@ -66,7 +66,7 @@ func (a *view) buildSidebarTopNavOnly(p theme.Palette, keyPrefix string, availW 
 }
 
 // buildSidebarTopNavBar 渲染常驻顶部横向 Pill 胶囊导航栏：恒定槽位零挤走、直接按住拖排、右键/长按呼出统一自定义浮层。
-func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW float32, reduced bool) {
+func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW func() float32, reduced bool) {
 	m := locales.In(ui.Current().Locale())
 	st := &a.SessionList.Shortcuts
 	if st.TopNavRects == nil {
@@ -77,7 +77,11 @@ func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW f
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainPlugins)
-		return a.computeTopNavSnap(m, availW)
+		w := float32(0)
+		if availW != nil {
+			w = availW()
+		}
+		return a.computeTopNavSnap(m, w)
 	})
 	palSig := ui.NewSignal(p)
 

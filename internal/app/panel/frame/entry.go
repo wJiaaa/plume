@@ -63,9 +63,41 @@ func AddTerminalTab(a *state.App, h *Host) {
 	(&view{App: a, host: h.orEmpty()}).addTerminalTab()
 }
 
+// PanelLiveLayout 描述右侧并排面板的响应式几何源，拖拽调宽或开合滑行期间仅更新样式而不重建正文子树。
+type PanelLiveLayout struct {
+	InnerPanelW    func() float32
+	PanelProgress  func() float32
+	MaxProgress    func() float32
+	InCardHeader   bool
+	Compact        func() bool
+	ToggleRightPad func() float32
+}
+
+// PanelTopRowLiveLayout 描述 macOS 顶行右侧面板标签条的响应式几何源，拖拽调宽期间零重建保留横向滚动位置。
+type PanelTopRowLiveLayout struct {
+	PanelW        func() float32
+	PanelProgress func() float32
+	MaxProgress   func() float32
+	LeftPad       func() float32
+	RightPad      func() float32
+	Compact       func() bool
+}
+
 // BuildPanel 渲染右侧并排面板外壳与当前激活标签页正文。
 func BuildPanel(a *state.App, h *Host, p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
-	(&view{App: a, host: h.orEmpty()}).buildPanel(p, innerPanelW, panelProgress, maxProgress, inCardHeader, compact, toggleRightPad)
+	BuildPanelLive(a, h, p, PanelLiveLayout{
+		InnerPanelW:    func() float32 { return innerPanelW },
+		PanelProgress:  func() float32 { return panelProgress },
+		MaxProgress:    func() float32 { return maxProgress },
+		InCardHeader:   inCardHeader,
+		Compact:        func() bool { return compact },
+		ToggleRightPad: func() float32 { return toggleRightPad },
+	})
+}
+
+// BuildPanelLive 按响应式几何源渲染右侧并排面板外壳与正文，消除拖拽改宽与开合过渡中的整树重建。
+func BuildPanelLive(a *state.App, h *Host, p theme.Palette, live PanelLiveLayout) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelLive(p, live)
 }
 
 // BuildPanelAddMenu 渲染右侧面板顶栏“+”号新建面板弹出菜单浮层。
@@ -85,12 +117,24 @@ func BuildPanelToggle(a *state.App, h *Host, p theme.Palette, top, right float32
 
 // BuildPanelTopRow 渲染 macOS 顶行里右侧面板上方的标签条与右端操作区。
 func BuildPanelTopRow(a *state.App, h *Host, p theme.Palette, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelTopRow(p, panelW, panelProgress, maxProgress, leftPad, rightPad, compact)
+	BuildPanelTopRowLive(a, h, p, PanelTopRowLiveLayout{
+		PanelW:        func() float32 { return panelW },
+		PanelProgress: func() float32 { return panelProgress },
+		MaxProgress:   func() float32 { return maxProgress },
+		LeftPad:       func() float32 { return leftPad },
+		RightPad:      func() float32 { return rightPad },
+		Compact:       func() bool { return compact },
+	})
+}
+
+// BuildPanelTopRowLive 按响应式几何源渲染 macOS 顶行面板标签条与右端操作区，避免拖拽改宽期间重建标签滚动条。
+func BuildPanelTopRowLive(a *state.App, h *Host, p theme.Palette, live PanelTopRowLiveLayout) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelTopRowLive(p, live)
 }
 
 // BuildSinglePanelTabContent 渲染单个独立面板标签页正文（用于主面板或独立弹出窗口）。
 func BuildSinglePanelTabContent(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenTermW float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSinglePanelTabContent(tab, p, 0, frozenTermW)
+	(&view{App: a, host: h.orEmpty()}).buildSinglePanelTabContent(tab, p, nil, func() float32 { return frozenTermW })
 }
 
 // CleanupPanelTab 回收单个面板标签页占用的终端进程、监听或插件资源。

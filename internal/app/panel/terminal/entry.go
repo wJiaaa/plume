@@ -38,6 +38,14 @@ func BuildTerminalCloseConfirmDialog(a *state.App, h *Host, p theme.Palette) {
 }
 
 func BuildTerminalPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenW float32) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, p, func() float32 { return frozenW })
+}
+
+// BuildTerminalPaneLive 渲染支持响应式冻结宽度的终端窗格，供右侧分屏面板拖拽/滑行期间零重建更新。
+func BuildTerminalPaneLive(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenW func() float32) {
+	if frozenW == nil {
+		frozenW = func() float32 { return 0 }
+	}
 	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, p, frozenW)
 }
 

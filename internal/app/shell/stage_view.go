@@ -215,9 +215,13 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 				})
 			}
 			if !tk.singleStacked {
-				ui.Dynamic(func() {
-					ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-					panelframe.BuildPanelTopRow(&a.App, &a.panels.frame, p, 1+g.geom.TargetInnerW, g.slide.PanelProgress, g.slide.MaxProgress, g.panelTopLeftPad, ls.panelTogglePad, ls.narrowDrawer)
+				panelframe.BuildPanelTopRowLive(&a.App, &a.panels.frame, p, panelframe.PanelTopRowLiveLayout{
+					PanelW:        func() float32 { return 1 + vs.geomMemo.Get().geom.TargetInnerW },
+					PanelProgress: func() float32 { return vs.geomMemo.Get().slide.PanelProgress },
+					MaxProgress:   func() float32 { return vs.geomMemo.Get().slide.MaxProgress },
+					LeftPad:       func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
+					RightPad:      func() float32 { return vs.layoutMemo.Get().panelTogglePad },
+					Compact:       func() bool { return vs.layoutMemo.Get().narrowDrawer },
 				})
 			}
 		})

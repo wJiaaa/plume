@@ -82,9 +82,25 @@ func BuildSessionTreeNodes(a *state.App, h *Host, keyPrefix string, projectID st
 	(&view{App: a, host: h.orEmpty()}).buildSessionTreeNodes(keyPrefix, projectID, nodes, rootIDs, draggable, now, p)
 }
 
+// SidebarLiveLayout 描述左侧常驻侧栏的响应式几何源，拖拽调宽与开合滑行期间零重建更新样式。
+type SidebarLiveLayout struct {
+	SidebarW     func() float32
+	OpenProgress func() float32
+	TopSpacerH   float32
+}
+
 // BuildSidebar 渲染外置于主舞台左方的无框极简常驻侧栏。
 func BuildSidebar(a *state.App, h *Host, p theme.Palette, sidebarW, openProgress, topSpacerH float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebar(p, sidebarW, openProgress, topSpacerH)
+	BuildSidebarLive(a, h, p, SidebarLiveLayout{
+		SidebarW:     func() float32 { return sidebarW },
+		OpenProgress: func() float32 { return openProgress },
+		TopSpacerH:   topSpacerH,
+	})
+}
+
+// BuildSidebarLive 按响应式几何源渲染左侧常驻侧栏，消除拖拽改宽与开关滑行中的整树重建。
+func BuildSidebarLive(a *state.App, h *Host, p theme.Palette, live SidebarLiveLayout) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarLive(p, live)
 }
 
 // BuildSidebarDrawer 在窄窗口下把侧栏渲染为覆盖正文的浮层抽屉。
@@ -161,7 +177,6 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		},
 		LeftX:     func(w float32) float32 { return w - 3 },
 		Recompute: func() float32 { w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW)); return w },
-		OnChange:  func(float32) { a.Signals.Notify(kit.DomainLayout) },
 		OnReset:   commit, OnCommit: commit,
 	})
 }

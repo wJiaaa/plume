@@ -10,14 +10,33 @@ import (
 
 // EdgeResizerState 保存可拖拽分栏边界的运行时状态。
 type EdgeResizerState struct {
-	Dragging  bool
-	Dirty     bool
-	Overshoot float32
+	Dragging    bool
+	Dirty       bool
+	Overshoot   float32
+	draggingSig *ui.Signal[bool]
+}
+
+// IsDragging 返回响应式的拖拽活跃态（首次读取时惰性创建主线程信号）。
+func (st *EdgeResizerState) IsDragging() bool {
+	if st == nil {
+		return false
+	}
+	if st.draggingSig == nil {
+		st.draggingSig = ui.NewSignal(st.Dragging)
+	}
+	return st.draggingSig.Get()
+}
+
+func (st *EdgeResizerState) setDragging(v bool) {
+	st.Dragging = v
+	if st.draggingSig != nil && st.draggingSig.Peek() != v {
+		st.draggingSig.Set(v)
+	}
 }
 
 // Reset 清空拖拽状态与越界累积量。
 func (st *EdgeResizerState) Reset() {
-	st.Dragging = false
+	st.setDragging(false)
 	st.Dirty = false
 	st.Overshoot = 0
 }
@@ -168,7 +187,7 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 				updateActive()
 				return
 			}
-			st.Dragging = true
+			st.setDragging(true)
 			st.Dirty = false
 			st.Overshoot = 0
 			dragStartWinX = ev.Window.X

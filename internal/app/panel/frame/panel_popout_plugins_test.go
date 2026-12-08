@@ -97,7 +97,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	mainTab := &state.PanelTab{Id: 1, Kind: "test-wv-kind"}
 	a.Panels.PanelTabs = []*state.PanelTab{mainTab}
 	tester := ui.NewTester(func() {
-		(&view{App: a}).buildPluginPanelTabContent(mainTab, pal, 0)
+		(&view{App: a}).buildPluginPanelTabContent(mainTab, pal, nil)
 	}, 600, 400)
 	tester.Frame()
 	assertNoReactiveIssues(t, tester)
@@ -117,7 +117,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
 	popTester := ui.NewTester(func() {
-		(&view{App: a}).buildPluginPanelTabContent(popTab, pal, 0)
+		(&view{App: a}).buildPluginPanelTabContent(popTab, pal, nil)
 	}, 600, 400)
 	popTester.Frame()
 	assertNoReactiveIssues(t, popTester)
@@ -136,7 +136,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	pwNoWin := &state.PanelPopoutWindow{Id: 10, OwnerSessionID: "sess-owner", Tab: noWinTab, Win: nil}
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pwNoWin}
 	noWinTester := ui.NewTester(func() {
-		(&view{App: a}).buildPluginPanelTabContent(noWinTab, pal, 0)
+		(&view{App: a}).buildPluginPanelTabContent(noWinTab, pal, nil)
 	}, 600, 400)
 	noWinTester.Frame()
 	assertNoReactiveIssues(t, noWinTester)

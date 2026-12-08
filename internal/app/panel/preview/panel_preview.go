@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
 )
 
 const (
@@ -150,6 +151,7 @@ func clearPreviewPayload(st *state.PreviewPanelState) {
 	st.ImgW, st.ImgH, st.ImgScaled = 0, 0, false
 	st.FallbackReason = state.PreviewFallbackBinary
 	st.TextTruncated, st.TextShownBytes = false, 0
+	st.MdPrepared = nil
 	st.Md.ClearImages()
 }
 
@@ -360,19 +362,19 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 		}
 
 		buf := buildPreviewEditorBuffer(filePath, res.Text)
-		// 超过 4 MiB 的 Markdown 即便点击了「加载完整文件」，仍保持源码模式，避免 UI 线程全量富文本排版卡死。
 		isMD := !res.Truncated && res.ActualSize <= state.MaxPreviewFileBytes && (ext == ".md" || ext == ".markdown" || ext == ".mdx")
+		var preparedMD *markdown.PreparedDocument
+		if isMD {
+			preparedMD = preparePreviewMarkdown(res.Text)
+		}
 
 		commit(nil, func() {
-			st.SizeBytes = res.ActualSize
-			st.ModTime = modTime
-			st.Text = res.Text
-			st.TextTruncated = res.Truncated
-			st.TextSlice = res.Slice
-			st.TextShownBytes = res.ShownBytes
+			st.SizeBytes, st.ModTime, st.Text = res.ActualSize, modTime, res.Text
+			st.TextTruncated, st.TextSlice, st.TextShownBytes = res.Truncated, res.Slice, res.ShownBytes
 			if res.Truncated {
 				st.TextForceFull = false
 			}
+			st.MdPrepared = preparedMD
 			st.Ed = &editor.State{
 				Buffer:          buf,
 				ReadOnly:        true,

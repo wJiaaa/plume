@@ -11,6 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -269,14 +270,21 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 					}
 				}
 
-				layout.NativeScroll(p, fmt.Sprintf("plan-scroll-%d", tab.Id), st.ScrollState(), layout.NativeScrollOptions{
-					Reduced:     a.ReduceMotion(),
-					TopInset:    6,
-					BottomInset: 6,
-				}, func() {
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-						docEl = ui.Box().Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id)).
-							Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 28, 20)).
+				prepMemo := ui.NewMemo(func() *markdown.PreparedDocument {
+					src := mdTextSig.Get()
+					if len(src) < 8*1024 {
+						return nil
+					}
+					if prep := markdown.PrepareDocument(src, parser.Default|parser.ExtDollarMath, 8*1024, 12, 4); prep != nil && prep.ChunkCount() > 1 {
+						return prep
+					}
+					return nil
+				})
+				ui.DynamicOn(prepMemo.Get, func(prep *markdown.PreparedDocument) {
+					if prep != nil {
+						scrollSt := st.ScrollState()
+						docEl = ui.Box().Key(fmt.Sprintf("plan-doc-list-wrap-%d", tab.Id)).
+							Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
 							Selectable()
 						docEl.OnPointer(func(ev ui.PointerEvent) {
 							if ev.Kind == ui.PointerRelease {
@@ -288,7 +296,56 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 							return false
 						})
 						docEl.Children(func() {
-							markdown.View(mdTextSig, mdOpts).Key(fmt.Sprintf("plan-md-%d", tab.Id))
+							indices := make([]int, prep.ChunkCount())
+							for i := range indices {
+								indices[i] = i
+							}
+							listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+								topPad, botPad := float32(16), float32(0)
+								if i > 0 {
+									topPad = prep.ChunkTopGap(i, mdOpts.Theme)
+								}
+								if i == prep.ChunkCount()-1 {
+									botPad = 28
+								}
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+									ui.Box().Key(fmt.Sprintf("plan-chunk-wrap-%d-%d", tab.Id, i)).Style(
+										s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 20, botPad, 20),
+									).Children(func() {
+										markdown.ViewChunk(prep, i, mdOpts).Key(fmt.Sprintf("plan-md-%d-c%d", tab.Id, i))
+									})
+								})
+							}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
+							listEl.Key(fmt.Sprintf("plan-md-list-%d", tab.Id)).
+								TrackScroll(scrollSt).Scrollbars(false).
+								Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+							layout.AttachNativeListPhysics(p, fmt.Sprintf("plan-scroll-%d", tab.Id), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
+								Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+							})
+						})
+						return
+					}
+					layout.NativeScroll(p, fmt.Sprintf("plan-scroll-%d", tab.Id), st.ScrollState(), layout.NativeScrollOptions{
+						Reduced:     a.ReduceMotion(),
+						TopInset:    6,
+						BottomInset: 6,
+					}, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+							docEl = ui.Box().Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id)).
+								Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 28, 20)).
+								Selectable()
+							docEl.OnPointer(func(ev ui.PointerEvent) {
+								if ev.Kind == ui.PointerRelease {
+									c.Post(syncSelection)
+								}
+							})
+							docEl.OnKey(func(ui.KeyEvent) bool {
+								c.Post(syncSelection)
+								return false
+							})
+							docEl.Children(func() {
+								markdown.View(mdTextSig, mdOpts).Key(fmt.Sprintf("plan-md-%d", tab.Id))
+							})
 						})
 					})
 				})

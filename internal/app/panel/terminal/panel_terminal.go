@@ -238,7 +238,7 @@ type termPaneMode struct {
 	hasTerm bool
 }
 
-func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW float32) {
+func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW func() float32) {
 	if tab == nil {
 		return
 	}
@@ -296,8 +296,9 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW f
 						s.Dynamic(func() s.Attr {
 							_ = layoutRev.Get()
 							_ = panelRev.Get()
-							w := frozenW
-							if w <= 0 && (a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging) {
+							dragging := a.Panels.PanelResizer.IsDragging() || a.SidebarResizer.IsDragging()
+							w := frozenW()
+							if w <= 0 && dragging {
 								w = a.Panels.PanelLastBodyW
 							}
 							if w > 0 {

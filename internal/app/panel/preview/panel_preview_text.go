@@ -9,14 +9,31 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
+	"plume/internal/ui/engines/markdown"
 )
 
 const (
 	previewBinarySniffBytes      = 8192
 	previewMaxHighlightLineBytes = 4096
+	previewMdChunkMinBytes       = 8 * 1024
+	previewMdChunkMinBlocks      = 12
+	previewMdChunkTargetWeight   = 4
 )
+
+// preparePreviewMarkdown 对达到阈值的大型 Markdown 预拆分为顶层块文档，供 ui.List 虚拟化渲染。
+func preparePreviewMarkdown(src string) *markdown.PreparedDocument {
+	if len(src) < previewMdChunkMinBytes {
+		return nil
+	}
+	prep := markdown.PrepareDocument(src, parser.Default|parser.ExtDollarMath, previewMdChunkMinBytes, previewMdChunkMinBlocks, previewMdChunkTargetWeight)
+	if prep == nil || prep.ChunkCount() <= 1 {
+		return nil
+	}
+	return prep
+}
 
 type textPreviewResult struct {
 	Text       string

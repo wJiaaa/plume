@@ -32,84 +32,116 @@ func (a *view) buildPanelToggle(p theme.Palette, top, right float32) {
 	}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
 }
 
-// buildPanelTopRow 画 macOS 顶行里右侧面板上方的那一段：
-// 常规并排时左端画 20px 竖向分隔线与下方卡片内 1px 分隔线对齐；全屏展开/还原期间按 maxProgress 平滑插值宽度与分隔线透明度，
-// 完全落位全屏态时撑满工作区顶行并按 leftPad 避让左上角红绿灯与导航按钮。
-func (a *view) buildPanelTopRow(p theme.Palette, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
+type panelTopRowMetrics struct {
+	panelW, panelProgress, maxProgress, leftPad, rightPad float32
+	fullInnerW, innerW, fullClipW, clipW, dividerAlpha    float32
+	fullyMaximized, collapsed, compact, animating         bool
+}
+
+// buildPanelTopRowLive 响应式渲染 macOS 顶行里右侧面板上方的标签条与右端操作区：
+// 拖拽调宽与滑行期间仅更新宽度/内边距/透明度和分隔线重绘，零重建保留横向滚动位置与动画连续性。
+func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout) {
 	vibrant := false
 	if c := currentUIContext(); c != nil {
 		vibrant = c.Vibrancy().Peek()
 	}
 	fadeBg := p.WindowOuterColor(vibrant)
-	fullyMaximized := maxProgress >= 1 && panelProgress >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
-	if fullyMaximized {
-		topRow := ui.Row().Key("panel-top-row").Style(
-			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-		)
-		topRow.Children(func() {
-			inner := ui.Row().Key("panel-top-inner").Style(
-				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
-				s.Padding(0, rightPad, 0, leftPad),
-			).DragWindow()
-			inner.Children(func() {
-				a.buildPanelHeaderControls(p, compact, fadeBg, false)
+	readF := func(fn func() float32) float32 {
+		if fn != nil {
+			return fn()
+		}
+		return 0
+	}
+	readB := func(fn func() bool) bool {
+		return fn != nil && fn()
+	}
+	metricsMemo := ui.NewMemo(func() panelTopRowMetrics {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		pw, pp, mp, lp, rp := readF(live.PanelW), readF(live.PanelProgress), readF(live.MaxProgress), readF(live.LeftPad), readF(live.RightPad)
+		fullyMax := mp >= 1 && pp >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+		fullInnerW := kit.SplitShellWidth(max(float32(0), pw-1), 1)
+		innerW := kit.SplitShellWidth(max(float32(0), pw-1), pp)
+		collapsed := !fullyMax && innerW < 0.5 && !a.Panels.PanelOpen
+		fadeEnd := min(fullInnerW, rp+48)
+		var divA float32
+		if innerW > rp {
+			if span := fadeEnd - rp; span > 0 {
+				divA = min(float32(1), (innerW-rp)/span)
+			} else {
+				divA = 1
+			}
+		}
+		divA *= max(float32(0), 1-mp)
+		return panelTopRowMetrics{
+			panelW: pw, panelProgress: pp, maxProgress: mp, leftPad: lp, rightPad: rp,
+			fullInnerW: fullInnerW, innerW: innerW,
+			fullClipW: max(float32(0), 1+fullInnerW-rp), clipW: max(float32(0), 1+innerW-rp),
+			dividerAlpha: divA, fullyMaximized: fullyMax, collapsed: collapsed,
+			compact: readB(live.Compact), animating: pp < 1 || mp > 0,
+		}
+	})
+	modeMemo := ui.NewMemo(func() panelShellMode {
+		m := metricsMemo.Get()
+		return panelShellMode{collapsed: m.collapsed, fullyMaximized: m.fullyMaximized, compact: m.compact}
+	})
+	animatingFn := func() bool { return metricsMemo.Get().animating }
+
+	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
+		if mode.collapsed {
+			ui.Box().Key("panel-top-row").Style(s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip))
+			return
+		}
+		if mode.fullyMaximized {
+			ui.Row().Key("panel-top-row").Style(
+				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+			).Children(func() {
+				ui.Row().Key("panel-top-inner").Style(
+					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
+					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
+				).DragWindow().Children(func() {
+					a.buildPanelHeaderControls(p, mode.compact, fadeBg, func() bool { return false })
+				})
 			})
-		})
-		return
-	}
-	fullInnerW := kit.SplitShellWidth(max(float32(0), panelW-1), 1)
-	innerW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
-	if innerW < 0.5 && !a.Panels.PanelOpen {
-		ui.Box().Key("panel-top-row").Style(s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip))
-		return
-	}
-	topRow := ui.Row().Key("panel-top-row").Style(
-		s.Width(1+innerW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-	).DragWindow()
-	fadeEnd := min(fullInnerW, rightPad+48)
-	var dividerAlpha float32
-	if innerW > rightPad {
-		if span := fadeEnd - rightPad; span > 0 {
-			dividerAlpha = min(float32(1), (innerW-rightPad)/span)
-		} else {
-			dividerAlpha = 1
+			return
 		}
-	}
-	dividerAlpha *= max(float32(0), 1-maxProgress)
-	if dividerAlpha > 0.005 {
-		dividerColor := p.LineFloat.Alpha(dividerAlpha)
+		topRow := ui.Row().Key("panel-top-row").Style(
+			s.Width(func() s.Length { return s.Px(1 + metricsMemo.Get().innerW) }),
+			s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+		).DragWindow()
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, dividerColor, 0)
+			if a := metricsMemo.Peek().dividerAlpha; a > 0.005 {
+				painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, p.LineFloat.Alpha(a), 0)
+			}
 		})
-	}
-	animating := panelProgress < 1 || maxProgress > 0
-	// 顶栏内容裁剪边界严格止步于右上角 panel-toggle 保护区（rightPad）左侧，
-	// 展开/收起全过程零滑入开关图标下方；动画期统一用平滑透明度淡入淡出（兼容毛玻璃与非毛玻璃）。
-	fullClipW := max(float32(0), 1+fullInnerW-rightPad)
-	clipW := max(float32(0), 1+innerW-rightPad)
-	topRow.Children(func() {
-		clipAttrs := []s.Attr{
-			s.Width(clipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-		}
-		if panelProgress < 0.999 {
-			fadeSpan := min(fullClipW, float32(72))
-			availAlpha := float32(0)
-			if fadeSpan > 0 && clipW > 0 {
-				availAlpha = min(float32(1), clipW/fadeSpan)
-			}
-			clipAttrs = append(clipAttrs, s.Opacity(min(panelProgress, availAlpha)))
-		}
-		clip := ui.Row().Key("panel-top-clip").Style(clipAttrs...)
-		clip.Children(func() {
-			if clipW <= 0.5 && !a.Panels.PanelOpen {
-				return
-			}
-			inner := ui.Row().Key("panel-top-inner").Style(
-				s.Width(fullClipW), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
-				s.Padding(0, 0, 0, leftPad),
-			).DragWindow().IgnoreInput(!a.Panels.PanelOpen)
-			inner.Children(func() {
-				a.buildPanelHeaderControls(p, compact, fadeBg, animating)
+		ui.Watch(func() float32 { return metricsMemo.Get().dividerAlpha }, func(_, _ float32) { topRow.Repaint() })
+		topRow.Children(func() {
+			clip := ui.Row().Key("panel-top-clip").Style(
+				s.Width(func() s.Length { return s.Px(metricsMemo.Get().clipW) }),
+				s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+				ui.LiveOpacity(func() float32 {
+					m := metricsMemo.Get()
+					if m.panelProgress >= 0.999 {
+						return 1
+					}
+					fadeSpan := min(m.fullClipW, float32(72))
+					availAlpha := float32(0)
+					if fadeSpan > 0 && m.clipW > 0 {
+						availAlpha = min(float32(1), m.clipW/fadeSpan)
+					}
+					return min(m.panelProgress, availAlpha)
+				}),
+			)
+			clip.Children(func() {
+				ui.Row().Key("panel-top-inner").Style(
+					s.Width(func() s.Length { return s.Px(metricsMemo.Get().fullClipW) }),
+					s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
+					s.Padding(func() s.Edges { return s.Pad(0, 0, 0, metricsMemo.Get().leftPad) }),
+				).DragWindow().IgnoreInput(func() bool {
+					_ = a.Signals.Watch(kit.DomainPanel)
+					return !a.Panels.PanelOpen
+				}).Children(func() {
+					a.buildPanelHeaderControls(p, mode.compact, fadeBg, animatingFn)
+				})
 			})
 		})
 	})
@@ -126,10 +158,11 @@ func (a *view) hasAddablePanel(m locales.Messages) bool {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.Color, maxMoving bool) {
+func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.Color, maxMoving func() bool) {
 	m := locales.In(currentLocale())
 	reduced := p.Reduced || a.ReduceMotion()
 	scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
+	animatingMemo := ui.NewMemo(func() bool { return maxMoving != nil && maxMoving() })
 
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
 		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Align(s.Center))
@@ -159,7 +192,7 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.
 					ui.Dynamic(func() {
 						_ = a.Signals.Watch(kit.DomainPanel)
 						_ = a.Signals.Watch(kit.DomainPlugins)
-						activeID, needReveal := a.syncPanelHeaderRevealState(m, maxMoving)
+						activeID, needReveal := a.syncPanelHeaderRevealState(m, animatingMemo.Get())
 						for _, tab := range a.Panels.PanelTabs {
 							current := tab.Id == activeID
 							a.buildPanelTabChip(tab, current, current && needReveal, p)
