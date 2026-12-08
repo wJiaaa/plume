@@ -180,6 +180,20 @@ func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) S
 	return out
 }
 
+// RevealStickyCollapseTarget 计算点击吸顶分组头折叠该分组时应锚回的滚动偏移：
+// 当原标题已滚出视口上方（headY < topY+anchorOff）时返回目标滚动 Y（紧贴顶部时归零保留顶距），
+// 确保折叠后的标题原地留在视野与指针下方，用户可直接原位再次展开。
+func RevealStickyCollapseTarget(topY, scrollY, anchorOff, headY float32) (float32, bool) {
+	if headY >= topY+anchorOff-0.5 {
+		return scrollY, false
+	}
+	target := max(float32(0), scrollY+(headY-(topY+anchorOff)))
+	if anchorOff == 0 && target <= 10 {
+		target = 0
+	}
+	return target, true
+}
+
 // ApplyStickyFadeMask 按量化键防抖更新元素的 GPU 单梯度 Alpha 遮罩，稳态滚动零重设、100% 命中 ClipMask 缓存。
 func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx float32) {
 	if !el.Valid() || key == nil {
@@ -197,4 +211,161 @@ func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, t
 	}
 	*key = next
 	ApplyVerticalFadeMask(el, viewH, topClearPx, topFadePx, botFadePx)
+}
+
+type stickyRegEntry struct {
+	id, parentID   string
+	headEl, wrapEl ui.Element
+	height         float32
+	isOpen         func() bool
+	hasNext        bool
+}
+
+// StickyPair 描述当前激活的一级与二级吸顶 ID 及其高度。
+type StickyPair struct {
+	L1ID, L2ID string
+	L1H, L2H   float32
+}
+
+// TwoLevelStickyController 封装通用的两级透明吸顶与 GPU Alpha 羽化控制器，零业务依赖，可供侧栏等长列表复用。
+type TwoLevelStickyController struct {
+	scroll                  *ui.ScrollState
+	revFn                   func() uint64
+	scrollEl                ui.Element
+	scrollSize              ui.Reader[ui.Size]
+	Pair                    *ui.Signal[StickyPair]
+	GroupPushY, L2PushY     *ui.Signal[float32]
+	OuterTopFade, L2TopFade *ui.Signal[float32]
+	scrollMaskKey           StickyMaskKey
+	l1Entries, l2Entries    []stickyRegEntry
+}
+
+// NewTwoLevelStickyController 创建两级透明吸顶控制器，绑定滚动状态与外部结构/折叠变更版本号读取器。
+func NewTwoLevelStickyController(scroll *ui.ScrollState, revFn func() uint64) *TwoLevelStickyController {
+	return &TwoLevelStickyController{
+		scroll:       scroll,
+		revFn:        revFn,
+		Pair:         ui.NewSignal(StickyPair{}),
+		GroupPushY:   ui.NewSignal[float32](0),
+		L2PushY:      ui.NewSignal[float32](0),
+		OuterTopFade: ui.NewSignal[float32](0),
+		L2TopFade:    ui.NewSignal[float32](0),
+	}
+}
+
+// AttachScroll 绑定目标 ScrollView 并监听滚动、尺寸与结构变更，实时同步两级吸顶与底部遮罩。
+func (st *TwoLevelStickyController) AttachScroll(sc ui.Element) {
+	st.scrollEl = sc
+	st.scrollSize = sc.Size()
+	st.scrollMaskKey = StickyMaskKey{}
+	c := ui.Current()
+	ui.Watch(func() [4]float32 {
+		sy, maxY, rev := float32(0), float32(0), float32(0)
+		if st.scroll != nil {
+			sy, maxY = st.scroll.Y(), st.scroll.MaxY()
+		}
+		if st.revFn != nil {
+			rev = float32(st.revFn())
+		}
+		return [4]float32{sy, maxY, st.scrollSize.Get().Height, rev}
+	}, func(_, _ [4]float32) {
+		st.Sync()
+		c.Post(st.Sync)
+	})
+	c.Post(st.Sync)
+}
+
+// ResetEntries 在列表树重建前清空旧分组注册项。
+func (st *TwoLevelStickyController) ResetEntries() {
+	st.l1Entries = st.l1Entries[:0]
+	st.l2Entries = st.l2Entries[:0]
+}
+
+// RegisterL1 登记一级大分区标题与容器。
+func (st *TwoLevelStickyController) RegisterL1(id string, headEl, wrapEl ui.Element, height float32, isOpen func() bool) {
+	st.l1Entries = append(st.l1Entries, stickyRegEntry{id: id, headEl: headEl, wrapEl: wrapEl, height: height, isOpen: isOpen})
+}
+
+// RegisterL2 登记二级子分组标题与容器。
+func (st *TwoLevelStickyController) RegisterL2(parentID, id string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
+	st.l2Entries = append(st.l2Entries, stickyRegEntry{id: id, parentID: parentID, headEl: headEl, wrapEl: wrapEl, height: height, isOpen: isOpen, hasNext: hasNext})
+}
+
+// IsL1Captured 报告指定一级分区是否正由顶层吸顶槽接管。
+func (st *TwoLevelStickyController) IsL1Captured(id string) bool { return st.Pair.Get().L1ID == id }
+
+// IsL2Captured 报告指定二级子分组是否正由二级吸顶槽接管。
+func (st *TwoLevelStickyController) IsL2Captured(id string) bool { return st.Pair.Get().L2ID == id }
+
+func snapshotStickyEntries(entries []stickyRegEntry) []StickyBand {
+	out := make([]StickyBand, 0, len(entries))
+	for _, e := range entries {
+		if !e.headEl.Valid() || !e.wrapEl.Valid() {
+			continue
+		}
+		hr, wr := e.headEl.Bounds(), e.wrapEl.Bounds()
+		if hr.H <= 0 || wr.H <= 0 {
+			continue
+		}
+		open := e.isOpen == nil || e.isOpen()
+		out = append(out, StickyBand{
+			ID: e.id, ParentID: e.parentID, Open: open,
+			HeadY: hr.Y, HeadH: hr.H, WrapBottom: wr.Y + wr.H,
+			Height: e.height, HasNextL2: e.hasNext,
+		})
+	}
+	return out
+}
+
+// Sync 基于最新布局与滚动位置复算两级吸顶槽状态并刷新底层 ScrollView Alpha 挖空与羽化遮罩。
+func (st *TwoLevelStickyController) Sync() {
+	if !st.scrollEl.Valid() || st.scroll == nil {
+		return
+	}
+	scb := st.scrollEl.Bounds()
+	if scb.H <= 1 {
+		return
+	}
+	sy, maxY := ui.Untrack(st.scroll.Y), ui.Untrack(st.scroll.MaxY)
+	lay := ComputeTwoLevelSticky(scb.Y, sy, maxY, snapshotStickyEntries(st.l1Entries), snapshotStickyEntries(st.l2Entries))
+
+	nextPair := StickyPair{L1ID: lay.L1ID, L2ID: lay.L2ID, L1H: lay.L1Height, L2H: lay.L2Height}
+	if st.Pair.Peek() != nextPair {
+		st.Pair.Set(nextPair)
+	}
+	if st.GroupPushY.Peek() != lay.GroupPushY {
+		st.GroupPushY.Set(lay.GroupPushY)
+	}
+	if st.L2PushY.Peek() != lay.L2PushY {
+		st.L2PushY.Set(lay.L2PushY)
+	}
+	if st.OuterTopFade.Peek() != lay.OuterTopFade {
+		st.OuterTopFade.Set(lay.OuterTopFade)
+	}
+	if st.L2TopFade.Peek() != lay.L2TopFade {
+		st.L2TopFade.Set(lay.L2TopFade)
+	}
+	ApplyStickyFadeMask(st.scrollEl, &st.scrollMaskKey, scb.H, lay.TopClear, lay.TopFade, lay.BotFade)
+}
+
+// RevealCollapsed 在用户直接点击顶层吸顶分组头折叠该分组时，把滚动视口锚回原标题原位，
+// 确保折叠后的标题停留在视野与指针下方，可直接原位再次点击展开。
+func (st *TwoLevelStickyController) RevealCollapsed(isL2 bool, id string) {
+	if st.scroll == nil || !st.scrollEl.Valid() {
+		return
+	}
+	entries, anchorOff := st.l1Entries, float32(0)
+	if isL2 {
+		entries, anchorOff = st.l2Entries, 28
+	}
+	for _, e := range entries {
+		if e.id == id && e.headEl.Valid() {
+			if hr := e.headEl.Bounds(); hr.H > 0 {
+				if target, ok := RevealStickyCollapseTarget(st.scrollEl.Bounds().Y, ui.Untrack(st.scroll.Y), anchorOff, hr.Y); ok {
+					st.scroll.ScrollTo(0, target)
+				}
+			}
+			return
+		}
+	}
 }

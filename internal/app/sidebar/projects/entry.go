@@ -141,14 +141,14 @@ func BuildSidebarProjectGroup(a *state.App, h *Host, keyPrefix string, projIdx i
 }
 
 // BuildSidebarProjectStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶项目头，完整复用点击/悬停/新建/菜单交互。
-func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix string, proj project.Project, sessions []session.Summary, p theme.Palette) {
+func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix string, proj project.Project, sessions []session.Summary, p theme.Palette, onToggle func()) {
 	v := &view{App: a, host: h.orEmpty()}
 	secKey := state.ProjectKeyPrefix + proj.ID
 	open := func() bool {
 		_ = v.Signals.Watch(kit.DomainSidebar)
 		return !sidebarsess.IsSectionCollapsed(v.App, secKey)
 	}
-	v.buildProjectHeaderShell(keyPrefix+"sticky-proj-"+proj.ID, secKey, -1, proj, sessions, p, open, nil, false)
+	v.buildProjectHeaderShell(keyPrefix+"sticky-proj-"+proj.ID, secKey, -1, proj, sessions, p, open, nil, false, onToggle)
 }
 
 func CreateProject(a *state.App, h *Host, name string, folders []string) *project.Project {

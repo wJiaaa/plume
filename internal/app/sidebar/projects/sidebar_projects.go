@@ -172,7 +172,7 @@ func (a *view) buildSidebarProjectGroup(
 		}
 		headWrap.Children(func() {
 			ui.Show(showInline, func() {
-				a.buildProjectHeaderShell(rowKey, secKey, projIdx, proj, sessions, p, open, func() ui.Element { return wrap }, canDragProj)
+				a.buildProjectHeaderShell(rowKey, secKey, projIdx, proj, sessions, p, open, func() ui.Element { return wrap }, canDragProj, nil)
 			})
 		})
 
@@ -208,7 +208,7 @@ func (a *view) buildSidebarProjectGroup(
 
 func (a *view) buildProjectHeaderShell(
 	rowKey, secKey string, projIdx int, proj project.Project, sessions []session.Summary,
-	p theme.Palette, open func() bool, wrapRef func() ui.Element, canDragProj bool,
+	p theme.Palette, open func() bool, wrapRef func() ui.Element, canDragProj bool, onAfterToggle func(),
 ) {
 	m := locales.In(ui.Current().Locale())
 	reduced := a.ReduceMotion() || p.Reduced
@@ -302,6 +302,9 @@ func (a *view) buildProjectHeaderShell(
 			}
 			a.DismissSidebarHoverCard()
 			sidebarsess.ToggleSectionCollapsed(a.App, secKey)
+			if onAfterToggle != nil {
+				onAfterToggle()
+			}
 		})
 
 		ui.Show(revealMemo, func() {

@@ -102,12 +102,19 @@ func ApplyVerticalFadeMask(el ui.Element, viewH, topClearPx, topFadePx, botFadeP
 	layout.ApplyVerticalFadeMask(el, viewH, topClearPx, topFadePx, botFadePx)
 }
 
-// StickyBand、StickyLayout 与 StickyMaskKey 透传 L2 两级透明吸顶与 GPU 羽化遮罩计算原语。
+// StickyBand、StickyLayout、StickyMaskKey、StickyPair 与 TwoLevelStickyController 透传 L2 两级透明吸顶与羽化原语。
 type (
-	StickyBand    = layout.StickyBand
-	StickyLayout  = layout.StickyLayout
-	StickyMaskKey = layout.StickyMaskKey
+	StickyBand               = layout.StickyBand
+	StickyLayout             = layout.StickyLayout
+	StickyMaskKey            = layout.StickyMaskKey
+	StickyPair               = layout.StickyPair
+	TwoLevelStickyController = layout.TwoLevelStickyController
 )
+
+// NewTwoLevelStickyController 透传 layout.NewTwoLevelStickyController 创建两级透明吸顶控制器。
+func NewTwoLevelStickyController(scroll *ui.ScrollState, revFn func() uint64) *TwoLevelStickyController {
+	return layout.NewTwoLevelStickyController(scroll, revFn)
+}
 
 // ComputeTwoLevelSticky 透传 layout.ComputeTwoLevelSticky 计算两级透明吸顶布局与遮罩参数。
 func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) StickyLayout {

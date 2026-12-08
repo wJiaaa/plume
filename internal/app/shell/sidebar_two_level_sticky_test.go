@@ -105,11 +105,13 @@ func TestSidebarTwoLevelStickyProjectsSectionCollapseAndExpand(t *testing.T) {
 		t.Fatalf("收起「项目」后「聊天」文字疑似被残留挖空遮罩吃掉：inkDiff=%d rect=%+v", ink, chatAfterCollapse)
 	}
 
-	// 滚回顶部后再次点击展开「项目」，滚动并验证恢复两级吸顶。
-	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, -400)
-	h.settle()
+	// 无需手动滚回顶部：折叠后的「项目」已自动锚回视口顶部原地可见，直接原地点击即可重新展开并恢复两级吸顶！
+	collapsedProj, ok := h.tester.Find("项目")
+	if !ok || collapsedProj.Y < secProj.Y-2 {
+		t.Fatalf("收起吸顶「项目」后折叠态标题应原地留在视口内可见：ok=%v rect=%+v secProj=%+v", ok, collapsedProj, secProj)
+	}
 	if err := h.tester.Click("项目"); err != nil {
-		t.Fatalf("再次点击展开「项目」失败：%v", err)
+		t.Fatalf("原地再次点击展开「项目」失败：%v", err)
 	}
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 72)
@@ -176,11 +178,13 @@ func TestSidebarTwoLevelStickyMultiProjectsMixedCollapseAndPush(t *testing.T) {
 	}
 	assertNear(t, "折叠二级项目后一级「项目」纵坐标不变", secAfterFoldA.Y, secY0.Y)
 
-	// 滚回顶部展开 ProjA，再重新滚入双层吸顶准备测 A→B→C 推挤切换。
-	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, -200)
-	h.settle()
+	// 无需手动滚回顶部：点击吸顶 ProjA 收起后应自动锚回 L1 下沿可见，原地点击即可再次展开！
+	foldedA, ok := h.tester.Find("项目 ProjA")
+	if !ok || foldedA.Y < secY0.Y+24 {
+		t.Fatalf("折叠吸顶 ProjA 后应原地留在视野内可见：ok=%v rect=%+v", ok, foldedA)
+	}
 	if err := h.tester.Click("项目 ProjA"); err != nil {
-		t.Fatalf("重新展开 ProjA 失败：%v", err)
+		t.Fatalf("原地重新展开 ProjA 失败：%v", err)
 	}
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 64)
