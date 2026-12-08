@@ -158,7 +158,7 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			if proj == nil {
 				t.Fatal("创建测试项目失败")
 			}
-			for i := 1; i <= 10; i++ {
+			for i := 1; i <= 3; i++ {
 				s, err := h.store.Create(ctx)
 				if err != nil {
 					t.Fatal(err)
@@ -223,6 +223,34 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			}
 			if ink := maxLumaDiffFrom(imgProj, int(projSticky.X+4), int(projSticky.Y), int(projSticky.X+100), int(projSticky.Y+projSticky.H), outerTop); ink < 30 {
 				t.Fatalf("项目吸顶行标题文字应清晰绘制在 Mask 之外：inkDiff=%d", ink)
+			}
+
+			// 2b. 继续滚到「项目 AlphaProj」最后一条会话开始向上推挤项目头的交接中段（pushY ∈ (-28, -3)）：
+			// 项目头可视区背后正紧贴该项目最后一条超长标题会话，仍必须 100% 挖空零叠字！
+			foundPushFrame := false
+			for step := 0; step < 30; step++ {
+				h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 12)
+				h.settle()
+				pr, ok := h.tester.Find("项目 AlphaProj")
+				if !ok {
+					break
+				}
+				if pr.Y < projSticky.Y-2.5 && pr.Y > projSticky.Y-24 {
+					foundPushFrame = true
+					imgPush := h.tester.Image()
+					visTop := int(projSticky.Y)
+					visBot := int(pr.Y + pr.H)
+					if visBot > visTop+4 {
+						if leak := maxLumaDiffFrom(imgPush, int(pr.X+130), visTop, int(pr.X+pr.W-4), visBot, outerTop); leak > 2 {
+							t.Fatalf("项目吸顶头向上推挤退出中段（pushY=%.1f）出现下方末条会话透字叠印（maxDiff=%d, rect=%+v）",
+								pr.Y-projSticky.Y, leak, pr)
+						}
+					}
+					break
+				}
+			}
+			if !foundPushFrame {
+				t.Fatal("未采样到项目吸顶头向上推挤退出的交接中段帧")
 			}
 
 			// 3. 继续向下滚动使「聊天」吸顶，并停在选中态浅灰胶囊恰好滚过「聊天」背后的深度。

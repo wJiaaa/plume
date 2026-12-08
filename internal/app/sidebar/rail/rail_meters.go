@@ -218,9 +218,10 @@ type stickyEntry struct {
 }
 
 type scrollFadeMaskKey struct {
-	heightQ int
-	topKind uint8
-	hasBot  bool
+	heightQ   int
+	topClearQ int
+	topFadeQ  int
+	hasBot    bool
 }
 
 // sidebarStickyCtrl 管理侧栏「层分离透明吸顶槽 + GPU 缓存 Element.Mask 上下边缘真 Alpha 虚化」：
@@ -313,28 +314,31 @@ func (st *sidebarStickyCtrl) sync() {
 		st.pushYSig.Set(pushY)
 	}
 
-	var topKind uint8
+	var topClear, topFade float32
 	switch {
-	case next.kind == stickySlotProject && pushY >= -2:
-		topKind = 3 // 32px 项目头挖空 + 16px 柔和渐隐
-	case next.kind == stickySlotRecent && pushY >= -2:
-		topKind = 2 // 28px 聊天头挖空 + 16px 柔和渐隐
+	case next.kind != stickySlotNone:
+		// 吸顶区 [0 .. next.height+pushY]（含向上推挤退出末段）全程 100% 挖空防末条会话透字叠印；
+		// 稳态吸顶（pushY==0）下 topClear/topFade 恒定（28/32 + 16），滚动期间 100% 命中 GPU ClipMask 缓存。
+		visH := max(float32(0), next.height+pushY)
+		topClear = float32(int(visH + 0.99))
+		if pushY < -0.5 {
+			topFade = 8
+		} else {
+			topFade = 16
+		}
 	case sy > 0.5:
-		topKind = 1 // 仅顶缘 14px 柔和渐隐
+		topFade = 14
 	}
 	hasBot := maxY-sy > 0.5
-	mk := scrollFadeMaskKey{heightQ: int(scb.H + 0.5), topKind: topKind, hasBot: hasBot}
+	mk := scrollFadeMaskKey{
+		heightQ:   int(scb.H + 0.5),
+		topClearQ: int(topClear + 0.5),
+		topFadeQ:  int(topFade + 0.5),
+		hasBot:    hasBot,
+	}
 	if mk != st.maskKey {
 		st.maskKey = mk
-		var topClear, topFade, botFade float32
-		switch topKind {
-		case 1:
-			topFade = 14
-		case 2:
-			topClear, topFade = 28, 16
-		case 3:
-			topClear, topFade = 32, 16
-		}
+		var botFade float32
 		if hasBot {
 			botFade = 22
 		}
