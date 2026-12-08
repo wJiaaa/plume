@@ -281,6 +281,25 @@
         "readOnly": { "type": "boolean" }
       }
     },
+    "engineCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "compact": { "type": "boolean" },
+        "autoTitle": { "type": "boolean" },
+        "oneshotText": { "type": "boolean" },
+        "revert": { "type": "boolean" },
+        "fork": { "type": "boolean" },
+        "steer": { "type": "boolean" },
+        "cwdCommands": { "type": "boolean" },
+        "mcpBridge": { "type": "boolean" },
+        "nativeSubagents": { "type": "boolean" },
+        "contextEstimate": { "type": "boolean" },
+        "idleCompaction": { "type": "boolean" },
+        "sessionLock": { "type": "boolean" },
+        "approvalGranularity": { "enum": ["step", "turn_only", "readonly_only"] }
+      }
+    },
     "engineDecl": {
       "type": "object",
       "additionalProperties": false,
@@ -288,7 +307,31 @@
       "properties": {
         "id": { "$ref": "#/$defs/tagName" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "description": { "type": "string", "minLength": 1, "maxLength": 256 }
+        "description": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "modelMode": { "enum": ["own_models", "host_models"] },
+        "capabilities": { "$ref": "#/$defs/engineCapabilities" },
+        "nativeTools": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["fs", "shell", "search", "monitor", "subagents", "web", "interaction", "schedule"]
+          }
+        }
+      }
+    },
+    "binarySearchHint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root"],
+      "properties": {
+        "root": {
+          "enum": ["HOME", "PATH", "APPLICATIONS", "LOCALAPPDATA", "PROGRAMFILES", "OPT", "USR_LOCAL"]
+        },
+        "subpath": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "glob": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "os": { "enum": ["darwin", "linux", "windows"] }
       }
     },
     "capabilityGrant": {
@@ -326,6 +369,11 @@
             "maxLength": 64,
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
           }
+        },
+        "searchHints": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/binarySearchHint" }
         },
         "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
       }

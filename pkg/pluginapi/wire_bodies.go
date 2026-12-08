@@ -3,9 +3,8 @@ package pluginapi
 
 import (
 	"encoding/json"
-	"fmt"
-	"strings"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
@@ -45,7 +44,7 @@ func decodeHelloCommon(root *strictjson.Node) (helloCommon, error) {
 	if r.Err != nil {
 		return helloCommon{}, NewError(CodeProtocolError, "hello: "+r.Err.Error())
 	}
-	if !isValidPluginID(h.pid) || !isValidSemverRelease(h.pver) || !isLowerHex(h.sha, 64) || !isLowerHex(h.nonce, 32) {
+	if !manifestcheck.IsValidPluginID(h.pid) || !manifestcheck.IsValidSemverRelease(h.pver) || !manifestcheck.IsLowerHex(h.sha, 64) || !manifestcheck.IsLowerHex(h.nonce, 32) {
 		return helloCommon{}, NewError(CodeProtocolError, "invalid hello identity or nonce fields")
 	}
 	if v, ok, err := root.OptInt64("concurrency"); err != nil || (ok && (v < MinToolConcurrency || v > MaxToolConcurrency)) {
@@ -57,7 +56,7 @@ func decodeHelloCommon(root *strictjson.Node) (helloCommon, error) {
 		return helloCommon{}, NewError(CodeProtocolError, "hello features exceeds 32 items")
 	}
 	for _, f := range h.features {
-		if !isValidDisplayText(f, 1, 64) {
+		if !manifestcheck.IsValidDisplayText(f, 1, 64) {
 			return helloCommon{}, NewError(CodeProtocolError, "invalid hello feature entry")
 		}
 	}
@@ -122,34 +121,6 @@ func DecodeCancelBody(raw json.RawMessage) (CancelBody, error) {
 	return CancelBody{RequestID: reqID}, nil
 }
 
-// DecodeStateSyncBody 严格解码 state.sync 通知载荷。
-func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
-	root, err := parseWireObject(raw, CodeProtocolError, "state.sync", []string{"scope", "data"}, []string{"sessionId", "revision"})
-	if err != nil {
-		return StateSyncBody{}, err
-	}
-	r := strictjson.FieldReader{Node: root}
-	out := StateSyncBody{
-		Scope:     r.ReqStr("scope"),
-		SessionID: r.OptStr("sessionId"),
-		Data:      r.RawMax("data", true, false, MaxPayloadBytes),
-	}
-	if r.Err != nil {
-		return StateSyncBody{}, NewError(CodeInvalidArgument, "state.sync: "+r.Err.Error())
-	}
-	if (out.Scope != "settings" && out.Scope != "store" && out.Scope != "sessionStore" && out.Scope != StateScopeLocale && out.Scope != StateScopeShortcut) || (out.SessionID != "" && !isValidOpaqueRef(out.SessionID)) {
-		return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync scope or sessionId")
-	}
-	if rn := root.Get("revision"); rn != nil {
-		rev, err := rn.AsUint64()
-		if err != nil || rev > uint64(MaxSafeInt) {
-			return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync revision")
-		}
-		out.Revision = rev
-	}
-	return out, nil
-}
-
 // DecodeToolCall 严格解码 v2 tool.call 请求载荷。
 func DecodeToolCall(raw json.RawMessage) (ToolCall, error) {
 	req := []string{"callId", "tool", "input"}
@@ -159,7 +130,7 @@ func DecodeToolCall(raw json.RawMessage) (ToolCall, error) {
 		return ToolCall{}, err
 	}
 	callID, err := root.ReqString("callId")
-	if err != nil || !isValidOpaqueRef(callID) {
+	if err != nil || !manifestcheck.IsValidOpaqueRef(callID) {
 		return ToolCall{}, NewError(CodeProtocolError, "invalid tool.call callId")
 	}
 	r := strictjson.FieldReader{Node: root}
@@ -193,7 +164,7 @@ func DecodeToolProgress(raw json.RawMessage) (ToolProgress, error) {
 	if r.Err != nil {
 		return ToolProgress{}, NewError(CodeInvalidArgument, "tool.progress: "+r.Err.Error())
 	}
-	if !isValidOpaqueRef(tp.CallID) || (tp.Stream != "" && tp.Stream != "stdout" && tp.Stream != "stderr") || len(tp.Chunk) > MaxPayloadBytes {
+	if !manifestcheck.IsValidOpaqueRef(tp.CallID) || (tp.Stream != "" && tp.Stream != "stdout" && tp.Stream != "stderr") || len(tp.Chunk) > MaxPayloadBytes {
 		return ToolProgress{}, NewError(CodeInvalidArgument, "invalid tool.progress callId, stream, or chunk")
 	}
 	if pn := root.Get("percent"); pn != nil {
@@ -249,21 +220,6 @@ func DecodeToolResult(raw json.RawMessage) (ToolResult, error) {
 		return ToolResult{}, NewError(CodeInvalidResult, "invalid tool result shownImages")
 	}
 	return tr, nil
-}
-
-func decodeMediaRefNode(n *strictjson.Node) (MediaRef, error) {
-	if err := n.CheckObjectFields([]string{"uri"}, []string{"mediaUri", "mimeType", "alt"}); err != nil {
-		return MediaRef{}, err
-	}
-	r := strictjson.FieldReader{Node: n}
-	m := MediaRef{URI: r.ReqStr("uri"), MediaURI: r.OptStr("mediaUri"), MimeType: r.OptStr("mimeType"), Alt: r.OptStr("alt")}
-	if r.Err != nil || !isValidDisplayText(m.URI, 1, 512) {
-		return MediaRef{}, fmt.Errorf("invalid media ref")
-	}
-	if m.MediaURI != "" && (!strings.HasPrefix(m.MediaURI, "media://") || len(m.MediaURI) > 512 || !IsSafeRelativePath(strings.TrimPrefix(m.MediaURI, "media://"))) {
-		return MediaRef{}, fmt.Errorf("invalid media ref mediaUri")
-	}
-	return m, nil
 }
 
 // DecodeHookEvent 严格解码并校验 v2 hook.event 通知载荷。
@@ -340,7 +296,7 @@ func DecodeCapabilityRequest(raw json.RawMessage) (CapabilityRequest, error) {
 	if r.Err != nil {
 		return CapabilityRequest{}, NewError(CodeInvalidArgument, "capability.request: "+r.Err.Error())
 	}
-	if out.Capability == "" || (out.CallID != "" && !isValidOpaqueRef(out.CallID)) || (out.SessionID != "" && !isValidOpaqueRef(out.SessionID)) {
+	if out.Capability == "" || (out.CallID != "" && !manifestcheck.IsValidOpaqueRef(out.CallID)) || (out.SessionID != "" && !manifestcheck.IsValidOpaqueRef(out.SessionID)) {
 		return CapabilityRequest{}, NewError(CodeInvalidArgument, "invalid capability.request identity fields")
 	}
 	return out, nil
@@ -375,7 +331,7 @@ func DecodeUIPublishBody(raw json.RawMessage) (UIPublishBody, error) {
 	if r.Err != nil {
 		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish: "+r.Err.Error())
 	}
-	if !isValidOpaqueRef(out.SurfaceID) || (len(out.Document) == 0 && out.Event == "") {
+	if !manifestcheck.IsValidOpaqueRef(out.SurfaceID) || (len(out.Document) == 0 && out.Event == "") {
 		return UIPublishBody{}, NewError(CodeInvalidArgument, "ui.publish requires valid surfaceId and document or event")
 	}
 	if rn := root.Get("revision"); rn != nil {

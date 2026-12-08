@@ -254,7 +254,13 @@ func buildPlatformExecCmdForOS(goos, systemRoot, binaryPath string, args []strin
 		setWindowsRawCmdLine(cmd, cmdLine)
 		return cmd, nil
 	}
-	if mode == SandboxModeNone || goos != "darwin" {
+	if mode == SandboxModeNone {
+		return exec.Command(binaryPath, args...), nil
+	}
+	if goos == "linux" {
+		return buildLinuxBwrapExecCmd(binaryPath, args, mode, resolvedCwd, dataDir, scratchDirs), nil
+	}
+	if goos != "darwin" {
 		return exec.Command(binaryPath, args...), nil
 	}
 	sbPath, ok := sandbox.ProbeSeatbelt()

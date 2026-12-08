@@ -138,7 +138,7 @@ func (h *EngineHub) setPluginDecls(pid string, clean []pluginapi.EngineDecl) (bo
 	defer h.regOpMu.Unlock()
 	h.mu.Lock()
 	prev, existed := h.decls[pid]
-	if (len(clean) == 0 && !existed) || (len(clean) > 0 && existed && slices.Equal(prev, clean)) {
+	if (len(clean) == 0 && !existed) || (len(clean) > 0 && existed && slices.EqualFunc(prev, clean, pluginapi.EngineDecl.Equal)) {
 		h.mu.Unlock()
 		return false, nil
 	}

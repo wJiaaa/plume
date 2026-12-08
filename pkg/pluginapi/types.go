@@ -4,8 +4,8 @@ package pluginapi
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
 
 const (
@@ -57,8 +57,10 @@ const (
 	MaxResourcesPerManifest    = 16
 	MaxServicesPerManifest     = 16
 	MaxInjectPerManifest       = 16
-	MaxEnginesPerManifest      = 8
-	MaxBinariesPerCap          = 16
+	MaxEnginesPerManifest      = manifestcheck.MaxEnginesPerManifest
+	MaxEngineNativeTools       = manifestcheck.MaxEngineNativeTools
+	MaxBinariesPerCap          = manifestcheck.MaxBinariesPerCap
+	MaxSearchHintsPerCap       = manifestcheck.MaxSearchHintsPerCap
 	MaxEngineSystemPromptBytes = 64 * 1024
 	MaxEngineBriefingBytes     = 128 * 1024
 	MaxEngineMCPServers        = 16
@@ -136,10 +138,10 @@ type Identity struct {
 
 // Validate 校验插件身份字段是否满足格式与 v2 版本区间约束。
 func (id Identity) Validate() error {
-	if !isValidPluginID(id.ID) {
+	if !manifestcheck.IsValidPluginID(id.ID) {
 		return NewError(CodeInvalidManifest, "invalid plugin id")
 	}
-	if !isValidSemverRelease(id.Version) {
+	if !manifestcheck.IsValidSemverRelease(id.Version) {
 		return NewError(CodeInvalidManifest, "invalid plugin version")
 	}
 	return id.API.Validate()
@@ -305,11 +307,11 @@ func (e HookEvent) Validate() error {
 	if !ValidEventHook(e.Name) {
 		return NewError(CodeInvalidArgument, "unsupported hook event name")
 	}
-	if !isValidOpaqueRef(e.EventID) || !isValidOpaqueRef(e.SessionID) {
+	if !manifestcheck.IsValidOpaqueRef(e.EventID) || !manifestcheck.IsValidOpaqueRef(e.SessionID) {
 		return NewError(CodeInvalidArgument, "invalid eventId or sessionId")
 	}
 	if e.Name == EventTurnFinished {
-		if !isValidOpaqueRef(e.TurnID) || !ValidHookOutcome(e.Outcome) {
+		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || !ValidHookOutcome(e.Outcome) {
 			return NewError(CodeInvalidArgument, "turn.finished requires valid turnId and outcome")
 		}
 	} else if e.TurnID != "" || e.Outcome != "" {
@@ -339,61 +341,10 @@ type HookInterceptResponse struct {
 }
 
 // IsBuiltinNamespace 报告插件 ID 是否落在 Plume 保留的内置命名空间 plume.* 中。
-func IsBuiltinNamespace(id string) bool {
-	return id == "plume" || strings.HasPrefix(id, "plume.")
-}
+func IsBuiltinNamespace(id string) bool { return manifestcheck.IsBuiltinNamespace(id) }
 
 // IsValidLocalName 校验工具名与本地标识符是否符合 ^[a-z][a-z0-9_]{0,31}$。
-func IsValidLocalName(s string) bool {
-	if len(s) == 0 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
-			return false
-		}
-	}
-	return true
-}
+func IsValidLocalName(s string) bool { return manifestcheck.IsValidLocalName(s) }
 
 // IsSafeRelativePath 校验相对路径安全（拒绝绝对路径、反斜杠、空段、"."、".."、冒号与控制字符）。
-func IsSafeRelativePath(p string) bool {
-	if len(p) == 0 || len(p) > 256 || !utf8.ValidString(p) {
-		return false
-	}
-	if p[0] == '/' || p[len(p)-1] == '/' || strings.ContainsAny(p, `\:`) {
-		return false
-	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
-}
-
-const (
-	// EnvPluginLocale 是宿主向外部插件子进程传递初始解析后界面语言的环境变量名。
-	EnvPluginLocale = "PLUME_LOCALE"
-	// LocaleZhHans 表示简体中文界面语言。
-	LocaleZhHans = "zh-Hans"
-	// LocaleEn 表示英文界面语言。
-	LocaleEn = "en"
-	// StateScopeLocale 是 state.sync 用于广播宿主界面语言变更的作用域标识。
-	StateScopeLocale = "locale"
-)
-
-// NormalizeLocale 将任意 BCP-47 语言标签收敛为 Plume 支持的两种界面语言（zh-Hans 或 en）；
-// 空字符串回落为 zh-Hans，中文变体收敛为 zh-Hans，其余非中文标签统一收敛为 en。
-func NormalizeLocale(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
-	if s == "" || s == "zh" || strings.HasPrefix(s, "zh-") {
-		return LocaleZhHans
-	}
-	return LocaleEn
-}
+func IsSafeRelativePath(p string) bool { return manifestcheck.IsSafeRelativePath(p) }

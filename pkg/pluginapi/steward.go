@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
@@ -72,16 +73,16 @@ type StewardTurnNotice struct {
 
 // Validate 校验代管回合通知的字段合法性；代管转话必须显式保留 Unverified=true 语义并过滤控制字符。
 func (n StewardTurnNotice) Validate() error {
-	if !isValidOpaqueRef(n.SessionRef) {
+	if !manifestcheck.IsValidOpaqueRef(n.SessionRef) {
 		return NewError(CodeInvalidArgument, "invalid steward sessionRef")
 	}
-	if !isValidPluginID(n.PluginID) {
+	if !manifestcheck.IsValidPluginID(n.PluginID) {
 		return NewError(CodeInvalidArgument, "invalid steward pluginId")
 	}
-	if n.DisplayName != "" && !isValidDisplayText(n.DisplayName, 1, 80) {
+	if n.DisplayName != "" && !manifestcheck.IsValidDisplayText(n.DisplayName, 1, 80) {
 		return NewError(CodeInvalidArgument, "invalid steward displayName")
 	}
-	if n.RelayOrigin != "" && !isValidDisplayText(n.RelayOrigin, 1, 128) {
+	if n.RelayOrigin != "" && !manifestcheck.IsValidDisplayText(n.RelayOrigin, 1, 128) {
 		return NewError(CodeInvalidArgument, "invalid steward relayOrigin")
 	}
 	if !n.Unverified {
@@ -114,7 +115,7 @@ func DecodeSessionEventBody(raw json.RawMessage) (SessionEventBody, error) {
 	if r.Err != nil {
 		return SessionEventBody{}, NewError(CodeInvalidArgument, "session.event: "+r.Err.Error())
 	}
-	if !isValidOpaqueRef(ev.Event) || !isValidOpaqueRef(ev.SessionID) {
+	if !manifestcheck.IsValidOpaqueRef(ev.Event) || !manifestcheck.IsValidOpaqueRef(ev.SessionID) {
 		return SessionEventBody{}, NewError(CodeInvalidArgument, "invalid session.event event or sessionId")
 	}
 	return ev, nil
@@ -145,29 +146,6 @@ func ValidNavSlot(slot NavSlot) bool {
 // ValidNavPlacement 报告 p 是否为合法的导航入口位置声明枚举。
 func ValidNavPlacement(p NavPlacement) bool {
 	return p == NavPlacementAny || p == NavPlacementTopBar || p == NavPlacementShortcutList
-}
-
-func validateUISlotNav(s UISlotDecl) error {
-	if err := validateUISlotSettingsNav(s); err != nil {
-		return err
-	}
-	if s.NavPlacement == "" && s.DefaultNavSlot == "" {
-		return nil
-	}
-	if s.Kind != UISlotPage {
-		return fmt.Errorf("uiSlot %q (%s) must not declare navPlacement or defaultNavSlot", s.ID, s.Kind)
-	}
-	if s.NavPlacement != "" && !ValidNavPlacement(s.NavPlacement) {
-		return fmt.Errorf("uiSlot %q has invalid navPlacement %q", s.ID, s.NavPlacement)
-	}
-	if s.DefaultNavSlot != "" && !ValidNavSlot(s.DefaultNavSlot) {
-		return fmt.Errorf("uiSlot %q has invalid defaultNavSlot %q", s.ID, s.DefaultNavSlot)
-	}
-	if (s.NavPlacement == NavPlacementTopBar && s.DefaultNavSlot == NavSlotShortcutList) ||
-		(s.NavPlacement == NavPlacementShortcutList && s.DefaultNavSlot == NavSlotTopBar) {
-		return fmt.Errorf("uiSlot %q navPlacement %q conflicts with defaultNavSlot %q", s.ID, s.NavPlacement, s.DefaultNavSlot)
-	}
-	return nil
 }
 
 // V2_2Range 是 Plume v2.2 协议版本区间 [2.0, 2.2]（向后兼容 v2.0/v2.1 插件）。
@@ -213,15 +191,170 @@ func ValidSettingsNavGroup(g SettingsNavGroup) bool {
 	}
 }
 
-func validateUISlotSettingsNav(s UISlotDecl) error {
-	if s.SettingsNavGroup == "" {
-		return nil
+const (
+	// EnvPluginLocale 是宿主向外部插件子进程传递初始解析后界面语言的环境变量名。
+	EnvPluginLocale = "PLUME_LOCALE"
+	// LocaleZhHans 表示简体中文界面语言。
+	LocaleZhHans = "zh-Hans"
+	// LocaleEn 表示英文界面语言。
+	LocaleEn = "en"
+	// StateScopeLocale 是 state.sync 用于广播宿主界面语言变更的作用域标识。
+	StateScopeLocale = "locale"
+)
+
+// NormalizeLocale 将任意 BCP-47 语言标签收敛为 Plume 支持的两种界面语言（zh-Hans 或 en）；
+// 空字符串回落为 zh-Hans，中文变体收敛为 zh-Hans，其余非中文标签统一收敛为 en。
+func NormalizeLocale(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
+	if s == "" || s == "zh" || strings.HasPrefix(s, "zh-") {
+		return LocaleZhHans
 	}
-	if s.Kind != UISlotNativeSettings && s.Kind != UISlotSettings {
-		return fmt.Errorf("uiSlot %q (%s) must not declare settingsNavGroup", s.ID, s.Kind)
+	return LocaleEn
+}
+
+// DecodeStateSyncBody 严格解码 state.sync 通知载荷。
+func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
+	root, err := parseWireObject(raw, CodeProtocolError, "state.sync", []string{"scope", "data"}, []string{"sessionId", "revision"})
+	if err != nil {
+		return StateSyncBody{}, err
 	}
-	if !ValidSettingsNavGroup(s.SettingsNavGroup) {
-		return fmt.Errorf("uiSlot %q has invalid settingsNavGroup %q", s.ID, s.SettingsNavGroup)
+	r := strictjson.FieldReader{Node: root}
+	out := StateSyncBody{
+		Scope:     r.ReqStr("scope"),
+		SessionID: r.OptStr("sessionId"),
+		Data:      r.RawMax("data", true, false, MaxPayloadBytes),
 	}
-	return nil
+	if r.Err != nil {
+		return StateSyncBody{}, NewError(CodeInvalidArgument, "state.sync: "+r.Err.Error())
+	}
+	if (out.Scope != "settings" && out.Scope != "store" && out.Scope != "sessionStore" && out.Scope != StateScopeLocale && out.Scope != StateScopeShortcut) || (out.SessionID != "" && !manifestcheck.IsValidOpaqueRef(out.SessionID)) {
+		return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync scope or sessionId")
+	}
+	if rn := root.Get("revision"); rn != nil {
+		rev, err := rn.AsUint64()
+		if err != nil || rev > uint64(MaxSafeInt) {
+			return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync revision")
+		}
+		out.Revision = rev
+	}
+	return out, nil
+}
+
+// EngineModelMode 表示外部引擎所使用的模型目录来源模式。
+type EngineModelMode string
+
+const (
+	// EngineModelModeOwnModels 表示引擎自带模型目录（缺省）。
+	EngineModelModeOwnModels EngineModelMode = "own_models"
+	// EngineModelModeHostModels 表示引擎复用宿主模型目录。
+	EngineModelModeHostModels EngineModelMode = "host_models"
+)
+
+// ValidEngineModelMode 报告 m 是否为合法的外部引擎模型模式枚举。
+func ValidEngineModelMode(m EngineModelMode) bool {
+	return manifestcheck.IsValidEngineModelMode(string(m))
+}
+
+// ValidEngineApprovalGranularity 报告 g 是否为合法的引擎审批粒度枚举。
+func ValidEngineApprovalGranularity(g string) bool {
+	return manifestcheck.IsValidEngineApprovalGranularity(g)
+}
+
+// ValidEngineNativeToolGroup 报告 g 是否属于 8 组原生工具白名单之一。
+func ValidEngineNativeToolGroup(g string) bool {
+	return manifestcheck.IsValidEngineNativeToolGroup(g)
+}
+
+// EngineCapabilities 描述外部智能体引擎显式声明的 13 项能力开关与审批粒度。
+type EngineCapabilities struct {
+	Compact             bool   `json:"compact,omitempty"`
+	AutoTitle           bool   `json:"autoTitle,omitempty"`
+	OneshotText         bool   `json:"oneshotText,omitempty"`
+	Revert              bool   `json:"revert,omitempty"`
+	Fork                bool   `json:"fork,omitempty"`
+	Steer               bool   `json:"steer,omitempty"`
+	CWDCommands         bool   `json:"cwdCommands,omitempty"`
+	MCPBridge           bool   `json:"mcpBridge,omitempty"`
+	NativeSubagents     bool   `json:"nativeSubagents,omitempty"`
+	ContextEstimate     bool   `json:"contextEstimate,omitempty"`
+	IdleCompaction      bool   `json:"idleCompaction,omitempty"`
+	SessionLock         bool   `json:"sessionLock,omitempty"`
+	ApprovalGranularity string `json:"approvalGranularity,omitempty"`
+}
+
+// EffectiveApprovalGranularity 返回缺省补齐为 "step" 的生效审批粒度。
+func (c EngineCapabilities) EffectiveApprovalGranularity() string {
+	if c.ApprovalGranularity == "" {
+		return EngineApprovalStep
+	}
+	return c.ApprovalGranularity
+}
+
+// EngineFilePreImageState 描述文件变更事件写前/删除状态，区分新建空文件、清空/删除与未知前像语义。
+type EngineFilePreImageState string
+
+const (
+	EngineFilePreImagePresent EngineFilePreImageState = "present"
+	EngineFilePreImageMissing EngineFilePreImageState = "missing"
+	EngineFilePreImageEmpty   EngineFilePreImageState = "empty"
+	EngineFilePreImageDeleted EngineFilePreImageState = "deleted"
+	EngineFilePreImageUnknown EngineFilePreImageState = "unknown"
+)
+
+// ValidEngineFilePreImageState 报告 s 是否为合法的文件前像状态枚举值。
+func ValidEngineFilePreImageState(s EngineFilePreImageState) bool {
+	switch s {
+	case EngineFilePreImagePresent, EngineFilePreImageMissing, EngineFilePreImageEmpty,
+		EngineFilePreImageDeleted, EngineFilePreImageUnknown:
+		return true
+	}
+	return false
+}
+
+func decodeEngineCapabilitiesNode(n *strictjson.Node) (EngineCapabilities, error) {
+	opt := []string{
+		"compact", "autoTitle", "oneshotText", "revert", "fork", "steer",
+		"cwdCommands", "mcpBridge", "nativeSubagents", "contextEstimate",
+		"idleCompaction", "sessionLock", "approvalGranularity",
+	}
+	if err := n.CheckObjectFields(nil, opt); err != nil {
+		return EngineCapabilities{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	caps := EngineCapabilities{
+		Compact: r.OptBool("compact"), AutoTitle: r.OptBool("autoTitle"),
+		OneshotText: r.OptBool("oneshotText"), Revert: r.OptBool("revert"),
+		Fork: r.OptBool("fork"), Steer: r.OptBool("steer"),
+		CWDCommands: r.OptBool("cwdCommands"), MCPBridge: r.OptBool("mcpBridge"),
+		NativeSubagents: r.OptBool("nativeSubagents"), ContextEstimate: r.OptBool("contextEstimate"),
+		IdleCompaction: r.OptBool("idleCompaction"), SessionLock: r.OptBool("sessionLock"),
+		ApprovalGranularity: r.OptStr("approvalGranularity"),
+	}
+	if r.Err != nil {
+		return EngineCapabilities{}, r.Err
+	}
+	if n.Get("approvalGranularity") != nil && caps.ApprovalGranularity == "" {
+		return EngineCapabilities{}, fmt.Errorf("approvalGranularity must not be empty")
+	}
+	return caps, nil
+}
+
+func decodeBinarySearchHintNode(n *strictjson.Node) (BinarySearchHint, error) {
+	if err := n.CheckObjectFields([]string{"root"}, []string{"subpath", "glob", "os"}); err != nil {
+		return BinarySearchHint{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	h := BinarySearchHint{
+		Root: SearchHintRoot(r.ReqStr("root")), Subpath: r.OptStr("subpath"),
+		Glob: r.OptStr("glob"), OS: r.OptStr("os"),
+	}
+	if r.Err != nil {
+		return BinarySearchHint{}, r.Err
+	}
+	if (n.Get("subpath") != nil && h.Subpath == "") ||
+		(n.Get("glob") != nil && h.Glob == "") ||
+		(n.Get("os") != nil && h.OS == "") {
+		return BinarySearchHint{}, fmt.Errorf("searchHint subpath, glob, and os must not be empty when present")
+	}
+	return h, nil
 }

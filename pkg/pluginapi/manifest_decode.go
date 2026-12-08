@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
@@ -229,7 +230,8 @@ func decodeResourceSchemeNode(n *strictjson.Node) (ResourceSchemeDecl, error) {
 }
 
 func decodeEngineDeclNode(n *strictjson.Node) (EngineDecl, error) {
-	if err := n.CheckObjectFields([]string{"id", "displayName"}, []string{"description"}); err != nil {
+	opt := []string{"description", "icon", "modelMode", "capabilities", "nativeTools"}
+	if err := n.CheckObjectFields([]string{"id", "displayName"}, opt); err != nil {
 		return EngineDecl{}, err
 	}
 	r := strictjson.FieldReader{Node: n}
@@ -237,12 +239,28 @@ func decodeEngineDeclNode(n *strictjson.Node) (EngineDecl, error) {
 		ID:          r.ReqStr("id"),
 		DisplayName: r.ReqStr("displayName"),
 		Description: r.OptStr("description"),
+		Icon:        r.OptStr("icon"),
+		ModelMode:   EngineModelMode(r.OptStr("modelMode")),
+		NativeTools: r.OptStrs("nativeTools"),
 	}
-	return eng, r.Err
+	if r.Err != nil {
+		return EngineDecl{}, r.Err
+	}
+	if (n.Get("icon") != nil && eng.Icon == "") || (n.Get("modelMode") != nil && eng.ModelMode == "") {
+		return EngineDecl{}, fmt.Errorf("engine %q icon or modelMode must not be empty", eng.ID)
+	}
+	if cn := n.Get("capabilities"); cn != nil {
+		caps, err := decodeEngineCapabilitiesNode(cn)
+		if err != nil {
+			return EngineDecl{}, fmt.Errorf("engine %q capabilities: %w", eng.ID, err)
+		}
+		eng.Capabilities = caps
+	}
+	return eng, nil
 }
 
 func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
-	if err := n.CheckObjectFields([]string{"name"}, []string{"scope", "domains", "binaries", "reason"}); err != nil {
+	if err := n.CheckObjectFields([]string{"name"}, []string{"scope", "domains", "binaries", "searchHints", "reason"}); err != nil {
 		return CapabilityGrant{}, err
 	}
 	r := strictjson.FieldReader{Node: n}
@@ -253,7 +271,14 @@ func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
 		Binaries: r.OptStrs("binaries"),
 		Reason:   r.OptStr("reason"),
 	}
-	return cg, r.Err
+	if r.Err != nil {
+		return CapabilityGrant{}, r.Err
+	}
+	var err error
+	if cg.SearchHints, err = strictjson.DecodeArrayField(n, "searchHints", decodeBinarySearchHintNode); err != nil {
+		return CapabilityGrant{}, err
+	}
+	return cg, nil
 }
 
 func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
@@ -317,46 +342,17 @@ func decodeLimitsNode(n *strictjson.Node) (*ResourceLimits, error) {
 	return lim, nil
 }
 
-func isSupportedTarget(target string) bool {
-	switch target {
-	case "darwin-arm64", "darwin-amd64", "windows-amd64", "windows-arm64", "linux-amd64", "linux-arm64":
-		return true
-	default:
-		return false
+func decodeMediaRefNode(n *strictjson.Node) (MediaRef, error) {
+	if err := n.CheckObjectFields([]string{"uri"}, []string{"mediaUri", "mimeType", "alt"}); err != nil {
+		return MediaRef{}, err
 	}
-}
-
-func expectedArtifactPath(target string) string {
-	if strings.HasPrefix(target, "windows-") {
-		return "bin/" + target + "/plugin.exe"
+	r := strictjson.FieldReader{Node: n}
+	m := MediaRef{URI: r.ReqStr("uri"), MediaURI: r.OptStr("mediaUri"), MimeType: r.OptStr("mimeType"), Alt: r.OptStr("alt")}
+	if r.Err != nil || !manifestcheck.IsValidDisplayText(m.URI, 1, 512) {
+		return MediaRef{}, fmt.Errorf("invalid media ref")
 	}
-	return "bin/" + target + "/plugin"
-}
-
-func validateUISlotPageSidebars(slots []UISlotDecl) error {
-	pages, bound := make(map[string]struct{}), make(map[string]struct{})
-	for _, s := range slots {
-		if s.Kind == UISlotPage {
-			pages[s.ID] = struct{}{}
-		}
+	if m.MediaURI != "" && (!strings.HasPrefix(m.MediaURI, "media://") || len(m.MediaURI) > 512 || !IsSafeRelativePath(strings.TrimPrefix(m.MediaURI, "media://"))) {
+		return MediaRef{}, fmt.Errorf("invalid media ref mediaUri")
 	}
-	for _, s := range slots {
-		if s.Kind != UISlotPageSidebar {
-			if s.PageID != "" {
-				return fmt.Errorf("uiSlot %q (%s) must not declare pageId", s.ID, s.Kind)
-			}
-			continue
-		}
-		if !isValidTagName(s.PageID) || s.Entry != "" {
-			return fmt.Errorf("uiSlot %q (page_sidebar) requires valid pageId and must not declare entry", s.ID)
-		}
-		if _, ok := pages[s.PageID]; !ok {
-			return fmt.Errorf("uiSlot %q (page_sidebar) references unknown pageId %q", s.ID, s.PageID)
-		}
-		if _, dup := bound[s.PageID]; dup {
-			return fmt.Errorf("duplicate page_sidebar bound to pageId %q", s.PageID)
-		}
-		bound[s.PageID] = struct{}{}
-	}
-	return nil
+	return m, nil
 }

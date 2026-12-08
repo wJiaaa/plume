@@ -74,28 +74,6 @@ type CapabilityResult struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// CommandListResponse 是 command.list 请求的响应载荷。
-type CommandListResponse struct {
-	Commands []CommandDecl `json:"commands"`
-}
-
-// CommandExecRequest 是 command.exec 请求载荷。
-type CommandExecRequest struct {
-	Command   string `json:"command"`
-	Prefix    string `json:"prefix,omitempty"`
-	Args      string `json:"args,omitempty"`
-	SessionID string `json:"sessionId,omitempty"`
-	CWD       string `json:"cwd,omitempty"`
-}
-
-// CommandExecResponse 是 command.exec 响应载荷。
-type CommandExecResponse struct {
-	Handled bool            `json:"handled"`
-	Output  string          `json:"output,omitempty"`
-	Prompt  string          `json:"prompt,omitempty"`
-	Data    json.RawMessage `json:"data,omitempty"`
-}
-
 // MentionQueryRequest 是 mention.query 候选补全请求载荷。
 type MentionQueryRequest struct {
 	Query     string `json:"query"`

@@ -1,11 +1,12 @@
-// Plume 插件协议 v2.1 外部智能体引擎清单声明、模型与斜杠命令元数据、回合流式通道载荷与严格解码器。
+// Plume 插件协议 v2.2 外部智能体引擎清单声明、能力契约、模型与斜杠命令元数据、回合流式通道与严格解码器。
 package pluginapi
 
 import (
 	"encoding/json"
-	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
@@ -20,13 +21,55 @@ const (
 	MaxAskHumanActionURLLen = 2048
 	// FeatureEngineExtV1 宣告外部引擎插件支持 v2.1 扩展字段（engine.models.cwd、extraRoots、keepTurns、sourceSessionId、revert/fork 与 warning）。
 	FeatureEngineExtV1 = "engine.ext.v1"
+
+	// 引擎审批粒度枚举常量（默认 "step"）。
+	EngineApprovalStep         = "step"
+	EngineApprovalTurnOnly     = "turn_only"
+	EngineApprovalReadOnlyOnly = "readonly_only"
 )
 
-// EngineDecl 描述插件在清单中声明的外部智能体引擎。
+// EngineDecl 描述插件在清单中声明的外部智能体引擎元数据、能力矩阵与原生工具组。
 type EngineDecl struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"displayName"`
-	Description string `json:"description,omitempty"`
+	ID           string             `json:"id"`
+	DisplayName  string             `json:"displayName"`
+	Description  string             `json:"description,omitempty"`
+	Icon         string             `json:"icon,omitempty"`
+	ModelMode    EngineModelMode    `json:"modelMode,omitempty"`
+	Capabilities EngineCapabilities `json:"capabilities,omitempty"`
+	NativeTools  []string           `json:"nativeTools,omitempty"`
+}
+
+// EffectiveModelMode 返回缺省补齐为 own_models 的生效模型模式。
+func (d EngineDecl) EffectiveModelMode() EngineModelMode {
+	if d.ModelMode == "" {
+		return EngineModelModeOwnModels
+	}
+	return d.ModelMode
+}
+
+// Equal 报告两个外部引擎声明是否在全部元数据、能力开关与原生工具组上完全一致。
+func (d EngineDecl) Equal(o EngineDecl) bool {
+	return d.ID == o.ID &&
+		d.DisplayName == o.DisplayName &&
+		d.Description == o.Description &&
+		d.Icon == o.Icon &&
+		d.ModelMode == o.ModelMode &&
+		d.Capabilities == o.Capabilities &&
+		slices.Equal(d.NativeTools, o.NativeTools)
+}
+
+// MarshalJSON 确保零值 Capabilities 省略，支持与 ParseManifest 无损往返。
+func (d EngineDecl) MarshalJSON() ([]byte, error) {
+	type engineDeclAlias EngineDecl
+	out := struct {
+		engineDeclAlias
+		Capabilities *EngineCapabilities `json:"capabilities,omitempty"`
+	}{engineDeclAlias: engineDeclAlias(d)}
+	if d.Capabilities != (EngineCapabilities{}) {
+		cp := d.Capabilities
+		out.Capabilities = &cp
+	}
+	return json.Marshal(out)
 }
 
 // EngineThinkingOption 描述引擎模型支持的单档思考强度选项。
@@ -61,6 +104,7 @@ type EngineSlashCommand struct {
 type EngineModelsRequest struct {
 	EngineID string `json:"engineId,omitempty"`
 	CWD      string `json:"cwd,omitempty"`
+	Force    bool   `json:"force,omitempty"`
 }
 
 // EngineModelsResponse 是插件返回可用引擎模型与斜杠命令列表的 engine.models 响应载荷。
@@ -100,48 +144,34 @@ type EngineTurnRequest struct {
 	MCPServers         []EngineMCPServer `json:"mcpServers,omitempty"`
 }
 
-// EngineTurnSteerRequest 是宿主向运行中回合追加指令的 engine.turn_steer 请求载荷。
-type EngineTurnSteerRequest struct {
-	TurnID         string `json:"turnId"`
-	SessionID      string `json:"sessionId"`
-	EngineID       string `json:"engineId"`
-	Text           string `json:"text"`
-	PermissionMode string `json:"permissionMode,omitempty"`
-	ReadOnly       *bool  `json:"readOnly,omitempty"`
-}
-
-// EngineTurnSteerResponse 是插件对 engine.turn_steer 请求的受理响应载荷。
-type EngineTurnSteerResponse struct {
-	Accepted bool   `json:"accepted"`
-	Message  string `json:"message,omitempty"`
-}
-
-// EngineTurnCancelBody 是宿主请求中止运行中引擎回合的 engine.turn_cancel 通知载荷。
-type EngineTurnCancelBody struct {
-	TurnID    string `json:"turnId"`
-	SessionID string `json:"sessionId"`
-	Reason    string `json:"reason,omitempty"`
-}
-
 // EngineTurnEvent 是外部引擎在回合执行期间发往宿主的 engine.turn_event 流式事件通知载荷。
 type EngineTurnEvent struct {
-	TurnID       string          `json:"turnId"`
-	SessionID    string          `json:"sessionId"`
-	Kind         string          `json:"kind"`
-	Text         string          `json:"text,omitempty"`
-	ToolCallID   string          `json:"toolCallId,omitempty"`
-	ToolName     string          `json:"toolName,omitempty"`
-	ToolInput    json.RawMessage `json:"toolInput,omitempty"`
-	ToolOutput   string          `json:"toolOutput,omitempty"`
-	DiffPath     string          `json:"diffPath,omitempty"`
-	DiffOld      string          `json:"diffOld,omitempty"`
-	DiffNew      string          `json:"diffNew,omitempty"`
-	IsError      bool            `json:"isError,omitempty"`
-	Attempt      int             `json:"attempt,omitempty"`
-	MaxAttempts  int             `json:"maxAttempts,omitempty"`
-	RetryAfterMs int             `json:"retryAfterMs,omitempty"`
-	UsedTokens   int             `json:"usedTokens,omitempty"`
-	WindowTokens int             `json:"windowTokens,omitempty"`
+	TurnID        string                  `json:"turnId"`
+	SessionID     string                  `json:"sessionId"`
+	Kind          string                  `json:"kind"`
+	Text          string                  `json:"text,omitempty"`
+	ToolCallID    string                  `json:"toolCallId,omitempty"`
+	ToolName      string                  `json:"toolName,omitempty"`
+	ToolInput     json.RawMessage         `json:"toolInput,omitempty"`
+	ToolOutput    string                  `json:"toolOutput,omitempty"`
+	DiffPath      string                  `json:"diffPath,omitempty"`
+	DiffOld       string                  `json:"diffOld,omitempty"`
+	DiffNew       string                  `json:"diffNew,omitempty"`
+	PreImageState EngineFilePreImageState `json:"preImageState,omitempty"`
+	IsError       bool                    `json:"isError,omitempty"`
+	Attempt       int                     `json:"attempt,omitempty"`
+	MaxAttempts   int                     `json:"maxAttempts,omitempty"`
+	RetryAfterMs  int                     `json:"retryAfterMs,omitempty"`
+	UsedTokens    int                     `json:"usedTokens,omitempty"`
+	WindowTokens  int                     `json:"windowTokens,omitempty"`
+}
+
+// EngineTurnUsage 描述外部引擎单回合消耗的 Token 统计。
+type EngineTurnUsage struct {
+	InputTokens      int `json:"inputTokens,omitempty"`
+	OutputTokens     int `json:"outputTokens,omitempty"`
+	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
 }
 
 // EngineTurnResult 是外部引擎在 engine.turn_start 结束时返回的终态结果载荷。
@@ -156,27 +186,37 @@ type EngineTurnResult struct {
 	CacheWriteTokens int    `json:"cacheWriteTokens,omitempty"`
 }
 
-// ValidEngineTurnEventKind 报告 kind 是否为 v2.1 支持的引擎回合事件类型。
+// Usage 返回本回合结果的 Token 用量快照。
+func (r EngineTurnResult) Usage() EngineTurnUsage {
+	return EngineTurnUsage{
+		InputTokens:      r.InputTokens,
+		OutputTokens:     r.OutputTokens,
+		CacheReadTokens:  r.CacheReadTokens,
+		CacheWriteTokens: r.CacheWriteTokens,
+	}
+}
+
+// ValidEngineTurnEventKind 报告 kind 是否为 v2.2 支持的引擎回合事件类型。
 func ValidEngineTurnEventKind(kind string) bool {
 	switch kind {
 	case "thinking", "text", "tool_use_start", "tool_use_delta", "tool_start",
 		"tool_output_delta", "tool_done", "retry", "context_estimate", "step_start",
-		"compaction", "session_title", "warning":
+		"compaction", "session_title", "warning", "file_will_write", "file_changed":
 		return true
 	}
 	return false
 }
 
-// ValidEngineTurnAction 报告 action 是否为 v2.1 支持的引擎回合动作枚举（"" / "compact" / "title" / "revert" / "fork"）。
+// ValidEngineTurnAction 报告 action 是否为 v2.2 支持的引擎回合动作枚举。
 func ValidEngineTurnAction(action string) bool {
 	switch action {
-	case "", "compact", "title", "revert", "fork":
+	case "", "compact", "title", "revert", "fork", "oneshot":
 		return true
 	}
 	return false
 }
 
-// ValidEngineStopReason 报告 reason 是否为 v2.1 支持的引擎回合结束原因。
+// ValidEngineStopReason 报告 reason 是否为支持的引擎回合结束原因。
 func ValidEngineStopReason(reason string) bool {
 	switch reason {
 	case "done", "aborted", "error", "max_turns", "stalled":
@@ -185,58 +225,28 @@ func ValidEngineStopReason(reason string) bool {
 	return false
 }
 
-func validateManifestEngines(engines []EngineDecl) error {
-	if len(engines) > MaxEnginesPerManifest {
-		return fmt.Errorf("engines exceeds %d items", MaxEnginesPerManifest)
-	}
-	seen := make(map[string]struct{}, len(engines))
-	for _, eng := range engines {
-		if !isValidTagName(eng.ID) {
-			return fmt.Errorf("invalid engine id %q", eng.ID)
-		}
-		if _, dup := seen[eng.ID]; dup {
-			return fmt.Errorf("duplicate engine id %q", eng.ID)
-		}
-		seen[eng.ID] = struct{}{}
-		if !isValidDisplayText(eng.DisplayName, 1, 80) || (eng.Description != "" && !isValidDisplayText(eng.Description, 1, 256)) {
-			return fmt.Errorf("engine %q displayName or description invalid", eng.ID)
-		}
-	}
-	return nil
-}
-
-func readOptNonNegInts(n *strictjson.Node, keys []string, dsts ...*int) error {
-	for i, key := range keys {
-		if v, ok, err := n.OptInt64(key); err != nil {
-			return err
-		} else if ok {
-			if v < 0 || v > 1<<30 {
-				return fmt.Errorf("%s must be in 0..%d", key, 1<<30)
-			}
-			*dsts[i] = int(v)
-		}
-	}
-	return nil
-}
-
-// DecodeEngineModelsRequest 严格解码 v2.1 engine.models 请求载荷。
+// DecodeEngineModelsRequest 严格解码 v2.2 engine.models 请求载荷（含 force 强刷标志）。
 func DecodeEngineModelsRequest(raw json.RawMessage) (EngineModelsRequest, error) {
-	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.models", nil, []string{"engineId", "cwd"})
+	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.models", nil, []string{"engineId", "cwd", "force"})
 	if err != nil {
 		return EngineModelsRequest{}, err
 	}
 	engineID, err := root.OptString("engineId")
-	if err != nil || (engineID != "" && !isValidTagName(engineID)) {
+	if err != nil || (engineID != "" && !manifestcheck.IsValidTagName(engineID)) {
 		return EngineModelsRequest{}, NewError(CodeInvalidArgument, "invalid engine.models engineId")
 	}
 	cwd, err := root.OptString("cwd")
 	if err != nil || len(cwd) > 4096 || strings.IndexByte(cwd, 0) >= 0 {
 		return EngineModelsRequest{}, NewError(CodeInvalidArgument, "invalid engine.models cwd")
 	}
-	return EngineModelsRequest{EngineID: engineID, CWD: cwd}, nil
+	force, err := root.OptBool("force")
+	if err != nil {
+		return EngineModelsRequest{}, NewError(CodeInvalidArgument, "invalid engine.models force")
+	}
+	return EngineModelsRequest{EngineID: engineID, CWD: cwd, Force: force}, nil
 }
 
-// DecodeEngineModelsResponse 严格解码 v2.1 engine.models 响应载荷。
+// DecodeEngineModelsResponse 严格解码 engine.models 响应载荷。
 func DecodeEngineModelsResponse(raw json.RawMessage) (EngineModelsResponse, error) {
 	root, err := parseWireObject(raw, CodeInvalidResult, "engine.models response", []string{"models"}, []string{"commands"})
 	if err != nil {
@@ -253,7 +263,7 @@ func DecodeEngineModelsResponse(raw json.RawMessage) (EngineModelsResponse, erro
 	return EngineModelsResponse{Models: models, Commands: commands}, nil
 }
 
-// DecodeEngineTurnRequest 严格解码 v2.1 engine.turn_start 请求载荷。
+// DecodeEngineTurnRequest 严格解码 v2.2 engine.turn_start 请求载荷。
 func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	opt := []string{
 		"modelId", "text", "displayText", "cwd", "extraRoots", "permissionMode", "thinkingEffort",
@@ -278,12 +288,12 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	if err := readOptNonNegInts(root, []string{"keepTurns"}, &out.KeepTurns); err != nil {
 		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "engine.turn_start: "+err.Error())
 	}
-	if r.Err != nil || !isValidOpaqueRef(out.TurnID) || !isValidOpaqueRef(out.SessionID) || !isValidTagName(out.EngineID) ||
+	if r.Err != nil || !manifestcheck.IsValidOpaqueRef(out.TurnID) || !manifestcheck.IsValidOpaqueRef(out.SessionID) || !manifestcheck.IsValidTagName(out.EngineID) ||
 		!ValidEngineTurnAction(out.Action) ||
-		(out.ModelID != "" && !isValidOpaqueRef(out.ModelID)) ||
-		(out.SourceSessionID != "" && !isValidOpaqueRef(out.SourceSessionID)) ||
-		(out.PermissionMode != "" && !isValidDisplayText(out.PermissionMode, 1, 64)) ||
-		(out.ThinkingEffort != "" && !isValidDisplayText(out.ThinkingEffort, 1, 64)) ||
+		(out.ModelID != "" && !manifestcheck.IsValidOpaqueRef(out.ModelID)) ||
+		(out.SourceSessionID != "" && !manifestcheck.IsValidOpaqueRef(out.SourceSessionID)) ||
+		(out.PermissionMode != "" && !manifestcheck.IsValidDisplayText(out.PermissionMode, 1, 64)) ||
+		(out.ThinkingEffort != "" && !manifestcheck.IsValidDisplayText(out.ThinkingEffort, 1, 64)) ||
 		len(out.Text) > MaxPayloadBytes || len(out.DisplayText) > MaxPayloadBytes ||
 		len(out.CWD) > 4096 || strings.IndexByte(out.CWD, 0) >= 0 || len(out.ExtraRoots) > MaxEngineExtraRoots ||
 		len(out.SystemPromptAppend) > MaxEngineSystemPromptBytes || len(out.Briefing) > MaxEngineBriefingBytes {
@@ -308,11 +318,11 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	return out, nil
 }
 
-// DecodeEngineTurnEvent 严格解码 v2.1 engine.turn_event 流式通知载荷。
+// DecodeEngineTurnEvent 严格解码 v2.2 engine.turn_event 流式通知载荷（含异步文件变更事件与前像状态校验）。
 func DecodeEngineTurnEvent(raw json.RawMessage) (EngineTurnEvent, error) {
 	opt := []string{
 		"text", "toolCallId", "toolName", "toolInput", "toolOutput",
-		"diffPath", "diffOld", "diffNew",
+		"diffPath", "diffOld", "diffNew", "preImageState",
 		"isError", "attempt", "maxAttempts", "retryAfterMs", "usedTokens", "windowTokens",
 	}
 	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_event", []string{"turnId", "sessionId", "kind"}, opt)
@@ -325,14 +335,17 @@ func DecodeEngineTurnEvent(raw json.RawMessage) (EngineTurnEvent, error) {
 		Text: r.OptStr("text"), ToolCallID: r.OptStr("toolCallId"), ToolName: r.OptStr("toolName"),
 		ToolInput: r.RawMax("toolInput", false, false, MaxPayloadBytes), ToolOutput: r.OptStr("toolOutput"),
 		DiffPath: r.OptStr("diffPath"), DiffOld: r.OptStr("diffOld"), DiffNew: r.OptStr("diffNew"),
-		IsError: r.OptBool("isError"),
+		PreImageState: EngineFilePreImageState(r.OptStr("preImageState")), IsError: r.OptBool("isError"),
 	}
-	if r.Err != nil || !isValidOpaqueRef(ev.TurnID) || !isValidOpaqueRef(ev.SessionID) || !ValidEngineTurnEventKind(ev.Kind) ||
-		(ev.ToolCallID != "" && !isValidOpaqueRef(ev.ToolCallID)) ||
-		(ev.ToolName != "" && !isValidDisplayText(ev.ToolName, 1, 128)) ||
+	if r.Err != nil || !manifestcheck.IsValidOpaqueRef(ev.TurnID) || !manifestcheck.IsValidOpaqueRef(ev.SessionID) || !ValidEngineTurnEventKind(ev.Kind) ||
+		(ev.ToolCallID != "" && !manifestcheck.IsValidOpaqueRef(ev.ToolCallID)) ||
+		(ev.ToolName != "" && !manifestcheck.IsValidDisplayText(ev.ToolName, 1, 128)) ||
 		len(ev.Text) > MaxPayloadBytes || len(ev.ToolOutput) > MaxPayloadBytes ||
 		len(ev.DiffPath) > 4096 || strings.IndexByte(ev.DiffPath, 0) >= 0 ||
-		len(ev.DiffOld) > MaxEngineDiffBytes || len(ev.DiffNew) > MaxEngineDiffBytes {
+		len(ev.DiffOld) > MaxEngineDiffBytes || len(ev.DiffNew) > MaxEngineDiffBytes ||
+		((ev.Kind == "file_will_write" || ev.Kind == "file_changed") && strings.TrimSpace(ev.DiffPath) == "") ||
+		(root.Get("preImageState") != nil && ev.PreImageState == "") ||
+		(ev.PreImageState != "" && (!ValidEngineFilePreImageState(ev.PreImageState) || strings.TrimSpace(ev.DiffPath) == "")) {
 		return EngineTurnEvent{}, NewError(CodeInvalidArgument, "invalid engine.turn_event fields")
 	}
 	intKeys := []string{"attempt", "maxAttempts", "retryAfterMs", "usedTokens", "windowTokens"}

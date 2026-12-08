@@ -3,9 +3,8 @@ package pluginapi
 
 import (
 	"encoding/json"
-	"fmt"
-	"strings"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
@@ -107,6 +106,28 @@ func (c CommandDecl) EffectivePrefix() string {
 	return c.Prefix
 }
 
+// CommandListResponse 是 command.list 请求的响应载荷。
+type CommandListResponse struct {
+	Commands []CommandDecl `json:"commands"`
+}
+
+// CommandExecRequest 是 command.exec 请求载荷。
+type CommandExecRequest struct {
+	Command   string `json:"command"`
+	Prefix    string `json:"prefix,omitempty"`
+	Args      string `json:"args,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	CWD       string `json:"cwd,omitempty"`
+}
+
+// CommandExecResponse 是 command.exec 响应载荷。
+type CommandExecResponse struct {
+	Handled bool            `json:"handled"`
+	Output  string          `json:"output,omitempty"`
+	Prompt  string          `json:"prompt,omitempty"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
 // ResourceSchemeDecl 描述插件声明的只读自定义 scheme:// 资源域。
 type ResourceSchemeDecl struct {
 	Scheme      string `json:"scheme"`
@@ -114,13 +135,40 @@ type ResourceSchemeDecl struct {
 	ReadOnly    bool   `json:"readOnly,omitempty"`
 }
 
+// SearchHintRoot 表示 process.stdio 候选搜索目录允许的 7 大受控根锚点白名单。
+type SearchHintRoot string
+
+const (
+	SearchHintRootHome         SearchHintRoot = "HOME"
+	SearchHintRootPath         SearchHintRoot = "PATH"
+	SearchHintRootApplications SearchHintRoot = "APPLICATIONS"
+	SearchHintRootLocalAppData SearchHintRoot = "LOCALAPPDATA"
+	SearchHintRootProgramFiles SearchHintRoot = "PROGRAMFILES"
+	SearchHintRootOpt          SearchHintRoot = "OPT"
+	SearchHintRootUsrLocal     SearchHintRoot = "USR_LOCAL"
+)
+
+// ValidSearchHintRoot 报告 r 是否属于 process.stdio 搜索提示允许的 7 大根锚点之一。
+func ValidSearchHintRoot(r SearchHintRoot) bool {
+	return manifestcheck.IsValidSearchHintRoot(string(r))
+}
+
+// BinarySearchHint 描述 process.stdio 可执行文件的声明式搜索目录提示（仅限白名单根锚点下相对路径与受控通配）。
+type BinarySearchHint struct {
+	Root    SearchHintRoot `json:"root"`
+	Subpath string         `json:"subpath,omitempty"`
+	Glob    string         `json:"glob,omitempty"`
+	OS      string         `json:"os,omitempty"`
+}
+
 // CapabilityGrant 描述插件申请的单个受控宿主能力及作用域约束。
 type CapabilityGrant struct {
-	Name     Capability `json:"name"`
-	Scope    string     `json:"scope,omitempty"`
-	Domains  []string   `json:"domains,omitempty"`
-	Binaries []string   `json:"binaries,omitempty"`
-	Reason   string     `json:"reason,omitempty"`
+	Name        Capability         `json:"name"`
+	Scope       string             `json:"scope,omitempty"`
+	Domains     []string           `json:"domains,omitempty"`
+	Binaries    []string           `json:"binaries,omitempty"`
+	SearchHints []BinarySearchHint `json:"searchHints,omitempty"`
+	Reason      string             `json:"reason,omitempty"`
 }
 
 // UISlotKind 表示 v2 插件可声明的隔离 HTML 槽位与原生轻槽位类型。
@@ -208,19 +256,6 @@ type UISlotDecl struct {
 type ResourceLimits struct {
 	MaxToolConcurrency int `json:"maxToolConcurrency,omitempty"`
 	MaxMemoryMB        int `json:"maxMemoryMB,omitempty"`
-}
-
-func validateManifestLimits(lim *ResourceLimits) error {
-	if lim == nil {
-		return nil
-	}
-	if lim.MaxToolConcurrency != 0 && (lim.MaxToolConcurrency < MinToolConcurrency || lim.MaxToolConcurrency > MaxToolConcurrency) {
-		return fmt.Errorf("limits.maxToolConcurrency must be in %d..%d", MinToolConcurrency, MaxToolConcurrency)
-	}
-	if lim.MaxMemoryMB != 0 && (lim.MaxMemoryMB < 1 || lim.MaxMemoryMB > MaxMemoryMB) {
-		return fmt.Errorf("limits.maxMemoryMB must be in 1..%d", MaxMemoryMB)
-	}
-	return nil
 }
 
 // Manifest 描述符合 manifest-v2.schema.json 的 Plume v2 插件清单。
@@ -320,68 +355,4 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 	return m, nil
-}
-
-func isValidTagName(s string) bool {
-	if len(s) == 0 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-func isValidServiceName(s string) bool {
-	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] == '.' || s[len(s)-1] == '-' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') || (c == '.' && s[i-1] == '.') {
-			return false
-		}
-	}
-	return true
-}
-
-func isValidCustomScheme(s string) bool {
-	if len(s) < 2 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
-			return false
-		}
-	}
-	switch s {
-	case "http", "https", "file", "data", "blob", "javascript", "ws", "wss",
-		"plume", "plume-plugin-ui", "media", "artifact", "scratch":
-		return false
-	default:
-		return true
-	}
-}
-
-func isValidDomainPattern(d string) bool {
-	if len(d) == 0 || len(d) > 253 {
-		return false
-	}
-	host := strings.TrimPrefix(d, "*.")
-	if host == "" || strings.Contains(host, "*") || !strings.Contains(host, ".") {
-		return false
-	}
-	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := 0; i < len(label); i++ {
-			if c := label[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
-				return false
-			}
-		}
-	}
-	return true
 }

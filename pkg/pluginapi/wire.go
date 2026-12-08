@@ -354,27 +354,3 @@ func decodeEnvelopeNode(root *strictjson.Node) (Envelope, error) {
 		return Envelope{}, NewError(CodeProtocolError, fmt.Sprintf("unknown envelope kind %q", kindStr))
 	}
 }
-
-func decodeErrorNode(n *strictjson.Node) (Error, error) {
-	if err := n.CheckObjectFields([]string{"code", "message", "retryable"}, []string{"retryAfterMs"}); err != nil {
-		return Error{}, NewError(CodeProtocolError, "error: "+err.Error())
-	}
-	r := strictjson.FieldReader{Node: n}
-	e := Error{
-		Code:      Code(r.ReqStr("code")),
-		Message:   r.ReqStr("message"),
-		Retryable: r.OptBool("retryable"),
-	}
-	if r.Err != nil {
-		return Error{}, NewError(CodeProtocolError, "error."+r.Err.Error())
-	}
-	if v, ok, err := n.OptInt64("retryAfterMs"); err != nil || (ok && (v < 0 || v > 1<<30)) {
-		return Error{}, NewError(CodeProtocolError, "error.retryAfterMs must be a non-negative integer")
-	} else if ok {
-		e.RetryAfterMs = int(v)
-	}
-	if err := e.Validate(); err != nil {
-		return Error{}, err
-	}
-	return e, nil
-}

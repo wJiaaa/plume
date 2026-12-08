@@ -3,10 +3,10 @@ package pluginapi
 
 import (
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
 // Code 是 Plume 插件协议 v2 冻结的 18 个稳定错误码。
@@ -168,87 +168,40 @@ func minInt(a, b int) int {
 	return b
 }
 
-func isValidPluginID(s string) bool {
-	if len(s) < 3 || len(s) > 96 {
-		return false
+func decodeErrorNode(n *strictjson.Node) (Error, error) {
+	if err := n.CheckObjectFields([]string{"code", "message", "retryable"}, []string{"retryAfterMs"}); err != nil {
+		return Error{}, NewError(CodeProtocolError, "error: "+err.Error())
 	}
-	parts := strings.Split(s, ".")
-	if len(parts) < 2 {
-		return false
+	r := strictjson.FieldReader{Node: n}
+	e := Error{
+		Code:      Code(r.ReqStr("code")),
+		Message:   r.ReqStr("message"),
+		Retryable: r.OptBool("retryable"),
 	}
-	for _, seg := range parts {
-		if len(seg) == 0 || seg[0] < 'a' || seg[0] > 'z' {
-			return false
-		}
-		prevHyphen := false
-		for i := 1; i < len(seg); i++ {
-			c := seg[i]
-			switch {
-			case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
-				prevHyphen = false
-			case c == '-':
-				if prevHyphen || i == len(seg)-1 {
-					return false
-				}
-				prevHyphen = true
-			default:
-				return false
+	if r.Err != nil {
+		return Error{}, NewError(CodeProtocolError, "error."+r.Err.Error())
+	}
+	if v, ok, err := n.OptInt64("retryAfterMs"); err != nil || (ok && (v < 0 || v > 1<<30)) {
+		return Error{}, NewError(CodeProtocolError, "error.retryAfterMs must be a non-negative integer")
+	} else if ok {
+		e.RetryAfterMs = int(v)
+	}
+	if err := e.Validate(); err != nil {
+		return Error{}, err
+	}
+	return e, nil
+}
+
+func readOptNonNegInts(n *strictjson.Node, keys []string, dsts ...*int) error {
+	for i, key := range keys {
+		if v, ok, err := n.OptInt64(key); err != nil {
+			return err
+		} else if ok {
+			if v < 0 || v > 1<<30 {
+				return fmt.Errorf("%s must be in 0..%d", key, 1<<30)
 			}
+			*dsts[i] = int(v)
 		}
 	}
-	return true
-}
-
-func isValidSemverRelease(s string) bool {
-	if len(s) == 0 || len(s) > 35 {
-		return false
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, p := range parts {
-		if len(p) == 0 || (len(p) > 1 && p[0] == '0') {
-			return false
-		}
-		for i := 0; i < len(p); i++ {
-			if p[i] < '0' || p[i] > '9' {
-				return false
-			}
-		}
-		if v, err := strconv.ParseUint(p, 10, 64); err != nil || v > math.MaxInt32 {
-			return false
-		}
-	}
-	return true
-}
-
-func isLowerHex(s string, wantLen int) bool {
-	if len(s) != wantLen {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
-func isValidDisplayText(s string, minRunes, maxRunes int) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	n := 0
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-		n++
-	}
-	return n >= minRunes && n <= maxRunes
-}
-
-func isValidOpaqueRef(s string) bool {
-	return len(s) <= 128 && isValidDisplayText(s, 1, 128)
+	return nil
 }
