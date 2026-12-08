@@ -6,7 +6,11 @@
 package preview
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -111,6 +115,65 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 	}
 	if len(*sent) != 1 || (*sent)[0] != "first-legit-msg" {
 		t.Fatalf("expected exactly 1 message delivered, got %v", *sent)
+	}
+}
+
+// TestR2PosterKeepsClearCenterAndPlacesBadgeAtBottomRight 覆盖 ISS-11：
+// 有静帧海报缓存时，静帧铺满画布不偏位、中心画面零遮挡，且轻量激活胶囊克制停靠在右下角。
+func TestR2PosterKeepsClearCenterAndPlacesBadgeAtBottomRight(t *testing.T) {
+	_, p, _, _ := newPreviewTestHarness(t)
+	snap, err := p.Store().Upsert(domain.Snapshot{
+		SessionID:  "sess-poster-corner",
+		Title:      "Animation Preview",
+		SourceKind: domain.SourceHTML,
+		HTML:       "<div>ok</div>",
+		Published:  true,
+		Height:     300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 520, 300))
+	for y := 0; y < 300; y++ {
+		for x := 0; x < 520; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 30, G: 180, B: 110, A: 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	p.HostManager().StorePoster(snap.ID, pngBuf.Bytes())
+
+	detailsRaw, _ := json.Marshal(domain.CardDetails{SnapshotID: snap.ID, Title: snap.Title, Published: true, Height: 300})
+	mZH := locales.In("zh-Hans")
+	pal := theme.Compute(false, theme.AccentBlue, 0.6)
+	pal.Reduced = true
+
+	tester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-poster-corner", CallID: "call-poster-corner", ToolName: domain.ToolName,
+			Details: detailsRaw, Done: true, Width: 520,
+		})
+	}, 600, 420)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	assertCleanPreviewSignals(t, tester)
+
+	// 验证卡片画布正中心呈现真实绿色海报像素，未被居中遮罩挡住。
+	stageRect, ok := tester.Find(mZH.PreviewWebClickToActivate())
+	if !ok || stageRect.W < 400 || stageRect.H < 200 {
+		t.Fatalf("未找到静帧画布区域：rect=%+v ok=%v", stageRect, ok)
+	}
+	cx, cy := int(stageRect.X+stageRect.W/2), int(stageRect.Y+stageRect.H/2)
+	centerPix := tester.Image().RGBAAt(cx, cy)
+	if !(centerPix.G > 150 && centerPix.R < 60 && centerPix.B < 140) {
+		t.Fatalf("有静帧海报时画布中心不应被遮罩挡住，期望呈现绿色海报，got=%+v at (%d,%d)", centerPix, cx, cy)
+	}
+	// 验证右下角叠放的浅色胶囊存在于画布右下象限。
+	badgePix := tester.Image().RGBAAt(int(stageRect.X+stageRect.W-32), int(stageRect.Y+stageRect.H-20))
+	if badgePix.R < 150 || badgePix.G < 150 {
+		t.Fatalf("右下角应渲染轻量浅色激活胶囊，got=%+v", badgePix)
 	}
 }
 

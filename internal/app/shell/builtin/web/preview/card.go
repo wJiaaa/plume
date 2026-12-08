@@ -307,12 +307,14 @@ func (p *Plugin) buildCardStage(
 	}
 
 	// 未激活、窗口失焦或无原生 WebView：展示静帧 Bitmap 或简洁静态卡片，点击即激活实时交互。
+	// 有静帧海报时全幅清晰铺底，仅在右下角叠放轻量悬浮激活胶囊，避免居中大提示遮挡画面。
 	stageH := min(cardH, 300)
+	hoveredSig := ui.NewSignal(false)
 	stage := ui.ButtonBase().Key(cardKey+"-poster").Style(
-		s.Width(s.Fill), s.Height(stageH),
+		s.Width(s.Fill), s.Height(stageH), s.Overflow(s.Clip),
 		s.Background(pal.Sidebar), s.Justify(s.Center), s.Align(s.Center),
 		s.Cursor(s.CursorPointer),
-	).Label(m.PreviewWebClickToActivate()).OnClick(func() {
+	).Label(m.PreviewWebClickToActivate()).OnHover(hoveredSig.Set).OnClick(func() {
 		// 静帧激活仅拉起 WebView，绝不授予用户手势；真正交互点击由活 WebView 的 ObserveInput 触发。
 		p.hostMgr.ActivateInChatForSession(sessionID, snap.ID)
 		p.bumpUI()
@@ -320,23 +322,33 @@ func (p *Plugin) buildCardStage(
 	pal.Hover(stage)
 	stage.Children(func() {
 		if posterBmp != nil {
-			ui.Image(posterBmp).Style(s.Width(s.Fill), s.Height(stageH))
+			ui.Image(func() ui.ImageSource { return posterBmp }).Fit(ui.Contain).Style(
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+			).IgnoreInput(true)
 		}
-		ui.Column().Style(
-			s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space12, theme.Space16),
-			s.Radius(pal.RBtn), s.Background(pal.Card.Alpha(0.92)),
-			s.BorderWidth(1), s.BorderColor(pal.LineSoft),
-		).Children(func() {
-			label := m.PreviewWebClickToActivate()
-			if blurred && activeInChat {
-				label = m.PreviewWebPausedBlur()
-			} else if !mygo.WebViewAvailable() {
-				label = m.PreviewWebUnavailable()
-			}
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Icon(icons.Play).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent))
-				ui.Text(label).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-			})
+		label := m.PreviewWebClickToActivate()
+		if blurred && activeInChat {
+			label = m.PreviewWebPausedBlur()
+		} else if !mygo.WebViewAvailable() {
+			label = m.PreviewWebUnavailable()
+		}
+		pillAttrs := []s.Attr{
+			s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space4, theme.Space10),
+			s.Radius(min(pal.RPill, float32(14))), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+			s.Background(func() s.Color {
+				if hoveredSig.Get() {
+					return pal.Card.Alpha(0.96)
+				}
+				return pal.Card.Alpha(0.84)
+			}),
+			theme.HoverAttr(pal.Animating),
+		}
+		if posterBmp != nil {
+			pillAttrs = append(pillAttrs, s.Position(s.Absolute), s.Right(10), s.Bottom(10))
+		}
+		ui.Row().Key(cardKey + "-poster-badge").Style(pillAttrs...).IgnoreInput(true).Children(func() {
+			ui.Icon(icons.Play).Style(s.Width(12), s.Height(12), s.TextColor(pal.Accent))
+			ui.Text(label).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true))
 		})
 	})
 }
