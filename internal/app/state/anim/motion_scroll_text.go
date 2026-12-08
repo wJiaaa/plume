@@ -126,7 +126,10 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 			return min(boxW*0.80, clearPx)
 		}
 		return 0
-	}, HoverFadeAnimation(), func() bool { return reduced })
+	}, HoverFadeAnimation(), func() bool {
+		// 退出悬停时行尾时间标签已瞬间回归占宽，清空区必须当帧立即归零，避免与时间标签叠加出大片空洞。
+		return reduced || !readReveal()
+	})
 
 	scrollingMemo := ui.NewMemo(func() bool {
 		if reduced || !readActive() {

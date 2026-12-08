@@ -99,3 +99,58 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 		t.Fatalf("owned writes: %v", ow)
 	}
 }
+
+func TestUI10ScrollTextClearResetsImmediatelyOnHoverExit(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	revealSig := ui.NewSignal(false)
+	longTitle := "虚构主题可研报告撰写完整版验证退悬停当帧恢复宽度"
+
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(180), s.Height(32), s.Align(s.Center), s.Background(p.Shell)).Children(func() {
+			PlumeScrollTextWithClear("ui10-exit-reset", longTitle, 14, s.Regular, p.Ink, revealSig, revealSig, 78, false)
+		})
+	}, 200, 40)
+	tt.Frame()
+
+	countInk := func(x0, x1 int) int {
+		img := tt.Image()
+		bgR, bgG, bgB, _ := img.At(195, 2).RGBA()
+		n := 0
+		for y := 8; y < 26; y++ {
+			for x := x0; x < x1; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				dr := int(r>>8) - int(bgR>>8)
+				dg := int(g>>8) - int(bgG>>8)
+				db := int(b>>8) - int(bgB>>8)
+				if dr < 0 {
+					dr = -dr
+				}
+				if dg < 0 {
+					dg = -dg
+				}
+				if db < 0 {
+					db = -db
+				}
+				if dr+dg+db > 60 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	// 1. 悬停进入并推进动画完毕：右侧清空区 [110..165] 应已清空让位给悬停按钮
+	revealSig.Set(true)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if ink := countInk(112, 165); ink != 0 {
+		t.Fatalf("悬停让位态右侧清空区应无残字，got=%d", ink)
+	}
+
+	// 2. 退出悬停当帧（0ms 延迟）：右侧 [112..148] 必须立即恢复完整标题文字，严禁出现空洞滞后
+	revealSig.Set(false)
+	tt.Frame()
+	if ink := countInk(112, 148); ink < 20 {
+		t.Fatalf("UI-10 退出悬停当帧右侧标题必须立即恢复完整宽度，实测仅检测到 %d 个墨迹像素", ink)
+	}
+}
