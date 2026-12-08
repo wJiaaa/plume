@@ -66,7 +66,7 @@ func quantizeEdgeFade(v float32) float32 {
 // BindTranscriptEdgeFadeMask 为对话流视口挂载基于 GPU 单梯度 Alpha 的上下边缘真羽化遮罩，
 // 让滚过顶/底边缘的灰底卡片、气泡与代码块平滑透明融入背景，彻底消除实色渐变的「白色切层」；
 // 结合 4px 步进量化键防抖，稳态滚动零重复重建 ClipMask。
-func BindTranscriptEdgeFadeMask(host ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState) {
+func BindTranscriptEdgeFadeMask(host ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, lastViewH *float32) {
 	if !host.Valid() || scrollSt == nil {
 		return
 	}
@@ -74,6 +74,11 @@ func BindTranscriptEdgeFadeMask(host ui.Element, listEl *ui.ListElement[state.Tr
 	var maskKey anim.StickyMaskKey
 	syncMask := func() {
 		viewH := hostSize.Get().Height
+		if viewH > 1 && lastViewH != nil {
+			*lastViewH = viewH
+		} else if viewH <= 1 && lastViewH != nil {
+			viewH = *lastViewH
+		}
 		if viewH <= 1 {
 			return
 		}

@@ -63,6 +63,7 @@ type TranscriptViewport struct {
 	PendingJumpMsgID   int
 	PendingAnchorKey   string
 	PendingScrollToEnd bool
+	LastFadeViewH      float32
 	WindowCacheValid   bool
 	WindowCacheSig     uint64
 	WindowCacheCount   int

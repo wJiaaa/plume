@@ -230,7 +230,7 @@ func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p 
 					c.Post(bumpWindow)
 				}
 			})
-			cards.BindTranscriptEdgeFadeMask(selectHost, listEl, scrollSt)
+			cards.BindTranscriptEdgeFadeMask(selectHost, listEl, scrollSt, &vp.LastFadeViewH)
 			hasSelQuote := ui.NewMemo(func() bool {
 				_, _ = quoteTick.Get(), vp.SelQuote.EnsureTick().Get()
 				a.watchDomains(kit.DomainOverlays)
