@@ -125,6 +125,7 @@ dec = json.JSONDecoder()
 idx, n = 0, len(text)
 allowed = {
     "example.invalid/private-consumer",
+    "github.com/wJiaaa/plume/pkg/internal/manifestcheck",
     "github.com/wJiaaa/plume/pkg/internal/strictjson",
     "github.com/wJiaaa/plume/pkg/pluginapi",
     "github.com/wJiaaa/plume/pkg/uischema",
