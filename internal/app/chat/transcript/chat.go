@@ -279,37 +279,41 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		return kit.SplitShellWidth(envState.DockLaneWidth(), prog)
 	})
 	dockShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && (dockWantMemo.Get() || curDockWMemo.Get() >= 0.5) })
-	ui.Watch(dockShownMemo.Get, func(shown, _ bool) {
-		if envState != nil && ownsEnvMemo.Peek() {
+	syncDocked := func(shown bool) {
+		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
 			envState.DockedActive = shown
 		}
+	}
+	syncDocked(ui.Untrack(dockShownMemo.Get))
+	ui.Watch(dockShownMemo.Get, func(shown, _ bool) { syncDocked(shown) })
+	// 全宽全高叠层舞台：底层 transcript 占满 100% 宽×高（滚动条恒贴最右缘且全画布可滚），右侧槽与底部输入区以 PassThrough 叠层避让排布。
+	stage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+	stageSize := stage.Size()
+	cp.FloatingApprovalHost = true
+	cp.EnsureMainColWidth()
+	cp.EnsureComposerDockH()
+	ui.OnCleanup(func() { cp.FloatingApprovalHost = false })
+	ui.Watch(func() [2]float32 { return [2]float32{stageSize.Get().Width, curDockWMemo.Get()} }, func(cur, _ [2]float32) {
+		if cur[0] > 0 {
+			cp.SetMainColWidth(max(float32(0), cur[0]-cur[1]))
+		}
 	})
-	ui.Row().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
-		mainCol := ui.Column().Key(paneScopedKey(cp, "chat-main-col")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-		mainColSize := mainCol.Size()
-		cp.FloatingApprovalHost = true
-		cp.EnsureMainColWidth()
-		cp.EnsureComposerDockH()
-		ui.OnCleanup(func() { cp.FloatingApprovalHost = false })
-		ui.Watch(mainColSize.Get, func(sz, _ ui.Size) { cp.SetMainColWidth(sz.Width) })
-		mainCol.Children(func() {
-			a.buildTranscriptFor(sv, cp, p)
-			composer.BuildComposerFor(a.App, a.host.Composer, p, cp)
-			a.buildFloatingApprovalOverlay(cp, p)
-		})
+	stage.Children(func() {
+		a.buildTranscriptForWithDock(sv, cp, p, curDockWMemo.Get, true)
 		ui.Show(dockShownMemo.Get, func() {
 			ui.Row().Key(paneScopedKey(cp, "env-dock-shell")).Style(
-				s.Width(func() s.Length { return s.Px(curDockWMemo.Get()) }), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch),
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.ZIndex(25),
+				s.Width(func() s.Length { return s.Px(curDockWMemo.Get()) }), s.NoShrink(true), s.Align(s.Stretch),
 				s.Dynamic(func() s.Attr {
 					if dockProgress.Get() < 0.999 {
 						return s.Overflow(s.Clip)
 					}
 					return s.Attr{}
 				}),
-			).Children(func() {
+			).PassThrough(true).Children(func() {
 				ui.Column().Key(paneScopedKey(cp, "env-dock-col")).Style(
-					s.Width(envState.DockLaneWidth()), s.NoShrink(true), s.Height(s.Fill), s.Padding(12, 12, 12, 0), s.Gap(12),
-				).IgnoreInput(func() bool { return !dockWantMemo.Get() }).Children(func() {
+					s.Width(envState.DockLaneWidth()), s.NoShrink(true), s.Height(s.Fill), s.Padding(12, 14, 12, 0), s.Gap(12),
+				).PassThrough(true).IgnoreInput(func() bool { return !dockWantMemo.Get() }).Children(func() {
 					if a.host.BuildEnvironmentCard != nil {
 						ui.Dynamic(func() {
 							prev := a.Overlays.RenderPane
@@ -320,14 +324,15 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 					}
 					cards.BuildDockedTodoCard(a.App, a.host.Cards, sv, max(paneH.Peek(), cp.PaneRect.H), p)
 					ui.Show(func() bool { return dockProgress.Get() < 0.999 }, func() {
-						ui.Box().Style(
-							s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(p.Shell),
-							ui.LiveOpacity(func() float32 { return max(float32(0), 1-dockProgress.Get()) }),
-						).IgnoreInput(true)
+						ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(p.Shell), ui.LiveOpacity(func() float32 { return max(float32(0), 1-dockProgress.Get()) })).IgnoreInput(true)
 					})
 				})
 			})
 		})
+		ui.Box().Key(paneScopedKey(cp, "composer-float-host")).Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.ZIndex(28), s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) })).PassThrough(true).Children(func() {
+			composer.BuildComposerFor(a.App, a.host.Composer, p, cp)
+		})
+		a.buildFloatingApprovalOverlay(cp, p, curDockWMemo.Get)
 	})
 }
 

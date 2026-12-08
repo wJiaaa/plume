@@ -39,6 +39,7 @@ type StickyMaskKey struct {
 	TopClearQ int
 	TopFadeQ  int
 	BotFadeQ  int
+	BotClearQ int
 }
 
 const (
@@ -196,6 +197,11 @@ func RevealStickyCollapseTarget(topY, scrollY, anchorOff, headY float32) (float3
 
 // ApplyStickyFadeMask 按量化键防抖更新元素的 GPU 单梯度 Alpha 遮罩，稳态滚动零重设、100% 命中 ClipMask 缓存。
 func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx float32) {
+	ApplyStickyFadeMaskWithBottomCutout(el, key, viewH, topClearPx, topFadePx, botFadePx, 0)
+}
+
+// ApplyStickyFadeMaskWithBottomCutout 在 ApplyStickyFadeMask 基础上额外支持底部透明挖空段防抖。
+func ApplyStickyFadeMaskWithBottomCutout(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx, botClearPx float32) {
 	if !el.Valid() || key == nil {
 		return
 	}
@@ -205,12 +211,13 @@ func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, t
 		TopClearQ: int(topClearPx + 0.5),
 		TopFadeQ:  int(topFadePx + 0.5),
 		BotFadeQ:  int(botFadePx + 0.5),
+		BotClearQ: int(botClearPx + 0.5),
 	}
 	if next == *key {
 		return
 	}
 	*key = next
-	ApplyVerticalFadeMask(el, viewH, topClearPx, topFadePx, botFadePx)
+	ApplyVerticalFadeMaskWithBottomCutout(el, viewH, topClearPx, topFadePx, botFadePx, botClearPx)
 }
 
 type stickyRegEntry struct {

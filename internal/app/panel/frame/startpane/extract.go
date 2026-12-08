@@ -175,7 +175,22 @@ func ResolveSessionPath(path, cwd, scratchRoot string) string {
 			return filepath.Clean(filepath.Join(home, clean[2:]))
 		}
 	}
-	return ResolveAbsPath(clean, cwd)
+	abs := ResolveAbsPath(clean, cwd)
+	// 跨数据目录迁移或隔离环境加载历史会话时，将旧数据目录下的 .../scratch/<sid>/... 归一至当前 scratchRoot，彻底防重。
+	if sr := strings.TrimSpace(scratchRoot); sr != "" && filepath.IsAbs(abs) {
+		if sid := filepath.Base(sr); sid != "" && sid != "." && sid != string(filepath.Separator) {
+			marker := "/scratch/" + sid + "/"
+			if idx := strings.Index(filepath.ToSlash(abs), marker); idx >= 0 {
+				if rel := strings.TrimLeft(filepath.ToSlash(abs)[idx+len(marker):], "/"); rel != "" {
+					relClean := filepath.Clean(filepath.FromSlash(rel))
+					if relClean != "." && relClean != ".." && !strings.HasPrefix(relClean, ".."+string(filepath.Separator)) && !filepath.IsAbs(relClean) {
+						return filepath.Clean(filepath.Join(sr, relClean))
+					}
+				}
+			}
+		}
+	}
+	return abs
 }
 
 // ResolveAbsPath 若 path 为相对路径且 cwd 非空，拼接为规范绝对路径。

@@ -253,7 +253,7 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-menu", Title: "菜单测试"}},
 		Panels: state.PanelHostState{
 			PanelOpen:        true,
-			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelFiles}},
 			ActivePanelTabID: 1,
 			NextPanelTabID:   1,
 		},
@@ -286,21 +286,26 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	}
 	tester.Frame()
 	tester.Frame()
-	if !a.Panels.PanelAddMenuOpen {
-		t.Fatal("点击 + 按钮后 PanelAddMenuOpen 应为 true")
+	if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelStart {
+		t.Fatalf("点击 + 按钮应直接新建并激活「开始」新标签页，实际=%+v", cur)
 	}
-	if _, ok := tester.AccessNamed(m.PanelAddMenuLabel()); !ok {
-		t.Fatalf("添加面板菜单浮层应可见，access=%+v", tester.AccessAll())
+	if len(a.Panels.PanelTabs) != 2 {
+		t.Fatalf("点击 + 后应保留原标签并在右侧新增开始标签页，实际 tabs=%d", len(a.Panels.PanelTabs))
+	}
+	if !a.Panels.StartPane.QueryHandle.Valid() || !a.Panels.StartPane.QueryHandle.Focused() {
+		t.Fatalf("点击 + 打开开始新标签页后顶部搜索框应自动获得焦点")
 	}
 
-	// 验证菜单快捷键尾键 J 直达后台任务面板并自动关闭添加菜单。
-	tester.Key(0, ui.KeyJ)
-	tester.Frame()
-	if a.Panels.PanelAddMenuOpen {
-		t.Fatal("尾键启动面板后添加菜单应自动关闭")
+	// 验证在开始新标签页里点击「后台任务」后原地替换开始标签页，不残留空开始页。
+	if err := tester.Click("后台任务"); err != nil {
+		t.Fatalf("在开始页点击后台任务失败: %v", err)
 	}
+	tester.Frame()
 	if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelTasks {
-		t.Fatalf("尾键 J 应打开后台任务面板，实际=%+v", cur)
+		t.Fatalf("点击后台任务应切换至后台任务面板，实际=%+v", cur)
+	}
+	if len(a.Panels.PanelTabs) != 2 {
+		t.Fatalf("选中具体面板后应原地替换当前开始页，实际 tabs=%d", len(a.Panels.PanelTabs))
 	}
 
 	// 验证 HandlePanelTabScrollInput 过滤 Ctrl/Shift 滚轮。

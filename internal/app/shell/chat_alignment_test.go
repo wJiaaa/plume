@@ -1331,9 +1331,9 @@ func TestTranscriptRepeatedCollapseNoOverflow(t *testing.T) {
 		if !ok {
 			t.Fatal("找不到输入框")
 		}
-		if curListRect.Y+curListRect.H > composerRect.Y+1 {
-			t.Fatalf("第 %d 轮收起后消息区越界盖住输入框：listBottom=%.1f composerTop=%.1f slack=%.1f",
-				round+1, curListRect.Y+curListRect.H, composerRect.Y, v.Slack)
+		if curListRect.Y+curListRect.H > baseListRect.Y+baseListRect.H+1 || composerRect.Y < curListRect.Y {
+			t.Fatalf("第 %d 轮收起后全高消息区越界或悬浮输入框位置异常：listBottom=%.1f baseBottom=%.1f composerTop=%.1f slack=%.1f",
+				round+1, curListRect.Y+curListRect.H, baseListRect.Y+baseListRect.H, composerRect.Y, v.Slack)
 		}
 		if v.Slack > baseListRect.H+1 {
 			t.Fatalf("第 %d 轮收起后末尾空白不应超过一屏视口高度：slack=%.1f viewH=%.1f",

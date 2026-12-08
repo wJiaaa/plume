@@ -127,14 +127,22 @@ func VerticalFadeMask(topFrac, bottomFrac float32) ui.LinearGradient {
 // VerticalFadeMaskWithCutout 生成带顶部完全透明挖空段（topClearFrac，用于层分离吸顶标题防压字）
 // 与上下 ease-out 真正 Alpha 渐隐羽化段的单梯度遮罩（兼容动态毛玻璃且命中 GPU ClipMask 缓存）。
 func VerticalFadeMaskWithCutout(topClearFrac, topFadeFrac, bottomFadeFrac float32) ui.LinearGradient {
+	return VerticalFadeMaskWithCutouts(topClearFrac, topFadeFrac, bottomFadeFrac, 0)
+}
+
+// VerticalFadeMaskWithCutouts 在 VerticalFadeMaskWithCutout 基础上额外支持底部完全透明挖空段（botClearFrac），
+// 供全高对话滚动区在底部悬浮输入框下方彻底屏蔽圆角缝漏字，同时在输入框上缘形成自然 Alpha 渐隐过渡。
+func VerticalFadeMaskWithCutouts(topClearFrac, topFadeFrac, bottomFadeFrac, bottomClearFrac float32) ui.LinearGradient {
 	solid := s.RGB(0, 0, 0)
 	topClear := max(float32(0), min(float32(0.95), topClearFrac))
 	topFade := max(float32(0), topFadeFrac)
 	topEnd := min(float32(1), topClear+topFade)
+	botClear := max(float32(0), min(float32(0.95)-topEnd, bottomClearFrac))
+	botEnd := max(topEnd, 1-botClear)
 	botFade := max(float32(0), bottomFadeFrac)
-	bStart := max(topEnd, 1-botFade)
+	bStart := max(topEnd, botEnd-botFade)
 
-	stops := make([]ui.GradientStop, 0, 14)
+	stops := make([]ui.GradientStop, 0, 16)
 	if topClear > 0.001 {
 		stops = append(stops,
 			ui.GradientStop{Color: s.Transparent, At: 0},
@@ -157,17 +165,25 @@ func VerticalFadeMaskWithCutout(topClearFrac, topFadeFrac, bottomFadeFrac float3
 	} else {
 		stops = append(stops, ui.GradientStop{Color: solid, At: topEnd})
 	}
-	if 1-bStart > 0.002 {
-		span := 1 - bStart
+	if botEnd-bStart > 0.002 {
+		span := botEnd - bStart
 		stops = append(stops,
 			ui.GradientStop{Color: solid, At: bStart},
 			ui.GradientStop{Color: solid.Alpha(0.94), At: bStart + span*0.14},
 			ui.GradientStop{Color: solid.Alpha(0.60), At: bStart + span*0.43},
 			ui.GradientStop{Color: solid.Alpha(0.19), At: bStart + span*0.74},
-			ui.GradientStop{Color: s.Transparent, At: 1},
+			ui.GradientStop{Color: s.Transparent, At: botEnd},
+		)
+	} else if botClear > 0.001 {
+		stops = append(stops,
+			ui.GradientStop{Color: solid, At: botEnd},
+			ui.GradientStop{Color: s.Transparent, At: botEnd},
 		)
 	} else {
 		stops = append(stops, ui.GradientStop{Color: solid, At: 1})
+	}
+	if botClear > 0.001 {
+		stops = append(stops, ui.GradientStop{Color: s.Transparent, At: 1})
 	}
 	return ui.LinearGradient{Angle: 180, Stops: stops}
 }
@@ -222,17 +238,23 @@ func ApplyHorizontalFadeMask(el ui.Element, viewW, leftFadePx, rightFadePx float
 // ApplyVerticalFadeMask 按视口像素高度为滚动容器挂载或清除单梯度 GPU Alpha 边缘虚化/挖空遮罩。
 // 调用方应仅在离散状态键变化时调用，保证滚动期间 100% 命中 ClipMask 缓存。
 func ApplyVerticalFadeMask(el ui.Element, viewH, topClearPx, topFadePx, botFadePx float32) {
+	ApplyVerticalFadeMaskWithBottomCutout(el, viewH, topClearPx, topFadePx, botFadePx, 0)
+}
+
+// ApplyVerticalFadeMaskWithBottomCutout 按视口像素高度挂载含顶/底双向挖空与羽化段的单梯度 GPU Alpha 遮罩。
+func ApplyVerticalFadeMaskWithBottomCutout(el ui.Element, viewH, topClearPx, topFadePx, botFadePx, botClearPx float32) {
 	if !el.Valid() {
 		return
 	}
-	if viewH <= 1 || (topClearPx <= 0.5 && topFadePx <= 0.5 && botFadePx <= 0.5) {
+	if viewH <= 1 || (topClearPx <= 0.5 && topFadePx <= 0.5 && botFadePx <= 0.5 && botClearPx <= 0.5) {
 		el.Mask()
 		return
 	}
 	topClear := max(float32(0), topClearPx) / viewH
 	topFade := max(float32(0), topFadePx) / viewH
 	botFade := max(float32(0), botFadePx) / viewH
-	el.Mask(ui.Mask{Image: VerticalFadeMaskWithCutout(topClear, topFade, botFade)})
+	botClear := max(float32(0), botClearPx) / viewH
+	el.Mask(ui.Mask{Image: VerticalFadeMaskWithCutouts(topClear, topFade, botFade, botClear)})
 }
 
 func renderEdgeFadeStrip[V ui.BoolValue](key string, bg s.Color, angle, fadeH float32, show V, atTop, reduced bool) {

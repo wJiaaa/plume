@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 func dumpRound3PNGIfRequested(t *testing.T, name string, tester *ui.Tester) {
@@ -346,4 +347,112 @@ func TestUI12StreamingMonotonicHeightGuardOnMarkdownReflow(t *testing.T) {
 	if math.IsNaN(fa.Spring.Stiffness) || math.IsNaN(fa.Spring.Damping) {
 		t.Fatalf("FollowFlow.Anim 弹簧参数出现 NaN：%+v", fa)
 	}
+}
+
+// TestChatFullCanvasScrollZoneAndPanelAddStartTab 验证：
+// 1. 宽屏打开右侧环境卡片时，对话滚动容器始终占满 100% 全宽×全高（滚动条稳贴最右边缘，底部输入框悬浮叠在底部）；
+// 2. 鼠标在环境卡片下方纯白空白区域滑动滚轮，可直接驱动底层对话流向上滚动（零滚动死区）；
+// 3. 点击右侧面板顶栏「+」按钮，直接新建并激活居中「开始」新标签页并自动聚焦顶部搜索框，可直接键入过滤词。
+func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
+	h := newHarness(t)
+	h.tester.Resize(1280, 820)
+	h.app.setGateway(testGateway)
+	h.app.SidebarOpen = false
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+
+	sid := "sess-full-canvas-scroll"
+	msgs := make([]*state.ChatMessage, 0, 32)
+	id := 1
+	for i := range 16 {
+		msgs = append(msgs,
+			&state.ChatMessage{Id: id, Seq: id - 1, Mine: true, Text: fmt.Sprintf("第 %02d 轮长对话提问用于撑出可滚高度", i+1), Done: true},
+			&state.ChatMessage{Id: id + 1, Seq: id, Text: fmt.Sprintf("第 %02d 轮长正文回答内容，确保列表存在足够滚动距离验证右侧空白区域滚轮穿透与底部悬浮输入框渐隐。\n\n附带第二段详细描述文字。", i+1), Done: true},
+		)
+		id += 2
+	}
+	sv := &state.SessionView{Id: sid, Messages: msgs}
+	cwd := t.TempDir()
+	h.app.Sessions = []session.Summary{{ID: sid, Title: "全画布滚动与加号回归", CWD: cwd}}
+	h.app.Views[sid] = sv
+	h.app.CurrentID = sid
+	h.app.EnsurePanes()
+	if p := h.app.Composer.Panes.Primary; p != nil {
+		p.SessionID = sid
+	}
+	h.app.Signals.Notify()
+	h.settle()
+
+	m := locales.In("zh-Hans")
+	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
+		t.Fatalf("点击环境开关失败: %v", err)
+	}
+	h.settle()
+	if !h.app.Overlays.EnvCard.DockedActive {
+		t.Fatal("宽屏下环境卡片应进入右侧并排叠层态")
+	}
+
+	listRect := sv.SelQuote.ListRect
+	// 1. 滚动容器右边缘应贴近对话白板最右边缘（>=1200），绝不停在环境卡片左边（~940）把滚动条劈在画布中间。
+	if listRect.X+listRect.W < 1200 {
+		t.Fatalf("对话滚动容器应保持全画布宽度以使滚动条贴最右缘：listRect=%+v", listRect)
+	}
+	// 2. 滚动容器纵向应贯穿至画布底边（底部输入框悬浮其上，不再提前 120px 截断）。
+	if listRect.Y+listRect.H < 780 {
+		t.Fatalf("对话滚动容器纵向应贯通至画布底部：listRect=%+v", listRect)
+	}
+
+	// 3. 在环境卡片正下方大片空白区域（x = cardX + 60, y = cardBottom + 180）向上滚轮，应真实滚动对话流。
+	revealLabel := kit.PreferredEditorRevealLabel(m)
+	envRect, ok := h.tester.Find(revealLabel)
+	if !ok {
+		t.Fatalf("找不到环境卡片入口 %q", revealLabel)
+	}
+	scrollSt := kit.EnsureScroll(&sv.ScrollState)
+	yBefore := ui.Untrack(scrollSt.Y)
+	if yBefore < 100 {
+		t.Fatalf("前置条件失败：长对话应已滚在底部，实际 Y=%.1f MaxY=%.1f", yBefore, ui.Untrack(scrollSt.MaxY))
+	}
+	blankPt := ui.Point{X: envRect.X + 60, Y: envRect.Y + 240}
+	h.tester.MoveTo(blankPt)
+	for range 4 {
+		h.tester.Wheel(blankPt, 0, -180, true, 0)
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	yAfter := ui.Untrack(scrollSt.Y)
+	if yAfter >= yBefore-80 {
+		t.Fatalf("环境卡片下方空白区域滚轮应穿透驱动底层对话流滚动：beforeY=%.1f afterY=%.1f", yBefore, yAfter)
+	}
+
+	dumpRound3PNGIfRequested(t, "11_light_full_canvas_docked_env_and_floating_composer.png", h.tester)
+
+	// 4. 打开右侧面板 -> 切入项目文件 -> 点击顶栏「+」按钮：直接打开居中「开始」新标签页并聚焦顶部搜索框，键入即过滤。
+	if err := h.tester.Click("打开面板"); err != nil {
+		t.Fatalf("点击打开面板失败: %v", err)
+	}
+	h.settle()
+	if err := h.tester.Click("项目文件"); err != nil {
+		t.Fatalf("点击项目文件失败: %v", err)
+	}
+	h.settle()
+	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != state.PanelFiles {
+		t.Fatalf("当前应停在项目文件标签，实际=%+v", cur)
+	}
+	if err := h.tester.Click(m.PanelAddLabel()); err != nil {
+		t.Fatalf("点击右侧面板顶栏 + 按钮失败: %v", err)
+	}
+	h.settle()
+	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != state.PanelStart {
+		t.Fatalf("点击 + 按钮应打开居中开始新标签页，实际=%+v", cur)
+	}
+	if !h.app.Panels.StartPane.QueryHandle.Valid() || !h.app.Panels.StartPane.QueryHandle.Focused() {
+		t.Fatal("点击 + 打开开始新标签页后顶部搜索框应自动获得焦点")
+	}
+	h.tester.Type("终端")
+	h.tester.Frame()
+	if h.app.Panels.StartPane.Query != "终端" {
+		t.Fatalf("自动聚焦后直接键入应写入开始页搜索框，实际 Query=%q", h.app.Panels.StartPane.Query)
+	}
+	dumpRound3PNGIfRequested(t, "12_light_panel_plus_new_start_tab_focused.png", h.tester)
 }

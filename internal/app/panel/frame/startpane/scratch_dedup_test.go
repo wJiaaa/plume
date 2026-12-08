@@ -42,8 +42,9 @@ func TestUI17StartPaneDeduplicatesScratchVirtualAndPhysicalPaths(t *testing.T) {
 			},
 		},
 		TouchedFiles: map[string]bool{
-			physCh1:                   true,
-			"scratch://paper/ch01.md": true,
+			physCh1: true,
+			"/legacy/home/.plume-mygo/scratch/" + sid + "/paper/ch01.md": true,
+			"scratch://paper/ch01.md":                                    true,
 		},
 	}
 

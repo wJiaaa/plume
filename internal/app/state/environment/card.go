@@ -268,7 +268,7 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 		}
 		ui.Column().Key("env-card-lane").Style(
 			s.Position(s.Absolute),
-			s.Top(cardLaneInset), s.Right(cardLaneInset), s.Bottom(cardLaneInset),
+			s.Top(cardLaneInset), s.Right(cardLaneInset+2), s.Bottom(cardLaneInset),
 			s.Width(laneW), s.ZIndex(cardLaneZIndex),
 		).PassThrough(true).Children(renderCard)
 	})

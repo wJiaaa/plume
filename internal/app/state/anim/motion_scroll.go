@@ -126,6 +126,11 @@ func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, t
 	layout.ApplyStickyFadeMask(el, key, viewH, topClearPx, topFadePx, botFadePx)
 }
 
+// ApplyStickyFadeMaskWithBottomCutout 透传 layout.ApplyStickyFadeMaskWithBottomCutout 支持底部悬浮输入区挖空。
+func ApplyStickyFadeMaskWithBottomCutout(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx, botClearPx float32) {
+	layout.ApplyStickyFadeMaskWithBottomCutout(el, key, viewH, topClearPx, topFadePx, botFadePx, botClearPx)
+}
+
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
 func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
 	layout.VerticalEdgeFade(key, bg, fadeH, showTop, showBottom, reduced)

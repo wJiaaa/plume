@@ -932,23 +932,20 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatalf("重新打开后原终端输出应保留，实际 %q", tab1.Term.Text())
 	}
 
-	// 点「+」（添加面板）弹出菜单，在菜单里点「终端」新建终端 2，切回终端 1，再逐个关闭，关完最后一个自动收起面板。
+	// 点「+」（添加面板）直接新建并聚焦居中「开始」新标签页，点击「终端」原地替换为终端 2，切回终端 1，再逐个关闭。
 	if err := h.tester.Click("添加面板"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Panels.PanelAddMenuOpen {
-		t.Fatal("点击 + 按钮应打开添加面板弹窗")
+	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != state.PanelStart {
+		t.Fatalf("点击 + 按钮应打开开始新标签页，实际=%+v", cur)
 	}
 	if err := h.tester.Click("终端"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.Panels.PanelAddMenuOpen {
-		t.Fatal("从添加面板弹窗选择后应关闭弹窗")
-	}
 	if len(h.app.Panels.PanelTabs) != 2 || h.app.ActivePanelTab().Number != 2 {
-		t.Fatalf("通过添加面板弹窗新建后应切到终端 2：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
+		t.Fatalf("通过开始新标签页新建后应切到终端 2：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 	if err := h.tester.Click("终端 1"); err != nil {
 		t.Fatal(err)
@@ -1004,97 +1001,59 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	// 打开面板进入开始页，点击 + 弹出菜单并校验锚点几何与二次点击关闭。
+	// 打开面板进入开始页，在开始页点击「项目文件」原地替换开始页。
 	if err := h.tester.Click("打开面板"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-
-	addBtn, ok := h.tester.Find("添加面板")
-	if !ok {
+	if _, ok := h.tester.Find("添加面板"); !ok {
 		t.Fatal("找不到面板顶行 + 按钮")
 	}
-	if err := h.tester.Click("添加面板"); err != nil {
+	if err := h.tester.Click("项目文件"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	menuCard, ok := h.tester.Find("添加面板菜单")
-	if !ok {
-		t.Fatal("点击 + 后未弹出添加面板菜单")
-	}
-	assertNear(t, "添加面板菜单宽度", menuCard.W, kit.PopoverWidthDefault)
-	assertNear(t, "添加面板菜单左对齐 + 按钮", menuCard.X, addBtn.X)
-	assertNear(t, "添加面板菜单顶边距 + 按钮底边 8px", menuCard.Y, addBtn.Y+addBtn.H+kit.PopoverGap)
-
-	// 再点一次 + 按钮应直接关闭，不能被 PressedOutside 抢关后又重开。
-	if err := h.tester.Click("添加面板"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if h.app.Panels.PanelAddMenuOpen {
-		t.Fatal("再次点击 + 按钮应关闭添加面板菜单")
-	}
-
-	// 开始页上打开 + 菜单并用快捷键尾键 p 直接打开「项目文件」：原地替换开始页，不留空开始页。
-	if err := h.tester.Click("添加面板"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	h.tester.Key(0, ui.KeyP)
-	h.settle()
-	if h.app.Panels.PanelAddMenuOpen {
-		t.Fatal("尾键直达打开面板后应关闭添加面板菜单")
-	}
 	if len(h.app.Panels.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != state.PanelFiles {
-		t.Fatalf("从开始页通过 + 菜单打开项目文件应替换开始页：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
+		t.Fatalf("从开始页打开项目文件应原地替换开始页：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 
-	// 单实例「项目文件」已打开时，再开 + 菜单：按 p 无效，方向键跳过已置灰项，按 Enter 选中「终端」。
+	// 点击顶栏 + 按钮：直接新建并激活居中「开始」新标签页并自动聚焦搜索框；连点 + 不堆积重复开始页。
 	if err := h.tester.Click("添加面板"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	h.tester.Key(0, ui.KeyP)
-	h.tester.Frame()
-	if !h.app.Panels.PanelAddMenuOpen || len(h.app.Panels.PanelTabs) != 1 {
-		t.Fatalf("已打开的单实例项目文件在菜单里应不可重复打开：open=%v tabs=%d", h.app.Panels.PanelAddMenuOpen, len(h.app.Panels.PanelTabs))
+	if len(h.app.Panels.PanelTabs) != 2 || h.app.ActivePanelTab().Kind != state.PanelStart {
+		t.Fatalf("点击 + 应在右侧新建并激活开始新标签页：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
-	// Down -> Git(0)，再 Down -> 跳过已禁用的项目文件(1) 落到 终端(2)，按 Enter 打开终端 1。
-	h.tester.Key(0, ui.KeyDown)
-	h.tester.Frame()
-	if h.app.Panels.PanelAddMenuIdx != 0 {
-		t.Fatalf("第一次按 Down 应高亮 Git(0)，实际 %d", h.app.Panels.PanelAddMenuIdx)
+	if !h.app.Panels.StartPane.QueryHandle.Valid() || !h.app.Panels.StartPane.QueryHandle.Focused() {
+		t.Fatal("点击 + 打开开始新标签页后顶部搜索框应自动聚焦")
 	}
-	h.tester.Key(0, ui.KeyDown)
-	h.tester.Frame()
-	if h.app.Panels.PanelAddMenuIdx != 2 {
-		t.Fatalf("第二次按 Down 应跳过禁用的项目文件落到终端(2)，实际 %d", h.app.Panels.PanelAddMenuIdx)
-	}
-	h.tester.Key(0, ui.KeyEnter)
-	h.settle()
-	if h.app.Panels.PanelAddMenuOpen || len(h.app.Panels.PanelTabs) != 2 || h.app.ActivePanelTab().Kind != state.PanelTerminal {
-		t.Fatalf("按 Enter 应打开终端并关闭菜单：menuOpen=%v tabs=%d active=%+v", h.app.Panels.PanelAddMenuOpen, len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
-	}
-
-	// 再开 + 菜单按 Esc 关闭；再开按 g 直达 Git，焦点不会泄漏到终端里。
 	if err := h.tester.Click("添加面板"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	h.tester.Key(0, ui.KeyEscape)
-	h.settle()
-	if h.app.Panels.PanelAddMenuOpen {
-		t.Fatal("按 Escape 应关闭添加面板菜单")
+	if len(h.app.Panels.PanelTabs) != 2 {
+		t.Fatalf("已在开始页时重复点击 + 不应堆积多个空开始页：tabs=%d", len(h.app.Panels.PanelTabs))
 	}
 
+	// 在开始新标签页中点击「终端」：原地替换开始页并新增终端 1；再点 + 并选「Git」打开 Git。
+	if err := h.tester.Click("终端"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if len(h.app.Panels.PanelTabs) != 2 || h.app.ActivePanelTab().Kind != state.PanelTerminal {
+		t.Fatalf("从开始新标签页点击终端应原地替换为终端 1：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
+	}
 	if err := h.tester.Click("添加面板"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	h.tester.Key(0, ui.KeyR)
+	if err := h.tester.Click("Git"); err != nil {
+		t.Fatal(err)
+	}
 	h.settle()
-	if h.app.Panels.PanelAddMenuOpen || len(h.app.Panels.PanelTabs) != 3 || h.app.ActivePanelTab().Kind != state.PanelGit {
-		t.Fatalf("在添加面板菜单里按 r 应打开 Git：menuOpen=%v tabs=%d active=%+v", h.app.Panels.PanelAddMenuOpen, len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
+	if len(h.app.Panels.PanelTabs) != 3 || h.app.ActivePanelTab().Kind != state.PanelGit {
+		t.Fatalf("从开始新标签页点击 Git 应原地替换为 Git：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 
 	// 面板快捷键切关语义：当前就在 Git 上，按 ⇧⌘R 收起面板；再按 ⌘P 直接打开并切到项目文件；再按 ⌃` 切到终端；再按 ⌃` 收起。

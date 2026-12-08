@@ -380,8 +380,13 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	revealLabel := kit.PreferredEditorRevealLabel(m)
 	view := h.app.CurrentView()
 
-	// 1. 宽屏下点击顶栏开关：进入右侧并排栏，消息流与输入框同步让出右栏，且卡片底边外侧渲染出阴影。
+	// 1. 宽屏下点击顶栏开关：滚动容器保持全画布宽度（滚动条稳贴最右边缘绝不插进画布中间），
+	// 同时对话正文与底部输入框平滑向左避让右侧环境卡片不重叠，且卡片底边外侧渲染出阴影。
 	wideListClosed := view.SelQuote.ListRect.W
+	msgClosed, ok := h.tester.Find("检查环境卡片宽屏并排与窄屏悬浮切换")
+	if !ok {
+		t.Fatalf("宽屏关闭态找不到消息文本")
+	}
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
 		t.Fatalf("宽屏点击环境开关失败: %v", err)
 	}
@@ -394,11 +399,18 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 		t.Fatalf("宽屏并排态应显示 %q，画面=%q", revealLabel, h.tester.Texts())
 	}
 	wideListDocked := view.SelQuote.ListRect.W
-	if diff := (wideListClosed - wideListDocked) - envview.DockLaneWidth; math.Abs(float64(diff)) > 2 {
-		t.Fatalf("宽屏并排态消息流应精确让出右栏宽度 %.1f: closed=%.1f docked=%.1f", envview.DockLaneWidth, wideListClosed, wideListDocked)
+	if math.Abs(float64(wideListClosed-wideListDocked)) > 2 {
+		t.Fatalf("宽屏并排态滚动容器应保持全画布宽以确保滚动条紧贴最右缘: closed=%.1f docked=%.1f", wideListClosed, wideListDocked)
 	}
-	if view.SelQuote.ListRect.X+view.SelQuote.ListRect.W > dockedOpenIn.X {
-		t.Fatalf("宽屏并排态消息流不应与右侧卡片重叠: listRight=%.1f cardX=%.1f", view.SelQuote.ListRect.X+view.SelQuote.ListRect.W, dockedOpenIn.X)
+	msgDocked, ok := h.tester.Find("检查环境卡片宽屏并排与窄屏悬浮切换")
+	if !ok {
+		t.Fatalf("宽屏并排态找不到消息文本")
+	}
+	if msgDocked.X+msgDocked.W > dockedOpenIn.X {
+		t.Fatalf("宽屏并排态消息正文不应与右侧环境卡片重叠: msgRight=%.1f cardX=%.1f", msgDocked.X+msgDocked.W, dockedOpenIn.X)
+	}
+	if msgClosed.X-msgDocked.X < 60 {
+		t.Fatalf("宽屏并排态正文列应向左平移让出右栏空间: closedX=%.1f dockedX=%.1f", msgClosed.X, msgDocked.X)
 	}
 	assertCardBottomHasShadow(t, h, dockedOpenIn, "宽屏并排态")
 
@@ -491,21 +503,28 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 		t.Fatalf("回到宽屏后应依据 Prefs.Open=true 自动恢复并排显示: docked=%v texts=%q", h.app.Overlays.EnvCard.DockedActive, h.tester.Texts())
 	}
 
-	// 5. 关闭减弱动效验证宽屏开关时中间会话窗的平滑弹簧过渡（非单帧瞬跳）。
+	// 5. 关闭减弱动效验证宽屏开关时中间正文列的平滑弹簧过渡（非单帧瞬跳），同时滚动容器始终稳居全宽。
 	h.app.Prefs.ReduceMotion = "off"
 	h.app.Signals.Notify()
 	h.settle()
-	openListW := view.SelQuote.ListRect.W
+	findMsgX := func() float32 {
+		r, ok := h.tester.Find("检查环境卡片宽屏并排与窄屏悬浮切换")
+		if !ok {
+			t.Fatal("找不到平滑过渡参照消息")
+		}
+		return r.X
+	}
+	openMsgX := findMsgX()
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
 		t.Fatalf("关闭宽屏环境卡片测平滑过渡失败: %v", err)
 	}
 	h.tester.Advance(90 * time.Millisecond)
 	h.tester.Frame()
-	midCloseW := view.SelQuote.ListRect.W
+	midCloseX := findMsgX()
 	h.settle()
-	closedListW := view.SelQuote.ListRect.W
-	if !(midCloseW > openListW+20 && midCloseW < closedListW-20) {
-		t.Fatalf("宽屏关闭时消息流宽度应平滑舒展而非单帧瞬跳: open=%.1f mid90ms=%.1f closed=%.1f", openListW, midCloseW, closedListW)
+	closedMsgX := findMsgX()
+	if !(midCloseX > openMsgX+10 && midCloseX < closedMsgX-10) {
+		t.Fatalf("宽屏关闭时正文列位置应平滑舒展而非单帧瞬跳: openX=%.1f mid90ms=%.1f closedX=%.1f", openMsgX, midCloseX, closedMsgX)
 	}
 
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
@@ -513,11 +532,11 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	}
 	h.tester.Advance(90 * time.Millisecond)
 	h.tester.Frame()
-	midOpenW := view.SelQuote.ListRect.W
+	midOpenX := findMsgX()
 	h.settle()
-	reopenedW := view.SelQuote.ListRect.W
-	if !(midOpenW < closedListW-20 && midOpenW > reopenedW+20) {
-		t.Fatalf("宽屏打开时消息流宽度应平滑让位而非单帧瞬跳: closed=%.1f mid90ms=%.1f open=%.1f", closedListW, midOpenW, reopenedW)
+	reopenedX := findMsgX()
+	if !(midOpenX < closedMsgX-10 && midOpenX > reopenedX+10) {
+		t.Fatalf("宽屏打开时正文列位置应平滑让位而非单帧瞬跳: closedX=%.1f mid90ms=%.1f openX=%.1f", closedMsgX, midOpenX, reopenedX)
 	}
 }
 

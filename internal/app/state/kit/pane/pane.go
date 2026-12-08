@@ -112,9 +112,9 @@ func (p *ChatPane) EnsureComposerDockH() *ui.Signal[float32] {
 	return p.ComposerDockHSig
 }
 
-// SetComposerDockH 更新底部输入区实时高度（阈值 0.5px 防抖）。
+// SetComposerDockH 更新底部输入区实时高度（忽略未测量零值，阈值 0.5px 防抖）。
 func (p *ChatPane) SetComposerDockH(h float32) {
-	if p == nil || h < 0 {
+	if p == nil || h <= 0 {
 		return
 	}
 	sig := p.EnsureComposerDockH()
