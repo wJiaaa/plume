@@ -367,3 +367,16 @@ func (s *ComposerAutocompleteState) EnsureScroll() *ui.ScrollState {
 	}
 	return s.Scroll
 }
+
+// HasLoadingAttachments 报告当前草稿中是否仍有后台优化落盘中的异步附件，发送前须等待其就绪以免静默丢图。
+func (d *ComposerDraftState) HasLoadingAttachments() bool {
+	if d == nil {
+		return false
+	}
+	for i := range d.Attachments {
+		if d.Attachments[i].Loading {
+			return true
+		}
+	}
+	return false
+}

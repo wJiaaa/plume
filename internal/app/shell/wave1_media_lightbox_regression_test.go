@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +19,9 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/providers/magpie"
 )
 
 func makeWave1TestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -156,4 +159,87 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 		t.Fatalf("用户消息气泡应渲染出真实绿色图片缩略图而非灰框占位，greenPixels=%d", greenPixels)
 	}
 	_ = kit.DomainChat
+}
+
+func makeLargeNoisyPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	var x uint32 = 0x9e3779b9
+	for i := 0; i < len(img.Pix); i += 4 {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		img.Pix[i] = byte(x)
+		img.Pix[i+1] = byte(x >> 8)
+		img.Pix[i+2] = byte(x >> 16)
+		img.Pix[i+3] = 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestAsyncLargeImageAttachmentBlocksPrematureSendAndSendsOnceReady(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newHarness(t)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.setGateway(testGateway)
+	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
+		return staticEchoModel{reply: "已收到高清大图。"}
+	}
+
+	bigPNG := makeLargeNoisyPNG(t, 480, 320)
+	if len(bigPNG) <= deskmedia.AsyncImageThresholdBytes {
+		t.Fatalf("测试大图体积应大于异步阈值 %d，实际 %d", deskmedia.AsyncImageThresholdBytes, len(bigPNG))
+	}
+	h.app.Host.ReadClipboardImage = func() []byte { return bigPNG }
+
+	if err := h.tester.Focus("消息"); err != nil {
+		t.Fatalf("聚焦输入框失败: %v", err)
+	}
+	h.tester.Frame()
+
+	if !h.app.sessions.TryPasteClipboardImage() {
+		t.Fatal("粘贴高清大图失败")
+	}
+	if len(h.app.Composer.Attachments) != 1 || !h.app.Composer.Attachments[0].Loading {
+		t.Fatalf("超过阈值的高清大图必须异步占位加载，got=%+v", h.app.Composer.Attachments)
+	}
+	typeComposerRunes(h.tester, "看下大图")
+	h.tester.Frame()
+
+	// 大图后台落盘未完成期间按发送不得静默丢图或残留裸【图片 1】。
+	h.app.turns.SubmitComposer(h.app.Composer.Input, false, func(s string) {
+		h.app.Composer.ComposerField.SetMarkdown(s, &h.app.Composer.Input)
+	})
+	if h.app.CurrentView() != nil {
+		t.Fatal("异步图片附件仍在 Loading 时不应提前发出丢图消息")
+	}
+
+	h.applyUntil("等待高清大图异步落盘完成", func() bool {
+		return len(h.app.Composer.Attachments) == 1 && !h.app.Composer.Attachments[0].Loading && h.app.Composer.Attachments[0].MediaPath != ""
+	})
+	h.settle()
+
+	h.app.turns.SubmitComposer(h.app.Composer.Input, false, func(s string) {
+		h.app.Composer.ComposerField.SetMarkdown(s, &h.app.Composer.Input)
+	})
+	h.applyUntil("等待高清大图消息回合完成", func() bool {
+		v := h.app.CurrentView()
+		return v != nil && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[1].Done
+	})
+	h.settle()
+
+	v := h.app.CurrentView()
+	if len(v.Messages[0].Images) != 1 || v.Messages[0].Images[0].Path == "" {
+		t.Fatalf("发送后的用户消息应完整携带 1 张落盘大图，got=%+v", v.Messages[0].Images)
+	}
+	for _, txt := range h.tester.Texts() {
+		if strings.Contains(txt, "看下大图") && strings.Contains(txt, "【图片 1】") {
+			t.Fatalf("发送后气泡不应残留裸方括号图片文本: %q", txt)
+		}
+	}
 }

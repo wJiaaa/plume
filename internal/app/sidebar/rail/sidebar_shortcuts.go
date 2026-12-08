@@ -97,7 +97,7 @@ func (a *view) buildSidebarChatTopSubZone(p theme.Palette, keyPrefix string) {
 	}
 
 	ui.Column().Key(keyPrefix+"sidebar-top-zone").Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10, 4, 10),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 10, 4, 10),
 	).Children(func() {
 		a.newChatRow(p)
 

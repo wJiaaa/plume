@@ -156,7 +156,11 @@ func applyPrewarmedBitmaps(a *state.App, prewarmed map[string]*ui.Bitmap) {
 	a.Composer.MediaBitmaps.Bump()
 }
 
-// IsLikelyRasterImageFile 在零读盘前提下通过扩展名与体积判断是否为待异步接入的栅格图片。
+// AsyncImageThresholdBytes 区分轻量小图与高清大图：<=256 KiB 在主线程快速无损落盘（<1ms 且缩略图仍走后台池，无加载态闪烁）；
+// 超过该阈值的高清截图/相机原图走非阻塞异步管线，0ms 插入加载占位芯片，避免阻塞 UI 渲染线程。
+const AsyncImageThresholdBytes = 256 * 1024
+
+// IsLikelyRasterImageFile 在零读盘前提下通过扩展名判断是否为栅格图片。
 func IsLikelyRasterImageFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
 	switch ext {
@@ -165,4 +169,13 @@ func IsLikelyRasterImageFile(path string) bool {
 	default:
 		return false
 	}
+}
+
+// ShouldAttachImageFileAsync 在零全量读盘前提下仅通过扩展名与文件体积决定是否启用异步大图接入管线。
+func ShouldAttachImageFileAsync(path string) bool {
+	if !IsLikelyRasterImageFile(path) {
+		return false
+	}
+	info, err := os.Stat(filepath.Clean(path))
+	return err == nil && !info.IsDir() && info.Size() > AsyncImageThresholdBytes
 }

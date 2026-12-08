@@ -162,7 +162,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		return
 	}
 	raw := pc.draft.Input
-	if strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 {
+	if (strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0) || pc.draft.HasLoadingAttachments() {
 		return
 	}
 	clearDraft := func() {

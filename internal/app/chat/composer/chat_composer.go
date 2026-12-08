@@ -132,7 +132,7 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 		sv, trimmed := currentView(), strings.TrimSpace(inputSig.Get())
 		hasPayload := trimmed != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
 		popoutReady := !isPopout || (sv != nil && !sv.Disposed && !sv.Truncating)
-		return !pc.cp.Child.ComposerDisabled && (kit.IsOfflineExecutableCommand(trimmed) || ((sv == nil || !sv.Loading) && popoutReady && hasModelFn() && a.RT != nil && a.RT.Agent != nil && hasPayload))
+		return !pc.cp.Child.ComposerDisabled && !pc.draft.HasLoadingAttachments() && (kit.IsOfflineExecutableCommand(trimmed) || ((sv == nil || !sv.Loading) && popoutReady && hasModelFn() && a.RT != nil && a.RT.Agent != nil && hasPayload))
 	}
 	inputFocusedSig, cardHoveredSig := ui.NewSignal(false), ui.NewSignal(false)
 

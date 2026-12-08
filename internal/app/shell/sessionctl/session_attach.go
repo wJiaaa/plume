@@ -63,7 +63,7 @@ func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
 	var added []state.PendingAttachment
 	var asyncImgFiles []struct{ id, path string }
 	for _, p := range paths {
-		if a.RT.HasDispatch() && deskmedia.IsLikelyRasterImageFile(p) {
+		if a.RT.HasDispatch() && deskmedia.ShouldAttachImageFileAsync(p) {
 			ph := deskmedia.PreparePendingImagePlaceholder(a, "", p)
 			added = append(added, ph)
 			asyncImgFiles = append(asyncImgFiles, struct{ id, path string }{ph.Id, p})
@@ -166,7 +166,7 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	if a.RT.HasDispatch() {
+	if a.RT.HasDispatch() && len(raw) > deskmedia.AsyncImageThresholdBytes {
 		ph := deskmedia.PreparePendingImagePlaceholder(a, "", "")
 		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []state.PendingAttachment{ph}, "")
 		if cp != nil && (cp.IsChild() || cp.IsPopout()) {

@@ -61,7 +61,7 @@ func (a *view) buildSidebarTopNavOnly(p theme.Palette, keyPrefix string, availW 
 	}
 	reduced := p.Reduced || a.ReduceMotion()
 	ui.Column().Key(keyPrefix+"sidebar-topnav-frame").Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10, 0, 10),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10),
 	).Children(func() { a.buildSidebarTopNavBar(p, keyPrefix, availW, reduced) })
 }
 
