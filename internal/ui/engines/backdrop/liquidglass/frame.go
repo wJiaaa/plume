@@ -4,20 +4,20 @@ package liquidglass
 import (
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"plume/internal/ui/tokens/theme"
 )
 
 // Palette 直接承接 Plume 当前 theme.Palette，确保引导页与主工作台 100% 视觉同源，零割裂感。
 type Palette struct {
-	Background ui.Color // 直接复用 p.Shell
-	Ink        ui.Color // 直接复用 p.Ink
-	InkMuted   ui.Color // 直接复用 p.InkMuted
-	BorderHi   ui.Color // 滑块软渲染描边
-	TrackBed   ui.Color // 滑块胶囊柔和底槽
-	ThumbTint  ui.Color // 液态玻璃圆球静置磨砂底色
-	Brand      ui.Color // #3291FF 确认态液态亮蓝
+	Background s.Color // 直接复用 p.Shell
+	Ink        s.Color // 直接复用 p.Ink
+	InkMuted   s.Color // 直接复用 p.InkMuted
+	BorderHi   s.Color // 滑块软渲染描边
+	TrackBed   s.Color // 滑块胶囊柔和底槽
+	ThumbTint  s.Color // 液态玻璃圆球静置磨砂底色
+	Brand      s.Color // #3291FF 确认态液态亮蓝
 	DarkMix    float32
 }
 
@@ -29,8 +29,8 @@ func ResolvePalette(p theme.Palette) Palette {
 		Ink:        p.Ink,
 		InkMuted:   p.InkMuted,
 		BorderHi:   p.Line,
-		TrackBed:   MixColor(ui.Color{R: 0, G: 0, B: 0, A: 16}, ui.Color{R: 255, G: 255, B: 255, A: 24}, dm),
-		ThumbTint:  MixColor(ui.RGB(255, 255, 255), ui.RGB(46, 48, 54), dm),
+		TrackBed:   MixColor(s.RGBA(0, 0, 0, 16.0/255.0), s.RGBA(255, 255, 255, 24.0/255.0), dm),
+		ThumbTint:  MixColor(s.RGB(255, 255, 255), s.RGB(46, 48, 54), dm),
 		Brand:      BrandBlue,
 		DarkMix:    dm,
 	}

@@ -1,21 +1,15 @@
-// view_link_tip.go 负责 Markdown 链接悬停提示的底部默认定位、跨行行带对齐与文件签出口条避让。
+// view_link_tip.go 负责 Markdown 链接悬停提示的底部默认定位、跨行行带对齐、文件签出口条避让与链接解析器响应。
 package markdown
 
 import (
 	"math"
+	"slices"
+	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
-
-type linkTipAnchorKey struct{}
-
-type linkTipAnchorState struct {
-	active  bool
-	x, y    float32
-	rowTop  float32
-	rowBot  float32
-	wrapped bool
-}
 
 type linkTipAnchor struct {
 	wrapped   bool
@@ -41,18 +35,18 @@ func LinkRowBounds(bounds ui.Rect, lineH, localY float32) (rowTop, rowBottom flo
 	return float32(row) * rowH, float32(row+1) * rowH, true
 }
 
-func (st *viewState) linkLineHeight(c *ui.Context, pc *piece) float32 {
+func (st *viewState) linkLineHeight(list []ui.Span) float32 {
 	size := st.th.FontSize
-	if pc != nil {
-		for i := range pc.Spans {
-			if pc.Spans[i].ObjectWidth == 0 && pc.Spans[i].Size > 0 {
-				size = pc.Spans[i].Size
+	for i := range list {
+		if list[i].ObjectWidth == 0 {
+			if fs := style.Resolve(list[i].Style).FontSize(); fs > 0 {
+				size = fs
 				break
 			}
 		}
 	}
 	if size <= 0 {
-		size = c.Theme().FontSize
+		size = st.c.Theme().FontSize
 	}
 	lh := st.th.LineHeight
 	if lh <= 0 {
@@ -61,67 +55,82 @@ func (st *viewState) linkLineHeight(c *ui.Context, pc *piece) float32 {
 	return size * lh
 }
 
-// showLinkTooltip 在链接旁显示路径或地址提示（默认放底部以对齐 Electron 版），
-// 对跨行链接按悬停所在行与片段对齐，并在文件签出口条已显示时优先放到相反一侧或避让出口条高度。
-func showLinkTooltip(c *ui.Context, l ui.Element, text string, lineH float32, bar FileActionPlacement) {
-	l.Description(text)
-	anchor := resolveLinkTipAnchor(l, lineH, bar)
-	t := c.Theme()
-	gap := t.Space(1.5)
-	fill, fg := tooltipInverseColors(t)
-	ui.TooltipBase(c, l, func(tip ui.Element) {
-		tip.MaxWidth(t.Space(80)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Space(1.25)).
-			Background(fill).TextColor(fg).FontSize(t.FontSize - 1)
-		tip.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
-		tip.Children(func() { ui.Text(c, text) })
-		attachLinkTooltip(c, tip, l, gap, bar, anchor)
+// bindLinkTooltip 为链接挂载悬停提示或自定义 Preview；默认使用 Plume 底部气泡并在跨行或存在文件签出口条时精确对齐避让。
+func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) {
+	ui.TooltipBase(el, row.tip, func(tip ui.Element) {
+		if row.link.file == nil && st.o.Preview != nil && row.link.live {
+			if fill := st.o.Preview(row.link.dest); fill != nil {
+				fill(tip)
+				return
+			}
+		}
+		text := row.tip.Peek()
+		if text == "" {
+			return
+		}
+		bar := row.bar
+		if bar.Resolve != nil {
+			bar = bar.Resolve()
+		}
+		t := st.c.Theme()
+		gap := t.Space(1.5)
+		fill, fg := tooltipInverseColors(t)
+		bounds := el.Bounds()
+		anchor := resolveLinkTipAnchor(bounds, r, row.link.lineH, bar)
+		win := st.c.Size().Peek()
+		padY, padX := t.Space(1.25), t.Space(2)
+		maxW := t.Space(80)
+		fontSize := t.FontSize - 1
+		lay := st.c.ShapeText(text, style.FontSize(fontSize), maxW-2*padX)
+		tipW := min(maxW, lay.Width+2*padX+1)
+		tipH := lay.Height + 2*padY
+		left, top := computeLinkTipPos(bounds, win, tipW, tipH, gap, bar, anchor)
+		// 将 TooltipBase 默认浮层置零占位，由全窗口 Overlay 精确承接底部/跨行/避让定位。
+		tip.Style(style.Width(0), style.Height(0)).AccessHidden(true)
+		ui.Box()
+		ui.Overlay(func() {
+			ui.Box().Style(
+				style.Position(style.Absolute), style.Left(left), style.Top(top),
+				style.MaxWidth(maxW), style.Padding(padY, padX), style.Radius(t.Space(1.25)),
+				style.Background(fill), style.TextColor(fg), style.FontSize(fontSize),
+				style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
+			).PassThrough(true).Role(ui.RoleTooltip).Children(func() {
+				ui.Text(text)
+			})
+		})
 	})
 }
 
-func resolveLinkTipAnchor(l ui.Element, lineH float32, bar FileActionPlacement) linkTipAnchor {
-	bounds := l.Bounds()
+func resolveLinkTipAnchor(bounds ui.Rect, r *blockRow, lineH float32, bar FileActionPlacement) linkTipAnchor {
 	if bar.Clearance > 0 {
 		rowTop, rowBottom := bar.RowTop, bar.RowBottom
 		if !bar.Wrapped {
 			rowTop, rowBottom = 0, bounds.H
 		}
-		return linkTipAnchor{
-			wrapped:   bar.Wrapped,
-			rowTop:    rowTop,
-			rowBottom: rowBottom,
-			anchorX:   bar.AnchorX,
-		}
+		return linkTipAnchor{wrapped: bar.Wrapped, rowTop: rowTop, rowBottom: rowBottom, anchorX: bar.AnchorX}
 	}
 	if bounds.H <= 0 || lineH <= 0 || bounds.H <= lineH*1.45 {
 		return linkTipAnchor{rowBottom: bounds.H}
 	}
-	// 仅对实际跨行的普通链接跟踪悬停坐标，避免 99% 单行链接额外开启指针追踪。
-	st := ui.Local(l, linkTipAnchorKey{}, func() linkTipAnchorState { return linkTipAnchorState{} })
-	if l.Hovered() {
-		px, py, _ := l.PointerPosition()
-		if !st.active || py < st.rowTop || py >= st.rowBot {
-			rt, rb, wrapped := LinkRowBounds(bounds, lineH, py)
-			st.active, st.x, st.y, st.rowTop, st.rowBot, st.wrapped = true, px, py, rt, rb, wrapped
-		}
-		return linkTipAnchor{wrapped: st.wrapped, rowTop: st.rowTop, rowBottom: st.rowBot, anchorX: st.x}
+	var localX, localY float32
+	if r != nil && r.hasPtr && r.textEl.Valid() {
+		tb := r.textEl.Bounds()
+		localX = (tb.X + r.ptrX) - bounds.X
+		localY = (tb.Y + r.ptrY) - bounds.Y
 	}
-	st.active = false
-	rt, rb, wrapped := LinkRowBounds(bounds, lineH, 0)
-	return linkTipAnchor{wrapped: wrapped, rowTop: rt, rowBottom: rb, anchorX: 0}
+	rt, rb, wrapped := LinkRowBounds(bounds, lineH, localY)
+	return linkTipAnchor{wrapped: wrapped, rowTop: rt, rowBottom: rb, anchorX: localX}
 }
 
-func attachLinkTooltip(c *ui.Context, tip, l ui.Element, gap float32, bar FileActionPlacement, anchor linkTipAnchor) {
-	t := c.Theme()
-	bounds := l.Bounds()
-	_, winH := c.Size()
-	minRoom := t.FontSize*1.5 + t.Space(4) + gap
+func computeLinkTipPos(bounds ui.Rect, win ui.Size, tipW, tipH, gap float32, bar FileActionPlacement, anchor linkTipAnchor) (left, top float32) {
+	const margin float32 = 4
+	minRoom := tipH + gap
 	rowTop, rowBottom := float32(0), bounds.H
 	if anchor.wrapped {
 		rowTop, rowBottom = anchor.rowTop, anchor.rowBottom
 	}
 	spaceAbove := bounds.Y + rowTop
-	spaceBelow := winH - (bounds.Y + rowBottom)
-
+	spaceBelow := win.Height - (bounds.Y + rowBottom)
 	placeAbove := false
 	dist := gap
 	if bar.Clearance > 0 {
@@ -135,71 +144,214 @@ func attachLinkTooltip(c *ui.Context, tip, l ui.Element, gap float32, bar FileAc
 			placeAbove = true
 			dist = bar.Clearance + gap
 		}
+	} else if spaceBelow < minRoom && spaceAbove > spaceBelow {
+		placeAbove = true
 	}
-
-	if !anchor.wrapped {
-		if placeAbove {
-			tip.AttachTo(l, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, dist, 0)
-			return
-		}
-		tip.AttachTo(l, ui.AnchorBottom, ui.AnchorTop).Margin(dist, 0, 0, 0)
-		return
-	}
-
-	attachWrappedLinkTooltip(tip, l, bounds, anchor, placeAbove, dist, minRoom)
-}
-
-func attachWrappedLinkTooltip(tip, l ui.Element, bounds ui.Rect, anchor linkTipAnchor, placeAbove bool, dist, minRoom float32) {
-	rightSide := anchor.anchorX > bounds.W/2
-	var leftM, rightM float32
-	if rightSide {
-		rightM = max(float32(0), bounds.W-anchor.anchorX-60)
-	} else {
-		leftM = max(float32(0), anchor.anchorX-60)
-	}
-
 	if placeAbove {
-		at, self := ui.AnchorTopLeft, ui.AnchorBottomLeft
-		if rightSide {
-			at, self = ui.AnchorTopRight, ui.AnchorBottomRight
-		}
-		if anchor.rowTop > 0 && bounds.Y < minRoom+dist {
-			offY := anchor.rowTop - dist
-			tip.AttachTo(l, at, self).Margin(max(float32(0), offY), rightM, max(float32(0), -offY), leftM)
-			return
-		}
-		tip.AttachTo(l, at, self).Margin(0, rightM, dist, leftM)
-		if anchor.rowTop > 0 {
-			tip.Top(anchor.rowTop)
-		}
-		return
+		top = bounds.Y + rowTop - dist - tipH
+	} else {
+		top = bounds.Y + rowBottom + dist
 	}
-
-	// 放在命中的最后一行下方：直接锚在 AnchorBottom*，即使首行已滚出视口顶部也保持精准。
-	if bounds.H-anchor.rowBottom <= 1 {
-		at, self := ui.AnchorBottomLeft, ui.AnchorTopLeft
-		if rightSide {
-			at, self = ui.AnchorBottomRight, ui.AnchorTopRight
+	if win.Height > 0 {
+		top = max(margin, min(top, win.Height-tipH-margin))
+	}
+	if anchor.wrapped {
+		if anchor.anchorX > bounds.W/2 {
+			left = bounds.X + anchor.anchorX + 60 - tipW
+		} else {
+			left = bounds.X + max(float32(0), anchor.anchorX-60)
 		}
-		tip.AttachTo(l, at, self).Margin(dist, rightM, 0, leftM)
-		return
+	} else {
+		left = bounds.X + (bounds.W-tipW)/2
 	}
-
-	// 放在跨行链接较早一行下方：用同向顶锚加 Top 偏移，避免 AttachTo 压缩 roomAlong 或错误翻转。
-	at, self := ui.AnchorTopLeft, ui.AnchorTopLeft
-	if rightSide {
-		at, self = ui.AnchorTopRight, ui.AnchorTopRight
+	if win.Width > 0 {
+		left = max(margin, min(left, win.Width-tipW-margin))
 	}
-	tip.AttachTo(l, at, self).Margin(0, rightM, 0, leftM).Top(anchor.rowBottom + dist)
+	return left, top
 }
 
-func tooltipInverseColors(t *ui.Theme) (fill, text ui.Color) {
+func tooltipInverseColors(t *ui.Theme) (fill, text style.Color) {
 	fill, text = t.Inverse, t.InverseText
-	if fill == ui.Transparent {
+	if !fill.IsSet() || fill == style.Transparent {
 		fill = t.Text
 	}
-	if text == ui.Transparent {
+	if !text.IsSet() || text == style.Transparent {
 		text = t.Background
 	}
 	return fill, text
+}
+
+func (o *Options) resolvers() uint8 {
+	var r uint8
+	if o.Resolve != nil {
+		r |= 1
+	}
+	if o.CodeLink != nil {
+		r |= 2
+	}
+	return r
+}
+
+func (o *Options) resolveInline(in parser.Inline) (string, bool) {
+	switch in.Kind {
+	case parser.Mention, parser.Reference:
+		if o.Resolve != nil {
+			return o.Resolve(in)
+		}
+	case parser.Code:
+		if o.CodeLink != nil {
+			return o.CodeLink(in.Text)
+		}
+	}
+	return "", false
+}
+
+func (o *Options) linkColor(dest string) Color {
+	if o.LinkColor == nil || dest == "" {
+		return Color{}
+	}
+	if c, ok := o.LinkColor(dest); ok && c.IsSet() && c.A > 0 {
+		return c
+	}
+	return Color{}
+}
+
+func (o *Options) readResolveMeta() (uint64, string, bool) {
+	var rev uint64
+	var scope string
+	tracked := false
+	if o.ResolveRevision != nil {
+		rev = o.ResolveRevision()
+		tracked = true
+	}
+	if o.ResolveScope != nil {
+		scope = o.ResolveScope()
+		tracked = true
+	}
+	return rev, scope, tracked
+}
+
+func (o *Options) readLinkIconRev() uint64 {
+	if o.LinkIconRevision != nil {
+		return o.LinkIconRevision()
+	}
+	return 0
+}
+
+func (st *viewState) snapshotResolvers() {
+	rev, scope, _ := st.o.readResolveMeta()
+	st.lastResolveRev, st.lastResolveScope, st.lastResolvers = rev, scope, st.o.resolvers()
+	st.lastLinkIconRev, st.lastImageRev = st.o.readLinkIconRev(), st.o.imageRevision.Load()
+}
+
+// followResolvers 订阅 Resolve/CodeLink/LinkColor/LinkIconRevision 读取到的信号，变更时仅唤醒本视图增量重算。
+func (st *viewState) followResolvers() {
+	o := st.o
+	if o.LinkColor == nil && o.resolvers() == 0 && o.ResolveRevision == nil && o.ResolveScope == nil && o.LinkIconRevision == nil {
+		return
+	}
+	st.synced = ui.NewSignal(st.pass)
+	ui.Effect(func() {
+		st.synced.Get()
+		changed := o.LinkIconRevision != nil && o.LinkIconRevision() != st.lastLinkIconRev
+		rev, scope, tracked := o.readResolveMeta()
+		if tracked && (rev != st.lastResolveRev || scope != st.lastResolveScope || o.resolvers() != st.lastResolvers) {
+			changed = true
+		}
+		if !changed && (!tracked || o.LinkColor != nil) {
+			for _, t := range st.texts {
+				if t.r.built && !st.sameResolved(t.j, t.r) {
+					changed = true
+					break
+				}
+			}
+		}
+		if changed {
+			ui.Untrack(func() struct{} {
+				st.tick.Update(func(n int) int { return n + 1 })
+				return struct{}{}
+			})
+		}
+	})
+}
+
+func (st *viewState) sameResolved(i int, r *blockRow) bool {
+	if st.o.LinkColor != nil && r.pieces != nil {
+		for _, pc := range r.pieces.Peek() {
+			if pc.kind&pieceLink != 0 && pc.link.live && pc.link.note == "" && st.o.linkColor(pc.link.dest) != pc.link.color {
+				return false
+			}
+		}
+	}
+	p := &r.para
+	if len(p.Refs) == 0 {
+		return true
+	}
+	if st.o.resolvers() != p.Resolvers {
+		return false
+	}
+	if p.Resolvers == 0 {
+		return true
+	}
+	in := st.doc.Inlines(i)
+	for k, x := range p.Refs {
+		dest, ok := st.o.resolveInline(in[x])
+		if !ok {
+			dest = ""
+		}
+		if dest != p.Resolved[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameSpan(a, b ui.Span) bool {
+	return a.Text == b.Text && a.Style == b.Style &&
+		a.ObjectWidth == b.ObjectWidth && a.ObjectHeight == b.ObjectHeight && a.ObjectDescent == b.ObjectDescent
+}
+
+func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
+	for at := start; at < end && at < len(inlines); at = inlines[at].Next {
+		if inlines[at].Kind == parser.Image {
+			return true
+		}
+	}
+	return false
+}
+
+func fileLinkSpans(list []ui.Span, label, line string) []ui.Span {
+	if label == "" {
+		return list
+	}
+	out := slices.Clone(list)
+	for i := range out {
+		if out[i].ObjectWidth > 0 || strings.Trim(out[i].Text, string(linkIconJoiner)) == "" {
+			continue
+		}
+		out[i].Text = label + line
+		for j := i + 1; j < len(out); j++ {
+			if out[j].ObjectWidth == 0 && !strings.Contains(out[j].Text, string(linkIconJoiner)) {
+				out[j].Text = ""
+			}
+		}
+		return out
+	}
+	return list
+}
+
+func paraPlainText(p *para) string {
+	n := 0
+	for i := range p.Pieces {
+		for _, sp := range p.Pieces[i].Spans {
+			n += len(sp.Text)
+		}
+	}
+	b := make([]byte, 0, n)
+	for i := range p.Pieces {
+		for _, sp := range p.Pieces[i].Spans {
+			b = append(b, sp.Text...)
+		}
+	}
+	return string(b)
 }

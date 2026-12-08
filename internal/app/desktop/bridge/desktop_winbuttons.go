@@ -4,11 +4,13 @@ package bridge
 import (
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -66,67 +68,84 @@ func (a *view) toggleSidebarClean() {
 		a.SessionList.ProjDrag = state.SidebarProjectDragState{}
 		a.SessionList.SessDrag = state.SidebarSessionDragState{}
 	}
+	a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
 }
 
 // buildWindowsCaptionButtons 仅在 Windows 顶带右侧绘制最小化、最大化/还原、关闭三枚按钮；
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
-func (a *view) buildWindowsCaptionButtons(c *ui.Context, p theme.Palette, h float32) {
-	a.buildWindowsCaptionButtonsFor(c, p, h, "win", a.hasModalBackdropOpen(),
+func (a *view) buildWindowsCaptionButtons(p theme.Palette, h float32) {
+	a.buildWindowsCaptionButtonsFor(p, h, "win", a.hasModalBackdropOpen(),
 		a.Host.MinimizeMainWindow, a.Host.ToggleMaximizeMainWindow, a.Host.CloseMainWindow)
 }
 
 func (a *view) buildWindowsCaptionButtonsFor(
-	c *ui.Context, p theme.Palette, h float32, keyPrefix string, dimmed bool,
+	p theme.Palette, h float32, keyPrefix string, dimmed bool,
 	onMin, onMax, onClose func(),
 ) {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	m := locales.In(c.Locale())
+	a.buildWindowsCaptionButtonsContent(p, h, keyPrefix, dimmed, onMin, onMax, onClose)
+}
+
+func (a *view) buildWindowsCaptionButtonsContent(
+	p theme.Palette, h float32, keyPrefix string, dimmed bool,
+	onMin, onMax, onClose func(),
+) {
+	m := locales.In(ui.Current().Locale())
 	alpha := float32(1)
 	if dimmed {
 		alpha = kit.LerpFloat32(0.6, 0.5, p.DarkMix)
 	}
-	ui.Row(c.Key(keyPrefix + "-caption-buttons")).Height(h).Shrink(0).AlignItems(ui.Stretch).Opacity(alpha).Children(func() {
-		a.winCaptionBtn(c, keyPrefix+"-btn-min", m.WindowMinimizeLabel(), icons.Minus, false, false, p, func() {
-			if onMin != nil {
-				onMin()
-			}
+	ui.Row().Key(keyPrefix+"-caption-buttons").
+		Style(s.Height(h), s.NoShrink(true), s.Align(s.Stretch), s.Opacity(alpha)).
+		Children(func() {
+			a.winCaptionBtn(keyPrefix+"-btn-min", m.WindowMinimizeLabel(), icons.Minus, false, false, p, func() {
+				if onMin != nil {
+					onMin()
+				}
+			})
+			a.winCaptionBtn(keyPrefix+"-btn-max", m.WindowMaximizeLabel(), icons.Maximize2, false, true, p, func() {
+				if onMax != nil {
+					onMax()
+				}
+			})
+			a.winCaptionBtn(keyPrefix+"-btn-close", m.WindowCloseLabel(), icons.Close, true, false, p, func() {
+				if onClose != nil {
+					onClose()
+				}
+			})
 		})
-		a.winCaptionBtn(c, keyPrefix+"-btn-max", m.WindowMaximizeLabel(), icons.Maximize2, false, true, p, func() {
-			if onMax != nil {
-				onMax()
-			}
-		})
-		a.winCaptionBtn(c, keyPrefix+"-btn-close", m.WindowCloseLabel(), icons.Close, true, false, p, func() {
-			if onClose != nil {
-				onClose()
-			}
-		})
-	})
 }
 
-func (a *view) winCaptionBtn(c *ui.Context, key, label string, icon *ui.SVG, danger, maximize bool, p theme.Palette, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Width(44).FillHeight().Center().
-		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
+func (a *view) winCaptionBtn(key, label string, icon *ui.SVG, danger, maximize bool, p theme.Palette, onClick func()) {
+	hoverBg, hoverFg := p.CardHover, p.Ink
+	if danger {
+		hoverBg = p.Danger
+		hoverFg = s.RGB(255, 255, 255)
+	}
+	reduced := p.Reduced || (a.App != nil && a.ReduceMotion())
+	btn := ui.ButtonBase().Key(key).
+		Label(label).
+		Tooltip(label).
+		Style(
+			s.Width(44), s.Height(s.Fill),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.Background(s.Transparent),
+			s.TextColor(p.InkMuted),
+			s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+		)
+	btn.Group()
 	if maximize {
 		btn.MaximizeButton()
 	}
-	bg := ui.Transparent
-	fg := p.InkMuted
-	if btn.Hovered() {
-		if danger {
-			bg = p.Danger
-			fg = ui.RGB(255, 255, 255)
-		} else {
-			bg = p.CardHover
-			fg = p.Ink
-		}
-	}
-	p.Hover(btn.Background(bg)).Children(func() {
-		ui.Icon(c, icon).Size(12.5, 12.5).TextColor(fg)
+	p.Hover(btn).Children(func() {
+		action.AnimatedIconGroup(key+"-ico", icon, 12.5, s.Color{}, reduced)
 	})
-	btn.OnClick(onClick)
+	if onClick != nil {
+		btn.OnClick(onClick)
+	}
 }
 
 // bindPopoutWindowCaptionActions 为独立弹出窗口按可选接口绑定 Windows 自绘三钮回调，零破坏测试替身。

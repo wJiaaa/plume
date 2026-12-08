@@ -2,10 +2,10 @@
 package sessions
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -35,11 +35,15 @@ func computeHoverCardPosition(anchor ui.Rect, cardW, cardH, winW, winH, topInset
 	return x, y
 }
 
-func hoverCardEnterTransition() ui.ElementTransition {
-	return ui.ElementTransition{
-		Duration: motion.DurationSmall,
-		Ease:     motion.EaseOutStrong,
-		Enter:    &ui.Motion{X: -4, Opacity: 0},
+func hoverCardEnterTransition() motion.Spec {
+	return motion.Spec{
+		Transition: ui.Transition{
+			Animation: ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong},
+			Opacity:   true,
+			Pose:      true,
+		},
+		Enter:    s.Of(s.X(-4), s.Opacity(0)),
+		HasEnter: true,
 	}
 }
 
@@ -62,7 +66,6 @@ func uniqueProjectFolders(proj project.Project) []string {
 
 // buildProjectHoverCard 渲染对齐旧版 ProjectCard.tsx 的项目悬停卡，不挂嵌套 Tooltip。
 func (a *view) buildProjectHoverCard(
-	c *ui.Context,
 	proj project.Project,
 	count int,
 	anchor ui.Rect,
@@ -70,50 +73,51 @@ func (a *view) buildProjectHoverCard(
 	topInset float32,
 	p theme.Palette,
 ) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
 	folders := uniqueProjectFolders(proj)
-	winW, winH := c.Size()
+	winSz := c.Size().Get()
 	estH := a.SessionList.HoverCard.MeasuredH
 	if estH <= 0 {
 		estH = float32(72 + len(folders)*20)
 	}
-	x, y := computeHoverCardPosition(anchor, projectCardMaxWidth, estH, winW, winH, topInset)
+	x, y := computeHoverCardPosition(anchor, projectCardMaxWidth, estH, winSz.Width, winSz.Height, topInset)
 
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("sidebar-project-card-"+proj.ID)).Absolute().Left(x).Top(y).
-			MinWidth(projectCardMinWidth).MaxWidth(projectCardMaxWidth).Padding(10, 12).
-			Radius(p.RCard).Background(p.Float).Border(1, p.LineFloat).Clip().IgnoreInput(true)
-		p.ApplyPopoverShadow(card)
-		p.Motion(card, hoverCardEnterTransition())
-		targetOpacity := float32(1)
+	ui.Overlay(func() {
+		attrs := []s.Attr{
+			s.Position(s.Absolute), s.Left(x), s.Top(y),
+			s.MinWidth(projectCardMinWidth), s.MaxWidth(projectCardMaxWidth),
+			s.Padding(10, 12), s.Radius(p.RCard), s.Background(p.Float),
+			s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
+		}
 		if leaving {
-			targetOpacity = 0
+			attrs = append(attrs, s.Opacity(0))
 		}
-		alpha := anim.AnimateToOrJump(card, "card-alpha", targetOpacity, ui.Animation{
-			Duration: HoverCardLeaveDuration,
-			Ease:     motion.EaseOutStrong,
-		}, reduced)
-		if alpha < 1 {
-			card.Opacity(alpha)
+		card := ui.Column().Key("sidebar-project-card-" + proj.ID).Style(attrs...).IgnoreInput(true)
+		p.ApplyPopoverShadow(card)
+		if !reduced {
+			p.Motion(card, hoverCardEnterTransition())
 		}
-		if b := card.Bounds(); b.H > 0 {
-			a.SessionList.HoverCard.MeasuredH = b.H
-		}
+		ui.Watch(card.Size().Get, func(sz, _ ui.Size) {
+			if sz.Height > 0 {
+				a.SessionList.HoverCard.MeasuredH = sz.Height
+			}
+		})
 
 		card.Children(func() {
-			ui.Text(c, proj.Name).FontSize(14).TextColor(p.Ink).SingleLine()
-			ui.Row(c).Margin(4, 0, 0, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icons.MessageSquare).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
-				ui.Text(c, m.ProjectCardChats(count)).FontSize(13).TextColor(p.InkMuted).SingleLine()
+			ui.Text(proj.Name).Style(s.FontSize(14), s.TextColor(p.Ink), s.SingleLine(true))
+			ui.Row().Style(s.Margin(4, 0, 0, 0), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
+				ui.Text(m.ProjectCardChats(count)).Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true))
 			})
 			if len(folders) > 0 {
-				ui.Column(c).FillWidth().Margin(8, 0, 0, 0).Gap(4).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Gap(4)).Children(func() {
 					for _, dir := range folders {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-							ui.Box(c).Padding(3, 0, 0, 0).Shrink(0).Children(func() {
-								ui.Icon(c, icons.Folder).Size(12, 12).TextColor(p.InkFaint)
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
+							ui.Box().Style(s.Padding(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
+								ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint))
 							})
-							ui.Text(c, dir).FontSize(13).LineHeight(1.35).TextColor(p.InkMuted).Grow(1).MinWidth(0)
+							ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
 						})
 					}
 				})

@@ -13,10 +13,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/scratch"
 )
@@ -26,7 +27,7 @@ const (
 	MediaThumbSmallMax = 128
 )
 
-// mediaThumbPath 返回 session-media/thumbs/<stem>.<maxSide>.jpg 的缩略图路径。
+// MediaThumbPath 返回 session-media/thumbs/<stem>.<maxSide>.jpg 的缩略图路径（800 / 256 / 128 三档）。
 func MediaThumbPath(mediaDir, filename string, maxSide int) string {
 	base := filepath.Base(filename)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
@@ -34,8 +35,11 @@ func MediaThumbPath(mediaDir, filename string, maxSide int) string {
 		return ""
 	}
 	ext := ".800.jpg"
-	if maxSide <= MediaThumbSmallMax {
+	switch {
+	case maxSide <= MediaThumbSmallMax:
 		ext = ".128.jpg"
+	case maxSide <= MediaThumbCardMax:
+		ext = ".256.jpg"
 	}
 	return filepath.Join(mediaDir, "thumbs", stem+ext)
 }
@@ -77,42 +81,46 @@ func WriteFileAtomic(dst string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// generateMediaThumbnails 为非 GIF 图片在 session-media/thumbs/ 生成 800px 与 128px 两档 JPEG 缩略图（跳过 GIF 保留动图）。
-func generateMediaThumbnails(mediaDir, filename string, raw []byte, mediaType string) {
-	if mediaDir == "" || filename == "" || len(raw) == 0 {
-		return
+// buildThumbBitmapsInMemory 在后台一次性生成 800px/128px 磁盘缩略图并返回已降采样的内存位图（跳过 GIF 保动图）。
+func buildThumbBitmapsInMemory(mediaDir, filename string, raw []byte, mediaType string) map[string]*ui.Bitmap {
+	out := map[string]*ui.Bitmap{}
+	if mediaDir == "" || filename == "" || len(raw) == 0 || !llm.IsImageDimensionsSafe(raw) {
+		return out
 	}
 	if strings.EqualFold(mediaType, "image/gif") || strings.EqualFold(filepath.Ext(filename), ".gif") {
-		return
-	}
-	if !kit.IsImageDimensionsSafe(raw) {
-		return
+		if bmp, err := ui.DecodeBitmapScaled(raw, MediaThumbLargeMax); err == nil && bmp != nil {
+			out[filepath.Base(filename)] = bmp
+		}
+		return out
 	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return
+		if bmp, decErr := ui.DecodeBitmapScaled(raw, MediaThumbLargeMax); decErr == nil && bmp != nil {
+			out[filepath.Base(filename)] = bmp
+		}
+		return out
 	}
 	thumbsDir := filepath.Join(mediaDir, "thumbs")
 	if err := os.MkdirAll(thumbsDir, 0o700); err != nil {
-		return
+		return out
 	}
 	for _, maxSide := range []int{MediaThumbLargeMax, MediaThumbSmallMax} {
 		dst := MediaThumbPath(mediaDir, filename, maxSide)
 		if dst == "" {
 			continue
 		}
-		if _, err := os.Stat(dst); err == nil {
-			continue
-		}
 		resized := scaleImageMaxSide(src, maxSide)
-		var out bytes.Buffer
-		if err := jpeg.Encode(&out, resized, &jpeg.Options{Quality: 85}); err != nil {
-			continue
-		}
-		if err := WriteFileAtomic(dst, out.Bytes(), 0o600); err != nil {
-			log.Printf("plume: generateMediaThumbnails write %s: %v", dst, err)
+		out[dst] = ui.NewBitmap(resized)
+		if _, statErr := os.Stat(dst); statErr != nil {
+			var buf bytes.Buffer
+			if encErr := jpeg.Encode(&buf, resized, &jpeg.Options{Quality: 85}); encErr == nil {
+				if wErr := WriteFileAtomic(dst, buf.Bytes(), 0o600); wErr != nil {
+					log.Printf("plume: buildThumbBitmapsInMemory write %s: %v", dst, wErr)
+				}
+			}
 		}
 	}
+	return out
 }
 
 func scaleImageMaxSide(src image.Image, maxSide int) image.Image {

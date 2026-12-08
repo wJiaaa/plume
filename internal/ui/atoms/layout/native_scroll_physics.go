@@ -11,6 +11,23 @@ import (
 
 const endedMomentumCatchWindow = 32 * time.Millisecond
 
+// scrollAxis 抽象单轴滚动状态读写，使物理状态机同时兼容 MyGo 1.0 *ui.ScrollState 与无头纯物理测试桩。
+type scrollAxis struct {
+	pos       func() float32
+	maxPos    func() float32
+	scrolling func() bool
+	setPos    func(float32)
+}
+
+func stubScrollAxis(pos *float32, maxPos float32) scrollAxis {
+	return scrollAxis{
+		pos:       func() float32 { return *pos },
+		maxPos:    func() float32 { return maxPos },
+		scrolling: func() bool { return false },
+		setPos:    func(v float32) { *pos = v },
+	}
+}
+
 type nativeScrollPhysics struct {
 	overRaw            float32
 	overVisual         float32
@@ -66,22 +83,17 @@ func (ph *nativeScrollPhysics) hasOverscroll() bool {
 	return ph.bouncing || abs32(ph.overVisual) >= bounceStopVisual || abs32(ph.overRaw) > 0.05
 }
 
-// stepPhysics 推进竖向容器纯 GPU 橡皮筋弹簧回弹（绝不改写 ScrollState.Y），返回像素对齐后的越界位移。
-func (ph *nativeScrollPhysics) stepPhysics(c *ui.Context, st *ui.ScrollState, opts NativeScrollOptions) float32 {
-	if st == nil {
-		return ph.stepAxisPhysics(c, 0, 0, false, true)
-	}
-	return ph.stepAxisPhysics(c, st.Y, st.MaxY, st.Scrolling(), opts.Reduced)
-}
-
-func (ph *nativeScrollPhysics) stepAxisPhysics(c *ui.Context, pos, maxPos float32, scrolling, reduced bool) float32 {
-	now := c.Now()
+// stepAxisPhysics 推进纯 GPU 橡皮筋弹簧回弹（绝不改写 ScrollState 偏移），
+// 返回像素对齐后的越界位移、是否需继续按帧步进，以及抬手超时兜底等待时长。
+func (ph *nativeScrollPhysics) stepAxisPhysics(
+	now time.Time, pos, maxPos float32, scrolling, reduced bool,
+) (over float32, animating bool, idleWait time.Duration) {
 	if reduced {
 		ph.cancelBounce()
 		ph.momentumBouncedDir = 0
 		ph.lastStepAt = now
 		ph.lastY, ph.hasLastY = pos, true
-		return 0
+		return 0, false, 0
 	}
 
 	if !ph.hasLastY {
@@ -103,8 +115,6 @@ func (ph *nativeScrollPhysics) stepAxisPhysics(c *ui.Context, pos, maxPos float3
 	}
 	ph.lastStepAt = now
 
-	animating := false
-
 	// 1. 兜底抬手超时窗口（40ms）：即使无头测试或极端丢包未收到 PhaseEnded，也保证不悬空僵停。
 	if !ph.bouncing && (abs32(ph.overVisual) > 0 || abs32(ph.overRaw) > 0) {
 		idle := now.Sub(ph.lastTouchAt)
@@ -116,7 +126,7 @@ func (ph *nativeScrollPhysics) stepAxisPhysics(c *ui.Context, pos, maxPos float3
 				animating = true
 			}
 		} else {
-			c.After(touchReleaseIdleWindow - idle)
+			idleWait = touchReleaseIdleWindow - idle
 		}
 	}
 
@@ -136,7 +146,7 @@ func (ph *nativeScrollPhysics) stepAxisPhysics(c *ui.Context, pos, maxPos float3
 			nx, nv := stepCriticallyDamped(float64(prevOver), float64(ph.overVel), bounceSpringOmega, stepDt)
 			if (prevOver < 0 && nx > 0) || (prevOver > 0 && nx < 0) {
 				ph.stopBounce()
-				return 0
+				return 0, false, 0
 			}
 			ph.overVisual, ph.overVel = float32(nx), float32(nv)
 		}
@@ -147,10 +157,7 @@ func (ph *nativeScrollPhysics) stepAxisPhysics(c *ui.Context, pos, maxPos float3
 		}
 	}
 
-	if animating {
-		c.AnimationFrame()
-	}
-	return quantizeOverscroll(ph.overVisual)
+	return quantizeOverscroll(ph.overVisual), animating, idleWait
 }
 
 func (ph *nativeScrollPhysics) sampleDeltaTime(now time.Time) float32 {
@@ -189,45 +196,49 @@ func (ph *nativeScrollPhysics) handleTouchEnded(now time.Time, pos float32, gest
 	return true
 }
 
-func (ph *nativeScrollPhysics) handleScroll(ev ui.InputEvent, st *ui.ScrollState, viewH float32, opts NativeScrollOptions, claim *innerScrollClaim) bool {
-	if st == nil || ev.Kind != ui.InputScroll {
+func (ph *nativeScrollPhysics) handleScroll(
+	now time.Time, ev ui.ScrollEvent, axis scrollAxis, viewH float32,
+	opts NativeScrollOptions, claim *innerScrollClaim,
+) bool {
+	if axis.pos == nil || axis.maxPos == nil {
 		return false
 	}
 	gesture := resolveScrollGesture(ev)
 	if ev.DY == 0 {
-		return ph.handleTouchEnded(ev.Time, st.Y, gesture, !opts.Reduced && !opts.DisableBounce && !opts.GuardNested)
+		return ph.handleTouchEnded(now, axis.pos(), gesture, !opts.Reduced && !opts.DisableBounce && !opts.GuardNested)
 	}
 	// 放行缩放、Shift 水平滚轮以及横向主导手势（避免斜滑宽表格时被竖向橡皮筋截胡）。
 	if ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || (ev.Mods&ui.Shift != 0 && ev.DX == 0) || abs32(ev.DX) > abs32(ev.DY) {
 		return false
 	}
-	if st.Scrolling() {
+	if axis.scrolling != nil && axis.scrolling() {
 		ph.cancelBounce()
 		ph.momentumBouncedDir = 0
 		return false
 	}
-	if claim != nil && claim.matched(ev) {
+	if claim != nil && claim.matched(now, ev) {
 		return false
 	}
-	if st.MaxY <= 0.5 {
+	maxY := axis.maxPos()
+	if maxY <= 0.5 {
 		ph.cancelBounce()
 		ph.momentumBouncedDir = 0
 		ph.resetNested()
 		return false
 	}
 	if opts.GuardNested {
-		return ph.handleNested(ev, st, opts, claim)
+		return ph.handleNested(now, ev, axis, opts, claim)
 	}
-	dt := ph.sampleDeltaTime(ev.Time)
+	dt := ph.sampleDeltaTime(now)
 	if gesture.AllowsBounce(ev) {
-		return ph.handleAxisTrackpad(&st.Y, st.MaxY, ev.DY, viewH, dt, ev.Time, ev, gesture, !opts.Reduced && !opts.DisableBounce, claim)
+		return ph.handleAxisTrackpad(axis, maxY, ev.DY, viewH, dt, now, ev, gesture, !opts.Reduced && !opts.DisableBounce, claim)
 	}
-	return ph.handleAxisMouse(&st.Y, st.MaxY, ev.DY, ev, opts.Reduced, opts.DisableWheel, claim)
+	return ph.handleAxisMouse(axis, maxY, ev.DY, now, ev, opts.Reduced, opts.DisableWheel, claim)
 }
 
 func (ph *nativeScrollPhysics) handleAxisTrackpad(
-	pos *float32, maxPos, delta, viewDim, dt float32, now time.Time,
-	ev ui.InputEvent, gesture ScrollGestureInfo, allowBounce bool, claim *innerScrollClaim,
+	axis scrollAxis, maxPos, delta, viewDim, dt float32, now time.Time,
+	ev ui.ScrollEvent, gesture ScrollGestureInfo, allowBounce bool, claim *innerScrollClaim,
 ) bool {
 	momentum := gesture.IsMomentum(ev)
 	if !momentum {
@@ -235,6 +246,7 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 	}
 	instVel := max(-maxTrackpadImpactVel, min(maxTrackpadImpactVel, delta/dt))
 	ph.lastScrollVel = ph.lastScrollVel*0.35 + instVel*0.65
+	curPos := axis.pos()
 
 	if allowBounce && ph.hasOverscroll() {
 		if momentum {
@@ -266,7 +278,7 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 				}
 				ph.lastScrollVel = 0
 			}
-			ph.lastY, ph.hasLastY = *pos, true
+			ph.lastY, ph.hasLastY = curPos, true
 			return true
 		}
 		ph.endedAwaitingMom = false
@@ -284,23 +296,26 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 			nextRaw := ph.overRaw + delta
 			if (prevSign < 0 && nextRaw >= 0) || (prevSign > 0 && nextRaw <= 0) {
 				ph.stopBounce()
-				*pos = min(maxPos, max(float32(0), *pos+nextRaw))
-				ph.lastY, ph.hasLastY = *pos, true
+				nextPos := min(maxPos, max(float32(0), curPos+nextRaw))
+				if axis.setPos != nil {
+					axis.setPos(nextPos)
+				}
+				ph.lastY, ph.hasLastY = nextPos, true
 				return true
 			}
 			ph.overRaw = nextRaw
 			ph.overVisual = applyRubberband(ph.overRaw, viewDim)
 			ph.lastTouchAt = now
-			ph.lastY, ph.hasLastY = *pos, true
+			ph.lastY, ph.hasLastY = curPos, true
 			return true
 		}
 	}
 
-	atStartPush := *pos <= 0.5 && delta < 0
-	atEndPush := *pos >= maxPos-0.5 && delta > 0
+	atStartPush := curPos <= 0.5 && delta < 0
+	atEndPush := curPos >= maxPos-0.5 && delta > 0
 	if !atStartPush && !atEndPush {
 		if claim != nil {
-			claim.mark(ev)
+			claim.mark(now, ev)
 		}
 		return false
 	}
@@ -313,7 +328,7 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 		ph.overRaw += delta
 		ph.overVisual = applyRubberband(ph.overRaw, viewDim)
 		ph.lastTouchAt = now
-		ph.lastY, ph.hasLastY = *pos, true
+		ph.lastY, ph.hasLastY = curPos, true
 		return true
 	}
 
@@ -330,25 +345,30 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 			ph.startBounce(v0)
 		}
 	}
-	ph.lastY, ph.hasLastY = *pos, true
+	ph.lastY, ph.hasLastY = curPos, true
 	return true
 }
 
 func (ph *nativeScrollPhysics) handleAxisMouse(
-	pos *float32, maxPos, delta float32, ev ui.InputEvent, reduced, disableWheel bool, claim *innerScrollClaim,
+	axis scrollAxis, maxPos, delta float32, now time.Time, ev ui.ScrollEvent,
+	reduced, disableWheel bool, claim *innerScrollClaim,
 ) bool {
 	if ph.bouncing || abs32(ph.overVisual) > 0 || abs32(ph.overRaw) > 0 {
 		ph.cancelBounce()
 	}
-	atStartPush := *pos <= 0.5 && delta < 0
-	atEndPush := *pos >= maxPos-0.5 && delta > 0
+	curPos := axis.pos()
+	atStartPush := curPos <= 0.5 && delta < 0
+	atEndPush := curPos >= maxPos-0.5 && delta > 0
 	if !atStartPush && !atEndPush {
 		if claim != nil {
-			claim.mark(ev)
+			claim.mark(now, ev)
 		}
 		if reduced && !ev.Precise && !disableWheel {
-			*pos = min(maxPos, max(float32(0), *pos+delta))
-			ph.lastY = *pos
+			nextPos := min(maxPos, max(float32(0), curPos+delta))
+			if axis.setPos != nil {
+				axis.setPos(nextPos)
+			}
+			ph.lastY = nextPos
 			return true
 		}
 		return false

@@ -4,6 +4,7 @@ package plugins
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -14,24 +15,30 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPluginDetailPage(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
-	ui.Column(c.Key("plugin-detail-page-" + item.ID)).FillWidth().Gap(theme.Space20).Children(func() {
+func buildPluginDetailPage(p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
+	ui.Column().Key("plugin-detail-page-"+item.ID).Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
 		// 1. 返回列表操作栏（左侧 2px 内边距与下方概览卡片及小节标题对齐）
-		ui.Row(c.Key("plugin-detail-back-bar")).FillWidth().AlignItems(ui.Center).Children(func() {
-			back := ui.ButtonBase(c.Key("plugin-detail-back")).Height(theme.HeightSM).
-				Padding(0, theme.Space8, 0, theme.Space2).Radius(p.RSM).
-				Center().Cursor(ui.CursorPointer).Label(m.CommonBack())
-			bg, fg := ui.Transparent, p.InkMuted
-			if back.Pressed() {
-				bg, fg = p.Elevated, p.Ink
-			} else if back.Hovered() {
-				bg, fg = p.CardHover, p.Ink
+		ui.Row().Key("plugin-detail-back-bar").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			hovered := ui.NewSignal(false)
+			back := ui.ButtonBase().Key("plugin-detail-back").Style(
+				s.Height(theme.HeightSM), s.Padding(0, theme.Space8, 0, theme.Space2), s.Radius(p.RSM),
+				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+				s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
+				theme.HoverAttr(p.Animating),
+			).Label(m.CommonBack()).OnHover(func(in bool) { hovered.Set(in) })
+			fg := func() s.Color {
+				if hovered.Get() {
+					return p.Ink
+				}
+				return p.InkMuted
 			}
-			p.Hover(back.Background(bg))
 			back.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Icon(c, icons.ArrowLeft).Size(13, 13).TextColor(fg)
-					ui.Text(c, m.CommonBack()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+					ui.Icon(icons.ArrowLeft).Style(s.Width(13), s.Height(13), s.TextColor(fg))
+					ui.Text(m.CommonBack()).Style(
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+						s.TextColor(fg), s.SingleLine(true),
+					)
 				})
 			})
 			back.OnClick(func() {
@@ -43,31 +50,35 @@ func buildPluginDetailPage(c *ui.Context, p theme.Palette, m locales.Messages, s
 		})
 
 		// 2. 插件概览头卡片（图标、标题/版本/状态/标签、描述、完整权限清单、外部诊断与启停开关）
-		ui.Column(c.Key("plugin-detail-summary-"+item.ID)).FillWidth().
-			Padding(theme.Space16).Gap(theme.Space12).
-			Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).GapX(theme.Space12).GapY(theme.Space10).Children(func() {
-				ui.Row(c).Grow(1).Basis(240).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Start).Gap(theme.Space12).Children(func() {
-					buildPluginDetailIcon(c, p, item.Icon)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space6).Children(func() {
-						buildPluginDetailTitleLine(c, p, m, item)
+		ui.Column().Key("plugin-detail-summary-"+item.ID).Style(
+			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
+			s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.GapX(theme.Space12), s.GapY(theme.Space10)).Children(func() {
+				ui.Row().Style(
+					s.Grow(1), s.Basis(240), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
+					s.Align(s.Start), s.Gap(theme.Space12),
+				).Children(func() {
+					buildPluginDetailIcon(p, item.Icon)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
+						buildPluginDetailTitleLine(p, m, item)
 						if desc := strings.TrimSpace(item.Desc); desc != "" {
-							ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.5).TextColor(p.InkMuted)
+							ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(p.InkMuted))
 						}
 						if item.Source == stateplugins.SourceExternal {
-							buildCapabilityBadges(c, p, item.ID+"-detail", item.Capabilities, 0)
-							buildExternalDiagnosticLine(c, p, m, item)
+							buildCapabilityBadges(p, item.ID+"-detail", item.Capabilities, 0)
+							buildExternalDiagnosticLine(p, m, item)
 						} else if reason := strings.TrimSpace(item.Reason); reason != "" {
-							ui.Text(c, reason).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
+							ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
 						}
 					})
 				})
 
-				ui.Row(c.Key("plugin-detail-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space8).Shrink(0).Children(func() {
+				ui.Row().Key("plugin-detail-acts-"+item.ID).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 					if item.CanDisable {
-						buildPluginToggleSwitch(c, p, m, st, host, item)
+						buildPluginToggleSwitch(p, m, st, host, item)
 					} else if item.Source == stateplugins.SourceBuiltin {
-						display.Badge(c, p, display.BadgeSpec{
+						display.Badge(p, display.BadgeSpec{
 							Text: m.SettingsPluginsAlwaysOn(),
 							Tone: display.BadgeNeutral,
 						})
@@ -76,78 +87,88 @@ func buildPluginDetailPage(c *ui.Context, p theme.Palette, m locales.Messages, s
 			})
 		})
 
-		if st.Error != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
+		ui.DynamicOn(st.errSig.Get, func(errMsg string) {
+			if errMsg == "" {
+				return
+			}
+			feedback.Banner(p, feedback.BannerSpec{
 				Key:    "plugins-error",
 				Tone:   feedback.BannerDanger,
 				Icon:   icons.CircleAlert,
-				Detail: st.Error,
+				Detail: errMsg,
 			})
-		}
+		})
 
 		// 3. 插件配置主体（与独立设置页共享完整 720px 容器宽度，不再嵌套在列表卡片内部）
-		ui.Column(c.Key("plugin-settings-" + item.ID)).FillWidth().Gap(theme.Space12).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Padding(0, theme.Space2).Children(func() {
-				ui.Icon(c, icons.Sliders).Size(13, 13).TextColor(p.InkMuted)
-				ui.Text(c, m.SettingsPluginsConfigTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
+		ui.Column().Key("plugin-settings-"+item.ID).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
+				ui.Icon(icons.Sliders).Style(s.Width(13), s.Height(13), s.TextColor(p.InkMuted))
+				ui.Text(m.SettingsPluginsConfigTitle()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
 			})
 			if item.Source == stateplugins.SourceBuiltin && item.Status != stateplugins.StatusEnabled {
-				buildPluginDetailDisabledHint(c, p, m, item)
+				buildPluginDetailDisabledHint(p, m, item)
 				return
 			}
-			host.BuildSettingsBody(item.ID, c, p, m)
+			host.BuildSettingsBody(item.ID, p, m)
 		})
 	})
 }
 
-func buildPluginDetailIcon(c *ui.Context, p theme.Palette, icon *ui.SVG) {
+func buildPluginDetailIcon(p theme.Palette, icon *ui.SVG) {
 	if icon == nil {
 		icon = icons.Box
 	}
-	ui.Box(c).Size(36, 36).Radius(p.RBtn).Background(p.Elevated).Border(1, p.LineSoft).
-		Center().Shrink(0).Children(func() {
-		ui.Icon(c, icon).Size(18, 18).TextColor(p.InkMuted)
+	ui.Box().Style(
+		s.Width(36), s.Height(36), s.Radius(p.RBtn), s.Background(p.Elevated),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(p.InkMuted))
 	})
 }
 
-func buildPluginDetailTitleLine(c *ui.Context, p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
-		ui.Text(c, item.Name).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+func buildPluginDetailTitleLine(p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+		ui.Text(item.Name).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
 			}
-			ui.Text(c, ver).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkFaint)
+			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
 		}
 		statusLabel, statusTone := pluginStatusBadge(item.Status, m)
-		display.Badge(c, p, display.BadgeSpec{Text: statusLabel, Tone: statusTone, Dot: true})
+		display.Badge(p, display.BadgeSpec{Text: statusLabel, Tone: statusTone, Dot: true})
 		if item.Source == stateplugins.SourceBuiltin {
 			if cat := pluginCategoryLabel(item.Category, m); cat != "" {
-				display.Badge(c, p, display.BadgeSpec{Text: cat, Tone: display.BadgeNeutral})
+				display.Badge(p, display.BadgeSpec{Text: cat, Tone: display.BadgeNeutral})
 			}
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
-				display.Badge(c, p, display.BadgeSpec{Key: "plugin-detail-runtime-" + item.ID, Text: rtLabel, Tone: display.BadgeNeutral})
+				display.Badge(p, display.BadgeSpec{Key: "plugin-detail-runtime-" + item.ID, Text: rtLabel, Tone: display.BadgeNeutral})
 			}
 			if originLabel := externalOriginLabel(item.Origin); originLabel != "" {
-				display.Badge(c, p, display.BadgeSpec{Key: "plugin-detail-origin-" + item.ID, Text: originLabel, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(p, display.BadgeSpec{Key: "plugin-detail-origin-" + item.ID, Text: originLabel, Tone: display.BadgeNeutral, Outlined: true})
 			}
 		}
 		if item.ToolCount > 0 {
-			display.Badge(c, p, display.BadgeSpec{Text: m.SettingsPluginsToolCount(item.ToolCount), Tone: display.BadgeNeutral})
+			display.Badge(p, display.BadgeSpec{Text: m.SettingsPluginsToolCount(item.ToolCount), Tone: display.BadgeNeutral})
 		}
 	})
 }
 
-func buildPluginDetailDisabledHint(c *ui.Context, p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
+func buildPluginDetailDisabledHint(p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
 	icon := item.Icon
 	if icon == nil {
 		icon = icons.Box
 	}
-	ui.Row(c.Key("plugin-detail-disabled-"+item.ID)).FillWidth().Padding(theme.Space16).Gap(theme.Space12).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).Size(18, 18).TextColor(p.InkFaint).Shrink(0)
-		ui.Text(c, m.SettingsPluginDisabledGeneric()).FontSize(theme.FontCaption).LineHeight(1.45).
-			TextColor(p.InkMuted).Grow(1).MinWidth(0)
+	ui.Row().Key("plugin-detail-disabled-"+item.ID).Style(
+		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
+		s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ui.Text(m.SettingsPluginDisabledGeneric()).Style(
+			s.FontSize(theme.FontCaption), s.LineHeight(1.45),
+			s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0),
+		)
 	})
 }

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // CanonicalHex 将 #RGB / #RRGGBB（可省前导 #）规范化为大写 #RRGGBB；无法解析时返回 false。
@@ -28,27 +28,27 @@ func CanonicalHex(text string) (string, bool) {
 	return "#" + strings.ToUpper(raw), true
 }
 
-// ColorToHex 将不透明 ui.Color 格式化为大写 #RRGGBB 字符串。
-func ColorToHex(col ui.Color) string {
+// ColorToHex 将不透明 style.Color 格式化为大写 #RRGGBB 字符串。
+func ColorToHex(col s.Color) string {
 	return fmt.Sprintf("#%02X%02X%02X", col.R, col.G, col.B)
 }
 
 // ContrastingHexInk 根据色块相对亮度在深灰与纯白中择优返回可读前景色。
-func ContrastingHexInk(hex string) ui.Color {
+func ContrastingHexInk(hex string) s.Color {
 	norm, ok := CanonicalHex(hex)
 	if !ok {
-		return ui.Hex("#1a1c1f")
+		return s.Hex("#1a1c1f")
 	}
 	v, err := strconv.ParseUint(norm[1:], 16, 32)
 	if err != nil {
-		return ui.Hex("#1a1c1f")
+		return s.Hex("#1a1c1f")
 	}
 	r := float64((v >> 16) & 0xff)
 	g := float64((v >> 8) & 0xff)
 	b := float64(v & 0xff)
 	lum := (0.2126*r + 0.7152*g + 0.0722*b) / 255.0
 	if lum > 0.60 {
-		return ui.Hex("#1a1c1f")
+		return s.Hex("#1a1c1f")
 	}
-	return ui.Hex("#ffffff")
+	return s.Hex("#ffffff")
 }

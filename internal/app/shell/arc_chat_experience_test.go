@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -49,7 +50,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ShowThinking = true
 	h.app.SidebarOpen = false
-	h.tester.SetSize(1080, 760)
+	h.tester.Resize(1080, 760)
 
 	// 1. 构造含思考过程、多工具连续聚合胶囊（web_search + web_fetch + read SQL）、全宽 SQL 代码块的完整回合。
 	replyV1 := "大约需要 23 分钟。全表共 40,213,880 行，按每批 5,000 行约 8,043 批：\n\n- **每批耗时**：约 120 ms 更新加 50 ms 停顿让从库跟上\n- **总耗时**：8,043 × 170 ms ≈ 1,367 秒，约 23 分钟\n\n按主键区间分批推进，每批命中索引：\n\n```sql\nUPDATE orders o\nSET region = c.region\nFROM customers c\nWHERE c.id = o.customer_id\n  AND o.id >= $1 AND o.id < $1 + 5000\n  AND o.region IS NULL;\n```\n"
@@ -102,6 +103,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	asst.Seq = 2
 	v.Messages = []*state.ChatMessage{v.Messages[0], step1, asst}
 	v.TranscriptCacheValid = false
+	h.notifyAll()
 	h.settle()
 
 	// 1a. 验证纯净 Plume 品牌徽标（无圆圈底）与思考头按钮并点击展开思考正文。
@@ -163,7 +165,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 		t.Fatalf("找不到代码块复制按钮")
 	}
 	// 模拟真实鼠标悬停在复制按钮上再点击，确保灰胶囊底色下无任何纯白渐隐遮罩矩形。
-	h.tester.Move(copyBeforeRect.X+copyBeforeRect.W/2, copyBeforeRect.Y+copyBeforeRect.H/2)
+	h.tester.MoveTo(ui.Point{X: copyBeforeRect.X + copyBeforeRect.W/2, Y: copyBeforeRect.Y + copyBeforeRect.H/2})
 	h.tester.Frame()
 	if err := h.tester.Click(m.MdCopyCode()); err != nil {
 		t.Fatalf("点击代码块复制按钮失败：%v", err)
@@ -208,7 +210,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	saveArcCheckPNG(t, outDir, "10_light_copy_restored_clean", h.tester)
 
 	// 1d. 移开指针避免停在复制按钮上，暗黑与浅色双主题保存完整交互展开态截图（含思考展开 + 工具展开 + 全宽代码块 + 底部操作栏）。
-	h.tester.Move(8, 8)
+	h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 	h.app.setThemeSource(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	for range 20 {
@@ -221,10 +223,16 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	if err := h.tester.Click(aggregatedPill); err != nil {
 		t.Fatal(err)
 	}
+	// 收起工具组时 HoldTranscript 会暂留底部 Slack 防止内容下坠；滚回顶部露出思考行后再收起思考。
+	h.settle()
+	if v.ListEl != nil {
+		v.ListEl.ScrollTo(0, style.Start)
+		h.settle()
+	}
 	if err := h.tester.Click(thinkLabel); err != nil {
 		t.Fatal(err)
 	}
-	h.tester.Move(8, 8)
+	h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -316,7 +324,7 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ShowThinking = true
 	h.app.Prefs.TodoPosition = "transcript"
-	h.tester.SetSize(1160, 820)
+	h.tester.Resize(1160, 820)
 
 	// 1. 验证浅/深毛玻璃 WindowTint 与全局更深图标色 Token 规范。
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.6)
@@ -347,7 +355,7 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		Id:        1001,
 		Seq:       1,
 		ModelID:   "gpt-6.2-sol",
-		StartedAt: h.tester.Now().Add(-12 * time.Second),
+		StartedAt: h.now().Add(-12 * time.Second),
 		ToolCalls: []*state.ToolCallEntry{
 			{Id: "tc-skill-1", Name: "web_search", Input: skillIn, Result: "https://github.com/openai\nhttps://www.postgresql.org", Done: true},
 		},
@@ -357,17 +365,18 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		Id:        1002,
 		Seq:       2,
 		ModelID:   "gpt-6.2-sol",
-		StartedAt: h.tester.Now().Add(-4 * time.Second),
+		StartedAt: h.now().Add(-4 * time.Second),
 		Done:      false,
 	}
 	v.Messages = append(v.Messages, stepTool, stepLive)
 	v.Cancel = func() {}
 	v.TranscriptCacheValid = false
+	h.notifyAll()
 	for range 18 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 	}
-	h.tester.Move(8, 8)
+	h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 	h.tester.Frame()
 
 	logoRect, ok := h.tester.Find("OpenAI")
@@ -425,6 +434,7 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		{ID: "q-3", Text: "测试123", Preview: "测试123"},
 	}
 	v.TranscriptCacheValid = false
+	h.notifyAll()
 	h.settle()
 
 	if _, ok := h.tester.Find("Claude"); !ok {
@@ -472,13 +482,14 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 			AllowAlways: true,
 		},
 		RespCh:    respCh,
-		ExpiresAt: h.tester.Now().Add(4*time.Minute + 56*time.Second),
+		ExpiresAt: h.now().Add(4*time.Minute + 56*time.Second),
 	})
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("在内置浏览器中打开 https://news.google.com") || !h.tester.HasText("允许一次") || !h.tester.HasText("以后不再问") {
 		t.Fatalf("授权弹窗应渲染标题与全胶囊按钮组，texts=%q", h.tester.Texts())
 	}
-	h.tester.Move(8, 8)
+	h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 	h.tester.Frame()
 	saveArcCheckPNG(t, outDir, "07_light_arc_approval_card", h.tester)
 

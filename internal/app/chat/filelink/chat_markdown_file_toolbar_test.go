@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chatfilelink "plume/internal/app/chat/filelink"
 	"plume/internal/app/state/kit"
@@ -11,84 +12,102 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+}
+
 // 键盘导航无需悬停等待；窗口顶边的操作栏朝下出现，以免被裁掉。
 func TestFileActionsKeyboardAtTopEdge(t *testing.T) {
 	fired := 0
-	o := &markdown.Options{FileActionBar: testFileActionBar, FileLink: func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+	o := &markdown.Options{FileActionBar: testFileActionBar, FileLink: func(dest, label string) (markdown.FileLink, bool) {
 		return markdown.FileLink{Actions: []markdown.FileLinkAction{{Label: "打开方式", Icon: icons.ExternalLink, OnClick: func() { fired++ }}}}, true
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(4, 8).Children(func() { markdown.View(c, "[file.go](file.go)", o) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 8)).Children(func() { markdown.View("[file.go](file.go)", o) })
 	}, 240, 100)
-	tt.Move(220, 90)
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 220, Y: 90})
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	btn, ok := tt.Access("打开方式")
-	file, found := tt.Find("file.go")
-	if !ok || !found || btn.Bounds.Y < file.Y+file.H {
-		t.Fatalf("键盘到达顶边文件签后应立即在下方显示按钮：link=%v button=%+v", file, btn)
+	btn, ok := tt.AccessNamed("打开方式")
+	file, found := tt.AccessByRole(ui.RoleLink, "file.go")
+	if !ok || !found || btn.Bounds.Y < file.Bounds.Y+file.Bounds.H {
+		t.Fatalf("键盘到达顶边文件签后应立即在下方显示按钮：link=%+v button=%+v", file.Bounds, btn)
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
 	if fired != 1 {
 		t.Fatal("应能用 Tab 进入操作栏并用回车激活按钮")
 	}
+	assertCleanReactive(t, tt)
 }
 
 // 从签移过间隙悬停再点击，必须只改变当前出口的底色，不能触发下面的文件签。
 func TestFileActionsPointerCrossing(t *testing.T) {
 	opened, fired := 0, 0
-	o := &markdown.Options{FileActionBar: testFileActionBar, FileLink: func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+	o := &markdown.Options{FileActionBar: testFileActionBar, FileLink: func(dest, label string) (markdown.FileLink, bool) {
 		return markdown.FileLink{OnClick: func() { opened++ }, Actions: []markdown.FileLinkAction{
 			{Label: "外部打开", Icon: icons.ExternalLink, OnClick: func() { fired++ }},
 			{Label: "显示文件", Icon: icons.CornerUpRight, OnClick: func() { t.Error("点中了相邻按钮") }},
 		}}, true
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(62, 20).Children(func() { markdown.View(c, "[example.go](example.go)", o) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(62, 20)).Children(func() { markdown.View("[example.go](example.go)", o) })
 	}, 360, 180)
+	tt.Frame()
 	r, ok := tt.Find("example.go")
 	if !ok {
 		t.Fatal("未找到文件签")
 	}
-	tt.Move(r.X+8, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Advance(250 * time.Millisecond)
-	b, ok := tt.Access("外部打开")
+	b, ok := tt.AccessNamed("外部打开")
 	if !ok {
 		t.Fatal("悬停文件签后按钮应可见且有读屏名")
 	}
 	x, y := b.Bounds.X+4, b.Bounds.Y+4
 	idle := tt.Image().RGBAAt(int(x), int(y))
-	tt.Move(x, r.Y-2)
+	tt.MoveTo(ui.Point{X: x, Y: r.Y - 2})
 	tt.Frame()
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(240 * time.Millisecond)
 	if hover := tt.Image().RGBAAt(int(x), int(y)); idle == hover {
 		t.Errorf("移到按钮内背景没有变化：%v", hover)
 	}
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(150 * time.Millisecond)
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if fired != 1 || opened != 0 {
 		t.Fatalf("预期只触发目标按钮一次，实际按钮 %d，文件签 %d", fired, opened)
 	}
-	tt.Move(345, 165)
+	tt.MoveTo(ui.Point{X: 345, Y: 165})
 	tt.Advance(240 * time.Millisecond)
-	if _, ok := tt.Access("外部打开"); ok {
+	if _, ok := tt.AccessNamed("外部打开"); ok {
 		t.Fatal("离开后隐藏按钮不应拦截正文或留在无障碍树里")
 	}
+	assertCleanReactive(t, tt)
 }
 
-func testFileActionBar(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
-	return chatfilelink.MarkdownFileActionBar(c, link, actions, start, lineH, kit.PlumePalette(false, ui.Hex("#339cff"), 0), false)
+func testFileActionBar(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
+	return chatfilelink.MarkdownFileActionBar(link, actions, start, lineH, kit.PlumePalette(false, s.Hex("#339cff"), 0), false)
 }
 
 // 常规悬停文件签时：操作条在上方，路径提示在底部，且两者绝不重叠（对齐 Electron 版）。
 func TestFileActionsTooltipBelowAndNonOverlapping(t *testing.T) {
 	o := &markdown.Options{
 		FileActionBar: testFileActionBar,
-		FileLink: func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+		FileLink: func(dest, label string) (markdown.FileLink, bool) {
 			return markdown.FileLink{
 				Label:   "README.md",
 				Tooltip: "internal/ui/README.md",
@@ -99,21 +118,22 @@ func TestFileActionsTooltipBelowAndNonOverlapping(t *testing.T) {
 			}, true
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(70, 40).Children(func() {
-			markdown.View(c, "([README.md](internal/ui/README.md))", o)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(70, 40)).Children(func() {
+			markdown.View("([README.md](internal/ui/README.md))", o)
 		})
 	}, 400, 220)
-	link, ok := tt.Find("README.md")
+	tt.Frame()
+	linkInfo, ok := tt.AccessByRole(ui.RoleLink, "README.md")
 	if !ok {
 		t.Fatal("未找到文件签 README.md")
 	}
-	tt.Move(link.X+link.W/2, link.Y+link.H/2)
+	link := linkInfo.Bounds
+	tt.MoveTo(ui.Point{X: link.X + link.W/2, Y: link.Y + link.H/2})
 	for range 8 {
 		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
 	}
-	btn, ok := tt.Access("外部打开")
+	btn, ok := tt.AccessNamed("外部打开")
 	if !ok {
 		t.Fatal("悬停后未显示操作条按钮")
 	}
@@ -131,10 +151,9 @@ func TestFileActionsTooltipBelowAndNonOverlapping(t *testing.T) {
 		t.Errorf("操作条与路径提示发生重叠：button=%+v tip=%+v", btn.Bounds, tip)
 	}
 	// 鼠标移入上方操作条按钮时，按钮提示应朝远离链接的上方展开。
-	tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	for range 8 {
 		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
 	}
 	btnTip, ok := tt.AccessByRole(ui.RoleTooltip, "")
 	if !ok {
@@ -143,13 +162,14 @@ func TestFileActionsTooltipBelowAndNonOverlapping(t *testing.T) {
 	if btnTip.Bounds.Y+btnTip.Bounds.H > btn.Bounds.Y {
 		t.Errorf("操作条在上方时按钮提示应位于按钮上方：button=%+v btnTip=%+v", btn.Bounds, btnTip.Bounds)
 	}
+	assertCleanReactive(t, tt)
 }
 
 // 顶边文件签操作条翻到下方时：路径提示须避开操作条，且操作条按钮提示朝下方展开不盖住链接。
 func TestFileActionsTopEdgeTooltipAndButtonTipClearance(t *testing.T) {
 	o := &markdown.Options{
 		FileActionBar: testFileActionBar,
-		FileLink: func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+		FileLink: func(dest, label string) (markdown.FileLink, bool) {
 			return markdown.FileLink{
 				Label:   "README.md",
 				Tooltip: "internal/ui/README.md",
@@ -160,19 +180,20 @@ func TestFileActionsTopEdgeTooltipAndButtonTipClearance(t *testing.T) {
 			}, true
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(4, 24).Children(func() {
-			markdown.View(c, "[README.md](internal/ui/README.md)", o)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 24)).Children(func() {
+			markdown.View("[README.md](internal/ui/README.md)", o)
 		})
 	}, 400, 180)
-	tt.Move(380, 160)
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 380, Y: 160})
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
 	link, ok := tt.AccessByRole(ui.RoleLink, "README.md")
 	if !ok {
 		t.Fatal("未找到顶边文件签")
 	}
-	btn, ok := tt.Access("外部打开")
+	btn, ok := tt.AccessNamed("外部打开")
 	if !ok {
 		t.Fatal("键盘聚焦顶边文件签后未显示操作条")
 	}
@@ -196,6 +217,7 @@ func TestFileActionsTopEdgeTooltipAndButtonTipClearance(t *testing.T) {
 	if btnTip.Bounds.Y < btn.Bounds.Y+btn.Bounds.H {
 		t.Errorf("操作条在下方时按钮提示应位于按钮下方：button=%+v btnTip=%+v", btn.Bounds, btnTip.Bounds)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func rectsOverlap(a, b ui.Rect) bool {
@@ -208,7 +230,7 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	fired := 0
 	o := &markdown.Options{
 		FileActionBar: testFileActionBar,
-		FileLink: func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
+		FileLink: func(dest, label string) (markdown.FileLink, bool) {
 			if dest == "scripts/ci/check-plugin-sdk.sh" {
 				return markdown.FileLink{
 					Label:   "check-plugin-sdk.sh",
@@ -224,11 +246,12 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	}
 	md := "- 第一行说明文字占满上方空间，便于观察操作条是否错误盖住上一行\n" +
 		"- 另有三道门禁：check-theme-transitions.sh（禁止裸写）、[scripts/ci/check-plugin-sdk.sh](scripts/ci/check-plugin-sdk.sh)（离线反例）"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(40, 20).Children(func() {
-			markdown.View(c, md, o)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40, 20)).Children(func() {
+			markdown.View(md, o)
 		})
 	}, 440, 260)
+	tt.Frame()
 	link, ok := tt.AccessByRole(ui.RoleLink, "check-plugin-sdk.sh")
 	if !ok {
 		t.Fatalf("未找到跨行文件签，texts=%q", tt.Texts())
@@ -242,24 +265,22 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	line2Bottom := link.Bounds.Y + link.Bounds.H
 
 	// 1. 悬停在联合包围盒内部但属于无关正文的位置（第一行中部），不应误触发操作条。
-	tt.Move(link.Bounds.X+link.Bounds.W/2, line1Top+rowH/2)
+	tt.MoveTo(ui.Point{X: link.Bounds.X + link.Bounds.W/2, Y: line1Top + rowH/2})
 	for range 4 {
 		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
 	}
-	if _, ok := tt.Access("外部打开"); ok {
+	if _, ok := tt.AccessNamed("外部打开"); ok {
 		t.Fatal("悬停在跨行链接联合包围盒中的无关正文上不应误触发操作条")
 	}
 
 	// 2. 悬停在第二行左端片段（plugin-sdk.sh）：操作条在第二行上方，路径提示在第二行下方左端，且可直上点击。
 	hoverX := link.Bounds.X + 24
 	hoverY := line2Top + rowH/2
-	tt.Move(hoverX, hoverY)
+	tt.MoveTo(ui.Point{X: hoverX, Y: hoverY})
 	for range 8 {
 		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
 	}
-	btn, ok := tt.Access("外部打开")
+	btn, ok := tt.AccessNamed("外部打开")
 	if !ok {
 		t.Fatal("悬停跨行文件签第二行后未显示操作条")
 	}
@@ -278,29 +299,27 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	}
 	// 直上穿过间隙点击操作条按钮，验证 bridge 紧贴第二行顶边。
 	bx, by := btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2
-	tt.Move(bx, line2Top-2)
+	tt.MoveTo(ui.Point{X: bx, Y: line2Top - 2})
 	tt.Frame()
-	tt.Move(bx, by)
+	tt.MoveTo(ui.Point{X: bx, Y: by})
 	tt.Frame()
-	tt.Press(bx, by)
-	tt.Release(bx, by)
+	tt.Press(ui.Point{X: bx, Y: by}, 0)
+	tt.Release(ui.Point{X: bx, Y: by})
 	tt.Frame()
 	if fired != 1 {
 		t.Fatalf("跨行第二行直上点击操作条按钮失败：fired=%d", fired)
 	}
 
 	// 3. 移出等待收起后，悬停第一行右端片段：操作条在第一行右端上方，路径提示在第一行右端下方。
-	tt.Move(420, 240)
+	tt.MoveTo(ui.Point{X: 420, Y: 240})
 	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
 	rightHoverX := link.Bounds.X + link.Bounds.W - 8
 	rightHoverY := line1Top + rowH/2
-	tt.Move(rightHoverX, rightHoverY)
+	tt.MoveTo(ui.Point{X: rightHoverX, Y: rightHoverY})
 	for range 8 {
 		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
 	}
-	btn1, ok := tt.Access("外部打开")
+	btn1, ok := tt.AccessNamed("外部打开")
 	if !ok {
 		t.Fatal("悬停跨行文件签第一行右端后未显示操作条")
 	}
@@ -317,4 +336,5 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	if tip1.Bounds.X+tip1.Bounds.W < rightHoverX-20 {
 		t.Errorf("第一行右端路径提示应靠右对齐悬停片段：rightHoverX=%v tip=%+v", rightHoverX, tip1.Bounds)
 	}
+	assertCleanReactive(t, tt)
 }

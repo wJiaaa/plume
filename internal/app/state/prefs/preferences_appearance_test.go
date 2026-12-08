@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 func TestPreferencesLightDarkIndependentAppearanceAndBackwardCompat(t *testing.T) {
@@ -37,7 +37,7 @@ func TestPreferencesLightDarkIndependentAppearanceAndBackwardCompat(t *testing.T
 		LightContrast:    &lc,
 		DarkContrast:     &dc,
 	}
-	if ind.ResolvedAccentColorFor(false) != ui.Hex("#1F9D6B") || ind.ResolvedAccentColorFor(true) != ui.Hex("#3ECF8E") {
+	if ind.ResolvedAccentColorFor(false) != s.Hex("#1F9D6B") || ind.ResolvedAccentColorFor(true) != s.Hex("#3ECF8E") {
 		t.Fatalf("独立浅/深强调色解析错误：light=%v dark=%v", ind.ResolvedAccentColorFor(false), ind.ResolvedAccentColorFor(true))
 	}
 	if ind.UiFontStackFor(false) != "SF Pro Text" || ind.UiFontStackFor(true) != "JetBrains Sans" {
@@ -77,5 +77,24 @@ func TestPreferencesFineGrainedCodeStyleAndPointerCursor(t *testing.T) {
 	}
 	if v := (Preferences{CodeLetterSpacing: float32(math.NaN())}).CodeLetterSpacingValue(); v != 0 {
 		t.Fatalf("NaN 应归零：got=%v", v)
+	}
+}
+
+func TestPreferencesCustomBaseColorsUseSetStyleColors(t *testing.T) {
+	p := Preferences{
+		LightBackground: "#F8F9FA",
+		LightForeground: "#1A1A1A",
+		DarkBackground:  "#121316",
+		DarkForeground:  "#EAECEF",
+	}
+	base := p.CustomBaseColors()
+	if !base.HasCustom() {
+		t.Fatal("已配置自定义基底色时 HasCustom 应为 true")
+	}
+	if !base.LightBg.IsSet() || base.LightBg != s.Hex("#F8F9FA") ||
+		!base.LightFg.IsSet() || base.LightFg != s.Hex("#1A1A1A") ||
+		!base.DarkBg.IsSet() || base.DarkBg != s.Hex("#121316") ||
+		!base.DarkFg.IsSet() || base.DarkFg != s.Hex("#EAECEF") {
+		t.Fatalf("CustomBaseColors 颜色解析或 IsSet 标记异常：%+v", base)
 	}
 }

@@ -56,13 +56,13 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	}
 
 	// 1. 打开后台任务面板（PanelTasks）与调用轨迹面板（PanelTrace）真渲染。
-	panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, nil, "")
+	panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
 	h.settle()
 	if tab := h.app.ActivePanelTab(); tab == nil || tab.Kind != state.PanelTasks {
 		t.Fatalf("期望激活 PanelTasks，实际=%v", tab)
 	}
 
-	panelframe.OpenTracePanel(&h.app.App, &h.app.panels.frame, nil, sid)
+	panelframe.OpenTracePanel(&h.app.App, &h.app.panels.frame, sid)
 	h.applyUntil("加载调用轨迹缓存", func() bool {
 		return len(h.app.AgentRuntime.TracePanel.SessionCache(sid).Entries) > 0
 	})
@@ -86,6 +86,7 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 4. 停止当前会话取消唤醒并触发 Toast。

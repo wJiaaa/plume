@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	domain "plume/internal/plugin/builtin/collab/subagents"
@@ -63,8 +64,8 @@ func HasBodyContent(t domain.TaskRecord) bool {
 }
 
 // BuildActivityCard 渲染外部引擎原生子智能体的只读执行过程卡片（引擎/模型标签 + 实时步骤流）。
-func BuildActivityCard(c *ui.Context, pal theme.Palette, key string, t domain.TaskRecord, en bool) {
-	if c == nil || !HasBodyContent(t) {
+func BuildActivityCard(pal theme.Palette, key string, t domain.TaskRecord, en bool) {
+	if !HasBodyContent(t) {
 		return
 	}
 	title := "执行过程"
@@ -88,39 +89,39 @@ func BuildActivityCard(c *ui.Context, pal theme.Palette, key string, t domain.Ta
 		}
 	}
 
-	card := ui.Column(c.Key(key)).FillWidth().Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).
-		Padding(theme.Space8, 14, theme.Space10, 14).Gap(theme.Space6)
-	card.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Icon(c, icons.ListTodo).Size(13, 13).TextColor(pal.InkFaint).Shrink(0)
-			ui.Text(c, title).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine().Grow(1).MinWidth(0)
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card),
+		s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		s.Padding(theme.Space8, 14, theme.Space10, 14), s.Gap(theme.Space6),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			ui.Icon(icons.ListTodo).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			if len(metaParts) > 0 {
-				ui.Text(c, strings.Join(metaParts, " · ")).Font("monospace").FontSize(theme.FontMicro).
-					TextColor(pal.InkFaint).SingleLine().Shrink(0)
+				ui.Text(strings.Join(metaParts, " · ")).Style(
+					s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true),
+				)
 			}
 		})
 
 		cur := strings.TrimSpace(t.CurrentActivity)
 		if len(t.ActivityLog) == 0 && cur == "" && t.State.IsActive() {
-			ui.Text(c, runningHint).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
+			ui.Text(runningHint).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
 			return
 		}
 		if len(t.ActivityLog) > 0 {
-			ui.Column(c.Key(key + "-lines")).FillWidth().Gap(theme.Space4).Children(func() {
+			ui.Column().Key(key+"-lines").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 				for i, line := range t.ActivityLog {
 					col := pal.InkMuted
 					if t.State.IsActive() && i == len(t.ActivityLog)-1 && cur == "" {
 						col = pal.Ink
 					}
-					ui.Text(c, line).Font("monospace").FontSize(theme.FontLabel).LineHeight(1.45).
-						TextColor(col).Selectable()
+					ui.Text(line).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(col)).Selectable()
 				}
 			})
 		}
 		if cur != "" && (len(t.ActivityLog) == 0 || t.ActivityLog[len(t.ActivityLog)-1] != cur) {
-			ui.Text(c, cur).Font("monospace").FontSize(theme.FontLabel).LineHeight(1.45).
-				TextColor(pal.Ink).Selectable()
+			ui.Text(cur).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(pal.Ink)).Selectable()
 		}
 	})
 }

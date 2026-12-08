@@ -2,7 +2,6 @@
 package storage
 
 import (
-	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -46,34 +45,42 @@ type view struct {
 	host *Host
 }
 
-func BuildAboutPage(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildAboutPage(c, p, m)
+// BuildAboutPage 渲染「设置 › 关于」页面。
+func BuildAboutPage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildAboutPage(p, m)
 }
 
-func BuildStorageAndArchiveConfirmDialogs(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildStorageAndArchiveConfirmDialogs(c, p)
+// BuildStorageAndArchiveConfirmDialogs 渲染存储清理与已归档批量删除的二次确认弹窗。
+func BuildStorageAndArchiveConfirmDialogs(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildStorageAndArchiveConfirmDialogs(p)
 }
 
-func BuildStoragePage(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildStoragePage(c, p, m)
+// BuildStoragePage 渲染「设置 › 存储」页面。
+func BuildStoragePage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildStoragePage(p, m)
 }
 
+// DeleteAllArchivedSessions 触发清空全部已归档会话。
 func DeleteAllArchivedSessions(a *state.App, h *Host) {
 	(&view{App: a, host: h.orEmpty()}).deleteAllArchivedSessions()
 }
 
+// PurgeSessionsInDateRange 按已选日期区间执行会话清理。
 func PurgeSessionsInDateRange(a *state.App, h *Host) {
 	(&view{App: a, host: h.orEmpty()}).purgeSessionsInDateRange()
 }
 
+// RefreshStorageInfo 异步刷新本地数据库存储统计信息。
 func RefreshStorageInfo(a *state.App) {
 	(&view{App: a}).refreshStorageInfo()
 }
 
+// RequestPurgeSessionsInDateRange 校验日期区间并打开区间清理确认弹窗。
 func RequestPurgeSessionsInDateRange(a *state.App, h *Host) {
 	(&view{App: a, host: h.orEmpty()}).requestPurgeSessionsInDateRange()
 }
 
+// RequestPurgeSessionsOlderThan 打开按天数清理旧会话的确认弹窗。
 func RequestPurgeSessionsOlderThan(a *state.App, h *Host, days int) {
 	(&view{App: a, host: h.orEmpty()}).requestPurgeSessionsOlderThan(days)
 }

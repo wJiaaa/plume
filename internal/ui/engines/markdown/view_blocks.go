@@ -1,174 +1,159 @@
-// view_blocks.go 负责 Markdown 文档主构建流程、主题解析与块级节点/提示框渲染。
+// view_blocks.go 负责 Markdown 块级信号树同步、流式尾语法修整、自定义块钩子与各类块容器渲染。
 package markdown
 
 import (
 	"strings"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/ui/atoms/layout"
 )
 
-// BlockKindMask 返回指定 parser.Kind 集合对应的 Options.BlockKinds 位掩码。
-func BlockKindMask(kinds ...parser.Kind) uint32 {
-	var mask uint32
-	for _, k := range kinds {
-		if k >= 0 && k < 32 {
-			mask |= 1 << uint(k)
-		}
-	}
-	return mask
+type blockKey struct {
+	gen, start, level, listDepth int
+	kind                         parser.Kind
+	ordered, header, images      bool
+	alert                        parser.Alert
+	lang                         string
 }
 
-func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
-	if o == nil {
-		o = &defaultOptions
-	}
-	root := ui.Column(c)
-	st := *ui.Local(root, stateKey{}, newState)
-	st.o = o
-	ext := o.Extensions
-	if ext == 0 {
-		ext = parser.Default
-	}
-	documentChanged := st.doc == nil || st.ext != ext
-	if documentChanged {
-		st.doc, st.ext = parser.New(ext), ext
-		st.paras, st.tasks = st.paras[:0], st.tasks[:0]
-	}
-	st.theme(c)
-	th := &st.th
+type blockRow struct {
+	key                                blockKey
+	i, pass, end, line                 int
+	top, alpha, width                  *ui.Signal[float32]
+	rev                                uint32
+	imageRev, linkIconRev, resolveRev  uint64
+	resolveScope                       string
+	base                               spanStyle
+	built, hasPtr                      bool
+	para                               para
+	pieces                             *ui.Signal[[]*pieceRow]
+	plain, label, text                 *ui.Signal[string]
+	textEl, el                         ui.Element
+	ptrX, ptrY                         float32
+	kids                               *ui.Signal[[]*blockRow]
+	kidMap                             map[blockKey]*blockRow
+	number, ver                        *ui.Signal[int]
+	task                               *ui.Signal[parser.Task]
+	listOrderedStart, listOrderedCount int
+	listOrderedMarker                  byte
+	code                               *codeState
+	tab                                *tableState
+	imgs                               *ui.Signal[[]imageRef]
+	seen                               [4]int
+}
 
-	shown, revealing := st.reveal.Step(c, src, streaming, o.Reveal)
+func newRow(k blockKey) *blockRow {
+	return &blockRow{key: k, top: ui.NewSignal(float32(0)), alpha: ui.NewSignal(float32(1)),
+		kids: ui.NewSignalFunc[[]*blockRow](nil, rowSliceEqual), kidMap: map[blockKey]*blockRow{}}
+}
+
+func rowKey(r *blockRow) *blockRow { return r }
+
+func (st *viewState) keyOf(i, listDepth int) blockKey {
+	b := st.doc.Block(i)
+	k := blockKey{
+		gen: st.gen, start: b.Start, kind: b.Kind, level: b.Level, listDepth: listDepth,
+		ordered: b.Ordered, header: b.Header, alert: b.Alert,
+	}
+	switch b.Kind {
+	case parser.Paragraph:
+		k.images = imagesOnly(st.doc.Inlines(i))
+	case parser.CodeBlock:
+		k.lang = b.Language()
+	}
+	return k
+}
+
+func (st *viewState) shows(j int) bool {
+	b := st.doc.Block(j)
+	return b.Kind != parser.FootnoteDefinition && b.Kind != parser.Frontmatter && (b.Kind != parser.Paragraph || st.doc.LineCount(j) != 0)
+}
+
+func (st *viewState) matchesBlockHook(kind parser.Kind) bool {
+	return st.o.Block != nil && (st.o.BlockKinds == 0 || (kind >= 0 && kind < 32 && st.o.BlockKinds&(1<<uint(kind)) != 0))
+}
+
+func (st *viewState) update(text string, streaming bool) {
+	now := st.c.Now()
+	if st.reveal.Last.IsZero() {
+		st.reveal.Last = now
+	}
+	shown, revealing := st.reveal.Step(text, streaming, st.o.Reveal)
 	activeStream := streaming || revealing
 	st.doc.SetStreaming(activeStream)
-	rawShown := src[:shown]
-	display := rawShown
-	visibleEnd := shown
-	repairTail := activeStream && o.Reveal != nil && o.Reveal.CompleteTail
+
+	rawShown := text[:shown]
+	display, visibleEnd := rawShown, shown
+	repairTail := activeStream && st.o.Reveal != nil && st.o.Reveal.CompleteTail
 	if repairTail {
-		if st.tailCached && !documentChanged && rawShown == st.lastRaw {
+		if st.tailCached && rawShown == st.lastRaw {
 			display, visibleEnd = st.doc.Source(), st.tailEnd
 		} else {
 			display, visibleEnd = completeStreamTail(rawShown)
 		}
 	}
 	st.tailCached, st.tailEnd = repairTail, visibleEnd
-	if o.Reveal != nil && o.Reveal.CompleteTail {
-		st.reveal.MarkVisible(c.Now(), visibleEnd, activeStream, o.Reveal)
+	if st.o.Reveal != nil && st.o.Reveal.CompleteTail {
+		st.reveal.MarkVisible(now, visibleEnd, activeStream, st.o.Reveal)
 	}
 	if !strings.HasPrefix(rawShown, st.lastRaw) {
-		// Another text, not more of it: blocks where blocks were may
-		// show other text.
-		st.forget()
-		documentChanged = true
+		if rawShown == "" || st.lastRaw == "" || rawShown[0] != st.lastRaw[0] {
+			st.gen++
+		}
+		if st.o.Anchor != nil {
+			st.anchor = ui.Untrack(st.o.Anchor)
+		}
 	}
 	st.lastRaw = rawShown
-	if documentChanged || display != st.doc.Source() {
+	if display != st.doc.Source() {
 		st.doc.Set(display)
 		st.docVersion++
 	}
-	if o.Anchor != "" && (documentChanged || st.anchor != o.Anchor || st.anchorVersion != o.AnchorVersion) {
-		st.scrollTo = st.anchorNamed(strings.TrimPrefix(o.Anchor, "#"))
-	}
-	st.anchor, st.anchorVersion = o.Anchor, o.AnchorVersion
-	st.fade = st.reveal.Fader(c, o.Reveal)
-
-	root.FontSize(th.FontSize).LineHeight(th.LineHeight).TextColor(th.Text)
-	if th.Font != "" {
-		root.Font(th.Font)
-	}
-	if th.LetterSpacing != 0 {
-		root.LetterSpacing(th.Em(th.LetterSpacing))
-	}
-	if o.ShareSelection {
-		if outer := outerView(c); outer != nil {
-			outer.nested = append(outer.nested, nestedView{st, outer.cur})
-		}
-	} else {
-		root.Selectable()
-		root.CopyData(st.copyData)
-		root.ContextMenu(func(m *ui.Menu) {
-			m.EditItems()
-			if m.Item(stringsForLocale(c.Locale()).CopyAsMarkdown()).Chosen() {
-				c.Services().WriteClipboardData(markdownData(st.copyMarkdown(root.SelectedTexts())))
-			}
-		})
-		if root.FocusWithin() && root.Shortcut(ui.Cmd|ui.Shift, ui.KeyC) {
-			c.Services().WriteClipboardData(markdownData(st.copyMarkdown(root.SelectedTexts())))
-		}
-	}
-	st.elems = st.elems[:0]
-	clear(st.nested)
-	st.nested, st.cur, st.listDepth = st.nested[:0], 0, 0
+	st.fade = st.reveal.FadeAt(now, st.c.Preferences().ReduceMotion, st.o.Reveal)
 	st.numberNotes()
-	root.Children(func() {
-		prev := outerView(c)
-		setBuilding(c, st)
-		defer setBuilding(c, prev)
-		st.blocks(c, 0, false, spanStyle{})
-		st.footnotes(c)
-	})
-	if revealing || st.reveal.Fading() {
-		c.AnimationFrame()
+	st.pass++
+	st.texts = st.texts[:0]
+	st.syncKids(st.root, 0, false, 0, spanStyle{})
+	st.syncFootnotes()
+	st.snapshotResolvers()
+	if st.synced != nil {
+		st.synced.Set(st.pass)
 	}
-	return root
-}
-
-var defaultOptions Options
-
-// theme resolves the theme of the frame.
-func (st *viewState) theme(c *ui.Context) {
-	t := c.Theme()
-	if st.def == nil || st.uiTh != *t {
-		st.uiTh = *t
-		st.def = DefaultTheme(t)
+	if st.anchor != "" {
+		st.scrollToAnchor(st.anchor)
 	}
-	th := resolve(st.o.Theme, st.def)
-	if th != st.th {
-		st.th = th
-		clear(st.paras)
-		for _, cs := range st.codes {
-			cs.chunks = cs.chunks[:0]
-		}
+	st.revealed.Set(st.reveal.Revealed())
+	if !revealing && !st.reveal.Fading() {
+		st.reveal.Last = time.Time{}
+	} else if !st.ticking {
+		st.ticking = true
+		st.stopTick = st.c.After(16*time.Millisecond, func() {
+			st.ticking = false
+			st.tick.Update(func(n int) int { return n + 1 })
+		})
 	}
-	st.sb.Doc, st.sb.Theme = st.doc, &st.th
-	st.services = c.Services()
 }
 
-// forget drops what the view made of its blocks.
-func (st *viewState) forget() {
-	clear(st.paras)
-	clear(st.codes)
-	clear(st.tables)
-	clear(st.tasks)
-}
-
-func (st *viewState) note(id uint64, block, line int) {
-	st.elems = append(st.elems, elemInfo{id, block, line})
-}
-
-// blocks builds the children of block parent, spaced; tight tells the
-// items of a tight list.
-func (st *viewState) blocks(c *ui.Context, parent int, tight bool, base spanStyle) {
-	d := st.doc
-	th := &st.th
-	first := true
-	prevHeading := 0
+func (st *viewState) syncKids(r *blockRow, parent int, tight bool, listDepth int, base spanStyle) {
+	d, th := st.doc, &st.th
+	kids := st.kidsOf(r)
+	first, prevHeading := true, 0
 	for j := parent + 1; j < d.Block(parent).Next; j = d.Block(j).Next {
-		b := d.Block(j)
-		if b.Kind == parser.FootnoteDefinition || b.Kind == parser.Paragraph && d.LineCount(j) == 0 {
-			// Footnotes show at the end, and an alert's marker not at all.
+		if !st.shows(j) {
 			continue
 		}
+		b := d.Block(j)
 		top := float32(0)
 		if !first {
 			top = th.Em(th.BlockSpacing)
 			if tight {
 				top = th.Em(th.ItemSpacing)
 			}
-			if st.listDepth == 0 {
+			if listDepth == 0 {
 				if prevHeading > 0 {
 					top = th.Em(th.Headings[prevHeading-1].Bottom)
 				}
@@ -177,191 +162,236 @@ func (st *viewState) blocks(c *ui.Context, parent int, tight bool, base spanStyl
 				}
 			}
 		}
-		el := st.block(c, j, tight, base)
-		st.fadeIn(el, b)
-		if top > 0 {
-			el.Margin(top, 0, 0, 0)
-		}
-		if st.scrollTo == j {
-			el.ScrollIntoView()
-			st.scrollTo = -1
-		}
+		row := st.rowOf(r, j, listDepth)
+		row.top.Set(top)
+		st.syncRow(row, j, listDepth, base)
+		kids.add(row)
 		prevHeading = 0
-		if b.Kind == parser.Heading && st.listDepth == 0 {
+		if b.Kind == parser.Heading && listDepth == 0 {
 			prevHeading = b.Level
 		}
 		first = false
 	}
+	st.setKids(r, &kids)
 }
 
-// block builds block i.
-func (st *viewState) block(c *ui.Context, i int, tight bool, base spanStyle) ui.Element {
-	d := st.doc
-	o := st.o
-	b := d.Block(i)
-	defer func(prev int) { st.cur = prev }(st.cur)
-	st.cur = i
-	if o.Block != nil && (o.BlockKinds == 0 || (b.Kind >= 0 && b.Kind < 32 && o.BlockKinds&(1<<uint(b.Kind)) != 0)) {
-		box := ui.Column(c)
-		done := false
-		box.Children(func() { done = o.Block(c, d, i) })
-		if done {
-			return box
-		}
-		return box.Children(func() { st.defaultBlock(c, i, tight, base) })
+func (st *viewState) rowOf(r *blockRow, j, listDepth int) *blockRow {
+	k := st.keyOf(j, listDepth)
+	row := r.kidMap[k]
+	if row == nil {
+		row = newRow(k)
+		r.kidMap[k] = row
 	}
-	return st.defaultBlock(c, i, tight, base)
+	row.i, row.pass = j, st.pass
+	return row
 }
 
-func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanStyle) ui.Element {
-	d := st.doc
-	th := &st.th
-	b := d.Block(i)
+func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
+	d, th, b := st.doc, &st.th, st.doc.Block(j)
+	if st.matchesBlockHook(b.Kind) {
+		extra := int(st.imgTick.Peek())
+		if b.Kind == parser.Table {
+			if st.fade != nil || st.reveal.Active() {
+				extra = st.pass
+			} else {
+				ui.Untrack(func() struct{} {
+					rev, _, _ := st.o.readResolveMeta()
+					var iconRev uint64
+					if st.o.LinkIconRevision != nil {
+						iconRev = st.o.LinkIconRevision()
+					}
+					extra = int(st.imgTick.Peek() ^ (iconRev << 16) ^ (rev << 8))
+					return struct{}{}
+				})
+			}
+		}
+		now := [4]int{b.End, int(b.Revision()), b.Next, extra}
+		if r.ver == nil {
+			r.ver, r.seen = ui.NewSignal(0), now
+		} else if now != r.seen {
+			r.seen = now
+			r.ver.Update(func(n int) int { return n + 1 })
+		}
+	}
+	switch b.Kind {
+	case parser.Paragraph, parser.Heading, parser.List, parser.CodeBlock:
+	default:
+		a := float32(1)
+		if st.fade != nil {
+			a = st.fade(b.Start)
+		}
+		r.alpha.Set(a)
+	}
 	switch b.Kind {
 	case parser.Paragraph:
-		if imagesOnly(d.Inlines(i)) {
-			return st.images(c, i)
+		if r.key.images {
+			st.syncImages(r, j)
+			return
 		}
-		return st.paragraph(c, i, base)
+		st.syncPara(r, j, base)
 	case parser.Heading:
 		h := th.Headings[b.Level-1]
 		s := base
 		s.Heading = true
-		if st.listDepth > 0 {
-			// 列表项内的标题压回正文 1em 字号、继承正文字距，保留 600 字重与标题色（对齐 markdown.css）。
+		if listDepth > 0 {
 			s.Weight, s.Color = 600, h.Color
-			return st.paragraph(c, i, s).Role(ui.RoleHeading).Level(b.Level)
-		}
-		s.Weight, s.Size, s.Color = h.Weight, th.Em(h.Size), h.Color
-		if h.LetterSpacing != 0 {
-			s.LetterSpacing = s.Size * h.LetterSpacing
-		}
-		el := st.paragraph(c, i, s).Role(ui.RoleHeading).Level(b.Level)
-		if h.LineHeight != 0 {
-			el.LineHeight(h.LineHeight)
-		}
-		if s.LetterSpacing != 0 {
-			el.LetterSpacing(s.LetterSpacing)
-		}
-		if h.Rule {
-			el.BorderWidth(0, 0, 1, 0).BorderColor(th.Rule).Padding(0, 0, th.Em(0.3), 0)
-		}
-		return el
-	case parser.ThematicBreak:
-		return ui.Box(c).Height(0.5).Background(th.Rule).AlignSelf(ui.Stretch)
-	case parser.CodeBlock:
-		return st.codeBlock(c, i)
-	case parser.HTMLBlock:
-		html := strings.TrimRight(d.Lines(i), "\n")
-		if st.o.HTML != nil {
-			box := ui.Column(c)
-			return box.Children(func() { st.o.HTML(c, html) })
-		}
-		el := ui.Text(c, html).Font(th.CodeFont).FontSize(th.Em(th.CodeSize)).TextColor(th.Muted).LetterSpacing(0)
-		st.note(el.ID(), i, 0)
-		return el
-	case parser.MathBlock:
-		tex := strings.TrimRight(d.Lines(i), "\n")
-		if st.o.Math != nil {
-			box := ui.Column(c)
-			return box.Children(func() { st.o.Math(c, tex) })
-		}
-		box := ui.ScrollHorizontal(c).AlignSelf(ui.Stretch)
-		overX := layout.AttachNativeHorizontalPhysics(c, box, nil, layout.NativeScrollHorizontalOptions{
-			Reduced: c.Preferences().ReduceMotion,
-		})
-		return box.Children(func() {
-			el := ui.Text(c, tex).Font(th.CodeFont).FontSize(th.Em(th.CodeSize)).TextColor(th.Muted).LetterSpacing(0).NoWrap().Margin(0, ui.Auto)
-			if overX != 0 {
-				el.Translate(-overX, 0)
+		} else {
+			s.Weight, s.Size, s.Color = h.Weight, th.Em(h.Size), h.Color
+			if h.LetterSpacing != 0 {
+				s.LetterSpacing = s.Size * h.LetterSpacing
 			}
-			st.note(el.ID(), i, 0)
-		})
-	case parser.Quote:
-		if b.Alert != parser.NoAlert {
-			return st.alert(c, i, b.Alert, base)
 		}
+		st.syncPara(r, j, s)
+	case parser.CodeBlock:
+		st.syncCode(r, j)
+	case parser.HTMLBlock, parser.MathBlock:
+		if r.text == nil {
+			r.text = ui.NewSignal("")
+		}
+		r.text.Set(strings.TrimRight(d.Lines(j), "\n"))
+	case parser.Quote:
 		s := base
-		s.Color = th.QuoteText
-		// The bar on the side lines start: the right right to left.
-		q := ui.Column(c).BorderStartWidth(th.QuoteBarWidth).BorderColor(th.QuoteBar).PaddingStart(th.Em(0.85)).TextColor(th.QuoteText)
-		return q.Children(func() { st.blocks(c, i, false, s) })
+		if b.Alert == parser.NoAlert {
+			s.Color = th.QuoteText
+		}
+		st.syncKids(r, j, false, listDepth, s)
 	case parser.List:
-		return st.list(c, i, base)
+		st.syncList(r, j, listDepth, base)
 	case parser.Table:
-		return st.table(c, i, base)
+		if !st.matchesBlockHook(parser.Table) {
+			st.syncTable(r, j, base)
+		}
+	case parser.FootnoteDefinition:
+		st.syncKids(r, j, false, 0, base)
 	}
-	return ui.Box(c)
 }
 
-// alert builds a GitHub alert: a quote whose bar, icon and title take
-// its kind's color, its text the color of text.
-func (st *viewState) alert(c *ui.Context, i int, a parser.Alert, base spanStyle) ui.Element {
+func (st *viewState) blocks(c *ui.Context, r *blockRow) {
+	ui.For(r.kids, rowKey, func(row *blockRow) { st.block(c, row) })
+}
+
+func (st *viewState) block(c *ui.Context, r *blockRow) {
+	box := ui.Column().Style(style.Dynamic(func() style.Attr {
+		s := style.Padding(r.top.Get(), 0, 0, 0)
+		if a := r.alpha.Get(); a < 1 {
+			return style.Of(s, style.Opacity(a))
+		}
+		return s
+	}))
+	r.el = box
+	if !st.matchesBlockHook(r.key.kind) {
+		box.Children(func() { st.making(r, func() { st.content(c, r) }) })
+		return
+	}
+	box.Children(func() { st.blockHook(c, r) })
+}
+
+func (st *viewState) blockHook(c *ui.Context, r *blockRow) {
+	ui.Dynamic(func() {
+		r.ver.Get()
+		st.making(r, func() {
+			made := false
+			ui.Untrack(func() struct{} { made = st.o.Block(st.doc, r.i); return struct{}{} })
+			if !made {
+				if r.key.kind == parser.Table && r.tab == nil {
+					st.syncTable(r, r.i, spanStyle{})
+				}
+				st.content(c, r)
+			}
+		})
+	})
+}
+
+func (st *viewState) content(c *ui.Context, r *blockRow) {
 	th := &st.th
+	switch r.key.kind {
+	case parser.Paragraph:
+		if r.key.images {
+			st.images(c, r)
+		} else {
+			st.text(r, style.Attr{})
+		}
+	case parser.Heading:
+		st.heading(r)
+	case parser.ThematicBreak:
+		ui.Box().Style(style.Height(0.5), style.Background(th.Rule), style.AlignSelf(style.Stretch))
+	case parser.CodeBlock:
+		st.codeBlock(r)
+	case parser.HTMLBlock:
+		if st.o.HTML != nil {
+			ui.Dynamic(func() { st.making(r, func() { st.o.HTML(r.text.Get()) }) })
+			return
+		}
+		st.note(ui.Text(r.text).Style(style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(th.Muted), style.LetterSpacing(0)), r, nil, 0)
+	case parser.MathBlock:
+		st.mathBlock(c, r)
+	case parser.Quote:
+		if r.key.alert != parser.NoAlert {
+			st.alert(c, r)
+			return
+		}
+		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
+			ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(th.QuoteBar), style.NoShrink(true))
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 0, th.Em(0.85)), style.TextColor(th.QuoteText)).Children(func() { st.blocks(c, r) })
+		})
+	case parser.List:
+		st.list(c, r)
+	case parser.Table:
+		st.table(c, r)
+	}
+}
+
+func (st *viewState) heading(r *blockRow) {
+	th, h := &st.th, st.th.Headings[r.key.level-1]
+	if r.key.listDepth > 0 {
+		st.text(r, style.Of(style.FontWeight(style.Weight(600)), style.TextColor(h.Color))).Role(ui.RoleHeading).Level(r.key.level)
+		return
+	}
+	size := th.Em(h.Size)
+	s := style.Of(style.FontSize(size), style.FontWeight(style.Weight(h.Weight)), style.TextColor(h.Color),
+		optAttr(h.LineHeight != 0, style.LineHeight(h.LineHeight)), optAttr(h.LetterSpacing != 0, style.LetterSpacing(size*h.LetterSpacing)))
+	if !h.Rule {
+		st.text(r, s).Role(ui.RoleHeading).Level(r.key.level)
+		return
+	}
+	ui.Column().Style(style.Gap(th.Em(0.3))).Children(func() {
+		st.text(r, s).Role(ui.RoleHeading).Level(r.key.level)
+		ui.Box().Style(style.Height(1), style.Background(th.Rule))
+	})
+}
+
+func (st *viewState) mathBlock(c *ui.Context, r *blockRow) {
+	th := &st.th
+	if st.o.Math != nil {
+		ui.Dynamic(func() { st.making(r, func() { st.o.Math(r.text.Get()) }) })
+		return
+	}
+	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.AlignSelf(style.Stretch))
+	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{Reduced: c.Preferences().ReduceMotion})
+	sc.Children(func() {
+		st.note(ui.Text(r.text).Style(
+			style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(th.Muted), style.LetterSpacing(0), style.NoWrap(true),
+			ui.LivePose(func() style.Transform { return style.Transform{X: -overX.Get()} }),
+		), r, nil, 0)
+	})
+}
+
+func (st *viewState) alert(c *ui.Context, r *blockRow) {
+	th, a := &st.th, r.key.alert
 	color := th.Text
 	if a >= 1 && int(a) <= len(th.Alerts) {
 		color = th.Alerts[a-1]
 	}
-	q := ui.Column(c).BorderStartWidth(th.QuoteBarWidth).BorderColor(color).PaddingStart(th.Em(0.85))
-	return q.Children(func() {
-		title := ui.Row(c).AlignItems(ui.Center).Gap(th.Em(0.5)).TextColor(color).Margin(0, 0, th.Em(th.ItemSpacing*2), 0)
-		title.Children(func() {
-			if icon := alertIcon(a); icon != nil {
-				ui.Icon(c, icon)
-			}
-			ui.Text(c, a.String()).FontWeight(th.StrongWeight)
+	ui.Row().Style(style.Align(style.Stretch)).Children(func() {
+		ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(color), style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 0, th.Em(0.85))).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(th.Em(0.5)), style.TextColor(color), style.Padding(0, 0, th.Em(th.ItemSpacing*2), 0)).Children(func() {
+				if icon := alertIcon(a); icon != nil {
+					ui.Icon(icon)
+				}
+				ui.Text(a.String()).Style(style.FontWeight(style.Weight(th.StrongWeight)))
+			})
+			st.blocks(c, r)
 		})
-		st.blocks(c, i, false, base)
 	})
-}
-
-// fadeIn fades in a block revealed a moment ago: text fades by its
-// spans, and the rest of blocks, as a code block's box or a table's
-// lines, by their opacity.
-func (st *viewState) fadeIn(el ui.Element, b *parser.Block) {
-	if st.fade == nil {
-		return
-	}
-	switch b.Kind {
-	case parser.Paragraph, parser.Heading, parser.List, parser.CodeBlock:
-		return
-	}
-	if a := st.fade(b.Start); a < 1 {
-		el.Opacity(a)
-	}
-}
-
-// para returns the paragraph of block i in style base, built anew only
-// when it changed.
-func (st *viewState) para(i int, base spanStyle) *para {
-	for len(st.paras) < st.doc.Len() {
-		st.paras = append(st.paras, paraCache{})
-	}
-	b := st.doc.Block(i)
-	st.doc.Inlines(i) // their revision
-	pc := &st.paras[i]
-	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
-	resolveTracked := st.o.ResolveRevision != 0 || st.o.ResolveScope != ""
-	resolveFresh := resolveTracked && pc.resolveRev == st.o.ResolveRevision && pc.resolveScope == st.o.ResolveScope && st.o.resolvers() == pc.p.Resolvers
-	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && (!pc.p.QueriedImage || pc.imageRev == st.o.imageRevision.Load()) && (!pc.p.QueriedLinkIcon || pc.linkIconRev == st.o.LinkIconRevision) && pc.base == base && pc.p.Strip == st.o.StripEmoji && !pc.p.Fading && !fading && !b.Healed() && (resolveFresh || st.sameResolved(i, &pc.p)) {
-		return &pc.p
-	}
-	pc.start, pc.end, pc.kind, pc.rev, pc.imageRev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), st.o.imageRevision.Load(), base, true
-	pc.linkIconRev = st.o.LinkIconRevision
-	pc.resolveRev = st.o.ResolveRevision
-	pc.resolveScope = st.o.ResolveScope
-	sb := &st.sb
-	sb.Block = i
-	sb.Fade = st.fade
-	sb.Notes = st.noteNumber
-	sb.Math = st.o.InlineMath
-	sb.LinkIcon = st.o.LinkIcon
-	sb.Image = st.inlineImage
-	sb.StripEmoji = st.o.StripEmoji
-	sb.Resolve, sb.Resolvers = nil, st.o.resolvers()
-	if sb.Resolvers != 0 {
-		sb.Resolve = st.o.resolveInline
-	}
-	sb.Build(&pc.p, base)
-	return &pc.p
 }

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -36,7 +37,7 @@ func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, 
 	d := p.DarkMix
 	fallbackCodeBg := p.CodeBg
 	if fallbackCodeBg.A == 0 {
-		fallbackCodeBg = p.Shell.Mix(ui.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, d))
+		fallbackCodeBg = p.Shell.Mix(s.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, d))
 	}
 	lightSpec := codetheme.FindLight(lightThemeID)
 	darkSpec := codetheme.FindDark(darkThemeID)
@@ -187,16 +188,16 @@ func (a *view) thinkingMarkdownTheme(p theme.Palette) *markdown.Theme {
 }
 
 // buildDocumentMarkdown 以静态文档模式（无流式逐字揭示）渲染完整 Markdown 内容，供窄屏计划审批卡正文等处复用。
-func (a *view) buildDocumentMarkdown(c *ui.Context, key, text, docDir string, p theme.Palette) {
-	wrap := ui.Box(c.Key(key)).FillWidth().Selectable()
-	opts := ui.Local(wrap, "doc-md-opts", func() markdown.Options { return markdown.Options{} })
-	opts.Theme = a.replyMarkdownTheme(p)
-	opts.WrapCode = true
-	opts.ShareSelection = true
-	opts.Reveal = nil
-	a.configureDocumentMarkdownOptions(c, opts, p, docDir, text)
+func (a *view) buildDocumentMarkdown(key, text, docDir string, p theme.Palette) {
+	wrap := ui.Box().Key(key).Style(s.Width(s.Fill)).Selectable()
+	opts := &markdown.Options{
+		Theme:          a.replyMarkdownTheme(p),
+		WrapCode:       true,
+		ShareSelection: true,
+	}
+	a.configureDocumentMarkdownOptions(opts, p, docDir, text)
 	wrap.Children(func() {
-		markdown.View(c.Key(key+"-md"), text, opts)
+		markdown.View(text, opts).Key(key + "-md")
 	})
 }
 
@@ -211,26 +212,26 @@ func quantizeChannel(v uint8) uint8 {
 	return uint8(q)
 }
 
-func inlineMathTargetColor(p theme.Palette, kind OptionKind) ui.Color {
+func inlineMathTargetColor(p theme.Palette, kind OptionKind) s.Color {
 	col := p.Ink
 	if kind == KindThinking {
 		col = p.InkFaint
 	}
 	// 明暗过渡中间帧量化色阶，避免 60fps 逐帧插值撑爆 SVG 缓存；稳态保留精确色值。
 	if p.DarkMix > 0.01 && p.DarkMix < 0.99 {
-		col = ui.RGBA(quantizeChannel(col.R), quantizeChannel(col.G), quantizeChannel(col.B), float32(quantizeChannel(col.A))/255.0)
+		col = s.RGBA(quantizeChannel(col.R), quantizeChannel(col.G), quantizeChannel(col.B), float32(quantizeChannel(col.A))/255.0)
 	}
 	return col
 }
 
-func cssRGBA(col ui.Color) string {
+func cssRGBA(col s.Color) string {
 	if col.A == 255 {
 		return fmt.Sprintf("rgb(%d,%d,%d)", col.R, col.G, col.B)
 	}
 	a := math.Round(float64(col.A)/255.0*100) / 100
-	s := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", a), "0"), ".")
-	if s == "" {
-		s = "0"
+	str := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", a), "0"), ".")
+	if str == "" {
+		str = "0"
 	}
-	return fmt.Sprintf("rgba(%d,%d,%d,%s)", col.R, col.G, col.B, s)
+	return fmt.Sprintf("rgba(%d,%d,%d,%s)", col.R, col.G, col.B, str)
 }

@@ -1,4 +1,4 @@
-// panel_preview_image_math.go 提供图片预览视口的纯几何计算、偏移边界夹紧、可见区裁剪与指针/滚轮状态机。
+// panel_preview_image_math.go 提供图片预览视口的纯几何计算、偏移边界夹紧、可见区裁剪与指针/滚轮/捏合状态机。
 package preview
 
 import (
@@ -31,15 +31,15 @@ func minImageScaleFor(iv *state.PreviewImageViewState) float32 {
 	return imageZoomMin
 }
 
-func clampImageScaleFor(iv *state.PreviewImageViewState, s float32) float32 {
+func clampImageScaleFor(iv *state.PreviewImageViewState, scale float32) float32 {
 	lo := minImageScaleFor(iv)
-	if s < lo {
+	if scale < lo {
 		return lo
 	}
-	if s > imageZoomMax {
+	if scale > imageZoomMax {
 		return imageZoomMax
 	}
-	return s
+	return scale
 }
 
 // computeImageFitScale 计算图片在当前视口内的适应倍数：只缩不放（≤ 1.0），留出四边呼吸间距。
@@ -77,11 +77,11 @@ func canPanImage(iv *state.PreviewImageViewState, imgW, imgH int) bool {
 	if math.Abs(float64(iv.OffsetX)) > 0.5 || math.Abs(float64(iv.OffsetY)) > 0.5 {
 		return true
 	}
-	s := effectiveImageScale(iv)
-	if iv.LastViewW > 0 && float32(imgW)*s > iv.LastViewW+1 {
+	scale := effectiveImageScale(iv)
+	if iv.LastViewW > 0 && float32(imgW)*scale > iv.LastViewW+1 {
 		return true
 	}
-	if iv.LastViewH > 0 && float32(imgH)*s > iv.LastViewH+1 {
+	if iv.LastViewH > 0 && float32(imgH)*scale > iv.LastViewH+1 {
 		return true
 	}
 	return false
@@ -92,8 +92,8 @@ func clampImageOffset(iv *state.PreviewImageViewState, imgW, imgH int) {
 	if iv == nil || imgW <= 0 || imgH <= 0 || iv.LastViewW <= 0 || iv.LastViewH <= 0 {
 		return
 	}
-	s := effectiveImageScale(iv)
-	drawW, drawH := float32(imgW)*s, float32(imgH)*s
+	scale := effectiveImageScale(iv)
+	drawW, drawH := float32(imgW)*scale, float32(imgH)*scale
 	if drawW <= iv.LastViewW+1 {
 		iv.OffsetX = 0
 	} else {
@@ -183,28 +183,35 @@ func computeVisibleImageDraw(viewport ui.Rect, imgW, imgH, bmpW, bmpH int, scale
 		true
 }
 
-func handleImageViewportInput(iv *state.PreviewImageViewState, imgW, imgH int, ev ui.InputEvent) bool {
+// handleImageScroll 处理滚轮或触控板双指滚动缩放。
+func handleImageScroll(iv *state.PreviewImageViewState, imgW, imgH int, ev ui.ScrollEvent) bool {
+	if iv == nil || ev.DY == 0 {
+		return false
+	}
+	factor := float32(math.Exp(float64(-ev.DY) / 320.0))
+	// 精密触控板双指滚动即时跟手，离散鼠标滚轮启用短平滑过渡。
+	zoomImageAt(iv, factor, iv.LastViewW, iv.LastViewH, ev.X, ev.Y, true, !ev.Precise, imgW, imgH)
+	return true
+}
+
+// handleImagePinch 处理触控板/触摸屏双指捏合缩放。
+func handleImagePinch(iv *state.PreviewImageViewState, imgW, imgH int, ev ui.Pinch) bool {
+	if iv == nil || ev.Scale <= 0 {
+		return false
+	}
+	// 高频触控板捏合关闭滑行动画，避免每帧重启动画造成粘滞拖尾。
+	zoomImageAt(iv, ev.Scale, iv.LastViewW, iv.LastViewH, ev.X, ev.Y, true, false, imgW, imgH)
+	return true
+}
+
+// handleImagePointer 处理图片视口内的双击切缩放与拖拽平移。
+func handleImagePointer(iv *state.PreviewImageViewState, imgW, imgH int, ev ui.PointerEvent) bool {
 	if iv == nil {
 		return false
 	}
 	vw, vh := iv.LastViewW, iv.LastViewH
 	switch ev.Kind {
-	case ui.InputScroll:
-		if ev.DY == 0 {
-			return false
-		}
-		factor := float32(math.Exp(float64(-ev.DY) / 320.0))
-		// 精密触控板双指滚动即时跟手，离散鼠标滚轮启用短平滑过渡。
-		zoomImageAt(iv, factor, vw, vh, ev.X, ev.Y, true, !ev.Precise, imgW, imgH)
-		return true
-	case ui.InputZoom:
-		if ev.Scale <= 0 {
-			return false
-		}
-		// 高频触控板捏合关闭滑行动画，避免每帧重启动画造成粘滞拖尾。
-		zoomImageAt(iv, ev.Scale, vw, vh, ev.X, ev.Y, true, false, imgW, imgH)
-		return true
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 {
 			return false
 		}
@@ -222,7 +229,7 @@ func handleImageViewportInput(iv *state.PreviewImageViewState, imgW, imgH int, e
 			return true
 		}
 		if !canPanImage(iv, imgW, imgH) {
-			return true
+			return false
 		}
 		iv.Dragging = true
 		iv.Gliding = false
@@ -231,7 +238,7 @@ func handleImageViewportInput(iv *state.PreviewImageViewState, imgW, imgH int, e
 		iv.DragOrigOffX = iv.OffsetX
 		iv.DragOrigOffY = iv.OffsetY
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if !iv.Dragging {
 			return false
 		}
@@ -239,8 +246,13 @@ func handleImageViewportInput(iv *state.PreviewImageViewState, imgW, imgH int, e
 		iv.OffsetY = iv.DragOrigOffY + (ev.Y - iv.DragStartY)
 		clampImageOffset(iv, imgW, imgH)
 		return true
-	case ui.InputPointerUp:
-		if iv.Dragging && (ev.Button == 0 || ev.Canceled) {
+	case ui.PointerRelease:
+		if iv.Dragging && ev.Button == 0 {
+			iv.Dragging = false
+			return true
+		}
+	case ui.PointerCancel:
+		if iv.Dragging {
 			iv.Dragging = false
 			return true
 		}

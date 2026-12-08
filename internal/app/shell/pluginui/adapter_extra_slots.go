@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -23,8 +24,8 @@ import (
 )
 
 // BuildSettingsBody 渲染全部已启用外部插件的 HTML 设置视图与原生轻设置表单；无声明时零输出。
-func (a *ExternalUIAdapter) BuildSettingsBody(c *ui.Context, p theme.Palette, _ locales.Messages) {
-	a.BuildPluginSettingsBody(c, p, "")
+func (a *ExternalUIAdapter) BuildSettingsBody(p theme.Palette, _ locales.Messages) {
+	a.BuildPluginSettingsBody(p, "")
 }
 
 // HasPluginSettings 报告目标外部插件是否声明了 HTML 设置槽位、原生设置槽位或已发布原生轻设置表单。
@@ -35,34 +36,34 @@ func (a *ExternalUIAdapter) HasPluginSettings(pluginID string) bool {
 }
 
 // BuildPluginSettingsBody 渲染指定外部插件（pluginID 为空则全部）的 HTML 设置页与原生轻设置表单。
-func (a *ExternalUIAdapter) BuildPluginSettingsBody(c *ui.Context, p theme.Palette, pluginID string) {
+func (a *ExternalUIAdapter) BuildPluginSettingsBody(p theme.Palette, pluginID string) {
 	htmlSlots := a.slotsByKind(pluginapi.UISlotSettings, pluginID)
 	nativeSlots := a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)
 	nativeDocs := a.nativeSurfacesBySlot(uischema.SlotNativeSettings, pluginID)
-	if c == nil || (len(htmlSlots) == 0 && len(nativeSlots) == 0 && len(nativeDocs) == 0) {
+	if len(htmlSlots) == 0 && len(nativeSlots) == 0 && len(nativeDocs) == 0 {
 		return
 	}
 	a.ensureNativeSettingsMounted(nativeSlots)
-	ui.Column(c.Key("ext-settings-" + pluginID)).FillWidth().Gap(theme.Space12).Children(func() {
-		a.renderNativeSettingsSection(c, p, pluginID, nativeSlots, nativeDocs)
+	ui.Column().Key("ext-settings-"+pluginID).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+		a.renderNativeSettingsSection(p, pluginID, nativeSlots, nativeDocs)
 		for _, e := range htmlSlots {
 			sid := externalSlotKey(e.PluginID, e.Slot.ID)
-			a.BuildHTMLSurface(c, p, descriptorFromEntry(e, sid, uischema.SlotSettings, ""), 0, a.cfg.Manager.SurfaceHeight(sid, defaultSettingsHeight))
+			a.buildHTMLSurface(p, descriptorFromEntry(e, sid, uischema.SlotSettings, ""), 0, 0, defaultSettingsHeight, true, nil)
 		}
 	})
 }
 
 // EnvironmentSections 将外部插件发布的 env_section 原生快照映射为环境卡片标准分区列表。
 func (a *ExternalUIAdapter) EnvironmentSections(_ stateplugins.EnvironmentSectionReq, _ locales.Messages) (out []environment.SectionSnapshot) {
-	for _, s := range a.nativeSurfacesBySlot(uischema.SlotEnvSection, "") {
-		surf, place := s, cmp.Or(envPositionMap[s.Document.EffectivePosition()], environment.PlaceBackground)
+	for _, item := range a.nativeSurfacesBySlot(uischema.SlotEnvSection, "") {
+		surf, place := item, cmp.Or(envPositionMap[item.Document.EffectivePosition()], environment.PlaceBackground)
 		out = append(out, environment.SectionSnapshot{
 			ID: environment.SectionID(externalSlotKey(surf.Owner, surf.Document.ID)), Place: place,
 			Order: surf.Document.Priority, Label: firstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner),
 			HasContent: len(surf.Document.Nodes) > 0 || strings.TrimSpace(surf.Document.Subtitle) != "",
-			Render: func(c *ui.Context, p theme.Palette) {
+			Render: func(p theme.Palette) {
 				if a.cfg.Surfaces != nil {
-					a.cfg.Surfaces.BuildSurfaceCard(c, p, surf)
+					a.cfg.Surfaces.BuildSurfaceCard(p, surf)
 				}
 			},
 		})
@@ -72,14 +73,14 @@ func (a *ExternalUIAdapter) EnvironmentSections(_ stateplugins.EnvironmentSectio
 
 // SessionBadges 返回外部插件通过 session_mark 轻槽位发布的会话角标（row:<sessionID> 交由 DecorateSidebarRow 渲染）。
 func (a *ExternalUIAdapter) SessionBadges(_ stateplugins.SidebarSessionReq, p theme.Palette, _ locales.Messages) (out []stateplugins.SidebarBadge) {
-	for _, s := range a.nativeSurfacesBySlot(uischema.SlotSessionMark, "") {
-		if strings.HasPrefix(s.Document.ID, "row:") {
+	for _, surf := range a.nativeSurfacesBySlot(uischema.SlotSessionMark, "") {
+		if strings.HasPrefix(surf.Document.ID, "row:") {
 			continue
 		}
-		if lbl := firstNonEmptyStr(s.Document.Badge, s.Document.Title); lbl != "" {
+		if lbl := firstNonEmptyStr(surf.Document.Badge, surf.Document.Title); lbl != "" {
 			out = append(out, stateplugins.SidebarBadge{
-				Key: externalSlotKey(s.Owner, s.Document.ID), Label: lbl, Tooltip: s.Document.Tooltip,
-				Icon: resolveSlotIcon(s.Document.Icon), Color: p.Accent,
+				Key: externalSlotKey(surf.Owner, surf.Document.ID), Label: lbl, Tooltip: surf.Document.Tooltip,
+				Icon: resolveSlotIcon(surf.Document.Icon), Color: p.Accent,
 			})
 		}
 	}
@@ -93,14 +94,14 @@ func (a *ExternalUIAdapter) SessionMenuItems(req stateplugins.SidebarSessionReq,
 		out = append(out, stateplugins.SidebarMenuItem{
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Placement: stateplugins.SidebarMenuMain,
 			Icon: resolveSlotIcon(entry.Slot.Icon), Title: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID),
-			OnClick: func(_ *ui.Context) { a.fireAction(entry, "click", req.SessionID, nil) },
+			OnClick: func() { a.fireAction(entry, "click", req.SessionID, nil) },
 		})
 	}
 	return out
 }
 
 // InterceptSessionClick 外部插件默认不拦截侧栏会话点击。
-func (*ExternalUIAdapter) InterceptSessionClick(_ *ui.Context, _ string, _ ui.Modifiers) bool {
+func (*ExternalUIAdapter) InterceptSessionClick(_ string, _ ui.Modifiers) bool {
 	return false
 }
 
@@ -111,9 +112,9 @@ func (a *ExternalUIAdapter) MatchRequestCard(req stateplugins.RequestCardReq) bo
 }
 
 // BuildRequestCard 渲染外部插件接管的 request_card 隔离 HTML 卡片，挂载失败时回退至 BuildFallback。
-func (a *ExternalUIAdapter) BuildRequestCard(c *ui.Context, p theme.Palette, req stateplugins.RequestCardReq) bool {
+func (a *ExternalUIAdapter) BuildRequestCard(p theme.Palette, req stateplugins.RequestCardReq) bool {
 	e, ok := a.matchRequestCard(req)
-	if !ok || c == nil {
+	if !ok {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
 		}
@@ -128,7 +129,7 @@ func (a *ExternalUIAdapter) BuildRequestCard(c *ui.Context, p theme.Palette, req
 		obj["payload"] = json.RawMessage(raw)
 	}
 	ctxRaw, _ := json.Marshal(obj)
-	return a.mountExtraHTML(c, p, e, sid, uischema.SlotRequestCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
+	return a.mountExtraHTML(p, e, sid, uischema.SlotRequestCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
 }
 
@@ -139,9 +140,9 @@ func (a *ExternalUIAdapter) MatchCodeBlock(req stateplugins.CodeBlockReq) bool {
 }
 
 // BuildCodeBlock 渲染外部插件接管的 code_block 隔离 HTML 视图，挂载失败时回退至 BuildFallback。
-func (a *ExternalUIAdapter) BuildCodeBlock(c *ui.Context, p theme.Palette, req stateplugins.CodeBlockReq) bool {
+func (a *ExternalUIAdapter) BuildCodeBlock(p theme.Palette, req stateplugins.CodeBlockReq) bool {
 	e, ok := a.matchCodeBlock(req.Language)
-	if !ok || c == nil {
+	if !ok {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
 		}
@@ -151,7 +152,7 @@ func (a *ExternalUIAdapter) BuildCodeBlock(c *ui.Context, p theme.Palette, req s
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "blockId": req.BlockID, "language": req.Language, "code": req.Code,
 	})
-	return a.mountExtraHTML(c, p, e, sid, uischema.SlotCodeBlock, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
+	return a.mountExtraHTML(p, e, sid, uischema.SlotCodeBlock, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
 }
 
@@ -162,9 +163,9 @@ func (a *ExternalUIAdapter) MatchDocumentViewer(req stateplugins.DocumentViewerR
 }
 
 // BuildDocumentViewer 渲染外部插件只读文档查看器 HTML 视图，严格绑定 DocumentPath 供 ResolveDocumentFile 校验。
-func (a *ExternalUIAdapter) BuildDocumentViewer(c *ui.Context, p theme.Palette, req stateplugins.DocumentViewerReq) bool {
+func (a *ExternalUIAdapter) BuildDocumentViewer(p theme.Palette, req stateplugins.DocumentViewerReq) bool {
 	e, ok := a.matchDocumentViewer(req.FilePath)
-	if !ok || c == nil {
+	if !ok {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
 		}
@@ -184,7 +185,7 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(c *ui.Context, p theme.Palette, 
 		"sessionId": req.SessionID, "viewerId": req.ViewerID,
 		"filePath": cleanPath, "fileName": filepath.Base(cleanPath), "fileUrl": fileURL,
 	})
-	return a.mountExtraHTML(c, p, e, sid, uischema.SlotDocumentViewer, req.SessionID, cleanPath, req.Popout, req.WindowID, req.NewWebView,
+	return a.mountExtraHTML(p, e, sid, uischema.SlotDocumentViewer, req.SessionID, cleanPath, req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, 0, req.BuildFallback)
 }
 
@@ -194,23 +195,23 @@ func (a *ExternalUIAdapter) HasConversationCards(_ string) bool {
 }
 
 // BuildConversationCards 依次渲染全部已启用外部插件声明的 conversation_card 隔离 HTML 卡片。
-func (a *ExternalUIAdapter) BuildConversationCards(c *ui.Context, p theme.Palette, req stateplugins.ConversationCardReq) bool {
+func (a *ExternalUIAdapter) BuildConversationCards(p theme.Palette, req stateplugins.ConversationCardReq) bool {
 	entries := a.slotsByKind(pluginapi.UISlotConversationCard, strings.TrimSpace(req.PluginID))
-	if len(entries) == 0 || c == nil {
+	if len(entries) == 0 {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
 		}
 		return false
 	}
 	rendered := false
-	ui.Column(c.Key("ext-conv-cards-" + sanitizeSurfaceSegment(firstNonEmptyStr(req.CardID, req.SessionID, "cards")))).FillWidth().Gap(theme.Space8).Children(func() {
+	ui.Column().Key("ext-conv-cards-"+sanitizeSurfaceSegment(firstNonEmptyStr(req.CardID, req.SessionID, "cards"))).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		for _, e := range entries {
 			if req.SlotID != "" && e.Slot.ID != req.SlotID {
 				continue
 			}
 			itemReq := req
 			itemReq.PluginID, itemReq.SlotID, itemReq.BuildFallback = e.PluginID, e.Slot.ID, nil
-			if a.BuildConversationCard(c, p, itemReq) {
+			if a.BuildConversationCard(p, itemReq) {
 				rendered = true
 			}
 		}
@@ -228,9 +229,9 @@ func (a *ExternalUIAdapter) MatchConversationCard(req stateplugins.ConversationC
 }
 
 // BuildConversationCard 渲染外部插件声明的 conversation_card 隔离 HTML 卡片，挂载失败时回退至 BuildFallback。
-func (a *ExternalUIAdapter) BuildConversationCard(c *ui.Context, p theme.Palette, req stateplugins.ConversationCardReq) bool {
+func (a *ExternalUIAdapter) BuildConversationCard(p theme.Palette, req stateplugins.ConversationCardReq) bool {
 	e, ok := a.matchConversationCard(req)
-	if !ok || c == nil {
+	if !ok {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
 		}
@@ -242,73 +243,74 @@ func (a *ExternalUIAdapter) BuildConversationCard(c *ui.Context, p theme.Palette
 		obj["payload"] = json.RawMessage(raw)
 	}
 	ctxRaw, _ := json.Marshal(obj)
-	return a.mountExtraHTML(c, p, e, sid, uischema.SlotConversationCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
+	return a.mountExtraHTML(p, e, sid, uischema.SlotConversationCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
 }
 
 // BuildNativeSlot 按原生轻槽位类型零 WebView 渲染已投影快照；无活跃快照时零输出返回 false。
-func (a *ExternalUIAdapter) BuildNativeSlot(c *ui.Context, p theme.Palette, slot uischema.SlotKind) bool {
-	if c == nil || a == nil || a.cfg.Surfaces == nil || !slot.IsNativeSlot() {
-		return false
-	}
-	return a.cfg.Surfaces.BuildSlot(c, p, slot)
+func (a *ExternalUIAdapter) BuildNativeSlot(p theme.Palette, slot uischema.SlotKind) bool {
+	return a != nil && a.cfg.Surfaces != nil && slot.IsNativeSlot() && a.cfg.Surfaces.BuildSlot(p, slot)
 }
 
 // BuildComposerChips 渲染 composer_chip 原生状态小签（实现 ComposerChipContributor）。
-func (a *ExternalUIAdapter) BuildComposerChips(c *ui.Context, p theme.Palette, _ string) {
-	a.BuildNativeSlot(c, p, uischema.SlotComposerChip)
+func (a *ExternalUIAdapter) BuildComposerChips(p theme.Palette, _ string) {
+	a.BuildNativeSlot(p, uischema.SlotComposerChip)
 }
 
 // BuildComposerAbove 渲染 composer_above 原生轻状态条（实现 ComposerAboveContributor）。
-func (a *ExternalUIAdapter) BuildComposerAbove(c *ui.Context, p theme.Palette, _ locales.Messages, _ stateplugins.ComposerAboveReq) {
-	a.BuildNativeSlot(c, p, uischema.SlotComposerAbove)
+func (a *ExternalUIAdapter) BuildComposerAbove(p theme.Palette, _ locales.Messages, _ stateplugins.ComposerAboveReq) {
+	a.BuildNativeSlot(p, uischema.SlotComposerAbove)
 }
 
 // BuildComposerItems 渲染 composer_item 原生轻槽位。
-func (a *ExternalUIAdapter) BuildComposerItems(c *ui.Context, p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotComposerItem)
+func (a *ExternalUIAdapter) BuildComposerItems(p theme.Palette, _ string) bool {
+	return a.BuildNativeSlot(p, uischema.SlotComposerItem)
 }
 
 // BuildSessionToolbar 渲染 session_toolbar 原生轻槽位。
-func (a *ExternalUIAdapter) BuildSessionToolbar(c *ui.Context, p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotSessionToolbar)
+func (a *ExternalUIAdapter) BuildSessionToolbar(p theme.Palette, _ string) bool {
+	return a.BuildNativeSlot(p, uischema.SlotSessionToolbar)
 }
 
 // BuildTurnFooter 渲染 turn_footer 原生轻槽位。
-func (a *ExternalUIAdapter) BuildTurnFooter(c *ui.Context, p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotTurnFooter)
+func (a *ExternalUIAdapter) BuildTurnFooter(p theme.Palette, _ string) bool {
+	return a.BuildNativeSlot(p, uischema.SlotTurnFooter)
 }
 
 // BuildReplyActions 渲染 reply_action 原生轻槽位。
-func (a *ExternalUIAdapter) BuildReplyActions(c *ui.Context, p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotReplyAction)
+func (a *ExternalUIAdapter) BuildReplyActions(p theme.Palette, _ string) bool {
+	return a.BuildNativeSlot(p, uischema.SlotReplyAction)
+}
+
+// BuildWelcomeLine 渲染 welcome_line 原生轻槽位。
+func (a *ExternalUIAdapter) BuildWelcomeLine(p theme.Palette) bool {
+	return a.BuildNativeSlot(p, uischema.SlotWelcomeLine)
 }
 
 // BuildComposerHint 渲染 composer_hint 原生轻槽位。
-func (a *ExternalUIAdapter) BuildComposerHint(c *ui.Context, p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotComposerHint)
+func (a *ExternalUIAdapter) BuildComposerHint(p theme.Palette, _ string) bool {
+	return a.BuildNativeSlot(p, uischema.SlotComposerHint)
 }
 
 // BuildDeleteNote 渲染 delete_note 原生轻槽位。
-func (a *ExternalUIAdapter) BuildDeleteNote(c *ui.Context, p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotDeleteNote)
+func (a *ExternalUIAdapter) BuildDeleteNote(p theme.Palette, _ string) bool {
+	return a.BuildNativeSlot(p, uischema.SlotDeleteNote)
 }
 
 // HasWelcomeLine 实现 WelcomeLineContributor：报告当前是否存在已发布或已声明 welcome_line 槽位的外部插件。
 func (a *ExternalUIAdapter) HasWelcomeLine() bool {
-	return len(a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")) > 0 ||
-		len(a.slotsByKind(pluginapi.UISlotWelcomeLine, "")) > 0
+	return len(a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")) > 0 || len(a.slotsByKind(pluginapi.UISlotWelcomeLine, "")) > 0
 }
 
 // CurrentWelcomeLine 实现 WelcomeLineContributor：返回优先级最高的外部 welcome_line 文本；
 // 已声明槽位但尚未首推时返回 ("", false) 以保留占位并触发按需挂载；插件显式推送 Disabled 文档时视为已就绪留空。
 func (a *ExternalUIAdapter) CurrentWelcomeLine(_ string) (string, bool) {
 	surfaces := a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")
-	for _, s := range surfaces {
-		if s.Document.Disabled {
+	for _, surf := range surfaces {
+		if surf.Document.Disabled {
 			continue
 		}
-		if text := firstNonEmptyStr(s.Document.Title, s.Document.Subtitle, firstNodeSummaryText(s.Document.Nodes)); text != "" {
+		if text := firstNonEmptyStr(surf.Document.Title, surf.Document.Subtitle, firstNodeSummaryText(surf.Document.Nodes)); text != "" {
 			return text, true
 		}
 	}

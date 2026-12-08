@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -56,6 +57,19 @@ func (m *mockClient) SubmitReview(_ context.Context, req forge.ReviewRequest) er
 	defer m.mu.Unlock()
 	m.submitted = append(m.submitted, req)
 	return m.reviewErr
+}
+
+func assertCleanPRSignals(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖 Effect StaticEffects=%v", se)
+	}
 }
 
 func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *testing.T) {
@@ -123,17 +137,17 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	}
 
 	// 2. 宽窗联合无头渲染（左侧自定义主侧栏 + 右侧主舞台）：验证三分组、摘要（描述+失败检查自动展开）、展开活动与切换代码 Tab 均正确呈现
-	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	pal.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(248).FillHeight().Background(pal.WindowBg).Children(func() {
-				p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(248), s.Height(s.Fill), s.Background(pal.WindowBg)).Children(func() {
+				p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
 					PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 				})
 			})
-			ui.Box(c).Grow(1).FillHeight().Background(pal.Shell).Children(func() {
-				p.BuildRailPage(c, pal, msg, domain.RailPageID, 832, 720)
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+				p.BuildRailPage(pal, msg, domain.RailPageID, 832, 720)
 			})
 		})
 	}, 1080, 720)
@@ -167,7 +181,7 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	tester.Frame()
 
 	// 3. 按 PR 隔离草稿 + 请求修改空理由拦截 + 切 PR 防串发 + 失败保留草稿
-	p.requestReviewConfirm(nil, msg, pr10, forge.ActionRequestChanges)
+	p.requestReviewConfirm(msg, pr10, forge.ActionRequestChanges)
 	hasConfirmEmpty := p.pendingConfirm != nil
 	errEmpty := p.reviewDraft(pr10.Key()).errText
 	if hasConfirmEmpty || !strings.Contains(errEmpty, "理由") {
@@ -181,8 +195,8 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	}
 
 	// 弹出 PR #10 确认框后，模拟切换到 PR #11，验证确认弹窗和最终提交仍精确绑定 PR #10！
-	p.requestReviewConfirm(nil, msg, pr10, forge.ActionRequestChanges)
-	p.selectPR(nil, pr11, true)
+	p.requestReviewConfirm(msg, pr10, forge.ActionRequestChanges)
+	p.selectPR(pr11, true)
 	tester.Frame()
 	if !tester.HasText("公司 GitHub") || !tester.HasText("#10") || !tester.HasText("请补充边界单测") {
 		t.Fatalf("confirm dialog must show frozen PR #10 account/repo/number/body, texts=%q", tester.Texts())
@@ -199,11 +213,12 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	if p.DraftBodyFor(pr10.Key()) != "请补充边界单测" {
 		t.Fatalf("failed submission must preserve draft, got %q", p.DraftBodyFor(pr10.Key()))
 	}
+	assertCleanPRSignals(t, tester)
 
 	// 4. 「让 Agent 审查」保留原有草稿、填入参数、退出 PR 页且不自动发送
 	a.OpenPluginRailPage(domain.RailPageID)
 	det10 := mc.details[10]
-	p.handoffPRToAgent(nil, msg, pr10, &det10, true)
+	p.handoffPRToAgent(msg, pr10, &det10, true)
 	if a.Overlays.ActivePluginRailPage != "" {
 		t.Fatalf("expected leaving PR rail page, got %q", a.Overlays.ActivePluginRailPage)
 	}
@@ -213,9 +228,9 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 
 	// 5. 窄窗抽屉模式点击 PR 选中并自动收起宿主侧栏抽屉
 	a.SidebarOpen = true
-	drawerTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.SidebarSurface)
-		p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
+	drawerTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.SidebarSurface))
+		p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
 			PageID: domain.RailPageID, KeyPrefix: "drawer-", Width: 248, StickyBg: pal.SidebarSurface, ReducedMotion: true,
 		})
 	}, 248, 720)
@@ -226,6 +241,7 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	if p.selectedKey != pr11.Key() || a.SidebarOpen {
 		t.Fatalf("clicking PR in narrow drawer must select it and close drawer, selected=%q sidebarOpen=%v", p.selectedKey, a.SidebarOpen)
 	}
+	assertCleanPRSignals(t, drawerTester)
 }
 
 func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
@@ -243,14 +259,14 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	defer func() { _ = p.Deactivate(context.Background()) }()
 
 	msg := locales.In("zh-Hans")
-	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
 	// 1. 设置页添加账号：验证失败不得保存
 	p.openAccountEditor(nil)
 	p.accountEditor.token = "ghp_secret_never_echo_999"
 	p.accountEditor.label = "测试号"
 
-	p.submitAccountEditor(nil, msg, p.accountEditor)
+	p.submitAccountEditor(msg, p.accountEditor)
 	if len(p.Service().Store().List()) != 0 {
 		t.Fatal("settings editor must not save account when verification fails")
 	}
@@ -259,15 +275,15 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	mc.mu.Lock()
 	mc.verifyErr = nil
 	mc.mu.Unlock()
-	p.submitAccountEditor(nil, msg, p.accountEditor)
+	p.submitAccountEditor(msg, p.accountEditor)
 	list := p.Service().Store().List()
 	if len(list) != 1 {
 		t.Fatalf("expected 1 saved account, got %d", len(list))
 	}
-	setTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		p.BuildSettingsBody(c, pal, msg)
-		p.BuildSettingsOverlays(c, pal, msg)
+	setTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		p.BuildSettingsBody(pal, msg)
+		p.BuildSettingsOverlays(pal, msg)
 	}, 720, 560)
 	setTester.Frame()
 	if setTester.HasText("ghp_secret_never_echo_999") {
@@ -276,6 +292,7 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	if !setTester.HasText(msg.PrSettingsTokenSaved()) {
 		t.Fatalf("settings UI should show encrypted token badge, texts=%q", setTester.Texts())
 	}
+	assertCleanPRSignals(t, setTester)
 
 	// 3. 环境卡片：创建真实临时 git 仓库设好 origin 和分支，验证命中「由我创建」PR 并点击直达选中
 	repoDir := t.TempDir()
@@ -305,9 +322,9 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 		t.Fatalf("expected 1 matching environment PR section, got %+v (headOK=%v, headInfo=%+v, items=%d)",
 			secs, headOK, headInfo, len(p.Service().Snapshot().Items))
 	}
-	envTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		secs[0].Render(c, pal)
+	envTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		secs[0].Render(pal)
 	}, 360, 80)
 	envTester.Frame()
 	if !envTester.HasText("#77 Env match PR") || !envTester.HasText(msg.PrEnvCheckSuccess()) {
@@ -323,6 +340,7 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	if selKey != mc.prs[0].Key() {
 		t.Fatalf("clicking env PR row must select %q, got %q", mc.prs[0].Key(), selKey)
 	}
+	assertCleanPRSignals(t, envTester)
 }
 
 func TestPROpenURLSchemeSecurity(t *testing.T) {
@@ -414,7 +432,7 @@ func TestPRRefreshVisibilityAtomicZeroRaceAndOverlayContributor(t *testing.T) {
 	if !p.isPRPageVisible() {
 		t.Fatal("PR 页激活且设置关闭时 isPRPageVisible 应为 true")
 	}
-	p.openHostingSettings(nil)
+	p.openHostingSettings()
 	if p.isPRPageVisible() {
 		t.Fatal("打开托管设置弹窗后 isPRPageVisible 应立即变为 false")
 	}
@@ -468,7 +486,7 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	}
 	prKey := pr.Key()
 	msg := locales.In("zh-Hans")
-	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
 	// 场景 A：提交飞行期间，输入框处于禁用态，且若草稿内容被改写，成功回调不得清空新内容。
 	p.SetDraftBodyFor(prKey, "初始提交正文")
@@ -476,13 +494,13 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 		AccountID: acct.ID, RepoFullName: pr.RepoFullName, Number: pr.Number,
 		Action: forge.ActionComment, Body: "初始提交正文",
 	}
-	p.executeReviewSubmission(nil, msg, sub)
+	p.executeReviewSubmission(msg, sub)
 	<-bc.started
 
 	// 验证提交态渲染时文本域被禁用
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		p.buildReviewComposerBar(c, pal, msg, pr)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		p.buildReviewComposerBar(pal, msg, pr)
 	}, 640, 200)
 	tester.Frame()
 	foundDisabledInput := false
@@ -495,6 +513,7 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	if !foundDisabledInput {
 		t.Fatalf("提交态应禁用评审输入框，access=%+v", tester.AccessAll())
 	}
+	assertCleanPRSignals(t, tester)
 
 	// 模拟飞行期间草稿已变为新内容
 	p.SetDraftBodyFor(prKey, "提交飞行期间新敲的补充意见")
@@ -528,7 +547,7 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	p.svc.Store(nil)
 	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return bc2, nil }, nil, nil)
 	p.SetDraftBodyFor(prKey, "保持原样提交")
-	p.executeReviewSubmission(nil, msg, domain.ReviewSubmission{
+	p.executeReviewSubmission(msg, domain.ReviewSubmission{
 		AccountID: acct.ID, RepoFullName: pr.RepoFullName, Number: pr.Number,
 		Action: forge.ActionComment, Body: "保持原样提交",
 	})

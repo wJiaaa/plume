@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -20,8 +21,8 @@ import (
 const choiceSettleMS int64 = 1000
 
 // tryBuildChoicesBlock 尝试将顶层助手正文中的 ```choices 围栏块渲染为交互决策选择卡；
-// 返回 true 表示已接管（含流式隐藏、已关闭隐藏、已打字取代移除或正常渲染），返回 false 表示非顶层助手正文或坏块回退普通代码块。
-func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
+// 返回 true 表示已接管（含流式隐藏、已关闭隐藏、已打字取代移除或正常渲染），返回 false 表示非顶层助手正文。
+func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
 	if !strings.EqualFold(strings.TrimSpace(b.Language), "choices") {
 		return false
 	}
@@ -47,117 +48,152 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 		return false
 	}
 
-	streaming := markdown.StreamingActive(c)
-	// 流式尚未闭合围栏或 JSON 尚未写完时静默隐藏，防止界面闪烁裸 JSON（对齐 Electron ChoiceBlock）。
-	if streaming && b.Open {
-		return true
-	}
-	block, ok := workflow.ParseChoicesBlock(b.Code())
-	if !ok {
-		return streaming
-	}
-
-	a.AgentRuntime.Workflow.EnsureInit()
-	targetSessionID := resolvedSID
-	// 使用基于数据库消息序号的稳定持久键，跨重启后仍精准命中已关闭记录。
-	persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, b.Index)
-	if ownerMsg.Seq >= 0 {
-		persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, b.Index)
-	}
-	cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
-	renderKey := fmt.Sprintf("choice-%s-%d-%d", view.UiKey(), msgID, b.Index)
-	if paneID != "" {
-		renderKey = fmt.Sprintf("choice-%s-%s-%d-%d", paneID, view.UiKey(), msgID, b.Index)
-	}
-
-	if isChoiceCardDismissed(a.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey) {
-		return true
-	}
-
-	outcome := workflow.ChoicePending
-	pickedIdx := -1
-	if !streaming {
-		laterUserTexts := collectLaterUserTexts(view, msgID)
-		outcome, pickedIdx = workflow.OutcomeOf(block, laterUserTexts)
-	}
-	if outcome == workflow.ChoiceSuperseded {
-		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-		return true
-	}
-
-	pickedLabel := ""
-	if outcome == workflow.ChoicePicked && pickedIdx >= 0 && pickedIdx < len(block.Items) {
-		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-		pickedLabel = block.Items[pickedIdx].Label
-	} else {
-		pickedLabel = a.resolveChoicePicking(c, view, cardKey)
-	}
-
-	canSend := !streaming && (a.host.SendChoiceCardMessageFor != nil || a.host.SendChoiceCardMessage != nil)
-	errMsg := a.AgentRuntime.Workflow.ChoiceError[cardKey]
-	m := locales.In(c.Locale())
-
-	// 外框与 Electron .plume-choice 一致：max-width 480px、14×16 内边距、gap 12px、30% card 浅底、选完前后同宽。
-	card := ui.Column(c.Key("choice-card-"+renderKey)).FillWidth().MaxWidth(480).Margin(14, 0, 0, 0).
-		Padding(14, 16).Gap(12).Radius(p.RCard).Background(p.Card.Alpha(0.30)).Border(1, p.Line)
-	card.Children(func() {
-		if block.Summary != "" {
-			ui.Text(c, block.Summary).FontSize(theme.FontControl).LineHeight(1.5).
-				TextColor(p.InkMuted).Padding(0, 32, 0, 0)
+	c := ui.Current()
+	srcLine := b.SourceLine()
+	var cancelSettle func()
+	ui.OnCleanup(func() {
+		if cancelSettle != nil {
+			cancelSettle()
+			cancelSettle = nil
 		}
+	})
 
-		if pickedLabel != "" {
-			// 已选态保留卡片、摘要与问题，答案紧跟问题（间距 4px，对齐 Electron gap:12px + margin-top:-8px）。
-			ui.Column(c).FillWidth().Gap(theme.Space4).Children(func() {
-				qText := ui.Text(c, block.Question).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).
-					LineHeight(1.5).TextColor(p.Ink)
-				if block.Summary == "" {
-					qText.Padding(0, 32, 0, 0)
-				}
-				ui.Text(c, pickedLabel).FontSize(theme.FontTitle).LineHeight(1.5).TextColor(p.InkMuted)
-			})
+	ui.Dynamic(func() {
+		open := b.Open()
+		code := b.Code()
+		_ = a.Signals.Watch(kit.DomainChat)
+
+		streaming := open || !ownerMsg.Done
+		// 流式尚未闭合围栏或 JSON 尚未写完时静默隐藏，防止界面闪烁裸 JSON（对齐 Electron ChoiceBlock）。
+		if streaming && open {
+			return
+		}
+		block, ok := workflow.ParseChoicesBlock(code)
+		if !ok {
+			if !streaming {
+				a.renderPlainCodeBlock(b, p, msgID, sessionID, paneID)
+			}
 			return
 		}
 
-		qText := ui.Text(c, block.Question).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).
-			LineHeight(1.5).TextColor(p.Ink)
-		if block.Summary == "" {
-			qText.Padding(0, 32, 0, 0)
+		a.AgentRuntime.Workflow.EnsureInit()
+		targetSessionID := resolvedSID
+		// 使用基于数据库消息序号的稳定持久键，跨重启后仍精准命中已关闭记录。
+		persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
+		if ownerMsg.Seq >= 0 {
+			persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
+		}
+		cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
+		renderKey := fmt.Sprintf("choice-%s-%d-%d", view.UiKey(), msgID, srcLine)
+		if paneID != "" {
+			renderKey = fmt.Sprintf("choice-%s-%s-%d-%d", paneID, view.UiKey(), msgID, srcLine)
 		}
 
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			for idx, item := range block.Items {
-				a.renderChoiceOptionButton(c, p, renderKey, idx, targetSessionID, cardKey, item, canSend)
+		if isChoiceCardDismissed(a.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey) {
+			return
+		}
+
+		outcome := workflow.ChoicePending
+		pickedIdx := -1
+		if !streaming {
+			laterUserTexts := collectLaterUserTexts(view, msgID)
+			outcome, pickedIdx = workflow.OutcomeOf(block, laterUserTexts)
+		}
+		if outcome == workflow.ChoiceSuperseded {
+			delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
+			return
+		}
+
+		pickedLabel := ""
+		if outcome == workflow.ChoicePicked && pickedIdx >= 0 && pickedIdx < len(block.Items) {
+			delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
+			pickedLabel = block.Items[pickedIdx].Label
+		} else {
+			pickedLabel = a.resolveChoicePicking(c, view, cardKey, &cancelSettle)
+		}
+
+		canSend := !streaming && (a.host.SendChoiceCardMessageFor != nil || a.host.SendChoiceCardMessage != nil)
+		errMsg := a.AgentRuntime.Workflow.ChoiceError[cardKey]
+		locale := ""
+		if cur := activeUICtx(c); cur != nil {
+			locale = cur.Locale()
+		}
+		m := locales.In(locale)
+		reduced := a.ReduceMotion() || p.Reduced
+
+		// 外框与 Electron .plume-choice 一致：max-width 480px、14×16 内边距、gap 12px、30% card 浅底、选完前后同宽。
+		card := ui.Column().Key("choice-card-"+renderKey).Style(
+			s.Width(s.Fill), s.MaxWidth(480), s.Margin(14, 0, 0, 0),
+			s.Padding(14, 16), s.Gap(12), s.Radius(p.RCard),
+			s.Background(p.Card.Alpha(0.30)), s.BorderWidth(1), s.BorderColor(p.Line),
+		)
+		card.Children(func() {
+			if block.Summary != "" {
+				ui.Text(block.Summary).Style(
+					s.FontSize(theme.FontControl), s.LineHeight(1.5),
+					s.TextColor(p.InkMuted), s.Padding(0, 32, 0, 0),
+				)
+			}
+
+			if pickedLabel != "" {
+				// 已选态保留卡片、摘要与问题，答案紧跟问题（间距 4px，对齐 Electron gap:12px + margin-top:-8px）。
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+					qStyle := []s.Attr{
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
+						s.LineHeight(1.5), s.TextColor(p.Ink),
+					}
+					if block.Summary == "" {
+						qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
+					}
+					ui.Text(block.Question).Style(qStyle...)
+					ui.Text(pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(p.InkMuted))
+				})
+				return
+			}
+
+			qStyle := []s.Attr{
+				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
+				s.LineHeight(1.5), s.TextColor(p.Ink),
+			}
+			if block.Summary == "" {
+				qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
+			}
+			ui.Text(block.Question).Style(qStyle...)
+
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+				for idx, item := range block.Items {
+					a.renderChoiceOptionButton(p, renderKey, idx, targetSessionID, cardKey, item, canSend)
+				}
+			})
+
+			if errMsg != "" {
+				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
+			}
+
+			if canSend && a.host.DismissChoiceCard != nil {
+				closeBtn := ui.ButtonBase().Key("choice-close-"+renderKey).Group().Style(
+					s.Position(s.Absolute), s.Top(8), s.Right(8),
+					s.Width(theme.HeightMD), s.Height(theme.HeightMD), s.Radius(p.RBtn),
+					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent), s.TextColor(p.InkFaint),
+					s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+					s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+					theme.HoverAttr(p.Animating),
+				).Label(m.ChoiceCardDismissTip()).Tooltip(m.ChoiceCardDismissTip())
+				closeBtn.Children(func() {
+					kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{}, reduced)
+				})
+				closeBtn.OnClick(func() {
+					a.host.DismissChoiceCard(targetSessionID, persistKey)
+					a.Signals.Notify(kit.DomainChat)
+				})
 			}
 		})
-
-		if errMsg != "" {
-			ui.Text(c, errMsg).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
-		}
-
-		if canSend && a.host.DismissChoiceCard != nil {
-			closeBtn := ui.ButtonBase(c.Key("choice-close-"+renderKey)).Absolute().Top(8).Right(8).
-				Size(theme.HeightMD, theme.HeightMD).Radius(p.RBtn).Center().Cursor(ui.CursorPointer).
-				Label(m.ChoiceCardDismissTip()).Tooltip(m.ChoiceCardDismissTip())
-			closeBg, closeFg := ui.Transparent, p.InkFaint
-			if closeBtn.Pressed() {
-				closeBg, closeFg = p.Elevated, p.Ink
-			} else if closeBtn.Hovered() {
-				closeBg, closeFg = p.CardHover, p.Ink
-			}
-			p.Hover(closeBtn.Background(closeBg)).TextColor(closeFg).Children(func() {
-				ui.Icon(c, icons.Close).Size(16, 16).TextColor(closeFg)
-			})
-			closeBtn.OnClick(func() {
-				a.host.DismissChoiceCard(targetSessionID, persistKey)
-			})
-		}
 	})
 	return true
 }
 
 func (a *view) renderChoiceOptionButton(
-	c *ui.Context,
 	p theme.Palette,
 	renderKey string,
 	idx int,
@@ -165,40 +201,49 @@ func (a *view) renderChoiceOptionButton(
 	it workflow.ChoiceItem,
 	canSend bool,
 ) {
-	btn := ui.ButtonBase(c.Key(fmt.Sprintf("choice-opt-%s-%d", renderKey, idx))).
-		MinHeight(32).MaxWidthPercent(100).MinWidth(0).Padding(4, 12).Radius(p.RBtn).
-		AlignItems(ui.Center).Justify(ui.Start).Disabled(!canSend).Label(it.Label)
-
-	var bg, fg ui.Color
+	attrs := []s.Attr{
+		s.MinHeight(32), s.MaxWidth(s.Percent(100)), s.MinWidth(0),
+		s.Padding(4, 12), s.Radius(p.RBtn),
+		s.Align(s.Center), s.Justify(s.Start),
+		theme.HoverAttr(p.Animating),
+	}
+	var fg s.Color
 	weight := theme.WeightRegular
 	if it.Recommended {
 		// 对齐 Electron primary：bg-ink text-shell font-medium hover:opacity-90 disabled:opacity-40。
-		bg, fg, weight = p.Ink, p.Shell, theme.WeightMedium
+		fg, weight = p.Shell, theme.WeightMedium
+		attrs = append(attrs, s.Background(p.Ink))
 		if !canSend {
-			btn.Opacity(0.40)
-		} else if btn.Pressed() {
-			bg = p.Ink.Mix(p.Shell, 0.18)
-		} else if btn.Hovered() {
-			bg = p.Ink.Mix(p.Shell, 0.10)
+			attrs = append(attrs, s.Opacity(0.40))
+		} else {
+			attrs = append(attrs,
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(p.Ink.Mix(p.Shell, 0.10))),
+				s.Pressed(s.Background(p.Ink.Mix(p.Shell, 0.18))),
+			)
 		}
 	} else {
 		// 对齐 Electron .plume-choice-plain：前景薄纱 5% / hover 10% / active 14%。
-		bg, fg = p.Ink.Alpha(0.05), p.Ink
+		fg = p.Ink
+		attrs = append(attrs, s.Background(p.Ink.Alpha(0.05)))
 		if !canSend {
-			btn.Opacity(0.45)
-		} else if btn.Pressed() {
-			bg = p.Ink.Alpha(0.14)
-		} else if btn.Hovered() {
-			bg = p.Ink.Alpha(0.10)
+			attrs = append(attrs, s.Opacity(0.45))
+		} else {
+			attrs = append(attrs,
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(p.Ink.Alpha(0.10))),
+				s.Pressed(s.Background(p.Ink.Alpha(0.14))),
+			)
 		}
 	}
-	if canSend {
-		btn.Cursor(ui.CursorPointer)
-	}
-	p.Hover(btn.Background(bg))
+
+	btn := ui.ButtonBase().Key(fmt.Sprintf("choice-opt-%s-%d", renderKey, idx)).Style(attrs...).
+		Disabled(!canSend).Label(it.Label)
 	btn.Children(func() {
-		ui.Text(c, it.Label).FontSize(theme.FontTitle).FontWeight(weight).LineHeight(1.5).
-			TextColor(fg).TextAlign(ui.Start).MinWidth(0).Shrink(1)
+		ui.Text(it.Label).Style(
+			s.FontSize(theme.FontTitle), s.FontWeight(weight), s.LineHeight(1.5),
+			s.TextColor(fg), s.TextAlign(s.Start), s.MinWidth(0), s.Shrink(1),
+		)
 	})
 	if canSend {
 		btn.OnClick(func() {
@@ -206,23 +251,26 @@ func (a *view) renderChoiceOptionButton(
 			// 若校验失败则由 turnhost 清理并写入 ChoiceError，不干扰只做回调断言的单测桩。
 			a.AgentRuntime.Workflow.PrimeChoicePickLabel(cardKey, it.Label)
 			if a.host.SendChoiceCardMessageFor != nil {
-				a.host.SendChoiceCardMessageFor(c, targetSessionID, cardKey, it.Send)
-				return
+				a.host.SendChoiceCardMessageFor(targetSessionID, cardKey, it.Send)
+			} else if a.host.SendChoiceCardMessage != nil {
+				a.host.SendChoiceCardMessage(cardKey, it.Send)
 			}
-			if a.host.SendChoiceCardMessage != nil {
-				a.host.SendChoiceCardMessage(c, cardKey, it.Send)
-			}
+			a.Signals.Notify(kit.DomainChat)
 		})
 	}
 }
 
 // resolveChoicePicking 维护点击后的瞬时已选过渡态，对齐 Electron SETTLE_MS(1000ms) 结算释放逻辑。
-func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, cardKey string) string {
+func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, cardKey string, cancelSettle *func()) string {
 	pick, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]
 	if !ok || pick.StartedAt <= 0 {
 		return ""
 	}
-	nowMs := c.Now().UnixMilli()
+	now := time.Now()
+	if cur := activeUICtx(c); cur != nil {
+		now = cur.Now()
+	}
+	nowMs := now.UnixMilli()
 	running := view.Cancel != nil
 	queued := len(view.Queue) > 0
 	if running {
@@ -244,15 +292,22 @@ func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, card
 	if pick.SettleAt == 0 {
 		pick.SettleAt = nowMs
 		a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
-		c.After(time.Duration(choiceSettleMS) * time.Millisecond)
-		return pick.Label
 	}
 	elapsed := nowMs - pick.SettleAt
 	if elapsed >= choiceSettleMS {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		return ""
 	}
-	c.After(time.Duration(choiceSettleMS-elapsed) * time.Millisecond)
+	if cur := activeUICtx(c); cur != nil {
+		if *cancelSettle != nil {
+			(*cancelSettle)()
+		}
+		wait := time.Duration(choiceSettleMS-elapsed) * time.Millisecond
+		*cancelSettle = cur.After(wait, func() {
+			*cancelSettle = nil
+			a.Signals.Notify(kit.DomainChat)
+		})
+	}
 	return pick.Label
 }
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/llm"
@@ -221,7 +222,7 @@ func AttachmentDisplayName(name string, kind AttachmentKind, kindIndex int, m lo
 
 // AttachmentIconAndColor 返回正文芯片前缀图标与语义颜色：
 // 源代码/配置扩展名优先使用精确代码图标色，其余按 Electron 13 种门类约定色呈现。
-func AttachmentIconAndColor(name string, kind AttachmentKind, p theme.Palette) (*ui.SVG, ui.Color) {
+func AttachmentIconAndColor(name string, kind AttachmentKind, p theme.Palette) (*ui.SVG, s.Color) {
 	if kind == AttachmentKindFolder {
 		return icons.Folder, theme.FolderIconColor(p.DarkMix)
 	}

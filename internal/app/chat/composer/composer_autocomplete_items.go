@@ -4,7 +4,6 @@ package composer
 import (
 	"fmt"
 	"path/filepath"
-	"plume/internal/app/state/kit"
 	"sort"
 	"strings"
 	"time"
@@ -13,32 +12,40 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 )
 
-func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
+func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
+	c := ui.Current()
 	ac := pc.ac
-	if !pc.inputHandle.Focused(c) {
+	prevOpen, prevTrig, prevCount, prevActive := ac.Open, ac.Trigger, len(ac.Items), ac.Active
+	changed := func() bool {
+		return ac.Open != prevOpen || ac.Trigger != prevTrig || len(ac.Items) != prevCount || ac.Active != prevActive
+	}
+	focused := pc.inputEl != nil && pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused)
+	if !focused {
 		// 点击补全弹层条目时指针按下会让输入框先失焦；保留已打开的弹层让本次 OnClick 完成，
-		// 点击弹层与输入框外部时由 Popover 自身的 PressedOutside 关闭。
+		// 点击弹层与输入框外部时由 Popover 自身的外部关闭处理。
 		if !ac.Open {
 			ac.Items = nil
 			ac.SlashWasActive = false
 		}
-		return
+		return changed()
 	}
 	anchor, caret := pc.draft.ComposerField.Selection()
 	if anchor != caret {
 		ac.Open = false
 		ac.Items = nil
 		ac.SlashWasActive = false
-		return
+		return changed()
 	}
 	if pc.draft.ComposerField.CaretInCode() {
 		clearAutocompleteState(ac)
-		return
+		return changed()
 	}
 	plain := pc.draft.ComposerField.PlainText()
 	totalRunes := utf8.RuneCountInString(plain)
@@ -64,12 +71,12 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	}
 	if trig.Kind == state.TriggerNone {
 		clearAutocompleteState(ac)
-		return
+		return changed()
 	}
 	if ac.Dismissed == trig {
 		ac.Open = false
 		ac.SlashWasActive = false
-		return
+		return changed()
 	}
 	ac.Dismissed = state.ComposerTrigger{}
 
@@ -90,6 +97,7 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		a.ensureLocalExtensionsLoadedFor(pc)
 	}
 
+	loc := ui.Untrack(c.Locale)
 	var sessionsSig, touchedSig uint64
 	var nowMin int64
 	if trig.Kind == state.TriggerAt {
@@ -100,8 +108,8 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		Trig:          trig,
 		FileCacheGen:  ac.FileCacheGen,
 		ExtCacheGen:   ac.ExtCacheGen,
-		Locale:        c.Locale(),
-		CurrentID:     pc.sid,
+		Locale:        loc,
+		CurrentID:     pc.sid(),
 		SessionsSig:   sessionsSig,
 		TouchedSig:    touchedSig,
 		MCPPromptsSig: a.mcpPromptsSignature(trig.Kind),
@@ -118,7 +126,7 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {
-		items = a.buildAutocompleteItemsFor(pc, locales.In(c.Locale()), trig, c.Now())
+		items = a.buildAutocompleteItemsFor(pc, locales.In(loc), trig, c.Now())
 		ac.CachedItemsKey = cacheKey
 		ac.CachedItemsValid = true
 	}
@@ -126,14 +134,14 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	if ac.LastTriggerKey != trigKey {
 		ac.LastTriggerKey = trigKey
 		ac.Active = 0
-		ac.Scroll = ui.ScrollState{}
+		ac.EnsureScroll().ScrollTo(0, 0)
 	}
 	ac.Trigger = trig
 	ac.Items = items
 	if trig.Kind == state.TriggerSlash && len(items) == 0 {
 		ac.Open = false
 		ac.Active = 0
-		return
+		return changed()
 	}
 	if len(items) == 0 {
 		ac.Active = 0
@@ -142,6 +150,7 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	}
 	ac.Open = true
 	a.SetAnchorPane(pc.cp)
+	return changed()
 }
 
 func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
@@ -152,8 +161,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		if isSub && !isSide {
 			return nil
 		}
-		all := a.slashCommandEntriesFor(pc.sid, m, ac.Commands)
-		ranked := commands.RankEntries(all, q)
+		ranked := commands.RankEntries(a.slashCommandEntriesFor(pc.sid(), m, ac.Commands), q)
 		out := make([]state.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
 			if isSide && isSidechatBlockedSlashCommand(entry.Name, entry.Action) {
@@ -171,16 +179,9 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 					ic = icons.Minimize2
 				}
 				out = append(out, state.AcItem{
-					Id:          "cmd-" + entry.Name,
-					GroupKey:    "builtin",
-					Group:       m.AcGroupCommands(),
-					Kind:        kind,
-					Title:       "/" + entry.Name,
-					ArgHint:     entry.ArgumentHint,
-					Subtitle:    entry.Description,
-					Insert:      "/" + entry.Name,
-					CommandName: entry.Name,
-					Icon:        ic,
+					Id: "cmd-" + entry.Name, GroupKey: "builtin", Group: m.AcGroupCommands(),
+					Kind: kind, Title: "/" + entry.Name, ArgHint: entry.ArgumentHint,
+					Subtitle: entry.Description, Insert: "/" + entry.Name, CommandName: entry.Name, Icon: ic,
 				})
 			default:
 				subtitle := entry.Description
@@ -199,18 +200,10 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 					ic = icons.FileSearch
 				}
 				out = append(out, state.AcItem{
-					Id:          "cmd-" + entry.Name,
-					GroupKey:    "custom",
-					Group:       m.CmdGroupCustom(),
-					Kind:        state.AcKindCommand,
-					Title:       "/" + entry.Name,
-					ArgHint:     entry.ArgumentHint,
-					Subtitle:    subtitle,
-					Badge:       entry.Source,
-					Insert:      "/" + entry.Name,
-					CommandName: entry.Name,
-					CommandPath: cmdPath,
-					Icon:        ic,
+					Id: "cmd-" + entry.Name, GroupKey: "custom", Group: m.CmdGroupCustom(),
+					Kind: state.AcKindCommand, Title: "/" + entry.Name, ArgHint: entry.ArgumentHint,
+					Subtitle: subtitle, Badge: entry.Source, Insert: "/" + entry.Name,
+					CommandName: entry.Name, CommandPath: cmdPath, Icon: ic,
 				})
 			}
 		}
@@ -222,8 +215,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		}
 		var out []state.AcItem
 		for _, sk := range ac.Skills {
-			sourceLabel := acSourceLabel(m, sk.SourceKind)
-			desc := sk.Description
+			sourceLabel, desc := acSourceLabel(m, sk.SourceKind), sk.Description
 			if desc == "" {
 				desc = m.AcSkillDesc(sourceLabel)
 			}
@@ -232,26 +224,12 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 					continue
 				}
 			}
-			out = append(out, state.AcItem{
-				Id:        "skill-" + sk.Name,
-				GroupKey:  "skills",
-				Group:     m.AcGroupSkills(),
-				Kind:      state.AcKindSkill,
-				Title:     "$" + sk.Name,
-				Subtitle:  desc,
-				Badge:     sourceLabel,
-				Insert:    "$" + sk.Name,
-				SkillPath: sk.Path,
-				Icon:      icons.Sparkles,
-			})
+			out = append(out, state.AcItem{Id: "skill-" + sk.Name, GroupKey: "skills", Group: m.AcGroupSkills(), Kind: state.AcKindSkill, Title: "$" + sk.Name, Subtitle: desc, Badge: sourceLabel, Insert: "$" + sk.Name, SkillPath: sk.Path, Icon: icons.Sparkles})
 		}
 		return a.appendPluginDollarCommandItems(out, m, q)
 
 	case state.TriggerAt:
-		type scoredFile struct {
-			idx   int
-			score int
-		}
+		type scoredFile struct{ idx, score int }
 		fileHits := make([]scoredFile, 0, min(len(ac.Files), 64))
 		view := a.ViewForPane(pc.cp)
 		for idx, f := range ac.Files {
@@ -265,7 +243,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 			if !f.IsDir {
 				sc += 5
 			}
-			fileHits = append(fileHits, scoredFile{idx: idx, score: sc})
+			fileHits = append(fileHits, scoredFile{idx, sc})
 		}
 		sort.SliceStable(fileHits, func(i, j int) bool {
 			if fileHits[i].score != fileHits[j].score {
@@ -274,40 +252,25 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 			return ac.Files[fileHits[i].idx].Rel < ac.Files[fileHits[j].idx].Rel
 		})
 		limit := min(len(fileHits), 28)
-		out := make([]state.AcItem, 0, limit+10)
-		out = a.appendPluginMentionItems(pc, m, q, out)
+		out := a.appendPluginMentionItems(pc, m, q, make([]state.AcItem, 0, limit+10))
 		groupLabel := m.AcGroupFilesDirs()
 		for i := 0; i < limit; i++ {
 			f := ac.Files[fileHits[i].idx]
-			kind := state.AcKindFile
-			base := filepath.Base(f.Rel)
-			icon := kit.FileIconForName(base)
-			insert := "@" + f.Rel
+			kind, base := state.AcKindFile, filepath.Base(f.Rel)
+			icon, insert := kit.FileIconForName(base), "@"+f.Rel
 			if f.IsDir {
-				kind = state.AcKindDir
-				icon = icons.Folder
-				insert = "@" + f.Rel + "/"
+				kind, icon, insert = state.AcKindDir, icons.Folder, "@"+f.Rel+"/"
 			}
 			dirPart := filepath.Dir(f.Rel)
 			if dirPart == "." {
 				dirPart = ""
 			}
-			out = append(out, state.AcItem{
-				Id:       "file-" + f.Rel,
-				GroupKey: "files",
-				Group:    groupLabel,
-				Kind:     kind,
-				Title:    base,
-				Subtitle: dirPart,
-				Insert:   insert,
-				Icon:     icon,
-			})
+			out = append(out, state.AcItem{Id: "file-" + f.Rel, GroupKey: "files", Group: groupLabel, Kind: kind, Title: base, Subtitle: dirPart, Insert: insert, Icon: icon})
 		}
-
-		// 历史会话引用（排除归档与当前窗格会话）。
 		sessCount := 0
+		sid := pc.sid()
 		for _, s := range a.Sessions {
-			if s.Archived || s.ID == pc.sid {
+			if s.Archived || s.ID == sid {
 				continue
 			}
 			title := s.Title
@@ -321,50 +284,87 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 					}
 				}
 			}
-			out = append(out, state.AcItem{
-				Id:        "sess-" + s.ID,
-				GroupKey:  "history",
-				Group:     m.AcGroupHistory(),
-				Kind:      state.AcKindSession,
-				Title:     title,
-				Subtitle:  kit.SessionAgeIfValid(m, s.UpdatedAt, now),
-				Badge:     m.CmdKGroupSession(),
-				Insert:    "@session:" + s.ID,
-				SessionID: s.ID,
-				Icon:      icons.MessagesSquare,
-			})
+			out = append(out, state.AcItem{Id: "sess-" + s.ID, GroupKey: "history", Group: m.AcGroupHistory(), Kind: state.AcKindSession, Title: title, Subtitle: kit.SessionAgeIfValid(m, s.UpdatedAt, now), Badge: m.CmdKGroupSession(), Insert: "@session:" + s.ID, SessionID: s.ID, Icon: icons.MessagesSquare})
 			sessCount++
 			if sessCount >= 8 {
 				break
 			}
 		}
-
 		lq := strings.ToLower(q)
 		if q == "" || strings.Contains("浏览本机文件browse local files file", lq) || strings.Contains(strings.ToLower(m.AcBrowseFilesTitle()), lq) {
-			out = append(out, state.AcItem{
-				Id:       "pick-local-file",
-				GroupKey: "action",
-				Group:    m.CmdKGroupAction(),
-				Kind:     state.AcKindPickFile,
-				Title:    m.AcBrowseFilesTitle(),
-				Subtitle: m.AcBrowseFilesSubtitle(),
-				Icon:     icons.Paperclip,
-			})
+			out = append(out, state.AcItem{Id: "pick-local-file", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindPickFile, Title: m.AcBrowseFilesTitle(), Subtitle: m.AcBrowseFilesSubtitle(), Icon: icons.Paperclip})
 		}
 		out = appendAtCompactItem(out, m, q)
-		out = a.appendAtSkillAcItems(ac, out, m, q)
-		return out
+		return a.appendAtSkillAcItems(ac, out, m, q)
 	}
 	return nil
 }
 
 func clearAutocompleteState(ac *state.ComposerAutocompleteState) {
-	ac.Open = false
-	ac.Items = nil
-	ac.SlashWasActive = false
-	ac.Dismissed = state.ComposerTrigger{}
-	ac.LastTriggerKey = ""
-	ac.CachedItemsValid = false
+	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
+	ac.Dismissed, ac.LastTriggerKey, ac.CachedItemsValid = state.ComposerTrigger{}, "", false
+}
+
+// clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
+func (a *view) clearComposerTextOnly(setText func(string)) {
+	pc := a.composerBinding(a.ActivePane())
+	if setText != nil {
+		setText("")
+	} else {
+		pc.draft.PendingDraft, pc.draft.PendingDraftSet = "", true
+	}
+	pc.draft.Input, pc.ac.Open, pc.ac.Items, pc.ac.SlashWasActive = "", false, nil, false
+	*pc.histCursor, pc.draft.InputHistoryBackup = -1, ""
+	draftKey := a.CurrentID
+	if draftKey == "" {
+		draftKey = "blank:" + a.Prefs.SelectedProjectID
+	}
+	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
+		if a.Drafts == nil {
+			a.Drafts = map[string]state.SessionDraft{}
+		}
+		draft := state.SessionDraft{Attachments: append([]state.PendingAttachment(nil), pc.draft.Attachments...), Quotes: append([]state.DraftQuote(nil), pc.draft.Quotes...)}
+		a.Drafts[draftKey] = draft
+		a.SessionUIEntryFor(draftKey).Draft = draft
+	} else {
+		delete(a.Drafts, draftKey)
+		if entry := a.Composer.SessionUIStore[draftKey]; entry != nil {
+			entry.Draft = state.SessionDraft{}
+		}
+	}
+	if a.CurrentID != "" && a.host.PushDraftToSessionWindow != nil {
+		a.host.PushDraftToSessionWindow(a.CurrentID, "")
+	}
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+}
+
+func (a *view) clearComposerDraft(setText func(string)) {
+	pc := a.composerBinding(a.ActivePane())
+	pc.draft.Attachments, pc.draft.Quotes, pc.draft.QuotePreviewID = nil, nil, ""
+	pc.draft.AttachmentChips.Reset()
+	pc.draft.QuoteChips.Reset()
+	a.clearComposerTextOnly(setText)
+}
+
+// activeFollowupSuggestionFor 提取当前顶层会话末条已完成且非工具调用助手回复的 :followup[…] 幽灵建议。
+func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComposer, running bool) string {
+	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() || !a.IsNativeUIPluginEnabled() || pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 || len(view.Messages) == 0 {
+		return ""
+	}
+	if sid := pc.sid(); sid != "" {
+		if sum, ok := a.FindSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+			return ""
+		}
+	}
+	last := view.Messages[len(view.Messages)-1]
+	if last == nil || last.Mine || !last.Done || last.Stopped || last.Failed != "" || len(last.ToolCalls) > 0 {
+		return ""
+	}
+	_, sug, ok := nativeui.ExtractFollowup(last.Text)
+	if !ok {
+		return ""
+	}
+	return sug
 }
 
 // isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/btw、/plan。
@@ -372,8 +372,11 @@ func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) b
 	if action == commands.ActionClear || action == commands.ActionPlan {
 		return true
 	}
-	n := strings.ToLower(strings.TrimSpace(name))
-	return n == "clear" || n == "btw" || n == "plan"
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "clear", "btw", "plan":
+		return true
+	}
+	return false
 }
 
 // appendAtCompactItem 向 @ 自动补全候选追加 @compact 快捷压缩项。
@@ -385,15 +388,8 @@ func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []sta
 		}
 	}
 	return append(out, state.AcItem{
-		Id:          "at-compact",
-		GroupKey:    "action",
-		Group:       m.CmdKGroupAction(),
-		Kind:        state.AcKindCommand,
-		Title:       "@compact",
-		Subtitle:    "压缩当前会话上下文",
-		Badge:       m.AcBadgeBuiltin(),
-		Insert:      "@compact",
-		CommandName: "compact",
-		Icon:        icons.Minimize2,
+		Id: "at-compact", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindCommand,
+		Title: "@compact", Subtitle: "压缩当前会话上下文", Badge: m.AcBadgeBuiltin(),
+		Insert: "@compact", CommandName: "compact", Icon: icons.Minimize2,
 	})
 }

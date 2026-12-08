@@ -17,8 +17,8 @@ import (
 func BuildPRSection(
 	p theme.Palette,
 	prs []state.StartPanePRItem,
-	onOpenPR func(c *ui.Context, key string),
-	onViewAll func(c *ui.Context),
+	onOpenPR func(key string),
+	onViewAll func(),
 ) SectionSnapshot {
 	if len(prs) == 0 {
 		return SectionSnapshot{ID: SectionPullRequests}
@@ -64,9 +64,9 @@ func BuildPRSection(
 			IconColor:  icCol,
 			Tone:       tone,
 			Running:    itemRunning,
-			OnClick: func(c *ui.Context) {
+			OnClick: func() {
 				if onOpenPR != nil {
-					onOpenPR(c, key)
+					onOpenPR(key)
 				}
 			},
 		})
@@ -93,7 +93,7 @@ func FileIconForName(name string) *ui.SVG {
 func BuildFileItem(
 	keyPrefix, absPath, cwd, statusTag string,
 	tone ItemTone,
-	onOpen func(c *ui.Context, path string),
+	onOpen func(path string),
 ) SectionItem {
 	name, dir := SplitFileDisplay(absPath, cwd)
 	if name == "" {
@@ -109,9 +109,9 @@ func BuildFileItem(
 		SearchText: target + " " + dir + " " + name,
 		Icon:       FileIconForName(name),
 		Tone:       tone,
-		OnClick: func(c *ui.Context) {
+		OnClick: func() {
 			if onOpen != nil {
-				onOpen(c, target)
+				onOpen(target)
 			}
 		},
 	}

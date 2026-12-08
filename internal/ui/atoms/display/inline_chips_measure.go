@@ -6,15 +6,17 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type inlineChipVisual struct {
 	label        string
 	display      string
-	layout       *ui.TextLayout
+	layoutRef    any
+	paintText    func(pa *ui.Painter, x, y float32, col s.Color)
 	icon         *ui.SVG
-	iconCol      ui.Color
+	iconCol      s.Color
 	muted        bool
 	fontSize     float32
 	iconSize     float32
@@ -62,6 +64,16 @@ func (cache *inlineChipCache) get(chip *InlineChipItem, maxChipW, fontSize, line
 	return vis
 }
 
+type shapedChipText struct {
+	display  string
+	ref      any
+	paint    func(pa *ui.Painter, x, y float32, col s.Color)
+	w, h     float32
+	ascent   float32
+	descent  float32
+	baseline float32
+}
+
 func measureInlineChip(chip *InlineChipItem, maxChipW, fontSize, lineHeight float32) inlineChipVisual {
 	maxW := inlineChipMaxWidth
 	if maxChipW > 0 {
@@ -78,19 +90,14 @@ func measureInlineChip(chip *InlineChipItem, maxChipW, fontSize, lineHeight floa
 	}
 	chromeW := 2*inlineChipMarginX + 2*inlineChipPadX + iconExtra
 	maxTextW := max(float32(24), maxW-chromeW)
-	font := ui.Font{Size: fontSize, LineHeight: 1.0}
-	disp, layout, tw, th := truncateInlineChipLabel(chip.Label, maxTextW, font)
+	textStyle := s.Of(s.FontSize(fontSize), s.LineHeight(1.0))
+	shaped := truncateInlineChipLabel(chip.Label, maxTextW, textStyle)
 
 	// 直接读取字体的真实 ascent/descent/baseline，保证芯片内文字与周边正文严格共基线（0px 偏移）；
 	// 轻微光学下移补偿 CoreText/PingFang 偏高的 ascent 余量，使胶囊底色与汉字视觉中线上下对称。
-	textAscent := th * 0.80
-	textDescent := th - textAscent
-	textBaseline := textAscent
-	if lines := layout.Lines(); len(lines) > 0 {
-		textAscent = lines[0].Ascent
-		textDescent = lines[0].Descent
-		textBaseline = lines[0].Baseline
-	}
+	textAscent := shaped.ascent
+	textDescent := shaped.descent
+	textBaseline := shaped.baseline
 	padY := inlineChipPadY
 	if lh := fontSize * lineHeight; lh > 0 && textAscent+textDescent+2*padY > lh {
 		padY = max(float32(1), (lh-textAscent-textDescent)/2)
@@ -100,11 +107,12 @@ func measureInlineChip(chip *InlineChipItem, maxChipW, fontSize, lineHeight floa
 	descent := max(float32(1), textDescent+padY+opticalShift)
 	chipH := ascent + descent
 
-	totalW := min(maxW, float32(math.Ceil(float64(chromeW+tw))))
+	totalW := min(maxW, float32(math.Ceil(float64(chromeW+shaped.w))))
 	return inlineChipVisual{
 		label:        chip.Label,
-		display:      disp,
-		layout:       layout,
+		display:      shaped.display,
+		layoutRef:    shaped.ref,
+		paintText:    shaped.paint,
 		icon:         chip.Icon,
 		iconCol:      chip.IconColor,
 		muted:        chip.Muted,
@@ -128,14 +136,14 @@ func paintInlineChip(pa *ui.Painter, r ui.Rect, obj drawnInlineChip) {
 	}
 	pa.Fill(pill, obj.bg, obj.radius)
 
-	// MyGo 保证内联对象矩形满足 r.Y == line.Baseline - ObjectHeight，
-	// 因此 r.Y + obj.vis.ascent 即当前行正文的精确基线位置。
+	// MyGo 1.0 内联 Box 通过 BaselineShift(-vis.descent) 放置，
+	// 其顶部位于 line.Baseline - vis.ascent，因此 r.Y + obj.vis.ascent 即当前行正文的精确基线位置。
 	baselineY := r.Y + obj.vis.ascent
 
 	x := pill.X + inlineChipPadX
 	if obj.vis.icon != nil && obj.vis.iconSize > 0 {
 		icCol := obj.vis.iconCol
-		if icCol.A == 0 {
+		if !icCol.IsSet() || icCol.A == 0 {
 			icCol = obj.inkMuted
 		}
 		if obj.vis.muted {
@@ -152,7 +160,7 @@ func paintInlineChip(pa *ui.Painter, r ui.Rect, obj drawnInlineChip) {
 		pa.Icon(obj.vis.icon, icRect, icCol)
 		x += obj.vis.iconSize + obj.vis.iconGap
 	}
-	if obj.vis.layout != nil {
+	if obj.vis.paintText != nil {
 		textClip := ui.Rect{
 			X: x,
 			Y: pill.Y,
@@ -161,7 +169,7 @@ func paintInlineChip(pa *ui.Painter, r ui.Rect, obj drawnInlineChip) {
 		}
 		textY := baselineY - obj.vis.textBaseline
 		pa.Clip(textClip, 0, func() {
-			pa.TextLayout(obj.vis.layout, x, textY, obj.ink)
+			obj.vis.paintText(pa, x, textY, obj.ink)
 		})
 	}
 }
@@ -178,14 +186,35 @@ func splitInlineChipExt(name string) (stem, ext string) {
 	return name[:dot], name[dot:]
 }
 
-func truncateInlineChipLabel(label string, maxTextW float32, font ui.Font) (string, *ui.TextLayout, float32, float32) {
+func shapeChipCandidate(text string, textStyle s.Attr) shapedChipText {
+	l := ui.ShapeText(text, textStyle, 0)
+	asc := l.Height * 0.80
+	desc := l.Height - asc
+	base := asc
+	if len(l.Lines) > 0 {
+		asc = l.Lines[0].Ascent
+		desc = l.Lines[0].Descent
+		base = l.Lines[0].Baseline
+	}
+	return shapedChipText{
+		display:  text,
+		ref:      l,
+		paint:    func(pa *ui.Painter, x, y float32, col s.Color) { pa.Text(l, x, y, col) },
+		w:        l.Width,
+		h:        l.Height,
+		ascent:   asc,
+		descent:  desc,
+		baseline: base,
+	}
+}
+
+func truncateInlineChipLabel(label string, maxTextW float32, textStyle s.Attr) shapedChipText {
 	if label == "" {
 		label = " "
 	}
-	full := ui.ShapeText(label, font, 0)
-	fw, fh := full.Size()
-	if maxTextW <= 0 || fw <= maxTextW {
-		return label, full, fw, fh
+	full := shapeChipCandidate(label, textStyle)
+	if maxTextW <= 0 || full.w <= maxTextW {
+		return full
 	}
 	stem, ext := splitInlineChipExt(label)
 	runes := []rune(stem)
@@ -193,24 +222,22 @@ func truncateInlineChipLabel(label string, maxTextW float32, font ui.Font) (stri
 	if len(runes) <= 1 {
 		runes = []rune(label)
 		if len(runes) <= 2 {
-			return label, full, fw, fh
+			return full
 		}
 		suffix = "…"
 	}
 	lo, hi := 1, len(runes)-1
-	best := string(runes[:1]) + suffix
-	bestL := ui.ShapeText(best, font, 0)
+	best := shapeChipCandidate(string(runes[:1])+suffix, textStyle)
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		cand := string(runes[:mid]) + suffix
-		l := ui.ShapeText(cand, font, 0)
-		if w, _ := l.Size(); w <= maxTextW {
-			best, bestL = cand, l
+		sh := shapeChipCandidate(cand, textStyle)
+		if sh.w <= maxTextW {
+			best = sh
 			lo = mid + 1
 		} else {
 			hi = mid - 1
 		}
 	}
-	bw, bh := bestL.Size()
-	return best, bestL, bw, bh
+	return best
 }

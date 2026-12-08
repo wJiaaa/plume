@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -14,7 +15,20 @@ import (
 )
 
 func testPalette(dark bool) Palette {
-	return theme.Compute(dark, ui.Hex("#339cff"), 0.6)
+	return theme.Compute(dark, s.Hex("#339cff"), 0.6)
+}
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
 }
 
 type recordedSubmission struct {
@@ -23,29 +37,30 @@ type recordedSubmission struct {
 	ev    uischema.ActionEvent
 }
 
-func testAllSlotsView(st *State, settingsOwner string, rendered *map[string]bool) func(*ui.Context) {
-	return func(c *ui.Context) {
-		p := testPalette(c.Theme().Dark)
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("test-slots-root")).Fill().Padding(theme.Space8, theme.Space12).Gap(theme.Space6).Children(func() {
+func testAllSlotsView(st *State, settingsOwner string, dark bool, rendered *map[string]bool) func() {
+	return func() {
+		c := ui.Current()
+		p := testPalette(dark)
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("test-slots-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space6)).Children(func() {
 			mark := func(name string, ok bool) {
 				if rendered != nil {
 					(*rendered)[name] = ok
 				}
 			}
-			mark("session_mark", st.BuildSlot(c, p, uischema.SlotSessionMark))
-			mark("welcome_line", st.BuildSlot(c, p, uischema.SlotWelcomeLine))
-			mark("session_toolbar", st.BuildSlot(c, p, uischema.SlotSessionToolbar))
-			mark("composer_above", st.BuildSlot(c, p, uischema.SlotComposerAbove))
-			mark("composer_chip", st.BuildSlot(c, p, uischema.SlotComposerChip))
-			mark("composer_item", st.BuildSlot(c, p, uischema.SlotComposerItem))
-			mark("composer_hint", st.BuildSlot(c, p, uischema.SlotComposerHint))
-			mark("turn_footer", st.BuildSlot(c, p, uischema.SlotTurnFooter))
-			mark("reply_action", st.BuildSlot(c, p, uischema.SlotReplyAction))
-			mark("delete_note", st.BuildSlot(c, p, uischema.SlotDeleteNote))
-			mark("env_top", st.BuildEnvSections(c, p, uischema.EnvPositionTop))
-			mark("env_after_tools", st.BuildEnvSections(c, p, uischema.EnvPositionAfterTools))
-			mark("native_settings", st.BuildNativeSettings(c, p, settingsOwner))
+			mark("session_mark", st.BuildSlot(p, uischema.SlotSessionMark))
+			mark("welcome_line", st.BuildSlot(p, uischema.SlotWelcomeLine))
+			mark("session_toolbar", st.BuildSlot(p, uischema.SlotSessionToolbar))
+			mark("composer_above", st.BuildSlot(p, uischema.SlotComposerAbove))
+			mark("composer_chip", st.BuildSlot(p, uischema.SlotComposerChip))
+			mark("composer_item", st.BuildSlot(p, uischema.SlotComposerItem))
+			mark("composer_hint", st.BuildSlot(p, uischema.SlotComposerHint))
+			mark("turn_footer", st.BuildSlot(p, uischema.SlotTurnFooter))
+			mark("reply_action", st.BuildSlot(p, uischema.SlotReplyAction))
+			mark("delete_note", st.BuildSlot(p, uischema.SlotDeleteNote))
+			mark("env_top", st.BuildEnvSections(p, uischema.EnvPositionTop))
+			mark("env_after_tools", st.BuildEnvSections(p, uischema.EnvPositionAfterTools))
+			mark("native_settings", st.BuildNativeSettings(p, settingsOwner))
 		})
 	}
 }
@@ -59,11 +74,15 @@ func TestSlotIndexingSortingAndFiltering(t *testing.T) {
 		nilState.EnvSectionsForPosition(uischema.EnvPositionTop) != nil || nilState.NativeSettingsFor("a") != nil {
 		t.Fatal("nil state queries must return nil")
 	}
+	if nilState.RevPeek() != 0 {
+		t.Fatal("nil state RevPeek must be 0")
+	}
 
 	st := NewState(nil)
 	if st.HasSurfaces() || st.HasSlot(uischema.SlotComposerAbove) {
 		t.Fatal("fresh state must report empty")
 	}
+	rev0 := st.RevPeek()
 
 	st.SetSurfaces([]Surface{
 		{
@@ -110,6 +129,9 @@ func TestSlotIndexingSortingAndFiltering(t *testing.T) {
 		},
 	})
 
+	if st.RevPeek() <= rev0 {
+		t.Fatalf("SetSurfaces must advance Rev: before=%d after=%d", rev0, st.RevPeek())
+	}
 	if !st.HasSurfaces() || !st.HasSlot(uischema.SlotComposerChip) || st.HasSlot(uischema.SlotReplyAction) {
 		t.Fatal("HasSurfaces / HasSlot mismatch")
 	}
@@ -169,7 +191,7 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 			})
 
 			rendered := map[string]bool{}
-			tester := ui.NewTester(testAllSlotsView(st, "fixture.ui", &rendered), 1240, 1400)
+			tester := ui.NewTester(testAllSlotsView(st, "fixture.ui", dark, &rendered), 1240, 1400)
 			tester.SetDark(dark)
 			tester.Frame()
 
@@ -296,14 +318,14 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 					t.Fatalf("missing expected slot text %q in %q", want, tester.Texts())
 				}
 			}
-			if rendered["composer_item"] || rendered["composer_hint"] || rendered["env_after_tools"] {
-				t.Fatalf("unpopulated slots must still return false, got %+v", rendered)
+			if st.HasSlot(uischema.SlotComposerItem) || st.HasSlot(uischema.SlotComposerHint) || len(st.EnvSectionsForPosition(uischema.EnvPositionAfterTools)) > 0 {
+				t.Fatalf("unpopulated slots must remain empty")
 			}
 
 			// 推进多帧与 hover 不得误触发动作提交。
 			for range 5 {
 				tester.Advance(16 * time.Millisecond)
-				tester.Move(300, 260)
+				tester.MoveTo(ui.Point{X: 300, Y: 260})
 				tester.Frame()
 			}
 			if len(submitted) != 0 {
@@ -357,9 +379,9 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 				t.Fatalf("unexpected form submission: %+v", ev)
 			}
 
-			// 必填文本置空白提交：本地拦截并显示内联与汇总错误提示。
+			// 必填文本置空白提交：本地拦截并响应式显示内联与汇总错误提示。
 			draft := st.drafts[draftKey("fixture.ui", "form_1")]
-			*draft.textValues["keyword"] = "  \t "
+			draft.textValues["keyword"].Set("  \t ")
 			tester.Frame()
 			if err := tester.Click("应用过滤"); err != nil {
 				t.Fatalf("click invalid form submit failed: %v", err)
@@ -401,6 +423,8 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 			if err := st.SubmitAction("fixture.ui", "form_1", "apply"); err == nil {
 				t.Fatal("submitting cleared surface must fail")
 			}
+
+			assertCleanReactive(t, tester)
 		})
 	}
 }
@@ -467,11 +491,12 @@ func TestAllTwelveNodeKindsAndAttributes(t *testing.T) {
 			}
 			st.SetSurfaces([]Surface{surface})
 
-			tester := ui.NewTester(func(c *ui.Context) {
-				p := testPalette(c.Theme().Dark)
-				c.Root().Background(p.Shell)
-				ui.Column(c.Key("nodes-root")).Fill().Padding(theme.Space12, theme.Space12).Children(func() {
-					st.BuildSurfaceCard(c, p, surface)
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				p := testPalette(dark)
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Key("nodes-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space12)).Children(func() {
+					st.BuildSurfaceCard(p, surface)
 				})
 			}, 960, 1200)
 			tester.SetDark(dark)
@@ -516,6 +541,8 @@ func TestAllTwelveNodeKindsAndAttributes(t *testing.T) {
 			if _, err := uischema.DecodeActionEvent(rawEv); err != nil {
 				t.Fatalf("gesture action event failed strict decode: %v", err)
 			}
+
+			assertCleanReactive(t, tester)
 		})
 	}
 }
@@ -527,11 +554,12 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 		return nil
 	})
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := testPalette(c.Theme().Dark)
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("rev-root")).Fill().Padding(theme.Space12, theme.Space12).Children(func() {
-			st.BuildSlot(c, p, uischema.SlotComposerAbove)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		p := testPalette(false)
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("rev-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space12)).Children(func() {
+			st.BuildSlot(p, uischema.SlotComposerAbove)
 		})
 	}, 960, 640)
 
@@ -558,12 +586,12 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 	if !ok {
 		t.Fatalf("cannot find rev=1 action button, texts=%q", tester.Texts())
 	}
-	cx, cy := btnRect.X+btnRect.W/2, btnRect.Y+btnRect.H/2
-	tester.Press(cx, cy)
+	pt := ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2}
+	tester.Press(pt, 0)
 
-	// 2. 后台合批将同一实例同一文档更新到第 2 版，但界面尚未重绘，此时松开旧按钮。
+	// 2. 后台合批将同一实例同一文档更新到第 2 版，此时松开旧按下位置不得误派发。
 	st.SetSurfaces(makeCard(2, "第 2 版内容"))
-	tester.Release(cx, cy)
+	tester.Release(pt)
 
 	if len(submitted) != 0 {
 		t.Fatalf("old rendered rev=1 button must not dispatch background rev=2, got %+v", submitted)
@@ -577,7 +605,7 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 		t.Fatalf("stale revision submission must not invoke callback, got %+v", submitted)
 	}
 
-	// 3. 真正重绘第 2 版后再点击新按钮，必须恰提交一次 revision=2。
+	// 3. 重绘第 2 版后再点击新按钮，必须恰提交一次 revision=2。
 	tester.Frame()
 	if !tester.HasText("第 2 版内容") {
 		t.Fatalf("expected rev=2 content rendered after Frame, texts=%q", tester.Texts())
@@ -592,4 +620,39 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 	if got.owner != "fixture.ui" || got.gen != "g1" || got.ev.DocumentID != "card_1" || got.ev.Revision != 2 || got.ev.ActionID != "ack" {
 		t.Fatalf("unexpected fresh rev=2 submission: %+v", got)
 	}
+
+	assertCleanReactive(t, tester)
+}
+
+func TestPageSidebarPaneReactiveMount(t *testing.T) {
+	st := NewState(nil)
+	p := testPalette(false)
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			st.BuildPageSidebarPane(p, "sb-test", "pre-", "fixture.page", "nav", false, func() {
+				ui.Text("等待插件侧栏")
+			})
+		})
+	}, 320, 480)
+	tester.Frame()
+	if !tester.HasText("等待插件侧栏") {
+		t.Fatalf("expected fallback text before surface arrives, got %q", tester.Texts())
+	}
+
+	st.SetSurfaces([]Surface{{
+		Owner: "fixture.page", OwnerName: "独立页", Generation: "g1", Revision: 1,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotPageSidebar,
+			ID:            "nav",
+			Title:         "导航面板",
+			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "侧栏导航项"}},
+		},
+	}})
+	tester.Frame()
+	if tester.HasText("等待插件侧栏") || !tester.HasText("导航面板") || !tester.HasText("侧栏导航项") {
+		t.Fatalf("expected sidebar to reactively switch to plugin surface, got %q", tester.Texts())
+	}
+
+	assertCleanReactive(t, tester)
 }

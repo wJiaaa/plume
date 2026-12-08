@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -33,7 +34,7 @@ type ProjectRemoveState struct{ ProjectID, Name, Path string }
 type ProjectCreateState struct {
 	Name      string
 	Folders   []string
-	NameInput ui.Handle
+	NameInput ui.Element
 }
 
 type SessionActivity string
@@ -52,7 +53,7 @@ type SessionMenuState struct {
 	Point               ui.Point
 	Mode                string // "" 主菜单 | "projects" 原地切换的项目页
 	OpenInSubmenu       bool
-	OpenInAnchorHandle  ui.Handle
+	OpenInAnchorHandle  ui.Element
 	OpenInLeaveAt       time.Time
 	OpenInPointerInside bool
 	OpenInRowWasHovered bool
@@ -63,7 +64,7 @@ type SessionRenameState struct {
 	Draft     string
 	Saving    bool
 	ErrText   string
-	Input     ui.Handle
+	Input     ui.Element
 }
 
 type SessionDeleteState struct {
@@ -126,7 +127,7 @@ type SessionListState struct {
 	ConfirmDelete *SessionDeleteState
 
 	ProjectSortMenuOpen  bool
-	ProjectSortBtnHandle ui.Handle
+	ProjectSortBtnHandle ui.Element
 	ShownByProject       map[string]int
 
 	ProjDrag  SidebarProjectDragState
@@ -164,8 +165,8 @@ type SidebarShortcutsUIState struct {
 	LongPressID, LongPressSlot                        string
 	PickerClosedAt, TopNavPickerClosedAt              time.Time
 	TopMoreClosedAt, ListMoreClosedAt, LongPressSince time.Time
-	TopAnchorHandle, TopNavAnchorHandle               ui.Handle
-	TopMoreHandle, ListMoreHandle                     ui.Handle
+	TopAnchorHandle, TopNavAnchorHandle               ui.Element
+	TopMoreHandle, ListMoreHandle                     ui.Element
 	ContextMenu                                       *SidebarShortcutMenuState
 	Drag, TopNavDrag                                  SidebarShortcutDragState
 	ItemRects, TopNavRects                            map[string]ui.Rect
@@ -260,7 +261,10 @@ func (a *App) DismissSidebarHoverCard() {
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。
-func (a *App) CloseSessionMenu() { a.SessionList.Menu = nil }
+func (a *App) CloseSessionMenu() {
+	a.SessionList.Menu = nil
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+}
 
 // HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。
 func (a *App) HasSessionDialog() bool {
@@ -355,9 +359,7 @@ func (a *App) ProjectForSession(sessionID string) *project.Project {
 }
 
 // CurrentProject 返回当前会话或新对话关联的项目。
-func (a *App) CurrentProject() *project.Project {
-	return a.ProjectForSession(a.CurrentID)
-}
+func (a *App) CurrentProject() *project.Project { return a.ProjectForSession(a.CurrentID) }
 
 // SessionCWD 返回指定会话所属的工作目录。
 func (a *App) SessionCWD(sessionID string) string {
@@ -379,9 +381,7 @@ func (a *App) SessionCWD(sessionID string) string {
 }
 
 // CurrentSessionCWD 返回当前会话或新对话所处的工作目录。
-func (a *App) CurrentSessionCWD() string {
-	return a.SessionCWD(a.CurrentID)
-}
+func (a *App) CurrentSessionCWD() string { return a.SessionCWD(a.CurrentID) }
 
 // OpenPluginMarket 导航至侧栏扩展中心的「插件市场」页。
 func (a *App) OpenPluginMarket() {

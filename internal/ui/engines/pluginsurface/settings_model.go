@@ -6,14 +6,22 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 // nativeSettingsUIState 保存单份 native_settings 文档的跨 Revision 本地交互态（当前标签页与模型搜索词）。
 // 仅在 SetSurfaces 确认文档被移除时清理，避免插件推送状态刷新时丢失当前页签或筛选词。
 type nativeSettingsUIState struct {
-	activeTab  int
-	modelQuery string
+	activeTab  *ui.Signal[int]
+	modelQuery *ui.Signal[string]
+}
+
+func newNativeSettingsUIState() *nativeSettingsUIState {
+	return &nativeSettingsUIState{
+		activeTab:  ui.NewSignal(0),
+		modelQuery: ui.NewSignal(""),
+	}
 }
 
 // settingsViewModel 是由 uischema.Document 纯解析得到的原生设置页布局模型。
@@ -261,17 +269,17 @@ func draftIsDirty(nodes []uischema.Node, draft *draftState) bool {
 		switch n.Kind {
 		case uischema.NodeInput, uischema.NodeShortcut:
 			orig, _ := n.StringValue()
-			if ptr := draft.textValues[n.ID]; ptr != nil && *ptr != orig {
+			if sig := draft.textValues[n.ID]; sig != nil && sig.Get() != orig {
 				return true
 			}
 		case uischema.NodeToggle:
 			orig, _ := n.BoolValue()
-			if cur, ok := draft.boolValues[n.ID]; ok && cur != orig {
+			if sig := draft.boolValues[n.ID]; sig != nil && sig.Get() != orig {
 				return true
 			}
 		case uischema.NodeSelect:
 			orig, _ := n.StringValue()
-			if cur, ok := draft.selectValues[n.ID]; ok && cur != orig {
+			if sig := draft.selectValues[n.ID]; sig != nil && sig.Get() != orig {
 				return true
 			}
 		}
@@ -288,17 +296,16 @@ func resetDraftToDoc(nodes []uischema.Node, draft *draftState) {
 		return
 	}
 	if draft.textValues == nil {
-		draft.textValues = make(map[string]*string)
+		draft.textValues = make(map[string]*ui.Signal[string])
 	}
 	if draft.boolValues == nil {
-		draft.boolValues = make(map[string]bool)
+		draft.boolValues = make(map[string]*ui.Signal[bool])
 	}
 	if draft.selectValues == nil {
-		draft.selectValues = make(map[string]string)
+		draft.selectValues = make(map[string]*ui.Signal[string])
 	}
 	resetDraftNodes(nodes, draft)
-	clear(draft.fieldErrors)
-	draft.validationError = ""
+	draft.clearAllErrors()
 }
 
 func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
@@ -306,18 +313,25 @@ func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
 		switch n.Kind {
 		case uischema.NodeInput, uischema.NodeShortcut:
 			orig, _ := n.StringValue()
-			if ptr := draft.textValues[n.ID]; ptr != nil {
-				*ptr = orig
+			if sig := draft.textValues[n.ID]; sig != nil {
+				sig.Set(orig)
 			} else {
-				v := orig
-				draft.textValues[n.ID] = &v
+				draft.textValues[n.ID] = ui.NewSignal(orig)
 			}
 		case uischema.NodeToggle:
 			orig, _ := n.BoolValue()
-			draft.boolValues[n.ID] = orig
+			if sig := draft.boolValues[n.ID]; sig != nil {
+				sig.Set(orig)
+			} else {
+				draft.boolValues[n.ID] = ui.NewSignal(orig)
+			}
 		case uischema.NodeSelect:
 			orig, _ := n.StringValue()
-			draft.selectValues[n.ID] = orig
+			if sig := draft.selectValues[n.ID]; sig != nil {
+				sig.Set(orig)
+			} else {
+				draft.selectValues[n.ID] = ui.NewSignal(orig)
+			}
 		}
 		if len(n.Children) > 0 {
 			resetDraftNodes(n.Children, draft)

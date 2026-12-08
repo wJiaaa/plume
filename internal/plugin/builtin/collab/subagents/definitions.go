@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -93,6 +94,15 @@ type locatedAgent struct {
 type DefinitionsManager struct {
 	mu      sync.Mutex
 	homeDir string
+	version atomic.Uint64
+}
+
+// DefinitionVersion 返回本地定义增删改递增的版本号，供 UI 头像缓存零开销失效。
+func (m *DefinitionsManager) DefinitionVersion() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.version.Load()
 }
 
 // NewDefinitionsManager 构造绑定用户主目录的 Markdown 定义管理器。
@@ -201,6 +211,7 @@ func (m *DefinitionsManager) Save(cwd string, input AgentSave, tools []ToolOptio
 	if err := writeDefinitionAtomic(root, dir, targetPath, original, expectedRev, current != nil, rendered); err != nil {
 		return AgentRecord{}, err
 	}
+	m.version.Add(1)
 
 	refreshed, _ := m.locatedLocked(cwd, tools)
 	for _, item := range refreshed {
@@ -240,9 +251,17 @@ func (m *DefinitionsManager) Remove(cwd, id, revision string, trashFn func(strin
 		return ErrDefModified
 	}
 	if trashFn != nil {
-		return trashFn(rec.Path)
+		if err := trashFn(rec.Path); err != nil {
+			return err
+		}
+		m.version.Add(1)
+		return nil
 	}
-	return os.Remove(rec.Path)
+	if err := os.Remove(rec.Path); err != nil {
+		return err
+	}
+	m.version.Add(1)
+	return nil
 }
 
 func (m *DefinitionsManager) locatedLocked(cwd string, tools []ToolOption) ([]locatedAgent, RoleCatalogSummary) {

@@ -29,14 +29,14 @@ func (p *Plugin) SessionMenuItems(req stateplugins.SidebarSessionReq, m locales.
 		Placement: stateplugins.SidebarMenuOpenIn,
 		Icon:      icons.Columns,
 		Title:     m.SplitMenuOpenIn(),
-		OnClick: func(c *ui.Context) {
-			p.OpenSplit(c, sid)
+		OnClick: func() {
+			p.OpenSplit(sid)
 		},
 	}}
 }
 
 // InterceptSessionClick 返回 false：对齐 Electron 旧版，不拦截侧栏修饰键点击，仅通过会话菜单「打开方式 › 分屏」进入分屏。
-func (p *Plugin) InterceptSessionClick(_ *ui.Context, _ string, _ ui.Modifiers) bool {
+func (p *Plugin) InterceptSessionClick(_ string, _ ui.Modifiers) bool {
 	return false
 }
 
@@ -89,6 +89,7 @@ func (p *Plugin) handleSessionRemoval(removedID string, archived bool) {
 		a.ChatSplit.Share = p.ctrl.Share()
 		p.syncPanesFromController()
 		p.restoreDraftsAfterTransition(snap)
+		p.bumpUI()
 	case splitdomain.ActionClearFocused:
 		mgr := a.EnsurePanes()
 		if mgr != nil {
@@ -96,6 +97,7 @@ func (p *Plugin) handleSessionRemoval(removedID string, archived bool) {
 				active.SessionID = ""
 			}
 		}
+		p.bumpUI()
 	}
 }
 
@@ -106,6 +108,7 @@ func (p *Plugin) syncOnExternalFocusOrOpen(sessionID string) {
 	st := p.ctrl.State()
 	if sessionID != st.OtherSessionID {
 		p.syncPanesFromController()
+		p.bumpUI()
 		return
 	}
 	// 宿主（如 openSession）直接切到了另一屏会话：从另一窗格读取原焦点会话并原子同步控制器，幂等防重复对调。
@@ -114,6 +117,7 @@ func (p *Plugin) syncOnExternalFocusOrOpen(sessionID string) {
 	p.ctrl.SelectSession(prevFocused, sessionID)
 	p.syncPanesFromController()
 	p.restoreDraftsAfterTransition(snap)
+	p.bumpUI()
 }
 
 func (p *Plugin) otherPaneSessionFromApp(focusedID string) string {

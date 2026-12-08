@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -38,7 +39,7 @@ func (p *stubRailPlugin) Deactivate(context.Context) error        { return nil }
 func (p *stubRailPlugin) IsStageActive() bool                     { return p.stageOn }
 func (p *stubRailPlugin) ActiveSessionID() string                 { return "" }
 func (p *stubRailPlugin) VisibleSessionIDs() []string             { return p.stageVis }
-func (p *stubRailPlugin) BuildStageBody(*ui.Context, theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubRailPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
 func (p *stubRailPlugin) SessionBadges(req stateplugins.SidebarSessionReq, _ theme.Palette, _ locales.Messages) []stateplugins.SidebarBadge {
@@ -47,7 +48,7 @@ func (p *stubRailPlugin) SessionBadges(req stateplugins.SidebarSessionReq, _ the
 func (p *stubRailPlugin) SessionMenuItems(stateplugins.SidebarSessionReq, locales.Messages) []stateplugins.SidebarMenuItem {
 	return nil
 }
-func (p *stubRailPlugin) InterceptSessionClick(_ *ui.Context, sessionID string, mods ui.Modifiers) bool {
+func (p *stubRailPlugin) InterceptSessionClick(sessionID string, mods ui.Modifiers) bool {
 	if mods&(ui.Cmd|ui.Alt) != 0 {
 		p.interceptedSID = sessionID
 		p.interceptedMods = mods
@@ -96,12 +97,13 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 		{Summary: a.Sessions[1]},
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(260).Height(320).Padding(8).Children(func() {
-			BuildSessionTreeNodes(a, h, c, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now(), p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(260), s.Height(320), s.Padding(8)).Children(func() {
+			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now(), p)
 		})
 	}, 320, 360)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 仅 s2 配置了角标 "R"，验证紧凑角标正确渲染。
@@ -110,7 +112,10 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	}
 
 	// 2. Cmd+Click 命中 InterceptSidebarClick 短路常规 OpenSession。
-	if err := tester.ClickWith(ui.Cmd, "会话二"); err != nil {
+	tester.HoldModifiers(ui.Cmd)
+	err := tester.Click("会话二")
+	tester.HoldModifiers(0)
+	if err != nil {
 		t.Fatalf("Cmd+Click 会话二失败: %v", err)
 	}
 	tester.Frame()
@@ -122,7 +127,10 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	}
 
 	// 3. Alt+Click 同样被拦截。
-	if err := tester.ClickWith(ui.Alt, "会话二"); err != nil {
+	tester.HoldModifiers(ui.Alt)
+	err = tester.Click("会话二")
+	tester.HoldModifiers(0)
+	if err != nil {
 		t.Fatalf("Alt+Click 会话二失败: %v", err)
 	}
 	tester.Frame()
@@ -141,8 +149,10 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 
 	// 5. 清空角标后零角标节点渲染（单屏无插件零变化）。
 	stub.badgesBySession = nil
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
 	tester.Frame()
 	if tester.HasText("R") {
 		t.Fatalf("无角标时不应残留旧角标文本，实际：%q", tester.Texts())
 	}
+	assertCleanRailSignals(t, tester)
 }

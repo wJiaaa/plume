@@ -49,8 +49,10 @@ type settingsUIState struct {
 	initialized   bool
 	rootDraft     string
 	keepDraft     string
-	rootInput     ui.Handle
-	keepInput     ui.Handle
+	rootInput     ui.Element
+	keepInput     ui.Element
+	rootFocused   bool
+	keepFocused   bool
 	deleteConfirm *wt.ManagedWorktree
 }
 
@@ -70,12 +72,12 @@ type composerUIState struct {
 	menuOpen      bool
 	menuSessionID string
 	menuSlotKey   string
-	menuAnchors   map[string]*ui.Handle
+	menuAnchors   map[string]*ui.Element
 	menuNote      *composerMenuNote
 	failOpen      bool
 	failSessionID string
 	failSlotKey   string
-	failAnchors   map[string]*ui.Handle
+	failAnchors   map[string]*ui.Element
 }
 
 // Host 定义工作树内置插件对主壳层的显式回调依赖。
@@ -126,8 +128,13 @@ type Plugin struct {
 	busyOp   atomic.Pointer[composerBusyOp]
 
 	// 以下为 UI 主线程独占状态（零锁）。
-	settings settingsUIState
-	composer composerUIState
+	settings    settingsUIState
+	composer    composerUIState
+	uiMounted   atomic.Bool
+	uiRev       *ui.Signal[uint64]
+	menuRev     *ui.Signal[uint64]
+	overlayRev  *ui.Signal[uint64]
+	settingsRev *ui.Signal[uint64]
 
 	revealFn func(path string)
 }
@@ -146,8 +153,8 @@ func New(a *state.App, h *Host) *Plugin {
 		shellHost: sh,
 		engine:    eng,
 		composer: composerUIState{
-			menuAnchors: map[string]*ui.Handle{},
-			failAnchors: map[string]*ui.Handle{},
+			menuAnchors: map[string]*ui.Element{},
+			failAnchors: map[string]*ui.Element{},
 		},
 		revealFn: func(path string) { mygo.Shell.ShowItemInFolder(path) },
 	}
@@ -227,11 +234,11 @@ func (p *Plugin) SessionDeleteNote(sessionID string) (stateplugins.SessionDelete
 }
 
 // BuildComposerChips 实现 stateplugins.ComposerChipContributor，在输入框工具区渲染工作树状态签。
-func (p *Plugin) BuildComposerChips(c *ui.Context, pal theme.Palette, sessionID string) {
+func (p *Plugin) BuildComposerChips(pal theme.Palette, sessionID string) {
 	if p == nil {
 		return
 	}
-	p.BuildWorktreeComposerBar(c, pal, sessionID)
+	p.BuildWorktreeComposerBar(pal, sessionID)
 }
 
 // Activate 激活插件：加载配置与会话映射、启动后台孤儿清理与按需自动清理。
@@ -272,6 +279,10 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	if oldHost != nil && oldHost.host != nil {
 		oldHost.host.RequestRepaint()
 	}
+	if p.uiMounted.Load() {
+		p.notifyAllUI()
+	}
+	p.uiMounted.Store(false)
 	return nil
 }
 
@@ -299,10 +310,9 @@ func (p *Plugin) runUI(fn func()) {
 func (p *Plugin) requestRepaint() {
 	if host := p.currentHost(); host != nil {
 		host.RequestRepaint()
-		return
 	}
-	if p.app != nil && p.app.RT != nil {
-		p.app.RT.PostUI(func() {})
+	if p.uiMounted.Load() && p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+		p.app.RT.PostUI(p.notifyAllUI)
 	}
 }
 

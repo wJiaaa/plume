@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -213,9 +214,9 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		t.Fatalf("回退读取完成耗时应得 04:16，实际=%+v", dec.Pill)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			p.BuildSettingsBody(c, pal, msg)
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			p.BuildSettingsBody(pal, msg)
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")

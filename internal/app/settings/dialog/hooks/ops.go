@@ -34,8 +34,7 @@ func scopeCacheKey(scope Scope, proj *ProjectChoice, store *corehooks.Store) str
 	return "global|" + storePath
 }
 
-// Reload 从磁盘刷新当前作用域的钩子配置与项目信任审核快照。
-func Reload(st *State, host Host) {
+func reloadFields(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -82,14 +81,23 @@ func Reload(st *State, host Host) {
 	}
 }
 
-func ensureLoaded(st *State, host Host) {
+// Reload 从磁盘刷新当前作用域的钩子配置与项目信任审核快照，并通知界面刷新。
+func Reload(st *State, host Host) {
+	if st == nil {
+		return
+	}
+	reloadFields(st, host)
+	st.notifyPage()
+}
+
+func loadInitial(st *State, host Host) {
 	proj := selectedProject(st, host.Projects)
 	if st.Scope == ScopeProject && proj == nil {
 		st.Scope = ScopeGlobal
 	}
 	key := scopeCacheKey(st.Scope, proj, host.Store)
 	if st.LoadedKey != key {
-		Reload(st, host)
+		reloadFields(st, host)
 	}
 }
 
@@ -152,20 +160,27 @@ func SaveEditorHook(st *State, host Host, lbl Labels) error {
 	ed.Error = ""
 	lbl = lbl.Resolve()
 
+	syncErr := func(msg string) {
+		ed.Error = msg
+		if st.syncEditor != nil {
+			st.syncEditor()
+		}
+	}
+
 	if host.Store == nil {
-		ed.Error = lbl.StoreUnavailable
+		syncErr(lbl.StoreUnavailable)
 		return errors.New(lbl.StoreUnavailable)
 	}
 	cmd := strings.TrimSpace(ed.Command)
 	if cmd == "" {
-		ed.Error = lbl.CommandRequired
+		syncErr(lbl.CommandRequired)
 		return errors.New(lbl.CommandRequired)
 	}
 	timeoutSec := 60
 	if raw := strings.TrimSpace(ed.TimeoutText); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			ed.Error = lbl.TimeoutInvalid
+			syncErr(lbl.TimeoutInvalid)
 			return errors.New(lbl.TimeoutInvalid)
 		}
 		timeoutSec = n
@@ -179,7 +194,7 @@ func SaveEditorHook(st *State, host Host, lbl Labels) error {
 	if mode == corehooks.ModeProcess {
 		parsed, err := parseArgs(ed.ArgsText)
 		if err != nil {
-			ed.Error = lbl.ArgsInvalid
+			syncErr(lbl.ArgsInvalid)
 			return err
 		}
 		args = parsed
@@ -231,11 +246,11 @@ func SaveEditorHook(st *State, host Host, lbl Labels) error {
 	}
 	ed.Saving = false
 	if saveErr != nil {
-		ed.Error = saveErr.Error()
+		syncErr(saveErr.Error())
 		return saveErr
 	}
 
-	ed.Close()
+	st.closeEditor()
 	st.ActionError = ""
 	Reload(st, host)
 	if host.OnChanged != nil {
@@ -250,11 +265,12 @@ func DeleteConfirmedHook(st *State, host Host) error {
 		return nil
 	}
 	target := *st.DeleteTarget
-	st.DeleteTarget = nil
+	st.setDeleteTarget(nil)
 	st.ActionError = ""
 
 	if host.Store == nil {
 		st.ActionError = DefaultLabels().StoreUnavailable
+		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
 
@@ -280,6 +296,7 @@ func DeleteConfirmedHook(st *State, host Host) error {
 	}
 	if err != nil {
 		st.ActionError = err.Error()
+		st.notifyPage()
 		return err
 	}
 	Reload(st, host)
@@ -297,11 +314,13 @@ func SetProjectHookTrust(st *State, host Host, fingerprint string, approve bool)
 	st.ActionError = ""
 	if host.Store == nil {
 		st.ActionError = DefaultLabels().StoreUnavailable
+		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
 	proj := selectedProject(st, host.Projects)
 	if proj == nil {
 		st.ActionError = DefaultLabels().NoProjectsHint
+		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
 	var err error
@@ -312,6 +331,7 @@ func SetProjectHookTrust(st *State, host Host, fingerprint string, approve bool)
 	}
 	if err != nil {
 		st.ActionError = err.Error()
+		st.notifyPage()
 		return err
 	}
 	Reload(st, host)

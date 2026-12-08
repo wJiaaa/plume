@@ -250,11 +250,11 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 	}
 }
 
-func (a *view) resolveWorkspaceFileRefUncached(cwd, raw string, services ui.Services) (state.WorkspaceFileRef, bool) {
-	return a.resolveWorkspaceFileRefUncachedFor(cwd, a.ActiveSessionID(), raw, services)
+func (a *view) resolveWorkspaceFileRefUncached(cwd, raw string, ctx *ui.Context) (state.WorkspaceFileRef, bool) {
+	return a.resolveWorkspaceFileRefUncachedFor(cwd, a.ActiveSessionID(), raw, ctx)
 }
 
-func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, services ui.Services) (state.WorkspaceFileRef, bool) {
+func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ctx *ui.Context) (state.WorkspaceFileRef, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, LocalLinkScheme) {
 		ref, ok := decodeLocalFileLinkDest(trimmed)
@@ -278,7 +278,7 @@ func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, se
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
 		return state.WorkspaceFileRef{}, true
 	}
-	matches, query, ready := MarkdownWorkspaceIndexes.LocateWritten(cwd, pathPart, services)
+	matches, query, ready := MarkdownWorkspaceIndexes.LocateWritten(cwd, pathPart, ctx)
 	if !ready {
 		return state.WorkspaceFileRef{}, false
 	}

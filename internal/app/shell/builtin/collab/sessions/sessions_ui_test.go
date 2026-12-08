@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -23,6 +24,19 @@ import (
 	sessionsdomain "plume/internal/plugin/builtin/collab/sessions"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在视图/绑定内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖副作用 StaticEffects=%v", se)
+	}
+}
 
 type mockHostContext struct {
 	mu         sync.Mutex
@@ -187,19 +201,24 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 		t.Fatal("MatchToolCard must not claim list_sessions")
 	}
 
-	dark := false
-	loc := "zh-Hans"
-	curReq := req
+	darkSig := ui.NewSignal(false)
+	locSig := ui.NewSignal("zh-Hans")
+	reqSig := ui.NewSignal(&req)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		pal.Reduced = true
-		m := locales.In(loc)
-		ui.Box(c.Key("sent-row-root")).Fill().Padding(12).Background(pal.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, pal, m, curReq)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			pal.Reduced = true
+			m := locales.In(locSig.Get())
+			cur := *reqSig.Get()
+			ui.Box().Key("sent-row-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
+			).Children(func() {
+				h.plugin.BuildToolCard(pal, m, cur)
+			})
 		})
 	}, 640, 260)
-	tester.SetLocale(loc)
+	tester.SetLocale("zh-Hans")
 
 	// 1. 排队中（queued）
 	tester.Frame()
@@ -207,7 +226,7 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 		t.Fatalf("expected queued SentRow, got=%q", tester.Texts())
 	}
 
-	// 2. 等对方开口（held）+ 点击展开查看正文与暂存原因
+	// 2. 等对方开口（held）+ 点击展开查看正文与暂存原因（仅依赖 Signal 原地刷新，不重建顶层树）
 	ledger.SetFate(letter.ID, delivery.LetterHeld, "session_stopped")
 	tester.Frame()
 	if !tester.HasText("等对方开口") {
@@ -263,8 +282,8 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 
 	// 7. 切暗色主题与英文文案双验证（无 panic 且浅暗色背景像素明显变化）
 	lightBg := tester.Image().RGBAAt(4, 4)
-	dark = true
-	loc = "en"
+	darkSig.Set(true)
+	locSig.Set("en")
 	tester.SetDark(true)
 	tester.SetLocale("en")
 	tester.Frame()
@@ -278,7 +297,7 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 	}
 
 	// 8. 无账本记录但工具报错时也显示未送达。
-	curReq = stateplugins.ToolCardReq{
+	errReq := stateplugins.ToolCardReq{
 		CallID:   "call-send-err",
 		ToolName: sessionsdomain.ToolSendMessage,
 		Input:    json.RawMessage(`{"to":"worker-1","message":"bad"}`),
@@ -286,10 +305,12 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 		IsError:  true,
 		Done:     true,
 	}
+	reqSig.Set(&errReq)
 	tester.Frame()
 	if !tester.HasText("Undelivered") {
 		t.Fatalf("error tool call must render Undelivered, got=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
@@ -331,16 +352,20 @@ func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 	pacer.Commit("s-main", "s-worker", "m1")
 
 	// 1. 渲染设置页（中/英 + 亮/暗双主题）
-	dark := false
-	loc := "zh-Hans"
-	settingsTester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		pal.Reduced = true
-		ui.Box(c.Key("settings-root")).Fill().Padding(12).Background(pal.Shell).Children(func() {
-			h.plugin.BuildSettingsBody(c, pal, locales.In(loc))
+	darkSig := ui.NewSignal(false)
+	locSig := ui.NewSignal("zh-Hans")
+	settingsTester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			pal.Reduced = true
+			ui.Box().Key("settings-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
+			).Children(func() {
+				h.plugin.BuildSettingsBody(pal, locales.In(locSig.Get()))
+			})
 		})
 	}, 680, 420)
-	settingsTester.SetLocale(loc)
+	settingsTester.SetLocale("zh-Hans")
 	settingsTester.Frame()
 
 	for _, want := range []string{
@@ -363,8 +388,8 @@ func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 		}
 	}
 
-	dark = true
-	loc = "en"
+	darkSig.Set(true)
+	locSig.Set("en")
 	settingsTester.SetDark(true)
 	settingsTester.SetLocale("en")
 	settingsTester.Frame()
@@ -373,13 +398,14 @@ func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 			t.Fatalf("English dark settings page missing %q in %q", want, settingsTester.Texts())
 		}
 	}
+	assertCleanReactive(t, settingsTester)
 
 	// 2. Cmd+K 命令执行并输出互通状态摘要 Toast。
 	entries := h.plugin.CmdKEntries("s-main", locales.In("zh-Hans"))
 	if len(entries) != 1 || entries[0].ID != "sessions-inspect-status" {
 		t.Fatalf("unexpected CmdKEntries: %+v", entries)
 	}
-	entries[0].Run(nil)
+	entries[0].Run()
 	toasts := h.host.snapshotToasts()
 	if len(toasts) == 0 || !strings.Contains(toasts[0], "可见 1 个同级会话") || !strings.Contains(toasts[0], "同源关联 1 个") {
 		t.Fatalf("unexpected CmdK inspect toast: %v", toasts)

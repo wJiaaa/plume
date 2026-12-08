@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -18,13 +19,13 @@ type spyArchivePlugin struct {
 	events []stateplugins.SessionEvent
 }
 
-func (s *spyArchivePlugin) Manifest() stateplugins.BuiltinManifest {
+func (p *spyArchivePlugin) Manifest() stateplugins.BuiltinManifest {
 	return stateplugins.BuiltinManifest{ID: "plume.spy-wt", DefaultEnabled: true}
 }
-func (s *spyArchivePlugin) Activate(stateplugins.HostContext) error { return nil }
-func (s *spyArchivePlugin) Deactivate(context.Context) error        { return nil }
-func (s *spyArchivePlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
-	s.events = append(s.events, ev)
+func (p *spyArchivePlugin) Activate(stateplugins.HostContext) error { return nil }
+func (p *spyArchivePlugin) Deactivate(context.Context) error        { return nil }
+func (p *spyArchivePlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
+	p.events = append(p.events, ev)
 }
 
 func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testing.T) {
@@ -63,9 +64,9 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildSessionDeleteDialog(c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildSessionDeleteDialog(p)
 	}, 600, 480)
 	tester.Frame()
 	joined := strings.Join(tester.Texts(), "\n")
@@ -74,6 +75,7 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 			t.Fatalf("删除确认弹窗应包含 %q，实际文本：\n%s", want, joined)
 		}
 	}
+	assertCleanSessionSignals(t, tester)
 
 	// 2. 即使 OnSessionArchivedOrDeleted 已绑定，取消归档也必须向插件广播 Archived=false 事件。
 	v.setSessionArchived("s-wt", false)

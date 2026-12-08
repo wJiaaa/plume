@@ -4,8 +4,10 @@ package sessions
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -19,6 +21,54 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+type uiMount struct {
+	ctx *ui.Context
+	rev *ui.Signal[uint64]
+}
+
+func (p *Plugin) mountUISignal() *ui.Signal[uint64] {
+	rev := ui.NewSignal[uint64](0)
+	c := ui.Current()
+	if p == nil || c == nil {
+		return rev
+	}
+	m := &uiMount{ctx: c, rev: rev}
+	p.mu.Lock()
+	p.uiMounts = append(p.uiMounts, m)
+	p.mu.Unlock()
+	ui.OnCleanup(func() {
+		p.mu.Lock()
+		for i, cur := range p.uiMounts {
+			if cur == m {
+				p.uiMounts = slices.Delete(p.uiMounts, i, i+1)
+				break
+			}
+		}
+		p.mu.Unlock()
+	})
+	return rev
+}
+
+func (p *Plugin) notifyUIMounts() {
+	if p == nil {
+		return
+	}
+	p.mu.RLock()
+	var mounts []*uiMount
+	if len(p.uiMounts) > 0 {
+		mounts = append([]*uiMount(nil), p.uiMounts...)
+	}
+	p.mu.RUnlock()
+	for _, m := range mounts {
+		mount := m
+		if mount.ctx != nil {
+			mount.ctx.Post(func() {
+				mount.rev.Update(func(v uint64) uint64 { return v + 1 })
+			})
+		}
+	}
+}
 
 // ReceiptStats 汇总当前 LetterLedger 中五态回执计数与 PeerPacer 活跃限流会话对数。
 type ReceiptStats struct {
@@ -102,8 +152,8 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 		Subtitle: msg.CmdKInspectSubtitle,
 		Keywords: []string{"sessions", "peer", "linked", "letter", "会话互通", "关联会话", "互通状态", "发信回执"},
 		Icon:     icons.MessagesSquare,
-		Run: func(c *ui.Context) {
-			p.inspectStatus(c, sid, m)
+		Run: func() {
+			p.inspectStatus(sid, m)
 		},
 	}}
 }
@@ -114,12 +164,12 @@ func (p *Plugin) SlashCommands(_ locales.Messages) []commands.Entry {
 }
 
 // HandleGlobalShortcut 会话互通插件不占用全局快捷键。
-func (p *Plugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool {
+func (p *Plugin) HandleGlobalShortcut(_ string) bool {
 	return false
 }
 
-func (p *Plugin) inspectStatus(c *ui.Context, sessionID string, m locales.Messages) {
-	msg := messagesFor(c, m)
+func (p *Plugin) inspectStatus(sessionID string, m locales.Messages) {
+	msg := messagesFor(m)
 	if p.app == nil {
 		return
 	}
@@ -185,61 +235,80 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 // --- SettingsContributor ---
 
 // BuildSettingsBody 在「设置 › 插件 › 会话互通」渲染活跃回执统计、可见性隔离规则与限流参数说明。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	msg := messagesFor(c, m)
-	stats := p.ReceiptStats()
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+	msg := messagesFor(m)
+	revSig := p.mountUISignal()
 
-	ui.Column(c.Key("sessions-settings")).FillWidth().Gap(theme.Space12).Children(func() {
-		// 1. 活跃回执统计区。
-		ui.Column(c.Key("sessions-settings-stats")).FillWidth().Gap(theme.Space8).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-				ui.Text(c, msg.SettingsStatsTitle).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-				display.Badge(c, pal, display.BadgeSpec{
-					Key:  "sessions-stat-total",
-					Text: msg.SettingsTotalReceipts(stats.Total, delivery.FatesKept),
-					Tone: display.BadgeNeutral,
+	ui.Column().Key("sessions-settings").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+		// 1. 活跃回执统计区（订阅账本变更信号原地刷新）。
+		ui.DynamicOn(revSig.Get, func(uint64) {
+			stats := p.ReceiptStats()
+			ui.Column().Key("sessions-settings-stats").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+					ui.Text(msg.SettingsStatsTitle).Style(
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+					)
+					display.Badge(pal, display.BadgeSpec{
+						Key:  "sessions-stat-total",
+						Text: msg.SettingsTotalReceipts(stats.Total, delivery.FatesKept),
+						Tone: display.BadgeNeutral,
+					})
+					display.Badge(pal, display.BadgeSpec{
+						Key:  "sessions-stat-pairs",
+						Text: msg.SettingsActivePairs(stats.ActivePairs, guard.PeerPairLRULimit),
+						Tone: display.BadgeNeutral,
+					})
 				})
-				display.Badge(c, pal, display.BadgeSpec{
-					Key:  "sessions-stat-pairs",
-					Text: msg.SettingsActivePairs(stats.ActivePairs, guard.PeerPairLRULimit),
-					Tone: display.BadgeNeutral,
+				ui.Row().Key("sessions-settings-fates").Style(
+					s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true),
+				).Children(func() {
+					buildReceiptStatBadge(pal, "queued", msg.StateQueued, stats.Queued, display.BadgeInfo)
+					buildReceiptStatBadge(pal, "held", msg.StateHeld, stats.Held, display.BadgeWarning)
+					buildReceiptStatBadge(pal, "delivered", msg.StateDelivered, stats.Delivered, display.BadgeSuccess)
+					buildReceiptStatBadge(pal, "replied", msg.StateReplied, stats.Replied, display.BadgeSuccess)
+					buildReceiptStatBadge(pal, "undelivered", msg.StateUndelivered, stats.Undelivered, display.BadgeDanger)
 				})
-			})
-			ui.Row(c.Key("sessions-settings-fates")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
-				buildReceiptStatBadge(c, pal, "queued", msg.StateQueued, stats.Queued, display.BadgeInfo)
-				buildReceiptStatBadge(c, pal, "held", msg.StateHeld, stats.Held, display.BadgeWarning)
-				buildReceiptStatBadge(c, pal, "delivered", msg.StateDelivered, stats.Delivered, display.BadgeSuccess)
-				buildReceiptStatBadge(c, pal, "replied", msg.StateReplied, stats.Replied, display.BadgeSuccess)
-				buildReceiptStatBadge(c, pal, "undelivered", msg.StateUndelivered, stats.Undelivered, display.BadgeDanger)
 			})
 		})
 
 		// 2. 可见性隔离规则说明。
-		ui.Column(c.Key("sessions-settings-visibility")).FillWidth().Gap(theme.Space6).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Icon(c, icons.Shield).Size(12.5, 12.5).TextColor(pal.InkMuted).Shrink(0)
-				ui.Text(c, msg.SettingsVisibilityTitle).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkMuted)
+		ui.Column().Key("sessions-settings-visibility").Style(
+			s.Width(s.Fill), s.Gap(theme.Space6),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Icon(icons.Shield).Style(s.Width(12.5), s.Height(12.5), s.TextColor(pal.InkMuted), s.NoShrink(true))
+				ui.Text(msg.SettingsVisibilityTitle).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkMuted),
+				)
 			})
 			for idx, rule := range msg.SettingsVisibilityRules {
-				ui.Row(c.Key(fmt.Sprintf("sessions-rule-%d", idx))).FillWidth().AlignItems(ui.Start).Gap(theme.Space6).Children(func() {
-					ui.Text(c, "•").FontSize(theme.FontLabel).TextColor(pal.InkFaint).Shrink(0)
-					ui.Text(c, rule).FontSize(theme.FontLabel).LineHeight(1.45).TextColor(pal.InkMuted).Grow(1).MinWidth(0)
+				ui.Row().Key(fmt.Sprintf("sessions-rule-%d", idx)).Style(
+					s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6),
+				).Children(func() {
+					ui.Text("•").Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.NoShrink(true))
+					ui.Text(rule).Style(
+						s.FontSize(theme.FontLabel), s.LineHeight(1.45),
+						s.TextColor(pal.InkMuted), s.Grow(1), s.MinWidth(0),
+					)
 				})
 			}
 		})
 
 		// 3. 限流与防循环参数说明。
-		ui.Column(c.Key("sessions-settings-limits")).FillWidth().Gap(theme.Space6).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Icon(c, icons.Info).Size(12.5, 12.5).TextColor(pal.InkMuted).Shrink(0)
-				ui.Text(c, msg.SettingsLimitsTitle).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkMuted)
+		ui.Column().Key("sessions-settings-limits").Style(
+			s.Width(s.Fill), s.Gap(theme.Space6),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Icon(icons.Info).Style(s.Width(12.5), s.Height(12.5), s.TextColor(pal.InkMuted), s.NoShrink(true))
+				ui.Text(msg.SettingsLimitsTitle).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkMuted),
+				)
 			})
-			ui.Row(c.Key("sessions-limit-chips")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
+			ui.Row().Key("sessions-limit-chips").Style(
+				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true),
+			).Children(func() {
 				for idx, text := range []string{
 					msg.SettingsLimitMaxChars,
 					msg.SettingsLimitDedup,
@@ -247,7 +316,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 					msg.SettingsLimitAutoWake,
 					msg.SettingsLimitReadPage,
 				} {
-					display.Badge(c, pal, display.BadgeSpec{
+					display.Badge(pal, display.BadgeSpec{
 						Key:      fmt.Sprintf("sessions-limit-%d", idx),
 						Text:     text,
 						Tone:     display.BadgeNeutral,
@@ -260,8 +329,8 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 	})
 }
 
-func buildReceiptStatBadge(c *ui.Context, pal theme.Palette, key, label string, count int, tone display.BadgeTone) {
-	display.Badge(c, pal, display.BadgeSpec{
+func buildReceiptStatBadge(pal theme.Palette, key, label string, count int, tone display.BadgeTone) {
+	display.Badge(pal, display.BadgeSpec{
 		Key:      "sessions-fate-" + key,
 		Text:     fmt.Sprintf("%s %d", label, count),
 		Tone:     tone,

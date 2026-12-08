@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -22,7 +23,7 @@ type welcomeLineState struct {
 	loading bool
 }
 
-func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
+func (a *view) resolveWelcomeLine(loc string) welcomeLineState {
 	if a.RT == nil || a.RT.Plugins == nil {
 		return welcomeLineState{}
 	}
@@ -31,7 +32,7 @@ func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
 		return welcomeLineState{}
 	}
 
-	locale := strings.TrimSpace(c.Locale())
+	locale := strings.TrimSpace(loc)
 	if locale == "" && a.Host.ChosenLocale != nil {
 		locale = strings.TrimSpace(a.Host.ChosenLocale())
 	}
@@ -48,10 +49,7 @@ func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
 			lifeCtx = context.Background()
 		}
 		wc.RefreshWelcomeLine(lifeCtx, locale)
-		return welcomeLineState{
-			key:     "placeholder",
-			loading: true,
-		}
+		return welcomeLineState{key: "placeholder", loading: true}
 	}
 	clean := strings.TrimSpace(text)
 	if clean == "" {
@@ -59,29 +57,45 @@ func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(clean))
-	return welcomeLineState{
-		key:  "text-" + strconv.FormatUint(h.Sum64(), 36),
-		text: clean,
-	}
+	return welcomeLineState{key: "text-" + strconv.FormatUint(h.Sum64(), 36), text: clean}
 }
 
-func (a *view) buildWelcomeLine(c *ui.Context, p theme.Palette, cp *state.ChatPane, st welcomeLineState, subSize, subLH, subTracking float32, reduced bool) {
-	if !st.loading && st.text == "" {
-		return
-	}
-	// 始终保留 1lh 最小高度，加载占位与文案到达之间零跳动，就绪后居中原地淡入。
-	ui.Column(paneKey(cp, c, "welcome-line-slot")).FillWidth().MinHeight(subSize * subLH).AlignItems(ui.Center).Children(func() {
-		if st.loading || st.text == "" {
-			return
-		}
-		line := ui.Text(paneKey(cp, c, "welcome-line-"+st.key), st.text).
-			FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).
-			TextColor(p.InkMuted).TextAlign(ui.Center)
-		if !reduced {
-			anim.AnimateFrom(c, line, ui.Pose{Fade: 1}, ui.Pose{}, ui.Animation{
-				Duration: anim.PlumeDurationSlow,
-				Ease:     anim.EasePlumeOut,
+func (a *view) buildWelcomeLine(p theme.Palette, cp *state.ChatPane, lineMemo *ui.Memo[welcomeLineState], subSize, subLH, subTracking func() float32, reduced bool) {
+	ui.Show(func() bool {
+		st := lineMemo.Get()
+		return st.loading || st.text != ""
+	}, func() {
+		// 始终保留 1lh 最小高度，加载占位与文案到达之间零跳动，就绪后居中原地淡入。
+		ui.Column().Key(paneScopedKey(cp, "welcome-line-slot")).Style(
+			s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(subSize() * subLH()) }), s.Align(s.Center),
+		).Children(func() {
+			ui.DynamicOn(func() string {
+				st := lineMemo.Get()
+				if st.loading || st.text == "" {
+					return ""
+				}
+				return st.key
+			}, func(key string) {
+				if key == "" {
+					return
+				}
+				st := ui.Untrack(lineMemo.Get)
+				line := ui.Text(st.text).Key(paneScopedKey(cp, "welcome-line-"+key)).Style(
+					s.FontSize(subSize), s.LineHeight(subLH), s.LetterSpacing(subTracking),
+					s.TextColor(p.InkMuted), s.TextAlign(s.Center),
+				)
+				draft := &a.Composer.ComposerDraftState
+				if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+					draft = &cp.Composer.ComposerDraftState
+				}
+				if !reduced && !p.Animating && draft.WelcomeLineAnimatedKey != key {
+					draft.WelcomeLineAnimatedKey = key
+					anim.AnimateFrom(line, s.Transform{}, s.Transform{}, 0, 1, ui.Animation{
+						Duration: anim.PlumeDurationSlow,
+						Ease:     anim.EasePlumeOut,
+					})
+				}
 			})
-		}
+		})
 	})
 }

@@ -39,7 +39,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = true
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.SetLocale("zh-Hans")
 
 	now := time.Now().UnixMilli()
@@ -64,7 +64,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	if !ok {
 		t.Fatal("默认侧栏应展示「画廊」")
 	}
-	h.tester.Move(galRect.X+30, galRect.Y+galRect.H/2)
+	h.tester.MoveTo(ui.Point{X: galRect.X + 30, Y: galRect.Y + galRect.H/2})
 	h.tester.Advance(300 * time.Millisecond)
 	h.settle()
 	if _, ok := h.tester.Find("自定义侧栏功能"); ok {
@@ -92,58 +92,51 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	// 态 2：长按「画廊」蓄力中（约 280ms），展示底部柔和强调色蓄力进度细线。
 	galRect, _ = h.tester.Find("画廊")
 	gx, gy := galRect.X+30, galRect.Y+galRect.H/2
-	h.tester.Press(gx, gy)
+	h.tester.Press(ui.Point{X: gx, Y: gy}, 0)
 	h.tester.Advance(280 * time.Millisecond)
 	h.tester.Frame()
 	dumpShortcutShot(t, h, "02_light_longpress_charge")
 
-	// 继续按满 420ms 触发入口二独立编辑态与稳锚浮层，并松手；同时确认绝不牵动顶部导航编辑态。
+	// 继续按满 420ms 直接弹出统一「自定义侧栏导航」浮层（零编辑态残余、零虚线槽、不挤走顶栏图标）。
 	h.tester.Advance(180 * time.Millisecond)
 	h.tester.Frame()
-	h.tester.Release(gx, gy)
+	h.tester.Release(ui.Point{X: gx, Y: gy})
 	h.settle()
-	if !h.app.SessionList.Shortcuts.EditMode || !h.app.SessionList.Shortcuts.PickerOpen || h.app.SessionList.Shortcuts.TopNavEditMode {
-		t.Fatalf("长按快捷列表仅应进入入口二独立编辑态与浮层：listEdit=%v listPicker=%v topEdit=%v",
-			h.app.SessionList.Shortcuts.EditMode, h.app.SessionList.Shortcuts.PickerOpen, h.app.SessionList.Shortcuts.TopNavEditMode)
+	if !h.app.SessionList.Shortcuts.PickerOpen || h.app.SessionList.Shortcuts.EditMode || h.app.SessionList.Shortcuts.TopNavEditMode {
+		t.Fatalf("长按快捷列表应直接弹出统一自定义浮层且零编辑态：picker=%v listEdit=%v topEdit=%v",
+			h.app.SessionList.Shortcuts.PickerOpen, h.app.SessionList.Shortcuts.EditMode, h.app.SessionList.Shortcuts.TopNavEditMode)
 	}
 
-	// 态 4：顶部圆角虚线「+ 添加功能」「完成」位于所有快捷项上方 + 右侧双入口浮层。
-	pickerBefore, okP0 := h.tester.AccessByRole(ui.RoleDialog, "自定义侧栏功能")
+	// 态 4：右侧统一「自定义侧栏导航」三分区浮层。
+	pickerBefore, okP0 := h.tester.AccessByRole(ui.RoleDialog, "自定义侧栏导航")
 	if !okP0 {
-		t.Fatal("未找到自定义侧栏浮层")
+		t.Fatal("未找到统一「自定义侧栏导航」浮层")
 	}
 	dumpShortcutShot(t, h, "04_light_edit_picker_dual_nav")
 
-	// 态 5：在浮层里连续添加「拉取请求」「SSH 主机」「定时任务」使入口二达到 5 项，验证右侧浮层 Y 坐标 0px 移动！
-	for _, label := range []string{"拉取请求 · 固定到侧栏", "SSH 主机 · 固定到侧栏", "定时任务 · 固定到侧栏"} {
+	// 态 5：在浮层里连续把「拉取请求」「SSH 主机」「定时任务」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
+	for _, label := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 SSH 主机", "移至快捷列表 定时任务"} {
 		if err := h.tester.Click(label); err != nil {
-			t.Fatalf("添加 %q 失败: %v", label, err)
+			t.Fatalf("操作 %q 失败: %v", label, err)
 		}
 		h.settle()
 	}
-	pickerAfter, okP1 := h.tester.AccessByRole(ui.RoleDialog, "自定义侧栏功能")
+	pickerAfter, okP1 := h.tester.AccessByRole(ui.RoleDialog, "自定义侧栏导航")
 	if !okP1 || math.Abs(float64(pickerAfter.Bounds.Y-pickerBefore.Bounds.Y)) > 0.5 {
-		t.Fatalf("连续添加快捷项时右侧自定义浮层 Y 坐标不得跳动：before=%v after=%v", pickerBefore.Bounds.Y, pickerAfter.Bounds.Y)
+		t.Fatalf("连续增删快捷项时右侧自定义浮层 Y 坐标不得跳动：before=%v after=%v", pickerBefore.Bounds.Y, pickerAfter.Bounds.Y)
 	}
 	dumpShortcutShot(t, h, "05_light_edit_picker_5of5_stable")
 
-	// 态 6：按 Esc 关闭浮层后留在左侧编辑态（5 项临时全部可见便于排序），再按 Esc 退出编辑态自动折叠第 5 项进「更多快捷功能」！
-	h.tester.Move(600, 420)
+	// 态 6：按 Esc 一步关闭浮层（零半退出编辑态残余，绝不闪现 ×），且入口二 5 项自动收纳第 5 项至「更多快捷功能」！
+	h.tester.MoveTo(ui.Point{X: 600, Y: 420})
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.SessionList.Shortcuts.PickerOpen || !h.app.SessionList.Shortcuts.EditMode {
-		t.Fatalf("按 Esc 应先关浮层并留在左侧编辑态：picker=%v edit=%v", h.app.SessionList.Shortcuts.PickerOpen, h.app.SessionList.Shortcuts.EditMode)
-	}
-	dumpShortcutShot(t, h, "06_light_edit_mode_only")
-
-	// 再按一次 Esc 退出编辑态：入口二 5 项自动收折出底端「更多快捷功能」行，点击弹出溢出菜单。
-	h.tester.Key(0, ui.KeyEscape)
-	h.settle()
-	if h.app.SessionList.Shortcuts.EditMode {
-		t.Fatal("无浮层时再按 Esc 应退出侧栏快捷编辑态")
+	if h.app.SessionList.Shortcuts.HasOverlay() || h.app.SessionList.Shortcuts.EditMode || h.app.SessionList.Shortcuts.TopNavEditMode {
+		t.Fatalf("按 Esc 应一步关闭统一浮层并零残余编辑态：hasOverlay=%v edit=%v topEdit=%v",
+			h.app.SessionList.Shortcuts.HasOverlay(), h.app.SessionList.Shortcuts.EditMode, h.app.SessionList.Shortcuts.TopNavEditMode)
 	}
 	if err := h.tester.Click("更多快捷功能"); err != nil {
-		t.Fatalf("退出编辑态后点击「更多快捷功能」失败: %v", err)
+		t.Fatalf("关闭浮层后点击「更多快捷功能」失败: %v", err)
 	}
 	h.settle()
 	if !h.app.SessionList.Shortcuts.ListMoreOpen {
@@ -155,6 +148,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
 	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", "scheduled", "gallery", "pull-requests", "ssh"})
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {
 		t.Fatalf("点击入口一「更多顶部导航」失败: %v", err)
@@ -166,15 +160,16 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	dumpShortcutShot(t, h, "06c_light_topnav_overflow_more")
 	h.tester.Key(0, ui.KeyEscape)
 	h.app.Prefs.ResetAllSidebarNav()
+	h.app.Signals.Notify()
 	h.settle()
 
-	// 态 3：右键顶部导航「定时任务」弹出精致上下文菜单（含自定义与跨入口迁移）。
+	// 态 3：右键顶部导航「定时任务」弹出精致上下文菜单（含统一自定义与跨入口迁移）。
 	if err := h.tester.RightClick("定时任务"); err != nil {
 		t.Fatalf("右键「定时任务」失败: %v", err)
 	}
 	h.settle()
-	if h.app.SessionList.Shortcuts.ContextMenu == nil || !h.tester.HasText("自定义顶部导航") || !h.tester.HasText("移至快捷列表") {
-		t.Fatalf("右键顶部导航项应弹出含自定义与跨入口迁移的上下文菜单，texts=%q", h.tester.Texts())
+	if h.app.SessionList.Shortcuts.ContextMenu == nil || !h.tester.HasText("自定义侧栏导航") || !h.tester.HasText("移至快捷列表") {
+		t.Fatalf("右键顶部导航项应弹出含统一自定义与跨入口迁移的上下文菜单，texts=%q", h.tester.Texts())
 	}
 	dumpShortcutShot(t, h, "03_light_context_menu")
 	h.tester.Key(0, ui.KeyEscape)
@@ -207,10 +202,11 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		t.Fatal("点击左下角通知按钮应打开通知中心")
 	}
 
-	// 态 8：深色模式顶部胶囊导航 + 右键进入入口一独立编辑态与专属浮层（绝不触发下方快捷列表编辑态）。
+	// 态 8：深色模式顶部胶囊导航 + 右键呼出统一「自定义侧栏导航」浮层（顶栏不被挤走图标、零编辑态残余）。
 	h.app.CloseTransientPopovers()
 	h.app.Host.Upd.Status = state.UpdateReady
 	h.app.Host.Upd.Version = "1.9.0"
+	h.app.Signals.Notify()
 	h.tester.SetDark(true)
 	h.settle()
 	dumpShortcutShot(t, h, "08a_dark_topnav_idle")
@@ -218,13 +214,13 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		t.Fatalf("深色模式下右键「定时任务」失败: %v", err)
 	}
 	h.settle()
-	if err := h.tester.Click("自定义顶部导航"); err != nil {
-		t.Fatalf("深色模式下点击右键菜单「自定义顶部导航」失败: %v", err)
+	if err := h.tester.Click("自定义侧栏导航"); err != nil {
+		t.Fatalf("深色模式下点击右键菜单「自定义侧栏导航」失败: %v", err)
 	}
 	h.settle()
-	if !h.app.SessionList.Shortcuts.TopNavEditMode || !h.app.SessionList.Shortcuts.TopNavPickerOpen || h.app.SessionList.Shortcuts.EditMode {
-		t.Fatalf("深色模式右键顶部导航仅应进入入口一独立编辑态：topEdit=%v topPicker=%v listEdit=%v",
-			h.app.SessionList.Shortcuts.TopNavEditMode, h.app.SessionList.Shortcuts.TopNavPickerOpen, h.app.SessionList.Shortcuts.EditMode)
+	if !h.app.SessionList.Shortcuts.TopNavPickerOpen || h.app.SessionList.Shortcuts.TopNavEditMode || h.app.SessionList.Shortcuts.EditMode {
+		t.Fatalf("深色模式右键顶部导航应打开统一自定义浮层且零编辑态残余：topPicker=%v topEdit=%v listEdit=%v",
+			h.app.SessionList.Shortcuts.TopNavPickerOpen, h.app.SessionList.Shortcuts.TopNavEditMode, h.app.SessionList.Shortcuts.EditMode)
 	}
 	dumpShortcutShot(t, h, "08_dark_topnav_edit_independent")
 }

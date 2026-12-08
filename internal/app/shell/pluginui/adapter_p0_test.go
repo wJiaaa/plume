@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -121,10 +122,10 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 		t.Fatalf("unexpected static slot items: menu=%d quote=%d queue=%d cmdk=%d", len(menuItems), len(quoteItems), len(queueItems), len(cmdkItems))
 	}
 
-	menuItems[0].OnClick(nil)
-	quoteItems[0].OnClick(nil)
-	queueItems[0].OnClick(nil)
-	cmdkItems[0].Run(nil)
+	menuItems[0].OnClick()
+	quoteItems[0].OnClick()
+	queueItems[0].OnClick()
+	cmdkItems[0].Run()
 
 	for i := 0; i < 4; i++ {
 		select {
@@ -226,14 +227,14 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !adapter.InterceptClosePanelTab(nil, 4, panelKind, func(*ui.Context) {}) {
+	if !adapter.InterceptClosePanelTab(4, panelKind, func() {}) {
 		t.Fatal("expected PanelTabCloseGuard to intercept close when panel.beforeClose prevents close")
 	}
-	if !adapter.PanelConsumesEscape(nil, 4, panelKind) {
+	if !adapter.PanelConsumesEscape(4, panelKind) {
 		t.Fatal("expected PanelConsumesEscape true while close confirmation is pending")
 	}
 	adapter.CleanupPanelTab(4, panelKind)
-	if adapter.PanelConsumesEscape(nil, 4, panelKind) {
+	if adapter.PanelConsumesEscape(4, panelKind) {
 		t.Fatal("CleanupPanelTab must clear pending close prompt")
 	}
 
@@ -322,13 +323,19 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 		t.Fatal("timed out waiting for MountUI with ToolCard context")
 	}
 
-	// 3. BuildToolCard 在 c==nil 或挂载不可用时触发 req.BuildFallback()。
+	// 3. BuildToolCard 在原生 WebView 不可用时触发 req.BuildFallback()，且无响应式缺陷。
 	fallbackHit := false
 	req.BuildFallback = func() { fallbackHit = true }
-	adapter.BuildToolCard(nil, theme.Compute(false, ui.Color{}, 0.5), locales.Messages{}, req)
+	pal := theme.Compute(false, s.Color{}, 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		adapter.BuildToolCard(pal, locales.Messages{}, req)
+	}, 480, 320)
+	tt.Frame()
 	if !fallbackHit {
 		t.Fatal("expected BuildToolCard to invoke req.BuildFallback on mount failure")
 	}
+	assertNoReactiveIssues(t, tt)
 
 	// 4. document_viewer 绑定路径供 ResolveDocumentFile 校验。
 	docFile := filepath.Join(t.TempDir(), "report.pdf")
@@ -426,7 +433,7 @@ func TestExternalUIAdapterDecorateSidebarRowBySessionMark(t *testing.T) {
 		Manager:  mgr,
 		Surfaces: surfState,
 	})
-	pal := theme.Compute(true, ui.Hex("#339cff"), 0.5)
+	pal := theme.Compute(true, s.Hex("#339cff"), 0.5)
 	m := locales.Messages{}
 
 	// 1. 匹配目标会话 ID 时返回绿色描边卡片与 02:27 胶囊，且不重复出现在 SessionBadges。
@@ -513,4 +520,118 @@ func TestWelcomeLineSlotOnDemandMountAndDisabled(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for welcome_line re-mount after ClearNativeMounts")
 	}
+}
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("unexpected OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", se)
+	}
+}
+
+func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		if req.Method == "panel.beforeClose" {
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"preventClose":true,"message":"存在未保存草稿"}`)}, nil
+		}
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+	}
+	panelKind := externalSlotKey("com.demo.ext", "inspect")
+	slots := []ExternalSlotEntry{
+		{PluginID: "com.demo.ext", DisplayName: "DemoExt", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "inspect", Title: "Inspector", Entry: "ui/panel.html"}},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.demo.ext", SurfaceID: panelKind, Slot: uischema.SlotPanel, Entry: "ui/panel.html",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			adapter.BuildHTMLSurfaceWithFallback(pal, SurfaceDescriptor{
+				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: panelKind,
+				Slot: uischema.SlotPanel, Title: "Panel Surface", Entry: "ui/panel.html",
+			}, 0, 200, func() {
+				ui.Text("panel-fallback")
+			})
+			adapter.BuildHTMLSurfaceWithFallback(pal, SurfaceDescriptor{
+				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: "ext:com.demo.ext:settings",
+				Slot: uischema.SlotSettings, Title: "Settings Surface", Entry: "ui/settings.html",
+			}, 0, 200, func() {
+				ui.Text("settings-fallback")
+			})
+		})
+		adapter.BuildPanelTabOverlay(pal, locales.In("zh-Hans"))
+	}, 640, 560)
+	tt.Frame()
+
+	// 1. 初始未遮挡：两条视图均未进入遮挡占位，进入无头 fallback。
+	if !tt.HasText("panel-fallback") || !tt.HasText("settings-fallback") {
+		t.Fatalf("expected fallback texts before occlusion, got %v", tt.Texts())
+	}
+
+	// 2. 打开设置弹窗：SlotPanel 切至遮挡占位盒，SlotSettings 保持可见不受自身弹窗遮挡。
+	mgr.SetOcclusionState(false, true, false)
+	tt.Frame()
+	if !tt.HasText("Panel Surface") || tt.HasText("panel-fallback") {
+		t.Fatalf("SlotPanel must switch to occlusion placeholder under settingsModalOpen, got %v", tt.Texts())
+	}
+	if !tt.HasText("settings-fallback") {
+		t.Fatalf("SlotSettings must remain unoccluded under settingsModalOpen, got %v", tt.Texts())
+	}
+
+	// 3. 打开设置上方二级弹窗：SlotSettings 也切入遮挡占位；全关后双双恢复。
+	mgr.SetOcclusionState(false, true, true)
+	tt.Frame()
+	if !tt.HasText("Settings Surface") || tt.HasText("settings-fallback") {
+		t.Fatalf("SlotSettings must be occluded under secondaryAboveSettings, got %v", tt.Texts())
+	}
+	mgr.SetOcclusionState(false, false, false)
+	tt.Frame()
+	if !tt.HasText("panel-fallback") || !tt.HasText("settings-fallback") {
+		t.Fatalf("both surfaces must recover after occlusion clears, got %v", tt.Texts())
+	}
+
+	// 4. 触发关闭守卫弹窗：响应式展示，点「取消」关闭且不调 confirmClose；再次触发点「仍然关闭」触发 confirmClose。
+	confirmed := 0
+	if !adapter.InterceptClosePanelTab(1, panelKind, func() { confirmed++ }) {
+		t.Fatal("expected InterceptClosePanelTab true")
+	}
+	tt.Frame()
+	if !tt.HasText("Inspector") || !tt.HasText("存在未保存草稿") {
+		t.Fatalf("expected close confirmation overlay rendered, got %v", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click cancel failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("存在未保存草稿") || confirmed != 0 || adapter.PanelConsumesEscape(1, panelKind) {
+		t.Fatalf("cancel must dismiss overlay without confirming: confirmed=%d texts=%v", confirmed, tt.Texts())
+	}
+
+	if !adapter.InterceptClosePanelTab(1, panelKind, func() { confirmed++ }) {
+		t.Fatal("expected second InterceptClosePanelTab true")
+	}
+	tt.Frame()
+	if err := tt.Click("仍然关闭"); err != nil {
+		t.Fatalf("click confirm failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("存在未保存草稿") || confirmed != 1 {
+		t.Fatalf("confirm must dismiss overlay and call confirmClose once: confirmed=%d texts=%v", confirmed, tt.Texts())
+	}
+	assertNoReactiveIssues(t, tt)
 }

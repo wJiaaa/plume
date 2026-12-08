@@ -1,43 +1,241 @@
-// motion_reveal.go 是应用层对 internal/ui/molecules/form.Segmented 与 internal/ui/atoms/display 折叠/行露出组件的轻量适配层。
+// motion_reveal.go 是应用层对分段选择器、折叠/行露出组件、旋转指示箭头与响应式值读取器的统一适配层。
 package anim
 
 import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func PlumeSegmented(c *ui.Context, key string, selected *int, labels []string, compact, reduced bool, p theme.Palette) (changed bool) {
-	return form.Segmented(c, p, key, selected, labels, compact, reduced)
+func boolValueReader[V ui.BoolValue](v V) (read func() bool, staticVal bool, isStatic bool) {
+	switch x := any(v).(type) {
+	case bool:
+		return func() bool { return x }, x, true
+	case func() bool:
+		if x == nil {
+			return func() bool { return false }, false, true
+		}
+		return x, false, false
+	case *ui.Signal[bool]:
+		return x.Get, false, false
+	case *ui.Memo[bool]:
+		return x.Get, false, false
+	case *ui.Async[bool]:
+		return x.Get, false, false
+	default:
+		return func() bool { return false }, false, true
+	}
 }
 
-func PlumeCollapseTransition() ui.ElementTransition {
+func stringValueReader[T ui.StringValue](v T) (read func() string, staticVal string, isStatic bool) {
+	switch x := any(v).(type) {
+	case string:
+		return func() string { return x }, x, true
+	case func() string:
+		if x == nil {
+			return func() string { return "" }, "", true
+		}
+		return x, "", false
+	case *ui.Signal[string]:
+		return x.Get, "", false
+	case *ui.Memo[string]:
+		return x.Get, "", false
+	case *ui.Async[string]:
+		return x.Get, "", false
+	default:
+		return func() string { return "" }, "", true
+	}
+}
+
+func float32ValueReader[V layout.Float32Value](v V) (read func() float32, staticVal float32, isStatic bool) {
+	switch x := any(v).(type) {
+	case float32:
+		return func() float32 { return x }, x, true
+	case func() float32:
+		if x == nil {
+			return func() float32 { return 0 }, 0, true
+		}
+		return x, 0, false
+	case *ui.Signal[float32]:
+		return x.Get, 0, false
+	case *ui.Memo[float32]:
+		return x.Get, 0, false
+	default:
+		return func() float32 { return 0 }, 0, true
+	}
+}
+
+// PlumeSegmented 透传 form.Segmented 渲染分段选择器。
+func PlumeSegmented(p theme.Palette, key string, selected *ui.Signal[int], labels []string, compact, reduced bool, onChange ...func(int)) ui.Element {
+	return form.Segmented(p, key, selected, labels, compact, reduced, onChange...)
+}
+
+// PlumeCollapseTransition 透传 display.CollapseTransition。
+func PlumeCollapseTransition() motion.Spec {
 	return display.CollapseTransition()
 }
 
-func PlumeCollapsibleBlock(c *ui.Context, key string, open, reduced bool, body func()) {
-	display.CollapsibleBlock(c, key, open, reduced, body)
+// PlumeCollapsibleBlock 透传 display.CollapsibleBlock。
+func PlumeCollapsibleBlock[V ui.BoolValue](key string, open V, reduced bool, body func()) {
+	display.CollapsibleBlock(key, open, reduced, body)
 }
 
-func PlumeCollapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 {
-	return display.Collapse(c, key, open, reduced, fn)
+// PlumeCollapse 透传 display.Collapse，返回响应式当前露出高度 Reader。
+func PlumeCollapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Reader[float32] {
+	return display.Collapse(key, open, reduced, fn)
 }
 
-func PlumeRevealRows(c *ui.Context, key string, rowCount int, live, reduced bool, fn func()) {
-	display.RevealRows(c, key, rowCount, live, reduced, fn)
+// PlumeCollapseDynamic 透传 display.CollapseDynamic，支持热感知「减弱动态效果」切换。
+func PlumeCollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
+	return display.CollapseDynamic(key, open, reducedFn, fn)
 }
 
-// ChevronHoverColor 以 200ms --plume-e-out 平滑过渡折叠箭头在静息与悬停/激活态之间的前景色。
-func ChevronHoverColor(p theme.Palette, el ui.Element, key any, hot bool, idle, active ui.Color) ui.Color {
-	target := idle
-	if hot {
-		target = active
-	}
-	return p.AnimateColor(el, key, target, ui.Animation{
+// PlumeRevealRows 透传 display.RevealRows。
+func PlumeRevealRows[N display.IntValue](key string, rowCount N, live, reduced bool, fn func()) {
+	display.RevealRows(key, rowCount, live, reduced, fn)
+}
+
+// ChevronHoverColor 以 200ms --plume-e-out 平滑过渡折叠箭头在静息与悬停/激活态之间的前景色，
+// 主题渐变期与 Epoch 切换时通过 theme.AnimateColorTo 瞬切零回闪。
+func ChevronHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H, idle, active func(theme.Palette) s.Color) *ui.AnimatedColor {
+	readHot, _, _ := boolValueReader(hot)
+	animSpec := ui.Animation{
 		Duration:  PlumeDurationBase,
 		Ease:      EasePlumeOut,
 		NonMotion: true,
-	})
+	}
+	if pal == nil {
+		return ui.AnimateColorTo(func() s.Color {
+			if readHot() {
+				return active(theme.Palette{})
+			}
+			return idle(theme.Palette{})
+		}, animSpec)
+	}
+	return theme.AnimateColorTo(pal, func() s.Color {
+		p := pal.Get()
+		if readHot() {
+			return active(p)
+		}
+		return idle(p)
+	}, animSpec)
+}
+
+// RotatingChevron 画 0°→90° 旋转的展开/折叠小箭头，统一曲线（200ms --plume-e-out）与基线微调。
+func RotatingChevron[V ui.BoolValue](open V, size float32, col s.Color, offsetY float32, reduced bool) ui.Element {
+	readOpen, staticOpen, isStatic := boolValueReader(open)
+	ic := ui.Icon(icons.Chevron).Style(s.Width(size), s.Height(size), s.TextColor(col), s.NoShrink(true))
+	if isStatic {
+		rot := float32(0)
+		if staticOpen {
+			rot = 90
+		}
+		return ic.Style(s.Pose(s.Transform{Y: offsetY, Rotate: rot}))
+	}
+	rot := theme.AnimateToOrJump(func() float32 {
+		if readOpen() {
+			return 90
+		}
+		return 0
+	}, ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut}, func() bool { return reduced })
+	return ic.Style(ui.LivePose(func() s.Transform {
+		return s.Transform{Y: offsetY, Rotate: rot.Get()}
+	}))
+}
+
+// ToolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px 正中心旋转（240ms --plume-e-out），
+// 显隐走 120ms --plume-e-soft（可展开时 0.80 透明度，不可展开时透明占位防行内跳动）。
+func ToolChevron[O, S ui.BoolValue](key string, open O, shown S, col s.Color, reduced bool) ui.Element {
+	readOpen, staticOpen, openStatic := boolValueReader(open)
+	readShown, staticShown, shownStatic := boolValueReader(shown)
+	ic := ui.Icon(icons.Chevron).Key(key).Style(s.Width(12), s.Height(12), s.TextColor(col), s.NoShrink(true))
+	if shownStatic {
+		alpha := float32(0)
+		if staticShown {
+			alpha = 0.80
+		}
+		ic.Style(s.Opacity(alpha))
+	} else {
+		alphaAnim := theme.AnimateToOrJump(func() float32 {
+			if readShown() {
+				return 0.80
+			}
+			return 0
+		}, ui.Animation{Duration: plumeDurationQuick, Ease: EasePlumeSoft, NonMotion: true}, func() bool { return reduced })
+		ic.Style(ui.LiveOpacity(alphaAnim))
+	}
+	if openStatic {
+		rot := float32(0)
+		if staticOpen {
+			rot = 90
+		}
+		return ic.Style(s.Pose(s.Transform{Rotate: rot, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}))
+	}
+	rotAnim := theme.AnimateToOrJump(func() float32 {
+		if readOpen() {
+			return 90
+		}
+		return 0
+	}, ui.Animation{Duration: 240 * time.Millisecond, Ease: EasePlumeOut}, func() bool { return reduced })
+	return ic.Style(ui.LivePose(func() s.Transform {
+		return s.Transform{Rotate: rotAnim.Get(), OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+	}))
+}
+
+// RotatingChevronReveal 画带悬停显隐的 0°→90° 折叠箭头（用于侧栏分组头）。
+func RotatingChevronReveal[O, V ui.BoolValue](open O, visible V, size float32, col s.Color, reduced bool) ui.Element {
+	readOpen, staticOpen, openStatic := boolValueReader(open)
+	readVis, staticVis, visStatic := boolValueReader(visible)
+	ic := ui.Icon(icons.Chevron).Style(s.Width(size), s.Height(size), s.TextColor(col), s.NoShrink(true))
+	animSpec := ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}
+	if visStatic {
+		ic.Style(s.Opacity(FadeRevealOpacity(staticVis)))
+	} else {
+		alpha := theme.AnimateToOrJump(func() float32 {
+			return FadeRevealOpacity(readVis())
+		}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong, NonMotion: true}, func() bool { return reduced })
+		ic.Style(ui.LiveOpacity(alpha))
+	}
+	if openStatic {
+		rot := float32(0)
+		if staticOpen {
+			rot = 90
+		}
+		return ic.Style(s.Pose(s.Transform{Rotate: rot}))
+	}
+	rot := theme.AnimateToOrJump(func() float32 {
+		if readOpen() {
+			return 90
+		}
+		return 0
+	}, animSpec, func() bool { return reduced })
+	return ic.Style(ui.LivePose(ui.AnimatedPose{Rotate: rot}))
+}
+
+// RotatingDropdownChevron 画 0°→180° 翻转的展开/收起箭头（对齐旧 Plume Caret，120ms --plume-t-quick）。
+func RotatingDropdownChevron[V ui.BoolValue](open V, size float32, col s.Color, reduced bool) ui.Element {
+	readOpen, staticOpen, isStatic := boolValueReader(open)
+	ic := ui.Icon(icons.ChevronDown).Style(s.Width(size), s.Height(size), s.TextColor(col), s.NoShrink(true))
+	if isStatic {
+		rot := float32(0)
+		if staticOpen {
+			rot = 180
+		}
+		return ic.Style(s.Pose(s.Transform{Rotate: rot}))
+	}
+	rot := theme.AnimateToOrJump(func() float32 {
+		if readOpen() {
+			return 180
+		}
+		return 0
+	}, ui.Animation{Duration: plumeDurationQuick, Ease: EasePlumeOut}, func() bool { return reduced })
+	return ic.Style(ui.LivePose(ui.AnimatedPose{Rotate: rot}))
 }

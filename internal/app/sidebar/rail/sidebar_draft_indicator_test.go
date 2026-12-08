@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -96,12 +97,13 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(280).Height(220).Padding(8).Children(func() {
-			BuildSessionTreeNodes(a, h, c, "sess-", "", nodes, rootIDs, false, now, pal)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(280), s.Height(220), s.Padding(8)).Children(func() {
+			BuildSessionTreeNodes(a, h, "sess-", "", nodes, rootIDs, false, now, pal)
 		})
 	}, 320, 260)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	ageA := kit.SessionAgeFor(m, now.Add(-5*time.Minute), now)
@@ -117,6 +119,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	// 2. 仅空白字符草稿不展示图标，保留相对时间。
 	a.Drafts["s-b"] = state.SessionDraft{Text: "  \t\n "}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("仅空白字符的草稿不应渲染草稿图标")
@@ -135,6 +138,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		{"文本草稿", state.SessionDraft{Text: "未发送文本"}},
 	} {
 		a.Drafts["s-b"] = tc.draft
+		a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 		tester.Frame()
 		assertDraftInRowRight(t, tester, draftLabel, "会话 B")
 		if tester.HasText(ageB) {
@@ -150,7 +154,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到会话 B")
 	}
-	tester.Move(rowB.X+rowB.W/2, rowB.Y+rowB.H/2)
+	tester.MoveTo(ui.Point{X: rowB.X + rowB.W/2, Y: rowB.Y + rowB.H/2})
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("悬停展开操作按钮时应隐藏草稿图标避免重叠")
@@ -164,7 +168,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 			t.Fatalf("悬停时应展示操作按钮 %q", actionLabel)
 		}
 	}
-	tester.Move(310, 250)
+	tester.MoveTo(ui.Point{X: 310, Y: 250})
 	tester.Frame()
 	assertDraftInRowRight(t, tester, draftLabel, "会话 B")
 
@@ -172,7 +176,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	if err := tester.Click("会话 B"); err != nil {
 		t.Fatalf("点击会话 B 失败: %v", err)
 	}
-	tester.Move(310, 250)
+	tester.MoveTo(ui.Point{X: 310, Y: 250})
 	tester.Frame()
 	if a.CurrentID != "s-b" {
 		t.Fatalf("点击后应切换到 s-b，actual=%q", a.CurrentID)
@@ -187,6 +191,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	// 6. 清空会话 A 草稿后，草稿图标消失并恢复相对时间。
 	delete(a.Drafts, "s-a")
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("清空草稿后不应再显示草稿图标")
@@ -194,4 +199,5 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	if !tester.HasText(ageA) {
 		t.Fatalf("清空草稿后会话 A 应恢复相对时间 %q，实际文本=%q", ageA, tester.Texts())
 	}
+	assertCleanRailSignals(t, tester)
 }

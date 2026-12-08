@@ -7,15 +7,15 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	domain "plume/internal/plugin/builtin/collab/subagents"
+	"plume/internal/ui/atoms/display"
 )
 
 type appRunner struct {
@@ -29,8 +29,7 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 	if a == nil {
 		return "", errors.New("subagents: app state unavailable")
 	}
-	projectID := ""
-	cwd := strings.TrimSpace(req.CWD)
+	projectID, cwd := "", strings.TrimSpace(req.CWD)
 	if a.RT != nil && a.RT.Store != nil {
 		if parent, err := a.RT.Store.Get(ctx, req.ParentID); err == nil {
 			projectID = parent.ProjectID
@@ -50,16 +49,9 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 		return "", nil
 	}
 	summary, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
-		ProjectID:      projectID,
-		CWD:            cwd,
-		ParentID:       req.ParentID,
-		Owner:          domain.PluginID,
-		Title:          req.Title,
-		TitleEdited:    true,
-		Model:          req.Model,
-		ThinkingEffort: req.Thinking,
-		PinModel:       true,
-		Kind:           "subagent",
+		ProjectID: projectID, CWD: cwd, ParentID: req.ParentID, Owner: domain.PluginID,
+		Title: req.Title, TitleEdited: true, Model: req.Model, ThinkingEffort: req.Thinking,
+		PinModel: true, Kind: "subagent",
 	})
 	if err != nil {
 		return "", err
@@ -114,9 +106,7 @@ func (r *appRunner) StopChildSession(sessionID string) {
 	if a == nil || strings.TrimSpace(sessionID) == "" || r.plugin.shellHost.StopSession == nil {
 		return
 	}
-	r.plugin.dispatchUI(func() {
-		r.plugin.shellHost.StopSession(sessionID)
-	})
+	r.plugin.dispatchUI(func() { r.plugin.shellHost.StopSession(sessionID) })
 }
 
 func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgress) {
@@ -180,66 +170,76 @@ func (r *appRunner) resolveChildModel(pinnedID, parentID string) (state.Composer
 }
 
 // OpenPanelForTask 选中目标任务并打开/聚焦右侧「子 Agent」面板标签页。
-func (p *Plugin) OpenPanelForTask(c *ui.Context, parentID, taskID string) {
+func (p *Plugin) OpenPanelForTask(sessionID, taskID string) {
+	p.openPanelForTask(sessionID, taskID, false)
+}
+
+func (p *Plugin) openPanelForTask(sessionID, taskID string, deferNotify bool) {
 	if p == nil || !p.enabled.Load() {
 		return
 	}
-	if parentID != "" && taskID != "" {
-		p.selectedTask[parentID] = taskID
-		delete(p.manualClosed, parentID)
+	if sessionID != "" && taskID != "" {
+		p.selectedTask[sessionID] = taskID
+		delete(p.manualClosed, sessionID)
 	}
 	a := p.app
 	if a == nil {
 		return
 	}
+	notify := func() {
+		if deferNotify {
+			if c := currentUIContext(); c != nil {
+				c.Post(func() { p.bumpUI(kit.DomainPanel, kit.DomainPlugins) })
+				return
+			}
+			p.notifyMounts(false)
+			return
+		}
+		p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
+	}
 	kind := state.PanelTabKind(domain.PanelKind)
 	if existing := a.FindPanelTabByKind(kind); existing != nil {
 		a.DropActiveStartTab()
-		a.Panels.PanelOpen = true
-		a.Panels.ActivePanelTabID = existing.Id
+		a.Panels.PanelOpen, a.Panels.ActivePanelTabID = true, existing.Id
 		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 			p.shellHost.SyncCurrentSessionPanelPersistence()
 		}
-		if c != nil {
-			c.Invalidate()
-		}
+		notify()
 		return
 	}
 	if p.shellHost.TogglePanelKindShortcut != nil {
-		p.shellHost.TogglePanelKindShortcut(c, kind)
+		p.shellHost.TogglePanelKindShortcut(kind)
+		notify()
 		return
 	}
 	a.Panels.NextPanelTabID++
 	tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: kind}
 	a.Panels.PanelOpen = true
 	a.InsertPanelTab(tab)
-	if c != nil {
-		c.Invalidate()
-	}
+	notify()
 }
 
 // TogglePanel 开关右侧「子 Agent」面板（供 ⌥⌘U 与 Cmd+K 调用）。
-func (p *Plugin) TogglePanel(c *ui.Context) {
+func (p *Plugin) TogglePanel() {
 	if p == nil || !p.enabled.Load() || p.app == nil {
 		return
 	}
 	kind := state.PanelTabKind(domain.PanelKind)
 	if p.shellHost.TogglePanelKindShortcut != nil {
-		p.shellHost.TogglePanelKindShortcut(c, kind)
+		p.shellHost.TogglePanelKindShortcut(kind)
+		p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
 		return
 	}
 	if tab := p.app.FindPanelTabByKind(kind); tab != nil && p.app.Panels.PanelOpen && p.app.Panels.ActivePanelTabID == tab.Id {
 		p.app.Panels.PanelOpen = false
-		if c != nil {
-			c.Invalidate()
-		}
+		p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
 		return
 	}
-	p.OpenPanelForTask(c, p.app.ActiveSessionID(), "")
+	p.OpenPanelForTask(p.app.ActiveSessionID(), "")
 }
 
 // DraftInParentComposer 将续跑或重新派发提示词严格写入父会话主输入框草稿，绝不自动发送。
-func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast string) {
+func (p *Plugin) DraftInParentComposer(parentID, text, toast string) {
 	if p == nil || p.app == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -248,7 +248,6 @@ func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast stri
 	if targetID == "" {
 		targetID = a.ActiveSessionID()
 	}
-
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
@@ -259,19 +258,13 @@ func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast stri
 
 	if mgr := a.EnsurePanes(); mgr != nil {
 		if pane := mgr.PaneForSession(targetID); pane != nil {
-			pane.Composer.Input = text
-			pane.Composer.PendingDraft = text
-			pane.Composer.PendingDraftSet = true
-			pane.Composer.PendingFocus = true
-			pane.Composer.PendingFocusEnd = true
+			pane.Composer.Input, pane.Composer.PendingDraft = text, text
+			pane.Composer.PendingDraftSet, pane.Composer.PendingFocus, pane.Composer.PendingFocusEnd = true, true, true
 		}
 	}
 	if a.CurrentID == targetID || targetID == "" {
-		a.Composer.Input = text
-		a.Composer.PendingDraft = text
-		a.Composer.PendingDraftSet = true
-		a.Composer.PendingFocus = true
-		a.Composer.PendingFocusEnd = true
+		a.Composer.Input, a.Composer.PendingDraft = text, text
+		a.Composer.PendingDraftSet, a.Composer.PendingFocus, a.Composer.PendingFocusEnd = true, true, true
 	}
 	if p.shellHost.PushDraftToSessionWindow != nil && targetID != "" {
 		p.shellHost.PushDraftToSessionWindow(targetID, text)
@@ -279,20 +272,14 @@ func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast stri
 	if toast != "" {
 		p.notifyToast(toast, false)
 	}
-	if c != nil {
-		c.Invalidate()
-	}
+	p.bumpUI(kit.DomainComposer, kit.DomainPanel)
 }
 
 func (p *Plugin) hookStoreTruncation() {
-	if p == nil || p.app == nil || p.app.RT.Store == nil {
-		return
-	}
-	if p.truncHooked {
+	if p == nil || p.app == nil || p.app.RT.Store == nil || p.truncHooked {
 		return
 	}
 	p.truncHooked = true
-
 	store := p.app.RT.Store
 	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" {
@@ -367,25 +354,12 @@ func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domai
 	if len(entries) > 0 {
 		for i := range entries {
 			if t, ok := p.lookupTaskForDelivery(req, entries[i].TaskID); ok {
-				if entries[i].TaskID == "" {
-					entries[i].TaskID = t.ID
-				}
-				if entries[i].Agent == "" {
-					entries[i].Agent = t.Agent
-				}
-				if entries[i].Description == "" {
-					entries[i].Description = t.Description
-				}
-				if entries[i].Status == "" {
-					entries[i].Status = string(t.State)
-				}
-				if entries[i].StopReason == "" {
-					entries[i].StopReason = string(t.StopReason)
-				}
+				e := &entries[i]
+				e.TaskID, e.Agent = chooseStr(e.TaskID != "", e.TaskID, t.ID), chooseStr(e.Agent != "", e.Agent, t.Agent)
+				e.Description, e.Status = chooseStr(e.Description != "", e.Description, t.Description), chooseStr(e.Status != "", e.Status, string(t.State))
+				e.StopReason = chooseStr(e.StopReason != "", e.StopReason, string(t.StopReason))
 			}
-			if entries[i].Agent == "" {
-				entries[i].Agent = "general"
-			}
+			entries[i].Agent = chooseStr(entries[i].Agent != "", entries[i].Agent, "general")
 		}
 		return entries
 	}
@@ -393,4 +367,30 @@ func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domai
 		return []domain.SubagentDeliveryEntry{{TaskID: t.ID, SessionID: t.SessionID, Agent: t.Agent, Description: t.Description, Status: string(t.State), StopReason: string(t.StopReason)}}
 	}
 	return []domain.SubagentDeliveryEntry{{SessionID: req.SourceSession, Agent: "general", Description: strings.TrimSpace(req.Summary), Status: req.Status}}
+}
+
+func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
+	if waiting || st == domain.TaskQueued {
+		return display.AvatarMoodWaiting
+	}
+	switch st {
+	case domain.TaskRunning:
+		return display.AvatarMoodWorking
+	case domain.TaskDone:
+		return display.AvatarMoodDone
+	case domain.TaskFailed:
+		return display.AvatarMoodFailed
+	case domain.TaskStopped:
+		return display.AvatarMoodStopped
+	default:
+		return display.AvatarMoodIdle
+	}
+}
+
+func (p *Plugin) taskAvatar(parentID, taskID, agent string, avatars map[string]display.Avatar) display.Avatar {
+	base := avatarFor(avatars, agent)
+	if taskID == "" || parentID == "" || p.Registry() == nil {
+		return base
+	}
+	return display.DistinctAvatarVariant(base, domain.TaskAgentSlot(p.Registry().Store().ListTasks(parentID), taskID, agent))
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -21,6 +22,7 @@ func (a *view) refreshStorageInfo() {
 		return
 	}
 	a.Settings.StorageLoading = true
+	a.Signals.Notify(kit.DomainSettings)
 	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		stats, err := store.StorageInfo(context.Background())
@@ -28,10 +30,12 @@ func (a *view) refreshStorageInfo() {
 			a.Settings.StorageLoading = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsStorageLoadFailed(err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			a.Settings.StorageStats = stats
 			a.Settings.StorageLoaded = true
+			a.Signals.Notify(kit.DomainSettings)
 		})
 	}()
 }
@@ -45,45 +49,64 @@ func (a *view) cleanupDeletedSessions(ids []string) {
 	currentRemoved := false
 	for _, id := range ids {
 		idSet[id] = true
-		if view := a.Views[id]; view != nil {
-			a.host.DisposeSessionView(view)
+		if v := a.Views[id]; v != nil {
+			if a.host.DisposeSessionView != nil {
+				a.host.DisposeSessionView(v)
+			}
 			delete(a.Views, id)
 		}
 		delete(a.Drafts, id)
 		delete(a.Composer.SessionUIStore, id)
-		a.host.SetSessionActivity(id, state.ActivityNone)
+		if a.host.SetSessionActivity != nil {
+			a.host.SetSessionActivity(id, state.ActivityNone)
+		}
 		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == id {
 			a.CloseSessionMenu()
 		}
 		if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == id {
 			a.Overlays.RevertConfirm = nil
 		}
-		a.host.OnSessionArchivedOrDeleted(id, true, false)
-		a.host.PruneHistorySession(id)
+		if a.host.OnSessionArchivedOrDeleted != nil {
+			a.host.OnSessionArchivedOrDeleted(id, true, false)
+		}
+		if a.host.PruneHistorySession != nil {
+			a.host.PruneHistorySession(id)
+		}
 		if a.CurrentID == id {
 			currentRemoved = true
 		}
 	}
-	a.host.RemoveCollapsedThread(ids...)
+	if a.host.RemoveCollapsedThread != nil {
+		a.host.RemoveCollapsedThread(ids...)
+	}
 	kept := a.Sessions[:0]
-	for _, s := range a.Sessions {
-		if !idSet[s.ID] {
-			kept = append(kept, s)
+	for _, item := range a.Sessions {
+		if !idSet[item.ID] {
+			kept = append(kept, item)
 		}
 	}
 	a.Sessions = kept
 	if currentRemoved {
 		a.CurrentID = ""
 		a.Composer.WelcomeShown++
-		a.host.RestoreDraft("")
-		a.host.RestoreSessionPanelState("")
-		a.host.OnWorkspaceChanged()
-		a.host.SyncSessionModelAndEffortOnSwitch()
+		if a.host.RestoreDraft != nil {
+			a.host.RestoreDraft("")
+		}
+		if a.host.RestoreSessionPanelState != nil {
+			a.host.RestoreSessionPanelState("")
+		}
+		if a.host.OnWorkspaceChanged != nil {
+			a.host.OnWorkspaceChanged()
+		}
+		if a.host.SyncSessionModelAndEffortOnSwitch != nil {
+			a.host.SyncSessionModelAndEffortOnSwitch()
+		}
 	}
 	a.SyncKeepAwake()
 	if a.Host.RefreshTray != nil {
 		a.Host.RefreshTray()
 	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) purgeSessionsOlderThan(days int) {
@@ -91,6 +114,7 @@ func (a *view) purgeSessionsOlderThan(days int) {
 		return
 	}
 	a.Settings.StoragePurgeBusy = true
+	a.Signals.Notify(kit.DomainSettings)
 	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
 	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
@@ -99,12 +123,19 @@ func (a *view) purgeSessionsOlderThan(days int) {
 			a.Settings.StoragePurgeBusy = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			a.cleanupDeletedSessions(ids)
-			a.host.ForgetSessionScratchAsync(ids...)
-			a.host.GarbageCollectMediaAsync()
-			a.host.ReloadSessions()
+			if a.host.ForgetSessionScratchAsync != nil {
+				a.host.ForgetSessionScratchAsync(ids...)
+			}
+			if a.host.GarbageCollectMediaAsync != nil {
+				a.host.GarbageCollectMediaAsync()
+			}
+			if a.host.ReloadSessions != nil {
+				a.host.ReloadSessions()
+			}
 			a.refreshStorageInfo()
 			if len(ids) == 0 {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeNone(days)})
@@ -120,10 +151,11 @@ func (a *view) deleteAllArchivedSessions() {
 		return
 	}
 	a.Settings.ArchivedClearBusy = true
-	for _, s := range a.Sessions {
-		if s.Archived {
-			if view := a.Views[s.ID]; view != nil && view.Cancel != nil {
-				view.Cancel()
+	a.Signals.Notify(kit.DomainSettings)
+	for _, item := range a.Sessions {
+		if item.Archived {
+			if v := a.Views[item.ID]; v != nil && v.Cancel != nil {
+				v.Cancel()
 			}
 		}
 	}
@@ -134,11 +166,16 @@ func (a *view) deleteAllArchivedSessions() {
 			a.Settings.ArchivedClearBusy = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			a.cleanupDeletedSessions(ids)
-			a.host.ForgetSessionScratchAsync(ids...)
-			a.host.GarbageCollectMediaAsync()
+			if a.host.ForgetSessionScratchAsync != nil {
+				a.host.ForgetSessionScratchAsync(ids...)
+			}
+			if a.host.GarbageCollectMediaAsync != nil {
+				a.host.GarbageCollectMediaAsync()
+			}
 			a.Settings.ArchivedSelectMode = false
 			clear(a.Settings.ArchivedSelected)
 			a.refreshStorageInfo()
@@ -162,53 +199,99 @@ func formatBytes(n int64) string {
 	}
 }
 
-func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	stats := a.Settings.StorageStats
-	summary := m.SettingsStorageLoading()
-	if a.Settings.StorageLoaded {
-		summary = m.SettingsStorageSummary(formatBytes(stats.SizeBytes), stats.SessionCount, stats.ArchivedCount, stats.MessageCount)
-	}
-	kit.SettingsSectionBlock(c, m.SettingsStorageRecordsGroup(), p, func() {
-		kit.SettingsRow(c, m.SettingsStorageDatabaseTitle(), stats.Path, p, func() {
-			ui.Row(c).Wrap().Gap(6).Children(func() {
-				kit.SettingsButton(c, "storage-refresh", m.SettingsStorageRefresh(), p, a.refreshStorageInfo)
-				if stats.Path != "" {
-					kit.SettingsButton(c, "storage-reveal", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(stats.Path) })
-				}
+func (a *view) buildStoragePage(p theme.Palette, m locales.Messages) {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		stats := a.Settings.StorageStats
+		summary := m.SettingsStorageLoading()
+		if a.Settings.StorageLoaded {
+			summary = m.SettingsStorageSummary(formatBytes(stats.SizeBytes), stats.SessionCount, stats.ArchivedCount, stats.MessageCount)
+		}
+		kit.SettingsSectionBlock(m.SettingsStorageRecordsGroup(), p, func() {
+			kit.SettingsRow(m.SettingsStorageDatabaseTitle(), stats.Path, p, func() {
+				ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+					kit.SettingsButton("storage-refresh", m.SettingsStorageRefresh(), p, a.refreshStorageInfo)
+					if stats.Path != "" {
+						kit.SettingsButton("storage-reveal", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(stats.Path) })
+					}
+				})
 			})
-		})
-		kit.SettingsRow(c, m.SettingsStorageUsageTitle(), summary, p, func() {
-			kit.SettingsButton(c, "storage-export-all", m.SettingsStorageExportAll(), p, a.host.ExportAllSQLite)
+			kit.SettingsRow(m.SettingsStorageUsageTitle(), summary, p, func() {
+				kit.SettingsButton("storage-export-all", m.SettingsStorageExportAll(), p, func() {
+					if a.host.ExportAllSQLite != nil {
+						a.host.ExportAllSQLite()
+					}
+				})
+			})
 		})
 	})
 
-	kit.SettingsSectionBlock(c, m.SettingsStoragePurgeGroup(), p, func() {
-		kit.SettingsRow(c, m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), p, func() {
-			ui.Row(c).Wrap().Gap(6).Children(func() {
-				kit.SettingsDangerButton(c, "purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.requestPurgeSessionsOlderThan(90) })
-				kit.SettingsDangerButton(c, "purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.requestPurgeSessionsOlderThan(30) })
-				kit.SettingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.requestPurgeSessionsOlderThan(7) })
+	lastStart := a.Settings.StorageDateStart
+	lastEnd := a.Settings.StorageDateEnd
+	lastOpen := a.Settings.StorageDatePickerOpen
+	startSig := ui.NewSignal(lastStart)
+	endSig := ui.NewSignal(lastEnd)
+	openSig := ui.NewSignal(lastOpen)
+	ui.Watch(startSig.Get, func(v, _ string) {
+		a.Settings.StorageDateStart = v
+		lastStart = v
+	})
+	ui.Watch(endSig.Get, func(v, _ string) {
+		a.Settings.StorageDateEnd = v
+		lastEnd = v
+	})
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		a.Settings.StorageDatePickerOpen = v
+		lastOpen = v
+	})
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		if a.Settings.StorageDateStart != lastStart {
+			lastStart = a.Settings.StorageDateStart
+			startSig.Set(lastStart)
+		}
+		if a.Settings.StorageDateEnd != lastEnd {
+			lastEnd = a.Settings.StorageDateEnd
+			endSig.Set(lastEnd)
+		}
+		if a.Settings.StorageDatePickerOpen != lastOpen {
+			lastOpen = a.Settings.StorageDatePickerOpen
+			openSig.Set(lastOpen)
+		}
+	})
+
+	kit.SettingsSectionBlock(m.SettingsStoragePurgeGroup(), p, func() {
+		kit.SettingsRow(m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), p, func() {
+			ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+				kit.SettingsDangerButton("purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.requestPurgeSessionsOlderThan(90) })
+				kit.SettingsDangerButton("purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.requestPurgeSessionsOlderThan(30) })
+				kit.SettingsDangerButton("purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.requestPurgeSessionsOlderThan(7) })
 			})
 		})
-		ui.Column(c).FillWidth().Padding(14, theme.Space16).Gap(theme.Space12).Children(func() {
-			ui.Row(c).FillWidth().Wrap().GapX(theme.Space16).GapY(theme.Space10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
-					ui.Text(c, m.SettingsStorageCustomRangeTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-					ui.Text(c, m.SettingsStorageCustomRangeDetail()).FontSize(theme.FontCaption).TextColor(p.InkFaint).Selectable()
+		ui.Column().Style(s.Width(s.Fill), s.Padding(14, theme.Space16), s.Gap(theme.Space12)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
+					ui.Text(m.SettingsStorageCustomRangeTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+					ui.Text(m.SettingsStorageCustomRangeDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint)).Selectable()
 				})
-				ui.Box(c).Shrink(0).MaxWidthPercent(100).Children(func() {
-					kit.SettingsDangerButton(c, "purge-range", m.SettingsStorageCustomRangeButton(), p, a.requestPurgeSessionsInDateRange)
+				ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
+					kit.SettingsDangerButton("purge-range", m.SettingsStorageCustomRangeButton(), p, a.requestPurgeSessionsInDateRange)
 				})
 			})
-			form.DateRangePicker(c, p, form.DateRangeSpec{
+			form.DateRangePicker(p, form.DateRangeSpec{
 				Key:        "storage-date-range",
-				Start:      &a.Settings.StorageDateStart,
-				End:        &a.Settings.StorageDateEnd,
+				Start:      startSig,
+				End:        endSig,
 				StartLabel: m.SettingsStorageDateStart(),
 				EndLabel:   m.SettingsStorageDateEnd(),
-				ErrorText:  a.Settings.StorageDateErr,
-				Open:       &a.Settings.StorageDatePickerOpen,
-				OnChange:   func() { a.Settings.StorageDateErr = "" },
+				ErrorFunc: func() string {
+					_ = a.Signals.Watch(kit.DomainSettings)
+					return a.Settings.StorageDateErr
+				},
+				Open: openSig,
+				OnChange: func() {
+					a.Settings.StorageDateErr = ""
+					a.Signals.Notify(kit.DomainSettings)
+				},
 				Presets: []form.DateRangePreset{
 					{Key: "7d", Label: m.SettingsStorageDatePreset(7), Days: 7},
 					{Key: "30d", Label: m.SettingsStorageDatePreset(30), Days: 30},
@@ -226,10 +309,12 @@ func (a *view) purgeSessionsInDateRange() {
 	startMs, endMs, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd)
 	if !ok {
 		a.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
+		a.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	a.Settings.StorageDateErr = ""
 	a.Settings.StorageRangeBusy = true
+	a.Signals.Notify(kit.DomainSettings)
 	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.PurgeBetweenIDs(context.Background(), startMs, endMs)
@@ -237,12 +322,19 @@ func (a *view) purgeSessionsInDateRange() {
 			a.Settings.StorageRangeBusy = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			a.cleanupDeletedSessions(ids)
-			a.host.ForgetSessionScratchAsync(ids...)
-			a.host.GarbageCollectMediaAsync()
-			a.host.ReloadSessions()
+			if a.host.ForgetSessionScratchAsync != nil {
+				a.host.ForgetSessionScratchAsync(ids...)
+			}
+			if a.host.GarbageCollectMediaAsync != nil {
+				a.host.GarbageCollectMediaAsync()
+			}
+			if a.host.ReloadSessions != nil {
+				a.host.ReloadSessions()
+			}
 			a.refreshStorageInfo()
 			if len(ids) == 0 {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeRangeNone()})

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -67,6 +68,7 @@ func (a *view) openAboutAndCheckUpdates() {
 	a.Overlays.CmdKOpen = false
 	a.Settings.SettingsSection = state.SecAbout
 	a.Settings.SettingsOpen = true
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	a.checkForUpdates(true)
 }
 
@@ -82,6 +84,7 @@ func (a *view) checkForUpdates(manual bool) {
 		a.Host.Upd.Status = state.UpdateUnsupported
 		a.Host.Upd.ErrText = ""
 		a.Host.Upd.CheckedAt = time.Now()
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 		if manual {
 			a.PushToast(ui.Toast{Title: locales.UpdaterUnsupportedToast(), Type: "info"})
 		}
@@ -94,6 +97,7 @@ func (a *view) checkForUpdates(manual bool) {
 	a.Host.Upd.Cancel = cancel
 	a.Host.Upd.Status = state.UpdateChecking
 	a.Host.Upd.ErrText = ""
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 	rt := a.RT
 
 	go func() {
@@ -103,6 +107,7 @@ func (a *view) checkForUpdates(manual bool) {
 			if a.Host.Upd.OpGen != gen {
 				return
 			}
+			defer a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 			a.Host.Upd.Cancel = nil
 			a.Host.Upd.CheckedAt = time.Now()
 			if err != nil {
@@ -153,6 +158,7 @@ func (a *view) pausePendingUpdate() {
 		a.Host.Upd.Cancel = nil
 		cancel()
 	}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 }
 
 func (a *view) cancelPendingUpdate() {
@@ -169,6 +175,7 @@ func (a *view) cancelPendingUpdate() {
 	a.Host.Upd.Status = state.UpdateAvailable
 	a.Host.Upd.ErrText = ""
 	a.Host.Upd.Downloaded = 0
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 }
 
 func (a *view) resumePendingUpdate() {
@@ -196,6 +203,7 @@ func (a *view) installPendingUpdate() {
 	a.Host.Upd.ErrText = ""
 	a.Host.Upd.Downloaded = 0
 	a.Host.Upd.Total = 0
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 	rt := a.RT
 
 	go func() {
@@ -213,6 +221,7 @@ func (a *view) installPendingUpdate() {
 				}
 				a.Host.Upd.Downloaded = d
 				a.Host.Upd.Total = tot
+				a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 			})
 		})
 		cancel()
@@ -221,6 +230,7 @@ func (a *view) installPendingUpdate() {
 			if a.Host.Upd.OpGen != gen {
 				return
 			}
+			defer a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 			a.Host.Upd.Cancel = nil
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
@@ -327,6 +337,7 @@ func (a *view) toggleOpenAtLogin(enabled bool) {
 	}
 	a.Settings.OpenAtLoginState = enabled
 	a.Settings.OpenAtLoginLoaded = true
+	a.Signals.Notify(kit.DomainSettings)
 	if a.Host.RefreshTray != nil {
 		a.Host.RefreshTray()
 	}

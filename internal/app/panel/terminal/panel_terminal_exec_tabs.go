@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
@@ -57,6 +58,7 @@ func (e *Executor) detachClosedTabsLocked(sessionID string, panelIDs map[int]boo
 	if e.host.NotifyPopoutWindows != nil {
 		e.host.NotifyPopoutWindows()
 	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 func filterPanelTabs(tabs []*state.PanelTab, activeID int, remove map[int]bool) ([]*state.PanelTab, int) {
@@ -169,6 +171,7 @@ func (e *Executor) prepareReusedTab(ctx context.Context, mt *managedTermTab, opt
 		if e.host.SyncCurrentSessionPanelPersistence != nil {
 			e.host.SyncCurrentSessionPanelPersistence()
 		}
+		e.app.Signals.Notify(kit.DomainPanel)
 	})
 }
 
@@ -245,6 +248,7 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 			if e.host.SyncCurrentSessionPanelPersistence != nil {
 				e.host.SyncCurrentSessionPanelPersistence()
 			}
+			a.Signals.Notify(kit.DomainPanel)
 			return
 		}
 		if a.Panels.SessionPanels == nil {

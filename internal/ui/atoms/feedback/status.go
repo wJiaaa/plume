@@ -2,24 +2,25 @@
 package feedback
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
 // StatusDot 渲染实心或空心圆形状态指示点（用于连接态、运行态、未读角标等）。
-func StatusDot(c *ui.Context, size float32, col ui.Color, hollow bool) ui.Element {
+func StatusDot(size float32, col s.Color, hollow bool) ui.Element {
 	if size <= 0 {
 		size = 7
 	}
 	r := size / 2
-	el := ui.Box(c).Size(size, size).Radius(r).Shrink(0)
+	attrs := []s.Attr{s.Width(size), s.Height(size), s.Radius(r), s.NoShrink(true)}
 	if hollow {
-		el.Border(1.2, col)
+		attrs = append(attrs, s.BorderWidth(1.2), s.BorderColor(col))
 	} else {
-		el.Background(col)
+		attrs = append(attrs, s.Background(col))
 	}
-	return el
+	return ui.Box().Style(attrs...)
 }
 
 // BannerTone 定义内联提示横幅的语义级别。
@@ -43,8 +44,8 @@ type BannerSpec struct {
 }
 
 // Banner 渲染带语义浅底与细描边的内联提示横幅。
-func Banner(c *ui.Context, p theme.Palette, spec BannerSpec) ui.Element {
-	var accent ui.Color
+func Banner(p theme.Palette, spec BannerSpec) ui.Element {
+	var accent s.Color
 	switch spec.Tone {
 	case BannerSuccess:
 		accent = p.Ok
@@ -58,18 +59,26 @@ func Banner(c *ui.Context, p theme.Palette, spec BannerSpec) ui.Element {
 	bg := accent.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix))
 	border := accent.Alpha(theme.Lerp(0.24, 0.34, p.DarkMix))
 
-	box := ui.Row(c.Key(spec.Key)).FillWidth().Padding(theme.Space8, theme.Space12).Gap(theme.Space8).
-		Radius(p.RBtn).Background(bg).Border(1, border).AlignItems(ui.Center)
+	box := ui.Row().Key(spec.Key).Style(
+		s.Width(s.Fill),
+		s.Padding(theme.Space8, theme.Space12),
+		s.Gap(theme.Space8),
+		s.Radius(p.RBtn),
+		s.Background(bg),
+		s.BorderWidth(1),
+		s.BorderColor(border),
+		s.Align(s.Center),
+	)
 	box.Children(func() {
 		if spec.Icon != nil {
-			ui.Icon(c, spec.Icon).Size(15, 15).TextColor(accent).Shrink(0)
+			ui.Icon(spec.Icon).Style(s.Width(15), s.Height(15), s.TextColor(accent), s.NoShrink(true))
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			if spec.Title != "" {
-				ui.Text(c, spec.Title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+				ui.Text(spec.Title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 			}
 			if spec.Detail != "" {
-				ui.Text(c, spec.Detail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
+				ui.Text(spec.Detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
 			}
 		})
 		if spec.Actions != nil {

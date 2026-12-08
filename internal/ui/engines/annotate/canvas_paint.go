@@ -9,21 +9,22 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
 var (
-	selBoxStroke = ui.RGBA(56, 189, 248, 0.95) // sky-400
-	selBoxFill   = ui.RGBA(56, 189, 248, 0.10) // sky-400 / 10%
-	selHandleBg  = ui.RGB(14, 165, 233)        // sky-500
-	selHandleRim = ui.RGB(255, 255, 255)       // 2px 白边
-	selShadow    = ui.RGBA(0, 0, 0, 0.35)
+	selBoxStroke = s.RGBA(56, 189, 248, 0.95) // sky-400
+	selBoxFill   = s.RGBA(56, 189, 248, 0.10) // sky-400 / 10%
+	selHandleBg  = s.RGB(14, 165, 233)        // sky-500
+	selHandleRim = s.RGB(255, 255, 255)       // 2px 白边
+	selShadow    = s.RGBA(0, 0, 0, 0.35)
 )
 
-func toUIColor(c color.NRGBA) ui.Color {
-	return ui.RGBA(c.R, c.G, c.B, float32(c.A)/255.0)
+func toUIColor(c color.NRGBA) s.Color {
+	return s.RGBA(c.R, c.G, c.B, float32(c.A)/255.0)
 }
 
 func paintPreviewItem(painter *ui.Painter, m ViewportMapping, it Item, selected, editingText bool, srcImg *image.NRGBA, st *CanvasState, p theme.Palette) {
@@ -44,7 +45,7 @@ func paintPreviewItem(painter *ui.Painter, m ViewportMapping, it Item, selected,
 	case ToolRect:
 		b := it.Bounds()
 		x, y := m.ImageToScreen(Point{X: b.X, Y: b.Y})
-		painter.Stroke(ui.Rect{X: x, Y: y, W: float32(b.W * m.Scale), H: float32(b.H * m.Scale)}, col, 0, sw)
+		painter.Border(ui.Rect{X: x, Y: y, W: float32(b.W * m.Scale), H: float32(b.H * m.Scale)}, col, sw, 0)
 	case ToolEllipse:
 		paintEllipsePreview(painter, m, it.Bounds(), sw, col)
 	case ToolStep:
@@ -62,7 +63,7 @@ func paintPreviewItem(painter *ui.Painter, m ViewportMapping, it Item, selected,
 	}
 }
 
-func paintSmoothPenPreview(painter *ui.Painter, m ViewportMapping, pts []Point, sw float32, col ui.Color) {
+func paintSmoothPenPreview(painter *ui.Painter, m ViewportMapping, pts []Point, sw float32, col s.Color) {
 	n := len(pts)
 	if n == 0 {
 		return
@@ -91,7 +92,7 @@ func paintSmoothPenPreview(painter *ui.Painter, m ViewportMapping, pts []Point, 
 	painter.StrokePath(&path, sw, col)
 }
 
-func paintArrowPreview(painter *ui.Painter, m ViewportMapping, a, b Point, imgWidth float64, sw float32, col ui.Color) {
+func paintArrowPreview(painter *ui.Painter, m ViewportMapping, a, b Point, imgWidth float64, sw float32, col s.Color) {
 	shaftEnd, p1, p2, p3, ok := arrowGeometry(a, b, max(2.0, imgWidth))
 	if !ok {
 		x0, y0 := m.ImageToScreen(a)
@@ -113,7 +114,7 @@ func paintArrowPreview(painter *ui.Painter, m ViewportMapping, a, b Point, imgWi
 	painter.FillPath(&head, col)
 }
 
-func paintEllipsePreview(painter *ui.Painter, m ViewportMapping, b RectF, sw float32, col ui.Color) {
+func paintEllipsePreview(painter *ui.Painter, m ViewportMapping, b RectF, sw float32, col s.Color) {
 	x, y := m.ImageToScreen(Point{X: b.X, Y: b.Y})
 	w, h := float32(b.W*m.Scale), float32(b.H*m.Scale)
 	if w < 1 || h < 1 {
@@ -133,17 +134,17 @@ func paintEllipsePreview(painter *ui.Painter, m ViewportMapping, b RectF, sw flo
 	painter.StrokePath(&path, sw, col)
 }
 
-func paintStepPreview(painter *ui.Painter, m ViewportMapping, it Item, col ui.Color) {
+func paintStepPreview(painter *ui.Painter, m ViewportMapping, it Item, col s.Color) {
 	cx, cy := m.ImageToScreen(it.Start)
 	r := max(float32(9), float32(it.EffectiveStepRadius()*m.Scale))
 	ring := max(float32(1.5), r/7.0)
 	box := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
 	painter.Fill(box, col, r)
-	painter.Stroke(box, ui.RGBA(255, 255, 255, 0.95), r, ring)
+	painter.Border(box, s.RGBA(255, 255, 255, 0.95), ring, r)
 	lbl := strconv.Itoa(max(1, it.StepNumber))
 	fs := max(float32(10), r*1.15)
-	tw := float32(len(lbl)) * fs * 0.56
-	painter.Text(cx-tw/2, cy-fs*0.58+r*0.04, lbl, fs, ui.RGB(255, 255, 255))
+	l := painter.ShapeText(lbl, s.FontSize(fs), 0)
+	painter.Text(l, cx-l.Width/2, cy-l.Height/2, s.RGB(255, 255, 255))
 }
 
 func paintMosaicPreview(painter *ui.Painter, m ViewportMapping, it Item, srcImg *image.NRGBA, st *CanvasState, p theme.Palette) {
@@ -152,8 +153,8 @@ func paintMosaicPreview(painter *ui.Painter, m ViewportMapping, it Item, srcImg 
 		b := it.Bounds()
 		x, y := m.ImageToScreen(Point{X: b.X, Y: b.Y})
 		w, h := float32(b.W*m.Scale), float32(b.H*m.Scale)
-		painter.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, ui.RGBA(120, 120, 128, 0.42), 2)
-		painter.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, p.Accent, 2, 1.2)
+		painter.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, s.RGBA(120, 120, 128, 0.42), 2)
+		painter.Border(ui.Rect{X: x, Y: y, W: w, H: h}, p.Accent, 1.2, 2)
 		return
 	}
 	if st.mosaicCacheSrc != srcImg {
@@ -204,12 +205,12 @@ func paintMosaicCursor(painter *ui.Painter, m ViewportMapping, imgPt Point, brus
 	cx, cy := m.ImageToScreen(imgPt)
 	r := max(float32(4), float32(brush*0.5*m.Scale))
 	ring := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
-	painter.Fill(ring, ui.RGBA(255, 255, 255, 0.15), r)
-	painter.Stroke(ui.Rect{X: ring.X - 1, Y: ring.Y - 1, W: ring.W + 2, H: ring.H + 2}, ui.RGBA(0, 0, 0, 0.35), r+1, 1)
-	painter.Stroke(ring, ui.RGBA(255, 255, 255, 0.8), r, 1.2)
+	painter.Fill(ring, s.RGBA(255, 255, 255, 0.15), r)
+	painter.Border(ui.Rect{X: ring.X - 1, Y: ring.Y - 1, W: ring.W + 2, H: ring.H + 2}, s.RGBA(0, 0, 0, 0.35), 1, r+1)
+	painter.Border(ring, s.RGBA(255, 255, 255, 0.8), 1.2, r)
 }
 
-func paintTextPreview(painter *ui.Painter, m ViewportMapping, it Item, col ui.Color) {
+func paintTextPreview(painter *ui.Painter, m ViewportMapping, it Item, col s.Color) {
 	if strings.TrimSpace(it.Text) == "" {
 		return
 	}
@@ -223,17 +224,18 @@ func paintTextPreview(painter *ui.Painter, m ViewportMapping, it Item, col ui.Co
 	}
 	lh := max(float32(12), fs*1.35)
 	lines := wrapTextLines(it.Text, it.FontSize, max(24.0, b.W-it.TextPadding()*2))
-	halo := ui.RGBA(255, 255, 255, 0.85)
+	halo := s.RGBA(255, 255, 255, 0.85)
 	for idx, line := range lines {
 		tx := x + pad
 		ty := y + pad + float32(idx)*lh
+		l := painter.ShapeText(line, s.FontSize(fs), 0)
 		if it.TextBg.A == 0 {
-			painter.Text(tx-1, ty, line, fs, halo)
-			painter.Text(tx+1, ty, line, fs, halo)
-			painter.Text(tx, ty-1, line, fs, halo)
-			painter.Text(tx, ty+1, line, fs, halo)
+			painter.Text(l, tx-1, ty, halo)
+			painter.Text(l, tx+1, ty, halo)
+			painter.Text(l, tx, ty-1, halo)
+			painter.Text(l, tx, ty+1, halo)
 		}
-		painter.Text(tx, ty, line, fs, col)
+		painter.Text(l, tx, ty, col)
 	}
 }
 
@@ -251,6 +253,6 @@ func paintSelectionChrome(painter *ui.Painter, m ViewportMapping, it Item) {
 		hr := ui.Rect{X: hx - 5, Y: hy - 5, W: 10, H: 10}
 		painter.Shadow(hr, 5, 0, 1, 3, 0, selShadow)
 		painter.Fill(hr, selHandleBg, 5)
-		painter.Stroke(hr, selHandleRim, 5, 2)
+		painter.Border(hr, selHandleRim, 2, 5)
 	}
 }

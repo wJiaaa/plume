@@ -4,16 +4,13 @@ package form
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
-
-type segmentedState struct {
-	edge motion.EdgeTrack
-}
 
 // SegmentedOption 描述分段选择器中的单个选项（支持纯文字、图标+文字或纯图标紧凑模式）。
 type SegmentedOption struct {
@@ -25,23 +22,24 @@ type SegmentedOption struct {
 }
 
 // Segmented 渲染无外描边、2px 同心内衬的纯文字分段选择器（compact=true 为 24px 紧凑档，false 为 30px 常规档）。
-func Segmented(c *ui.Context, p theme.Palette, key string, selected *int, labels []string, compact, reduced bool) (changed bool) {
+func Segmented(p theme.Palette, key string, selected *ui.Signal[int], labels []string, compact, reduced bool, onChange ...func(int)) ui.Element {
 	opts := make([]SegmentedOption, len(labels))
 	for i, l := range labels {
 		opts[i] = SegmentedOption{Label: l}
 	}
-	return SegmentedOptions(c, p, key, selected, opts, compact, reduced)
+	return SegmentedOptions(p, key, selected, opts, compact, reduced, onChange...)
 }
 
 // SegmentedOptions 渲染支持图标与文字选项的分段选择器；指示块通过 satin EdgeTrack 在 Draw 阶段按 painter.Now() 推进。
-func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int, opts []SegmentedOption, compact, reduced bool) (changed bool) {
+func SegmentedOptions(p theme.Palette, key string, selected *ui.Signal[int], opts []SegmentedOption, compact, reduced bool, onChange ...func(int)) ui.Element {
 	n := len(opts)
-	if n == 0 || selected == nil {
-		return false
+	if n == 0 {
+		return ui.Element{}
 	}
-	if *selected < 0 || *selected >= n {
-		*selected = -1
+	if selected == nil {
+		selected = ui.NewSignal(-1)
 	}
+	isReduced := reduced || p.Reduced
 
 	outerR := p.RBtn
 	trackH := theme.HeightDefault
@@ -59,72 +57,90 @@ func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int,
 	}
 	railR := max(float32(0), outerR-2)
 
-	track := ui.Row(c.Key(key)).Height(trackH).Padding(2).Gap(2).Radius(outerR).Background(p.Ink.Alpha(0.06)).AlignItems(ui.Center).Shrink(0)
-	st := ui.Local(track, "plume-seg", func() segmentedState { return segmentedState{} })
-	trackRect := track.Bounds()
+	edge := &motion.EdgeTrack{}
+	track := ui.Row().Key(key).Style(
+		s.Height(trackH), s.Padding(2), s.Gap(2),
+		s.Radius(outerR), s.Background(p.Ink.Alpha(0.06)),
+		s.Align(s.Center), s.NoShrink(true),
+	)
 
-	itemRects := make([]ui.Rect, n)
+	btns := make([]ui.Element, n)
 	track.Children(func() {
 		for i, opt := range opts {
-			act := *selected == i
+			idx := i
 			cellPadX := padX
 			if opt.IconOnly && opt.Icon != nil {
 				cellPadX = 6
 			}
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).Height(cellH).Padding(0, cellPadX).Radius(railR).
-				Center().Cursor(ui.CursorPointer).Label(opt.Label)
+			btn := ui.ButtonBase().Key(fmt.Sprintf("%s-opt-%d", key, idx)).Group().Style(
+				s.Height(cellH), s.Padding(0, cellPadX),
+				s.Radius(railR), s.Align(s.Center), s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
+				s.TextColor(p.Icon),
+				s.Hover(s.TextColor(p.Ink)),
+				s.When(func() bool { return selected.Get() == idx }, s.TextColor(p.Ink)),
+			).Label(opt.Label)
 			if tip := opt.Tooltip; tip != "" {
 				btn.Tooltip(tip)
 			} else if opt.IconOnly && opt.Label != "" {
 				btn.Tooltip(opt.Label)
-			}
-			fg := p.Icon
-			if act || btn.Hovered() {
-				fg = p.Ink
 			}
 			icSize := opt.IconSize
 			if icSize <= 0 {
 				icSize = defaultIconSize
 			}
 			btn.Children(func() {
-				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, i)
+				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, idx)
 				switch {
 				case opt.Icon != nil && opt.IconOnly:
-					action.AnimatedIcon(c, icoKey, opt.Icon, icSize, fg, btn.Hovered(), reduced)
+					action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{}, isReduced)
 				case opt.Icon != nil:
-					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-						action.AnimatedIcon(c, icoKey, opt.Icon, icSize, fg, btn.Hovered(), reduced)
-						ui.Text(c, opt.Label).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+						action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{}, isReduced)
+						ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 					})
 				default:
-					ui.Text(c, opt.Label).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+					ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 				}
 			})
-			itemRects[i] = btn.Bounds()
-			if btn.Clicked() && *selected != i {
-				*selected = i
-				changed = true
-			}
+			btn.OnClick(func() {
+				if selected.Peek() == idx {
+					return
+				}
+				selected.Set(idx)
+				for _, cb := range onChange {
+					if cb != nil {
+						cb(idx)
+					}
+				}
+			})
+			btns[idx] = btn
 		}
 	})
 
-	current := *selected
-	if current < 0 || current >= n {
-		return changed
-	}
-	target := itemRects[current]
-	if target.W <= 0 || trackRect.W <= 0 {
-		return changed
-	}
-	left := target.X - trackRect.X
-	right := left + target.W
-	st.edge.Sync(c.Now(), current, left, right, reduced, true)
+	trackSize := track.Size()
+	ui.Effect(func() {
+		_ = selected.Get()
+		_ = trackSize.Get()
+		track.Repaint()
+	})
+
 	track.Draw(func(painter *ui.Painter, tr ui.Rect) {
+		cur := selected.Peek()
+		if cur < 0 || cur >= n {
+			return
+		}
+		target := btns[cur].Bounds()
+		if target.W <= 0 || tr.W <= 0 {
+			return
+		}
+		left := target.X - tr.X
+		right := left + target.W
 		now := painter.Now()
-		st.edge.Sync(now, current, left, right, reduced, true)
-		l, r, scaleY, moving := st.edge.Sample(now)
+		edge.Sync(now, cur, left, right, isReduced, true)
+		l, r, scaleY, moving := edge.Sample(now)
 		if moving {
-			painter.AnimationFrame()
+			painter.RepaintNext()
 		}
 		if r-l < 2 {
 			return
@@ -133,12 +149,12 @@ func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int,
 		kr := ui.Rect{X: tr.X + l, Y: tr.Y + (tr.H-h)/2, W: r - l, H: h}
 		d := p.DarkMix
 		if shadowAlpha := 0.14 * (1 - d); shadowAlpha > 0.005 {
-			painter.Shadow(kr, railR, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+			painter.Shadow(kr, railR, 0, 1, 2.5, 0, s.RGBA(0, 0, 0, shadowAlpha))
 		}
 		painter.Fill(kr, p.Shell.MixOklab(p.Elevated, d), railR)
 		if strokeAlpha := 0.06 * (1 - d); strokeAlpha > 0.005 {
-			painter.Stroke(kr, p.Ink.Alpha(strokeAlpha), railR, 0.5)
+			painter.Border(kr, p.Ink.Alpha(strokeAlpha), 0.5, railR)
 		}
 	})
-	return changed
+	return track
 }

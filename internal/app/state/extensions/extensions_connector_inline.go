@@ -94,9 +94,9 @@ type InlineConnectorDraft struct {
 	Error         string
 
 	FocusField    string
-	NameHandle    ui.Handle
-	CommandHandle ui.Handle
-	URLHandle     ui.Handle
+	NameHandle    ui.Element
+	CommandHandle ui.Element
+	URLHandle     ui.Element
 }
 
 // OpenInlineEdit 在卡片内展开并初始化指定自定义连接器的就地编辑草稿。
@@ -225,7 +225,7 @@ type PluginVarSlot struct {
 	Optional    bool
 	Missing     bool
 	Changed     bool
-	ValueHandle ui.Handle
+	ValueHandle ui.Element
 }
 
 // PluginVarsDraft 维护插件 .mcp.json 连接器卡片内 ${NAME} 变量编辑态。

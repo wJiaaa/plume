@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -37,11 +38,8 @@ func (a *ExternalUIAdapter) OpenTerminal(req stateplugins.TerminalOpenReq) (bool
 		return false, nil
 	}
 	entries := a.slotsByKind(pluginapi.UISlotTerminalOpener, "")
-	if len(entries) == 0 {
-		return false, nil
-	}
 	args, err := marshalRaw(map[string]any{"sessionId": req.SessionID, "cwd": req.CWD, "title": req.Title})
-	if err != nil {
+	if len(entries) == 0 || err != nil {
 		return false, nil
 	}
 	return a.invokeTerminalRPC(entries, "terminal.open", req.SessionID, args)
@@ -54,11 +52,8 @@ func (a *ExternalUIAdapter) RunInTerminal(req stateplugins.TerminalRunReq) (bool
 		return false, nil
 	}
 	entries := a.slotsByKind(pluginapi.UISlotTerminalRunner, "")
-	if len(entries) == 0 {
-		return false, nil
-	}
 	args, err := marshalRaw(map[string]any{"sessionId": req.SessionID, "cwd": req.CWD, "command": req.Command})
-	if err != nil {
+	if len(entries) == 0 || err != nil {
 		return false, nil
 	}
 	return a.invokeTerminalRPC(entries, "terminal.run", req.SessionID, args)
@@ -68,10 +63,7 @@ func (a *ExternalUIAdapter) invokeTerminalRPC(entries []ExternalSlotEntry, metho
 	for _, e := range entries {
 		ctx, cancel := context.WithTimeout(context.Background(), terminalRPCTimeout)
 		resp, rpcErr := a.cfg.Manager.InvokeUIRPCSync(ctx, e.PluginID, pluginapi.UIRPCRequest{
-			SurfaceID: e.Slot.ID,
-			Method:    method,
-			SessionID: sessionID,
-			Args:      args,
+			SurfaceID: e.Slot.ID, Method: method, SessionID: sessionID, Args: args,
 		})
 		cancel()
 		var res struct {
@@ -172,32 +164,17 @@ func (a *ExternalUIAdapter) buildRailMeterItem(surf pluginsurface.Surface) (stat
 			_ = surfaces.SubmitActionForRevision(owner, gen, docID, rev, actID)
 		}
 	}
-	var renderPopover func(c *ui.Context, p theme.Palette)
+	var renderPopover func(p theme.Palette)
 	if a.cfg.Surfaces != nil {
-		surfaces := a.cfg.Surfaces
-		snap := surf
-		renderPopover = func(c *ui.Context, p theme.Palette) {
-			surfaces.BuildPopoverBody(c, p, snap)
-		}
+		surfaces, snap := a.cfg.Surfaces, surf
+		renderPopover = func(p theme.Palette) { surfaces.BuildPopoverBody(p, snap) }
 	}
-
 	return stateplugins.RailMeterItem{
-		ID:            externalSlotKey(surf.Owner, doc.ID),
-		PluginID:      surf.Owner,
-		SlotID:        doc.ID,
-		Title:         firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner),
-		Subtitle:      doc.Subtitle,
-		Badge:         doc.Badge,
-		IconName:      strings.ToLower(strings.TrimSpace(iconName)),
-		Icon:          resolveSlotIcon(iconName),
-		Rings:         rings,
-		Details:       details,
-		Notice:        notice,
-		NoticeTone:    noticeTone,
-		Disabled:      doc.Disabled || len(rings) == 0,
-		Order:         order,
-		OnRefresh:     onRefresh,
-		RenderPopover: renderPopover,
+		ID: externalSlotKey(surf.Owner, doc.ID), PluginID: surf.Owner, SlotID: doc.ID,
+		Title: firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner), Subtitle: doc.Subtitle, Badge: doc.Badge,
+		IconName: strings.ToLower(strings.TrimSpace(iconName)), Icon: resolveSlotIcon(iconName),
+		Rings: rings, Details: details, Notice: notice, NoticeTone: noticeTone,
+		Disabled: doc.Disabled || len(rings) == 0, Order: order, OnRefresh: onRefresh, RenderPopover: renderPopover,
 	}, true
 }
 
@@ -306,8 +283,8 @@ func (a *ExternalUIAdapter) HasRailPageSidebar(pageID string) bool {
 }
 
 // BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染外部插件发布的 page_sidebar 原生轻槽位文档。
-func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.PageSidebarReq) {
-	if c == nil {
+func (a *ExternalUIAdapter) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req stateplugins.PageSidebarReq) {
+	if a == nil || a.cfg.Surfaces == nil {
 		return
 	}
 	entry, ok := a.findPageSidebarSlot(req.PageID)
@@ -316,12 +293,29 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette,
 	}
 	scrollKey := req.KeyPrefix + "ext-page-sidebar-scroll-" + sanitizeSurfaceSegment(req.PageID)
 	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
-	a.cfg.Surfaces.BuildPageSidebarPane(c, p, scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
-		ui.Row(c).FillWidth().Padding(4, 4).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, resolveSlotIcon(entry.Slot.Icon)).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, title).FontSize(13).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine().MinWidth(0)
+	a.cfg.Surfaces.BuildPageSidebarPane(p, scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+			ui.Icon(resolveSlotIcon(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true), s.MinWidth(0))
 		})
-		ui.Text(c, "等待插件推送侧栏内容…").FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).Padding(4, 4)
+		ui.Text("等待插件推送侧栏内容…").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint), s.Padding(4, 4))
+	})
+}
+
+func boxHeightAttr(height float32) s.Attr {
+	if height > 0 {
+		return s.Height(height)
+	}
+	return s.Of(s.Grow(1), s.MinHeight(0))
+}
+
+func surfaceHeightAttr(ver *ui.Signal[uint64], mgr *Manager, surfaceID string, fixedH, fallbackH float32, dynamicH bool) s.Attr {
+	if !dynamicH {
+		return boxHeightAttr(fixedH)
+	}
+	return s.Dynamic(func() s.Attr {
+		_ = ver.Get()
+		return boxHeightAttr(mgr.SurfaceHeight(surfaceID, fallbackH))
 	})
 }
 
@@ -343,22 +337,24 @@ func (a *ExternalUIAdapter) ensureNativeSettingsMounted(slots []ExternalSlotEntr
 }
 
 func (a *ExternalUIAdapter) renderNativeSettingsSection(
-	c *ui.Context, p theme.Palette, pluginID string, nativeSlots []ExternalSlotEntry, nativeDocs []pluginsurface.Surface,
+	p theme.Palette, pluginID string, nativeSlots []ExternalSlotEntry, nativeDocs []pluginsurface.Surface,
 ) {
 	if len(nativeDocs) > 0 && a.cfg.Surfaces != nil {
 		if pluginID != "" {
-			a.cfg.Surfaces.BuildNativeSettings(c, p, pluginID)
+			a.cfg.Surfaces.BuildNativeSettings(p, pluginID)
 		} else {
-			a.cfg.Surfaces.BuildSlot(c, p, uischema.SlotNativeSettings)
+			a.cfg.Surfaces.BuildSlot(p, uischema.SlotNativeSettings)
 		}
 		return
 	}
 	if len(nativeSlots) == 0 {
 		return
 	}
-	ui.Row(c.Key("ext-native-settings-loading-"+pluginID)).FillWidth().Padding(theme.Space10, theme.Space12).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "正在加载原生配置…").FontSize(theme.FontCaption).TextColor(p.InkMuted)
+	ui.Row().Key("ext-native-settings-loading-"+pluginID).Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Radius(p.RCard),
+		s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+	).Children(func() {
+		ui.Text("正在加载原生配置…").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
 	})
 }
 

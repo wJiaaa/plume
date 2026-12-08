@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -62,7 +63,8 @@ func TestPluginConnectorToggleVarsAndMagpieRemainsLocked(t *testing.T) {
 	var savedVars []mcp.VarDraft
 
 	host := HubHost{
-		Reduced: true,
+		Reduced:        true,
+		ConnectorsFunc: func() []stateext.ConnectorItem { return connectors },
 		OnToggleServer: func(serverID string, enabled bool) error {
 			toggledID = serverID
 			toggledVal = enabled
@@ -80,10 +82,9 @@ func TestPluginConnectorToggleVarsAndMagpieRemainsLocked(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.Connectors = connectors
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
 	}, 980, 900)
 	tester.Frame()
 
@@ -119,6 +120,7 @@ func TestPluginConnectorToggleVarsAndMagpieRemainsLocked(t *testing.T) {
 			pv.SetSlotValue(i, "https://enterprise.local")
 		}
 	}
+	SyncHubState(hub)
 	tester.Frame()
 	if err := tester.Click("清除 API_HOST"); err != nil {
 		t.Fatalf("点击清除插件变量失败：%v", err)
@@ -143,6 +145,7 @@ func TestPluginConnectorToggleVarsAndMagpieRemainsLocked(t *testing.T) {
 	if gotToken != "ghp_newtokenvalue1234567890" || gotHost != "" {
 		t.Fatalf("插件变量填写与清除结果不符：token=%q host=%q", gotToken, gotHost)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
@@ -185,7 +188,8 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 	var cancelOAuthID string
 	var savedDrafts []mcp.ServerDraft
 	host := HubHost{
-		Reduced: true,
+		Reduced:        true,
+		ConnectorsFunc: func() []stateext.ConnectorItem { return connectors },
 		OnOAuthLogin: func(string) error {
 			return nil
 		},
@@ -201,10 +205,9 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.Connectors = connectors
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
 	}, 980, 960)
 	tester.Frame()
 
@@ -242,6 +245,7 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 	draft.Dirty = true
 	draft.WasFocused = true
 	draft.FocusField = ""
+	SyncHubState(hub)
 	tester.Frame() // 模拟失焦触发自动保存
 	if len(savedDrafts) != 1 || savedDrafts[0].Name != "My Renamed MCP" || savedDrafts[0].Command != "npx" {
 		t.Fatalf("就地编辑失焦应自动保存最新核心字段：got=%+v", savedDrafts)
@@ -251,6 +255,7 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 	draft.AddVarRow()
 	draft.MarkVarNameChanged(len(draft.Vars)-1, "NEW_VAR")
 	draft.MarkVarValueChanged(len(draft.Vars)-1, "hello")
+	SyncHubState(hub)
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("点击就地编辑保存按钮失败：%v", err)
@@ -259,4 +264,5 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 	if hub.InlineEditFor("srv-custom") != nil || len(savedDrafts) != 2 {
 		t.Fatalf("点击保存后应提交并收起就地编辑区：open=%v saves=%d", hub.InlineEditFor("srv-custom") != nil, len(savedDrafts))
 	}
+	assertCleanExtSignals(t, tester)
 }

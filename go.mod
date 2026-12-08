@@ -6,7 +6,7 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v1.0.0-beta.4
 	github.com/kittors/satin-mygo v0.1.0
 	github.com/wJiaaa/plume/pkg v1.0.0
 	golang.org/x/crypto v0.58.0
@@ -23,7 +23,7 @@ require (
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/hajimehoshi/go-mp3 v0.3.4 // indirect
 	github.com/icza/bitio v1.1.0 // indirect
-	github.com/jfreymuth/oggvorbis v1.0.5 // indirect
+	github.com/jfreymuth/oggvorbis v1.0.6 // indirect
 	github.com/jfreymuth/vorbis v1.0.2 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect
 	github.com/mewkiz/flac v1.0.14 // indirect
@@ -35,3 +35,5 @@ require (
 	go.digitalxero.dev/rpm v0.3.4 // indirect
 	golang.org/x/net v0.60.0 // indirect
 )
+
+replace github.com/kittors/satin-mygo => ../satin-mygo

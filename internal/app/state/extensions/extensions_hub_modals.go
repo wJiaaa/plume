@@ -54,7 +54,7 @@ type SkillEditorState struct {
 	Saving        bool
 	Error         string
 	FocusField    string
-	ContentHandle ui.Handle
+	ContentHandle ui.Element
 }
 
 // Dirty 报告编辑弹窗内容是否相对打开时发生变化。
@@ -78,6 +78,25 @@ func (e *SkillEditorState) Close() {
 	e.Saving = false
 	e.Error = ""
 	e.FocusField = ""
+}
+
+func ensureScroll(dst **ui.ScrollState) *ui.ScrollState {
+	if *dst == nil {
+		*dst = ui.NewScrollState()
+	}
+	return *dst
+}
+
+func resetScroll(dst **ui.ScrollState) {
+	ensureScroll(dst).ScrollTo(0, 0)
+}
+
+// HubScrollState 返回扩展中心主滚动容器的非空滚动状态（首次访问时惰性创建）。
+func (s *HubState) HubScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.HubScroll)
 }
 
 // IsCollectionExpanded 报告指定技能合集在总览页是否展开；默认未设置时展开展示。

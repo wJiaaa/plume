@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -64,12 +65,12 @@ func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-math"}},
 		Views:     map[string]*state.SessionView{"sess-math": view},
 	}
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, nil, c, pal, "", "sess-math", 1, KindReply)
-		ui.Column(c).Width(760).Padding(16).Children(func() {
-			uimd.View(c.Key("rich-md"), md, opts)
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, nil, pal, "", "sess-math", 1, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() {
+			uimd.View(md, opts).Key("rich-md")
 		})
 	}, 840, 900)
 	tt.Frame()
@@ -87,6 +88,7 @@ func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
 	if !tt.HasText("not a valid diagram syntax") {
 		t.Fatalf("损坏的 Mermaid 应退回代码块显示，texts=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
@@ -126,7 +128,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-ui": view},
 	}
 	host := &Host{
-		SendNativeUIMessage: func(_ *ui.Context, _, _, disp, model string) bool {
+		SendNativeUIMessage: func(_, _, disp, model string) bool {
 			gotDisp = disp
 			gotModel = model
 			return true
@@ -136,12 +138,12 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 			savedRaw = append(json.RawMessage(nil), raw...)
 		},
 	}
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, host, c, pal, "", "sess-ui", 2, KindReply)
-		ui.Column(c).Width(760).Padding(16).Children(func() {
-			uimd.View(c.Key("ui-md"), uiMD, opts)
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, host, pal, "", "sess-ui", 2, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() {
+			uimd.View(uiMD, opts).Key("ui-md")
 		})
 	}, 840, 800)
 	tt.Frame()
@@ -155,7 +157,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到「立即部署」按钮")
 	}
-	tt.ClickAt(btnRect.X+btnRect.W/2, btnRect.Y+btnRect.H/2)
+	tt.ClickAt(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
 	tt.Frame()
 
 	if gotDisp != "开始部署到 staging" {
@@ -175,10 +177,12 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 	if err := reg.SetEnabled("plume.native-ui", false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("disable plugin: %v", err)
 	}
+	app.Signals.Notify(kit.DomainPlugins)
 	tt.Frame()
 	if !tt.HasText(`<Card title="部署确认">`) {
 		t.Fatalf("热停用后 ```ui 应退回源码块，texts=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *testing.T) {
@@ -204,23 +208,23 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 		RecordNativeUIDiagnostic: func(_, _, msg string) {
 			diags = append(diags, msg)
 		},
-		SendNativeUIMessage: func(_ *ui.Context, _, _, _, _ string) bool {
+		SendNativeUIMessage: func(_, _, _, _ string) bool {
 			sentCount++
 			return true
 		},
 	}
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(760).Gap(12).Children(func() {
-			optsBad := OptionsForSession(app, host, c, pal, "", "sess-guard", 10, KindReply)
-			uimd.View(c.Key("bad"), badMD, optsBad)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(760), s.Gap(12)).Children(func() {
+			optsBad := OptionsForSession(app, host, pal, "", "sess-guard", 10, KindReply)
+			uimd.View(badMD, optsBad).Key("bad")
 
-			optsStop := OptionsForSession(app, host, c, pal, "", "sess-guard", 11, KindReply)
-			uimd.View(c.Key("stopped"), validMD, optsStop)
+			optsStop := OptionsForSession(app, host, pal, "", "sess-guard", 11, KindReply)
+			uimd.View(validMD, optsStop).Key("stopped")
 
-			optsUser := OptionsForSession(app, host, c, pal, "", "sess-guard", 12, KindBubble)
-			uimd.View(c.Key("user"), validMD, optsUser)
+			optsUser := OptionsForSession(app, host, pal, "", "sess-guard", 12, KindBubble)
+			uimd.View(validMD, optsUser).Key("user")
 		})
 	}, 840, 900)
 	tt.Frame()
@@ -234,12 +238,13 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 	}
 	// 点击已中断回复中的按钮不应触发发送。
 	if r, ok := tt.Find("触发"); ok {
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	if sentCount != 0 {
 		t.Fatalf("中断回复与用户气泡中的按钮严禁触发发送，sentCount=%d", sentCount)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
@@ -293,11 +298,12 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sid}},
 		Views:     map[string]*state.SessionView{sid: view},
 	}
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
-	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, nil, c, pal, "", sid, 1, KindReply)
-		uimd.View(c.Key("reload-md"), view.Messages[0].Text, opts)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, nil, pal, "", sid, 1, KindReply)
+		uimd.View(view.Messages[0].Text, opts).Key("reload-md")
 	}, 800, 400)
+	tt.Frame()
 
 	select {
 	case fn := <-updateCh:
@@ -313,6 +319,7 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 	if got := stAny.(*nativeui.BlockState).Values["env"]; got != "v-204" {
 		t.Fatalf("应从 SQLite 恢复 seq:204:idx:1 的持久化值 v-204，实际=%v", got)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
@@ -322,11 +329,11 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lightPal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
-	darkPal := kit.PlumePalette(true, ui.RGB(51, 156, 255), 0.5)
+	lightPal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	darkPal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
 	midPal := lightPal
 	midPal.DarkMix = 0.5
-	midPal.Ink = ui.RGBA(123, 125, 127, 1)
+	midPal.Ink = s.RGBA(123, 125, 127, 1)
 
 	svgLight := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(lightPal, KindReply))
 	svgDark := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindReply))
@@ -370,15 +377,17 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 			seenKeys[blockKey]++
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, host, c, lightPal, "", "s-diag", msg.Id, KindReply)
-		uimd.View(c.Key("diag-dedup"), msg.Text, opts)
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, host, lightPal, "", "s-diag", msg.Id, KindReply)
+		uimd.View(msg.Text, opts).Key("diag-dedup")
 	}, 720, 320)
 	tt.Frame()
 	msg.Seq = 9
+	app.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 
 	if len(seenKeys) != 1 || seenKeys["msg:77:idx:1"] == 0 {
 		t.Fatalf("Seq 回填前后坏块诊断键必须稳定归一化为 msg:77:idx:1，实际 keys=%v", seenKeys)
 	}
+	assertCleanReactive(t, tt)
 }

@@ -3,6 +3,7 @@ package pluginsurface
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
@@ -16,18 +17,18 @@ func TestShortcutRecorderHelpers(t *testing.T) {
 	if got := formatShortcutDisplay("CmdOrCtrl+Shift+S", "windows"); got != "Ctrl+Shift+S" {
 		t.Fatalf("windows CmdOrCtrl+Shift+S = %q, want Ctrl+Shift+S", got)
 	}
-	if got := recordAcceleratorFromEvent(ui.InputEvent{
-		Kind: ui.InputKeyDown, PhysicalKey: ui.KeyA, Mods: ui.Alt,
+	if got := recordAcceleratorFromEvent(ui.KeyEvent{
+		Physical: ui.KeyA, Mods: ui.Alt,
 	}); got != "Alt+A" {
 		t.Fatalf("recordAcceleratorFromEvent(Alt+A) = %q, want Alt+A", got)
 	}
-	if got := recordAcceleratorFromEvent(ui.InputEvent{
-		Kind: ui.InputKeyDown, PhysicalKey: ui.KeyA, Mods: 0,
+	if got := recordAcceleratorFromEvent(ui.KeyEvent{
+		Physical: ui.KeyA, Mods: 0,
 	}); got != "" {
 		t.Fatalf("plain key without modifier should be ignored, got %q", got)
 	}
-	if got := recordAcceleratorFromEvent(ui.InputEvent{
-		Kind: ui.InputKeyDown, PhysicalKey: ui.KeyF6, Mods: 0,
+	if got := recordAcceleratorFromEvent(ui.KeyEvent{
+		Physical: ui.KeyF6, Mods: 0,
 	}); got != "F6" {
 		t.Fatalf("function key F6 = %q, want F6", got)
 	}
@@ -51,9 +52,9 @@ func TestIconOnlyComposerItemVisibilityAndGesture(t *testing.T) {
 	}})
 
 	var rendered bool
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := testPalette(c.Theme().Dark)
-		rendered = st.BuildSlot(c, p, uischema.SlotComposerItem)
+	tester := ui.NewTester(func() {
+		p := testPalette(false)
+		rendered = st.BuildSlot(p, uischema.SlotComposerItem)
 	}, 320, 64)
 	tester.Frame()
 	if !rendered {
@@ -78,11 +79,13 @@ func TestIconOnlyComposerItemVisibilityAndGesture(t *testing.T) {
 			Disabled:      true,
 		},
 	}})
-	rendered = true
 	tester.Frame()
-	if rendered {
-		t.Fatalf("expected disabled icon-only composer_item to stay hidden")
+	for _, node := range tester.AccessAll() {
+		if node.Role == ui.RoleButton {
+			t.Fatalf("expected disabled icon-only composer_item to stay hidden, got button %+v", node)
+		}
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestNativeSettingsShortcutSubmitOnChangeAndActionRow(t *testing.T) {
@@ -125,11 +128,12 @@ func TestNativeSettingsShortcutSubmitOnChangeAndActionRow(t *testing.T) {
 		Owner: "com.plumeai.screenshot", OwnerName: "截屏", Generation: "g1", Revision: 3, Document: doc,
 	}})
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := testPalette(c.Theme().Dark)
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("root")).Fill().Children(func() {
-			if !st.BuildNativeSettings(c, p, "com.plumeai.screenshot") {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		p := testPalette(false)
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			if !st.BuildNativeSettings(p, "com.plumeai.screenshot") {
 				t.Errorf("expected BuildNativeSettings to render")
 			}
 		})
@@ -146,10 +150,10 @@ func TestNativeSettingsShortcutSubmitOnChangeAndActionRow(t *testing.T) {
 
 	// 验证 NodeShortcut 已进入草稿并支持 SubmitOnChange 提交。
 	draft := st.drafts[draftKey("com.plumeai.screenshot", "settings")]
-	if draft == nil || draft.textValues["shortcut"] == nil || *draft.textValues["shortcut"] != "Alt+A" {
+	if draft == nil || draft.textValues["shortcut"] == nil || draft.textValues["shortcut"].Peek() != "Alt+A" {
 		t.Fatalf("shortcut draft not initialized: %+v", draft)
 	}
-	*draft.textValues["shortcut"] = "CmdOrCtrl+Shift+4"
+	draft.textValues["shortcut"].Set("CmdOrCtrl+Shift+4")
 	if err := st.SubmitAction("com.plumeai.screenshot", "settings", "shortcut"); err != nil {
 		t.Fatalf("SubmitAction(shortcut) failed: %v", err)
 	}
@@ -162,6 +166,7 @@ func TestNativeSettingsShortcutSubmitOnChangeAndActionRow(t *testing.T) {
 	if err := tester.Click("保存与动作"); err != nil {
 		t.Fatalf("switch tab failed: %v", err)
 	}
+	tester.Frame()
 	if !tester.HasText("保存位置") || !tester.HasText("/Users/demo/Pictures") {
 		t.Fatalf("missing action row texts: %q", tester.Texts())
 	}
@@ -172,4 +177,5 @@ func TestNativeSettingsShortcutSubmitOnChangeAndActionRow(t *testing.T) {
 	if last.ActionID != "pick_dir" || last.GestureToken == "" {
 		t.Fatalf("expected pick_dir with gestureToken, got %+v", last)
 	}
+	assertCleanReactive(t, tester)
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -173,7 +174,7 @@ func TestCollectAttentionAndHasAnyVisibleContent(t *testing.T) {
 
 func TestCardSurfaceColorAndStateReset(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
+		p := theme.Compute(dark, s.Hex("#339cff"), 0.6)
 		got := CardSurfaceColor(p)
 		want := p.Float.Mix(p.Shell, 0.45)
 		if got != want {
@@ -181,15 +182,30 @@ func TestCardSurfaceColorAndStateReset(t *testing.T) {
 		}
 	}
 
+	bodyScroll := ui.NewScrollState()
+	branchScroll := ui.NewScrollState()
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(200), s.Height(100)).Children(func() {
+			ui.ScrollView().TrackScroll(bodyScroll).Style(s.Width(100), s.Height(100)).Children(func() {
+				ui.Box().Style(s.Width(100), s.Height(600))
+			})
+			ui.ScrollView().TrackScroll(branchScroll).Style(s.Width(100), s.Height(100)).Children(func() {
+				ui.Box().Style(s.Width(100), s.Height(600))
+			})
+		})
+	}, 200, 100)
+	bodyScroll.ScrollTo(0, 120)
+	branchScroll.ScrollTo(0, 44)
+	tt.Frame()
 	st := &State{
 		ActiveSessionID: "sess-1",
 		ActiveCWD:       "/repo/a",
-		BodyScroll:      ui.ScrollState{Y: 120},
+		BodyScroll:      bodyScroll,
 		SectionsMenu:    true,
 		OpenInMenu:      true,
 		BranchMenu:      true,
 		BranchQuery:     "feat",
-		BranchScroll:    ui.ScrollState{Y: 44},
+		BranchScroll:    branchScroll,
 		GitActionsMenu:  true,
 		AllReferences:   true,
 		GitWork: GitWorkState{
@@ -206,25 +222,28 @@ func TestCardSurfaceColorAndStateReset(t *testing.T) {
 
 	// 同会话同目录调用应幂等保留全部状态。
 	st.ResetForSession("sess-1", "/repo/a")
-	if !st.HasOpenMenu() || st.BodyScroll.Y != 120 || !st.AllReferences || st.GitWork.InlineSuccess != "已推送" {
+	tt.Frame()
+	if !st.HasOpenMenu() || st.BodyScroll.Y() != 120 || !st.AllReferences || st.GitWork.InlineSuccess != "已推送" {
 		t.Fatalf("同会话同目录 ResetForSession 不应清态: %+v", st)
 	}
 
 	// 仅切目录：清理 Git 瞬态、分支搜索与目录相关菜单，保留 BodyScroll 与 AllReferences。
 	st.ResetForSession("sess-1", "/repo/b")
-	if st.OpenInMenu || st.BranchMenu || st.GitActionsMenu || st.BranchQuery != "" || st.BranchScroll.Y != 0 {
+	tt.Frame()
+	if st.OpenInMenu || st.BranchMenu || st.GitActionsMenu || st.BranchQuery != "" || st.BranchScroll.Y() != 0 {
 		t.Fatalf("切换目录后应关闭目录关联菜单与分支搜索: %+v", st)
 	}
 	if st.GitWork.InlineSuccess != "" || st.GitWork.CommitOpen || st.GitWork.ConfirmDefault != nil {
 		t.Fatalf("切换目录后应清理 GitWork 瞬态: %+v", st.GitWork)
 	}
-	if !st.SectionsMenu || st.BodyScroll.Y != 120 || !st.AllReferences {
+	if !st.SectionsMenu || st.BodyScroll.Y() != 120 || !st.AllReferences {
 		t.Fatalf("同会话仅切目录不应误重置主体滚动或引用展开态")
 	}
 
 	// 切换会话：关闭全部菜单并重置主体滚动与引用展开态。
 	st.ResetForSession("sess-2", "/repo/b")
-	if st.HasOpenMenu() || st.BodyScroll.Y != 0 || st.AllReferences {
+	tt.Frame()
+	if st.HasOpenMenu() || st.BodyScroll.Y() != 0 || st.AllReferences {
 		t.Fatalf("切换会话后应重置全部菜单、滚动与引用展开: %+v", st)
 	}
 	if st.ActiveSessionID != "sess-2" || st.ActiveCWD != "/repo/b" {

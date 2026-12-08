@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"plume/internal/app/state/kit"
 	"runtime"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -42,11 +42,15 @@ var markdownExecutableExtensions = map[string]map[string]bool{
 	"linux": {".desktop": true, ".appimage": true, ".run": true},
 }
 
-func (a *view) openMarkdownFile(c *ui.Context, ref state.WorkspaceFileRef) {
-	a.openMarkdownFileFor(c, ref, false)
+func activeUICtx(captured *ui.Context) *ui.Context {
+	return captured
 }
 
-func (a *view) openMarkdownFileFor(c *ui.Context, ref state.WorkspaceFileRef, fromPopout bool) {
+func (a *view) openMarkdownFile(ref state.WorkspaceFileRef) {
+	a.openMarkdownFileFor(ref, false)
+}
+
+func (a *view) openMarkdownFileFor(ref state.WorkspaceFileRef, fromPopout bool) {
 	canon := workspace.Canonical(ref.AbsPath)
 	if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.DataDir, canon) {
 		return
@@ -60,9 +64,11 @@ func (a *view) openMarkdownFileFor(c *ui.Context, ref state.WorkspaceFileRef, fr
 		a.openMarkdownPathDefault(ref.AbsPath)
 		return
 	}
-	a.host.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
+	if a.host.OpenFilePreviewAtLine != nil {
+		a.host.OpenFilePreviewAtLine(ref.AbsPath, ref.Line)
+	}
 	if fromPopout {
-		if a.RT.HasDispatch() {
+		if a.RT != nil && a.RT.HasDispatch() {
 			a.RT.Dispatch(func() {})
 		}
 		if a.Host.FocusMainWindow != nil {
@@ -71,48 +77,51 @@ func (a *view) openMarkdownFileFor(c *ui.Context, ref state.WorkspaceFileRef, fr
 	}
 }
 
-func (a *view) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages, services ui.Services) {
-	fromPopout := state.WindowPopout(c) != nil
+func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages, ctx *ui.Context) {
+	fromPopout := a.WindowPopout() != nil
 	if len(ref.Choices) > 1 {
 		menu.Submenu(msgs.MdContextOpenInFiles(), func(sub *ui.Menu) {
 			for _, choice := range ref.Choices {
 				choice := choice
 				label := markdownChoiceLabel(ref, choice)
-				if sub.Item(label).ID(choice.AbsPath).Chosen() {
-					a.openMarkdownFileFor(c, ref.WithChoice(choice), fromPopout)
-				}
+				sub.Item(label).ID(choice.AbsPath).OnClick(func() {
+					a.openMarkdownFileFor(ref.WithChoice(choice), fromPopout)
+				})
 			}
 		})
 		menu.Separator()
-		if menu.Item(msgs.MdContextCopyRelPath()).Chosen() {
-			a.copyMarkdownText(services, markdown.FormatPathWithLine(ref.Written, ref.Line, ref.EndLine), msgs)
-		}
+		menu.Item(msgs.MdContextCopyRelPath()).OnClick(func() {
+			a.copyMarkdownText(ctx, markdown.FormatPathWithLine(ref.Written, ref.Line, ref.EndLine), msgs)
+		})
 		menu.Separator()
 		menu.EditItems()
 		return
 	}
 	if ref.IsDir {
-		if !filelink.IsAppBundlePath(ref.AbsPath) && menu.Item(msgs.MdContextOpen()).Chosen() {
-			a.openMarkdownPathDefault(ref.AbsPath)
+		if !filelink.IsAppBundlePath(ref.AbsPath) {
+			menu.Item(msgs.MdContextOpen()).OnClick(func() {
+				a.openMarkdownPathDefault(ref.AbsPath)
+			})
 		}
 	} else {
-		if menu.Item(msgs.MdContextOpenInFiles()).Chosen() {
-			a.openMarkdownFileFor(c, ref, fromPopout)
-		}
+		menu.Item(msgs.MdContextOpenInFiles()).OnClick(func() {
+			a.openMarkdownFileFor(ref, fromPopout)
+		})
 		if !filelink.IsAppBundlePath(ref.AbsPath) {
 			if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
-				item := menu.Item(msgs.MdContextOpenInEditor(prefEd.Name))
-				if prefEd.MenuIcon != nil {
-					item.Icon(prefEd.MenuIcon)
+				ed := prefEd
+				item := menu.Item(msgs.MdContextOpenInEditor(ed.Name))
+				if ed.MenuIcon != nil {
+					item.Icon(ed.MenuIcon)
 				}
-				if item.Chosen() {
-					if err := kit.OpenPathInEditor(prefEd, ref.AbsPath, ref.Line); err != nil {
+				item.OnClick(func() {
+					if err := kit.OpenPathInEditor(ed, ref.AbsPath, ref.Line); err != nil {
 						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 					}
-				}
+				})
 			}
 			defaultLabel := msgs.MdContextOpenDefault()
-			if name := filelink.MarkdownDefaultAppName("file://"+filepath.ToSlash(ref.AbsPath), services); name != "" {
+			if name := filelink.MarkdownDefaultAppName("file://"+filepath.ToSlash(ref.AbsPath), ctx); name != "" {
 				defaultLabel = fmt.Sprintf("%s（%s）", defaultLabel, name)
 			}
 			editors := kit.DetectInstalledEditors()
@@ -124,32 +133,34 @@ func (a *view) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref state.Wor
 						if editorChoice.MenuIcon != nil {
 							item.Icon(editorChoice.MenuIcon)
 						}
-						if item.Chosen() {
+						item.OnClick(func() {
 							if err := kit.OpenPathInEditor(editorChoice, ref.AbsPath, ref.Line); err != nil {
 								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 							}
-						}
+						})
 					}
 					sub.Separator()
-					if sub.Item(defaultLabel).Chosen() {
+					sub.Item(defaultLabel).OnClick(func() {
 						a.openMarkdownPathDefault(ref.AbsPath)
-					}
+					})
 				})
-			} else if menu.Item(defaultLabel).Chosen() {
-				a.openMarkdownPathDefault(ref.AbsPath)
+			} else {
+				menu.Item(defaultLabel).OnClick(func() {
+					a.openMarkdownPathDefault(ref.AbsPath)
+				})
 			}
 		}
 	}
-	if menu.Item(msgs.SettingsRevealInFinder()).Chosen() {
+	menu.Item(msgs.SettingsRevealInFinder()).OnClick(func() {
 		mygo.Shell.ShowItemInFolder(ref.AbsPath)
-	}
+	})
 	menu.Separator()
-	if menu.Item(msgs.MdContextCopyRelPath()).Chosen() {
-		a.copyMarkdownText(services, markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine), msgs)
-	}
-	if menu.Item(msgs.MdContextCopyAbsPath()).Chosen() {
-		a.copyMarkdownText(services, markdown.FormatPathWithLine(ref.AbsPath, ref.Line, ref.EndLine), msgs)
-	}
+	menu.Item(msgs.MdContextCopyRelPath()).OnClick(func() {
+		a.copyMarkdownText(ctx, markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine), msgs)
+	})
+	menu.Item(msgs.MdContextCopyAbsPath()).OnClick(func() {
+		a.copyMarkdownText(ctx, markdown.FormatPathWithLine(ref.AbsPath, ref.Line, ref.EndLine), msgs)
+	})
 	menu.Separator()
 	menu.EditItems()
 }
@@ -163,28 +174,36 @@ func markdownChoiceLabel(ref state.WorkspaceFileRef, choice state.WorkspacePathM
 	return dir
 }
 
-func (a *view) copyMarkdownText(services ui.Services, text string, msgs locales.Messages) {
-	services.WriteClipboard(text)
+func (a *view) copyMarkdownText(ctx *ui.Context, text string, msgs locales.Messages) {
+	if c := activeUICtx(ctx); c != nil {
+		c.WriteClipboard(text)
+	}
 	a.PushToast(ui.Toast{Title: msgs.SettingsModelsCopiedPathToast(), Type: "success"})
 }
 
 func (a *view) openMarkdownPathDefault(path string) {
+	apply := func(reveal bool, err error) {
+		if err != nil {
+			a.PushToast(ui.Toast{Title: fmt.Sprintf("%s：%v", locales.PreviewOpenFailedTitle(), err), Type: "error"})
+			return
+		}
+		if reveal {
+			mygo.Shell.ShowItemInFolder(path)
+			return
+		}
+		if err := mygo.Shell.OpenPath(path); err != nil {
+			a.PushToast(ui.Toast{Title: fmt.Sprintf("%s：%v", locales.PreviewOpenFailedTitle(), err), Type: "error"})
+		}
+	}
+	if a.RT == nil || !a.RT.HasDispatch() {
+		reveal, err := markdownPathNeedsReveal(path, runtime.GOOS)
+		apply(reveal, err)
+		return
+	}
 	update := a.RT.Dispatch
 	go func() {
 		reveal, err := markdownPathNeedsReveal(path, runtime.GOOS)
-		update(func() {
-			if err != nil {
-				a.PushToast(ui.Toast{Title: fmt.Sprintf("%s：%v", locales.PreviewOpenFailedTitle(), err), Type: "error"})
-				return
-			}
-			if reveal {
-				mygo.Shell.ShowItemInFolder(path)
-				return
-			}
-			if err := mygo.Shell.OpenPath(path); err != nil {
-				a.PushToast(ui.Toast{Title: fmt.Sprintf("%s：%v", locales.PreviewOpenFailedTitle(), err), Type: "error"})
-			}
-		})
+		update(func() { apply(reveal, err) })
 	}()
 }
 
@@ -231,25 +250,27 @@ func markdownPathRunsProgram(path string, info os.FileInfo, platform string) boo
 	return markdownExecutableExtensions["all"][ext] || markdownExecutableExtensions[platform][ext]
 }
 
-// bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/msgs/svc 挂接 OnLink 与 LinkMenu，
+// bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/msgs/ctx 挂接 OnLink 与 LinkMenu，
 // 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段。
-func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, cwd, sessionID, paneID string, msgs locales.Messages, svc ui.Services) {
+func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, paneID string, msgs locales.Messages, fallbackCtx *ui.Context) {
 	popoutPaneID := ""
 	if a.IsPopoutPaneID(paneID) {
 		popoutPaneID = paneID
 	} else {
-		popoutPaneID = state.WindowPopoutPaneID(c)
+		popoutPaneID = a.WindowPopoutPaneID()
 	}
 	fromPopout := popoutPaneID != ""
 	opts.OnLink = func(dest string) {
+		ctx := activeUICtx(fallbackCtx)
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
-			filelink.HandleMarkdownLinkClickFor(a.App, a.host.FileLink, c, dest, cwd, sessionID)
+			filelink.HandleMarkdownLinkClickFor(a.App, a.host.FileLink, dest, cwd, sessionID)
 			if fromPopout && a.Overlays.FileCandidatesMenu != nil {
 				a.Overlays.FileCandidatesMenu.PaneID = popoutPaneID
+				a.Signals.Notify(kit.DomainOverlays)
 			}
 			return
 		}
-		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
+		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, ctx)
 		if !ref.Ok {
 			// 点击为低频交互：若后台工作区索引尚未扫完，回落到同步安全路径校验，避免点击落空。
 			ref = filelink.ParseWorkspaceFileRefForSession(a.App, a.host.FileLink, cwd, sessionID, dest, false)
@@ -268,12 +289,13 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 						Line:       ref.Line,
 						Candidates: safe,
 					}
+					a.Signals.Notify(kit.DomainOverlays)
 					return
 				}
 				a.PushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.Choices)), Type: "warning"})
 				return
 			}
-			a.openMarkdownFileFor(c, ref, fromPopout)
+			a.openMarkdownFileFor(ref, fromPopout)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
@@ -282,37 +304,40 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 				if err := a.host.OpenURL(dest, sessionID, a.Overlays.ShiftHeld); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				}
-			} else {
-				svc.OpenURL(dest)
+			} else if ctx != nil {
+				ctx.OpenURL(dest)
 			}
 		}
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
+		ctx := activeUICtx(fallbackCtx)
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
-			filelink.BuildMarkdownLinkContextMenuFor(a.App, a.host.FileLink, c, m, dest, cwd, sessionID)
+			filelink.BuildMarkdownLinkContextMenuFor(a.App, a.host.FileLink, m, dest, cwd, sessionID)
 			return
 		}
-		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
+		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, ctx)
 		if !ref.Ok {
 			ref = filelink.ParseWorkspaceFileRefForSession(a.App, a.host.FileLink, cwd, sessionID, dest, false)
 		}
 		if ref.Ok {
-			a.buildMarkdownFileMenu(c, m, ref, msgs, svc)
+			a.buildMarkdownFileMenu(m, ref, msgs, ctx)
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			browserLabel := msgs.MdContextOpenBrowser()
-			if name := filelink.MarkdownDefaultAppName(dest, svc); name != "" {
+			if name := filelink.MarkdownDefaultAppName(dest, ctx); name != "" {
 				browserLabel = msgs.MdContextOpenInBrowserName(name)
 			} else if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
 				browserLabel = msgs.MdContextOpenInBrowserName(bn)
 			}
-			if m.Item(browserLabel).Chosen() {
-				svc.OpenURL(dest)
-			}
-			if m.Item(msgs.MdContextCopyLink()).Chosen() {
-				a.copyMarkdownText(svc, dest, msgs)
-			}
+			m.Item(browserLabel).OnClick(func() {
+				if ctx != nil {
+					ctx.OpenURL(dest)
+				}
+			})
+			m.Item(msgs.MdContextCopyLink()).OnClick(func() {
+				a.copyMarkdownText(ctx, dest, msgs)
+			})
 			m.Separator()
 		}
 		m.EditItems()

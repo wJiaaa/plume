@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -38,7 +39,7 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	}
 
 	msg := locales.In("zh-Hans")
-	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	pal.Reduced = true
 
 	acct, err := p.Service().VerifyAndSaveAccount(context.Background(), domain.AccountDraft{
@@ -68,9 +69,9 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	p.Service().RefreshAll(context.Background())
 
 	// 1. 验证 BuildRailPage 不再自绘二级左侧列表栏（零重复搜索框/三态筛选按钮）
-	stageOnly := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		p.BuildRailPage(c, pal, msg, domain.RailPageID, 960, 720)
+	stageOnly := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		p.BuildRailPage(pal, msg, domain.RailPageID, 960, 720)
 	}, 960, 720)
 	stageOnly.Frame()
 	if stageOnly.HasText(msg.PrSearchPlaceholder()) || stageOnly.HasText(msg.PrFilterReviewing()) {
@@ -78,9 +79,9 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	}
 
 	// 2. 单独渲染左侧自定义主侧栏，精确验证三态筛选、分组折叠/展开、悬停外链按钮与搜索过滤
-	sideTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.WindowBg)
-		p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
+	sideTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.WindowBg))
+		p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
 			PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 		})
 	}, 248, 720)
@@ -123,7 +124,7 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到 PR 行 Add sidebar，texts=%q", sideTester.Texts())
 	}
-	sideTester.Move(rowRect.X+20, rowRect.Y+rowRect.H/2)
+	sideTester.MoveTo(ui.Point{X: rowRect.X + 20, Y: rowRect.Y + rowRect.H/2})
 	sideTester.Frame()
 	if err := sideTester.Click(msg.PrOpenExternal()); err != nil {
 		t.Fatalf("悬停 PR 行后点击外部链接按钮失败: %v", err)
@@ -133,14 +134,15 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	}
 
 	// 搜索过滤命中与无命中空态
-	p.filterQuery = "deadlock"
+	p.setFilterQuery("deadlock")
 	sideTester.Frame()
 	if !sideTester.HasText("Fix deadlock") || sideTester.HasText("Add sidebar") {
 		t.Fatalf("搜索过滤 deadlock 结果不符，texts=%q", sideTester.Texts())
 	}
-	p.filterQuery = "non-existent-pr-xyz"
+	p.setFilterQuery("non-existent-pr-xyz")
 	sideTester.Frame()
 	if !sideTester.HasText(msg.PrEmptyListTitle()) {
 		t.Fatalf("无命中搜索应展示空态提示，texts=%q", sideTester.Texts())
 	}
+	assertCleanPRSignals(t, sideTester)
 }

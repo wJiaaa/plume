@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -230,6 +231,19 @@ func newUIHarness(t *testing.T) *uiHarness {
 	return h
 }
 
+func assertCleanScheduledSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
+
 func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	h := newUIHarness(t)
 
@@ -239,10 +253,10 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 		t.Fatalf("unexpected RailPages spec: %+v", pages)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	tester := ui.NewTester(func() {
+		pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		pal.Reduced = true
-		h.plugin.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 900, 720)
+		h.plugin.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 900, 720)
 	}, 900, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -432,6 +446,7 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	if len(h.plugin.Store().List()) != 0 || !tester.HasText("还没有安排任务。") {
 		t.Fatalf("expected empty list after confirming delete, tasks=%d texts=%q", len(h.plugin.Store().List()), tester.Texts())
 	}
+	assertCleanScheduledSignals(t, tester)
 }
 
 func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
@@ -484,21 +499,26 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	if pages := h.reg.RailPages(zh); len(pages) != 1 || pages[0].BadgeCount != 2 {
 		t.Fatalf("expected RailPage BadgeCount=2, got %+v", pages)
 	}
-	notifs := h.reg.NotificationItems(theme.Compute(false, ui.Hex("#339cff"), 0.6), zh)
+	notifs := h.reg.NotificationItems(theme.Compute(false, s.Hex("#339cff"), 0.6), zh)
 	if len(notifs) != 2 || !notifs[0].Unread || !notifs[1].Unread {
 		t.Fatalf("expected 2 unread notification items, got %+v", notifs)
 	}
 
 	// 2. 渲染主输入框上方 ScheduledAlert（单行折叠条：另有 1 个 + 查看 + 知道了），验证子会话不渲染与亮暗主题切换。
-	dark := false
-	isChild := false
-	alertTester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		pal.Reduced = true
-		ui.Column(c.Key("alert-root")).Fill().Padding(12).Background(pal.Shell).Children(func() {
-			h.reg.BuildComposerAbove(c, pal, zh, stateplugins.ComposerAboveReq{
-				SessionID: "s-main",
-				IsChild:   isChild,
+	darkSig := ui.NewSignal(false)
+	isChildSig := ui.NewSignal(false)
+	alertTester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			pal.Reduced = true
+			isChild := isChildSig.Get()
+			ui.Column().Key("alert-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
+			).Children(func() {
+				h.reg.BuildComposerAbove(pal, zh, stateplugins.ComposerAboveReq{
+					SessionID: "s-main",
+					IsChild:   isChild,
+				})
 			})
 		})
 	}, 720, 180)
@@ -514,24 +534,24 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 		t.Fatalf("ScheduledAlert missing dismiss icon button 知道了")
 	}
 	lightImg := alertTester.Image()
-	dark = true
+	darkSig.Set(true)
 	alertTester.SetDark(true)
 	alertTester.Frame()
 	if lightImg.RGBAAt(4, 4) == alertTester.Image().RGBAAt(4, 4) {
 		t.Fatal("expected dark mode background pixel to differ from light mode")
 	}
-	isChild = true
+	isChildSig.Set(true)
 	alertTester.Frame()
 	if alertTester.HasText("查看") {
 		t.Fatal("ScheduledAlert must not render in child sessions")
 	}
-	isChild = false
+	isChildSig.Set(false)
 	alertTester.Frame()
 
 	// 点击通知条目：有会话 ID 跳失败会话，无会话 ID 跳定时任务页。
 	h.app.Overlays.NotifyMenuOpen = true
 	for _, n := range notifs {
-		n.OnClick(nil)
+		n.OnClick()
 	}
 	if h.app.Overlays.NotifyMenuOpen {
 		t.Fatal("clicking notification item should close NotifyMenuOpen")
@@ -582,15 +602,15 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	}
 
 	// 3. 校验 Cmd+K（无斜杠命令、无全局快捷键）与设置页快捷打开。
-	if len(h.reg.SlashCommands(zh)) != 0 || h.reg.HandleGlobalShortcut(nil, "s-main") {
+	if len(h.reg.SlashCommands(zh)) != 0 || h.reg.HandleGlobalShortcut("s-main") {
 		t.Fatal("scheduled plugin must not register slash commands or global shortcuts")
 	}
 	cmdkEN := h.reg.CmdKEntries("s-main", en)
 	if len(cmdkEN) != 2 || cmdkEN[0].Title != "Scheduled Tasks" || cmdkEN[1].Title != "Check Scheduled Tasks Now" {
 		t.Fatalf("unexpected EN Cmd+K entries: %+v", cmdkEN)
 	}
-	cmdkEN[0].Run(nil)
-	cmdkEN[1].Run(nil)
+	cmdkEN[0].Run()
+	cmdkEN[1].Run()
 	if len(h.openedRail) != 3 {
 		t.Fatalf("Cmd+K open page should invoke OpenScheduledPage, got %v", h.openedRail)
 	}
@@ -600,11 +620,13 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 
 	// 设置页统计、策略说明与「打开定时任务页」按钮。
 	h.app.Settings.SettingsOpen = true
-	settingsTester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	settingsTester := ui.NewTester(func() {
+		pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		pal.Reduced = true
-		ui.Column(c.Key("sched-set-root")).Fill().Padding(12).Background(pal.Shell).Children(func() {
-			h.plugin.BuildSettingsBody(c, pal, zh)
+		ui.Column().Key("sched-set-root").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
+		).Children(func() {
+			h.plugin.BuildSettingsBody(pal, zh)
 		})
 	}, 640, 260)
 	settingsTester.SetLocale("zh-Hans")
@@ -620,6 +642,8 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	if h.app.Settings.SettingsOpen || len(h.openedRail) != 4 {
 		t.Fatalf("settings quick open should close settings and open rail page: open=%v rail=%v", h.app.Settings.SettingsOpen, h.openedRail)
 	}
+	assertCleanScheduledSignals(t, alertTester)
+	assertCleanScheduledSignals(t, settingsTester)
 }
 
 func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
@@ -651,14 +675,16 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 	}
 
 	// 明暗双主题 + 中英文渲染定时任务页。
-	dark := false
-	loc := "zh-Hans"
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		pal.Reduced = true
-		h.plugin.BuildRailPage(c, pal, locales.In(loc), domain.RailPageID, 900, 620)
+	darkSig := ui.NewSignal(false)
+	locSig := ui.NewSignal("zh-Hans")
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			pal.Reduced = true
+			h.plugin.BuildRailPage(pal, locales.In(locSig.Get()), domain.RailPageID, 900, 620)
+		})
 	}, 900, 620)
-	tester.SetLocale(loc)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if h.plugin.UnseenFailureCount() != 0 {
@@ -669,10 +695,10 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 	}
 
 	lightImg := tester.Image()
-	dark = true
-	loc = "en"
 	tester.SetDark(true)
 	tester.SetLocale("en")
+	darkSig.Set(true)
+	locSig.Set("en")
 	tester.Frame()
 	if lightImg.RGBAAt(4, 4) == tester.Image().RGBAAt(4, 4) {
 		t.Fatal("scheduled page dark theme background must differ from light theme")
@@ -683,6 +709,7 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 	if _, found := tester.Find("New"); !found {
 		t.Fatal("English scheduled page missing New button")
 	}
+	assertCleanScheduledSignals(t, tester)
 
 	// 会话删除事件应清理失效 LastSessionID。
 	h.reg.PublishEvent(stateplugins.SessionEvent{
@@ -728,7 +755,16 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 		t.Fatalf("re-enabled plugin must restore persisted tasks, got %d", len(h.plugin.Store().List()))
 	}
 
-	// 并发安全验证（-race）。
+	// 并发安全验证（-race）：绑定单线程串行 UI 队列模拟真机 Window.Update，确保后台多协程触发 OnSessionEvent 时 UI 信号始终在唯一 UI 线程更新。
+	uiCh := make(chan func(), 256)
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for fn := range uiCh {
+			fn()
+		}
+	}()
+	h.app.RT.BindDispatch(func(fn func()) { uiCh <- fn })
 	var wg sync.WaitGroup
 	zh := locales.In("zh-Hans")
 	for i := 0; i < 4; i++ {
@@ -745,6 +781,9 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	h.app.RT.BindDispatch(func(fn func()) {})
+	close(uiCh)
+	<-uiDone
 }
 
 func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
@@ -840,16 +879,17 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 		Req:      agent.ApprovalRequest{SessionID: sid, ToolName: "ask_user", Title: "请确认发布环境"},
 		HumanReq: &workflow.HumanRequest{SessionID: sid},
 	})
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 760, 640)
+		h.plugin.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 760, 640)
 	}, 760, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	if !tester.HasText("等待你处理") {
 		t.Fatalf("scheduled card must display waiting-on-you indicator, texts=%q", tester.Texts())
 	}
+	assertCleanScheduledSignals(t, tester)
 }
 
 func TestScheduledDeactivateDuringIsSessionRunningNoDeadlock(t *testing.T) {
@@ -917,27 +957,29 @@ func saveOptionalShot(t *testing.T, name string, img image.Image) {
 
 func TestScheduledVisualParitySnapshotsAndStates(t *testing.T) {
 	h := newUIHarness(t)
-	loc := "zh-Hans"
-	dark := false
+	locSig := ui.NewSignal("zh-Hans")
+	darkSig := ui.NewSignal(false)
 	w, ht := float32(1060), float32(760)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, theme.AccentBlue, 0.5)
-		pal.Reduced = true
-		h.plugin.BuildRailPage(c, pal, locales.In(loc), domain.RailPageID, w, ht)
-	}, int(w), int(ht))
-	tester.SetLocale(loc)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
+			pal.Reduced = true
+			h.plugin.BuildRailPage(pal, locales.In(locSig.Get()), domain.RailPageID, w, ht)
+		})
+	}, w, ht)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	saveOptionalShot(t, "01-empty-light-zh.png", tester.Image())
 
-	dark = true
 	tester.SetDark(true)
+	darkSig.Set(true)
 	tester.Frame()
 	saveOptionalShot(t, "02-empty-dark-zh.png", tester.Image())
 
 	// 构造覆盖全部状态的卡片：已停用每日任务、运行中每隔任务、等待处理任务、失败任务与刚新建高亮卡片。
-	dark = false
 	tester.SetDark(false)
+	darkSig.Set(false)
 	st := h.plugin.Store()
 	_, _ = st.Create(domain.Task{
 		ID:        "t-daily-paused",
@@ -995,57 +1037,66 @@ func TestScheduledVisualParitySnapshotsAndStates(t *testing.T) {
 	_ = ran
 
 	h.plugin.focusTaskID = tFail.ID
+	h.plugin.notifyUI()
 	tester.Frame()
 	if h.plugin.litTaskID != tFail.ID {
 		t.Fatalf("expected focused card litTaskID=%q, got %q", tFail.ID, h.plugin.litTaskID)
 	}
 	saveOptionalShot(t, "03-populated-light-zh.png", tester.Image())
 
-	dark = true
 	tester.SetDark(true)
+	darkSig.Set(true)
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
 	saveOptionalShot(t, "04-populated-dark-zh.png", tester.Image())
 
 	// 打开第一张卡片的「小时」下拉弹层并截图（推进时间完成浮层 150ms 淡入）。
-	dark = false
 	tester.SetDark(false)
+	darkSig.Set(false)
 	h.plugin.litTaskID = ""
-	h.plugin.pageScroll.Y = 0
+	if h.plugin.pageScroll != nil {
+		h.plugin.pageScroll.ScrollTo(0, 0)
+	}
+	h.plugin.notifyUI()
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
 	h.plugin.openTimeMenu = &openTimePicker{taskID: "t-daily-paused", part: timePartHour, justOpened: true}
+	h.plugin.notifyOverlay()
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
 	saveOptionalShot(t, "05-time-popover-light.png", tester.Image())
 	h.plugin.openTimeMenu = nil
+	h.plugin.notifyOverlay()
 
 	// 打开删除确认弹窗并截图（浅色与暗色）。
 	h.plugin.confirmDelete = &pendingDeleteConfirm{taskID: "t-daily-paused", taskName: "每日代码巡检"}
+	h.plugin.notifyOverlay()
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
 	saveOptionalShot(t, "06-delete-confirm-light.png", tester.Image())
-	dark = true
 	tester.SetDark(true)
+	darkSig.Set(true)
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
 	saveOptionalShot(t, "07-delete-confirm-dark.png", tester.Image())
 	h.plugin.confirmDelete = nil
+	h.plugin.notifyOverlay()
 
 	// 英文界面快照。
-	dark = false
-	loc = "en"
 	tester.SetDark(false)
 	tester.SetLocale("en")
+	darkSig.Set(false)
+	locSig.Set("en")
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
 	saveOptionalShot(t, "08-populated-light-en.png", tester.Image())
+	assertCleanScheduledSignals(t, tester)
 
 	// ScheduledAlert 亮/暗双色快照（2 条未看失败：主消息 + 另有 1 个 + 查看 + X）。
 	_, _ = st.RecordLaunchError("t-daily-paused", h.clock.Now().Add(time.Second), "no available model configured")
@@ -1055,21 +1106,26 @@ func TestScheduledVisualParitySnapshotsAndStates(t *testing.T) {
 		Outcome:   "failed",
 		Metadata:  map[string]string{"error": "provider 503 overloaded"},
 	})
-	alertDark := false
-	alertTester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(alertDark, theme.AccentBlue, 0.5)
-		pal.Reduced = true
-		ui.Column(c.Key("alert-shot-root")).Fill().Padding(20).Background(pal.Shell).Children(func() {
-			h.reg.BuildComposerAbove(c, pal, locales.In("zh-Hans"), stateplugins.ComposerAboveReq{
-				SessionID: "s-main",
+	alertDarkSig := ui.NewSignal(false)
+	alertTester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(alertDarkSig.Get(), theme.AccentBlue, 0.5)
+			pal.Reduced = true
+			ui.Column().Key("alert-shot-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(pal.Shell),
+			).Children(func() {
+				h.reg.BuildComposerAbove(pal, locales.In("zh-Hans"), stateplugins.ComposerAboveReq{
+					SessionID: "s-main",
+				})
 			})
 		})
 	}, 864, 96)
 	alertTester.SetLocale("zh-Hans")
 	alertTester.Frame()
 	saveOptionalShot(t, "09-alert-light-zh.png", alertTester.Image())
-	alertDark = true
 	alertTester.SetDark(true)
+	alertDarkSig.Set(true)
 	alertTester.Frame()
 	saveOptionalShot(t, "10-alert-dark-zh.png", alertTester.Image())
+	assertCleanScheduledSignals(t, alertTester)
 }

@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/childchat"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
@@ -25,6 +27,19 @@ import (
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在视图/绑定内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖副作用 StaticEffects=%v", se)
+	}
+}
 
 type memPrefStore struct {
 	raw []byte
@@ -205,29 +220,45 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 		t.Fatal("已有会话（Session=true）时 side-chat 面板应可用")
 	}
 
-	tab1, side1, err := h.plugin.openNewSidePanelTab(nil, h.parent.ID, sideMessages{en: false})
+	tab1, side1, err := h.plugin.openNewSidePanelTab(h.parent.ID, sideMessages{en: false})
 	if err != nil || tab1 == nil || side1 == "" {
 		t.Fatalf("openNewSidePanelTab 1 failed: tab=%+v side=%q err=%v", tab1, side1, err)
 	}
 
-	dark := false
-	loc := "zh-Hans"
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
-		p.Reduced = true
-		m := locales.In(loc)
-		if active := h.app.ActivePanelTab(); active != nil && active.Kind == state.PanelTabKind(sidechatdomain.PanelKind) {
-			h.plugin.BuildPanelBody(c, p, m, stateplugins.PanelBodyReq{
-				TabID:     active.Id,
-				Kind:      sidechatdomain.PanelKind,
-				SessionID: h.parent.ID,
-				CWD:       h.parent.CWD,
-				PanelW:    360,
-				PanelH:    640,
-				Shown:     h.app.Panels.PanelOpen,
+	darkSig := ui.NewSignal(false)
+	locSig := ui.NewSignal("zh-Hans")
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(func() [2]any {
+			return [2]any{darkSig.Get(), locSig.Get()}
+		}, func([2]any) {
+			p := theme.Compute(darkSig.Peek(), s.RGB(59, 130, 246), 1.0)
+			p.Reduced = true
+			m := locales.In(locSig.Peek())
+			ui.DynamicOn(func() [2]any {
+				_ = h.app.Signals.Watch(kit.DomainPanel)
+				active := h.app.ActivePanelTab()
+				if active == nil || active.Kind != state.PanelTabKind(sidechatdomain.PanelKind) {
+					return [2]any{0, false}
+				}
+				return [2]any{active.Id, h.app.Panels.PanelOpen}
+			}, func(key [2]any) {
+				tabID := key[0].(int)
+				shown := key[1].(bool)
+				if tabID == 0 {
+					return
+				}
+				h.plugin.BuildPanelBody(p, m, stateplugins.PanelBodyReq{
+					TabID:     tabID,
+					Kind:      sidechatdomain.PanelKind,
+					SessionID: h.parent.ID,
+					CWD:       h.parent.CWD,
+					PanelW:    360,
+					PanelH:    640,
+					Shown:     shown,
+				})
 			})
-		}
-		h.plugin.BuildPanelTabOverlay(c, p, m)
+			h.plugin.BuildPanelTabOverlay(p, m)
+		})
 	}, 360, 640)
 	tester.SetLocale("zh-Hans")
 
@@ -251,7 +282,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	}
 
 	// 2. 再开第 2 个顶层侧边聊天标签页：两个独立 PanelTab，各自绑定独立子会话。
-	tab2, side2, err := h.plugin.openNewSidePanelTab(nil, h.parent.ID, sideMessages{en: false})
+	tab2, side2, err := h.plugin.openNewSidePanelTab(h.parent.ID, sideMessages{en: false})
 	if err != nil || tab2 == nil || side2 == "" || side2 == side1 {
 		t.Fatalf("openNewSidePanelTab 2 failed: tab=%+v side2=%q side1=%q err=%v", tab2, side2, side1, err)
 	}
@@ -281,6 +312,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 		t.Fatalf("后台 tab1 的 PanelTabMeta 应暴露动态标题与 Unread=true，got=%+v ok=%v", meta1, ok)
 	}
 	h.app.Panels.ActivePanelTabID = tab1.Id
+	h.plugin.notifyDomains(kit.DomainPanel)
 	tester.Frame()
 	if h.plugin.IsUnread(side1) {
 		t.Fatal("切回 tab1 并可见后应清除未读点")
@@ -313,7 +345,8 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	// 5. 明暗双主题无额外只读提示条且零 panic。
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.PlanModeBySess[h.parent.ID] = true
-	dark = true
+	darkSig.Set(true)
+	tester.SetDark(true)
 	tester.Frame()
 	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
 		dumpSideChatPNG(t, filepath.Join(dir, "sidechat_empty_and_taskstrip_dark.png"), tester.Image())
@@ -321,20 +354,21 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	if tester.HasText("主会话处于计划模式") {
 		t.Fatalf("Electron 对齐样式不应额外渲染顶部只读横幅，texts=%q", tester.Texts())
 	}
-	dark = false
+	darkSig.Set(false)
+	tester.SetDark(false)
 	tester.Frame()
 
 	// 6. 收起侧边聊天面板（⌥⌘S）自动释放全部审批认领。
-	h.plugin.ToggleSideChatPanel(nil, h.parent.ID)
+	h.plugin.ToggleSideChatPanel(h.parent.ID)
 	if h.app.Panels.PanelOpen || h.app.RT.ApprovalClaims.IsClaimed(side1) || h.app.RT.ApprovalClaims.IsClaimed(side2) {
 		t.Fatalf("closing panel must release all approval claims: open=%v c1=%v c2=%v",
 			h.app.Panels.PanelOpen, h.app.RT.ApprovalClaims.IsClaimed(side1), h.app.RT.ApprovalClaims.IsClaimed(side2))
 	}
-	h.plugin.ToggleSideChatPanel(nil, h.parent.ID)
+	h.plugin.ToggleSideChatPanel(h.parent.ID)
 	tester.Frame()
 
 	// 7. 关闭空侧边聊天 tab2（尚无消息）：按 Electron 规则不弹确认框直接删除。
-	if intercepted := h.plugin.InterceptClosePanelTab(nil, tab2.Id, sidechatdomain.PanelKind, func(*ui.Context) {}); intercepted {
+	if intercepted := h.plugin.InterceptClosePanelTab(tab2.Id, sidechatdomain.PanelKind, func() {}); intercepted {
 		t.Fatal("尚未说过话的空侧边聊天关闭时不应弹确认框")
 	}
 	if _, err := h.store.Get(context.Background(), side2); err == nil {
@@ -344,7 +378,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	// 8. 关闭已有消息的 tab1：触发 InterceptClosePanelTab 确认框（含「不再询问」持久化）并调用回调与 DeleteTree。
 	h.app.Views[side1].Messages = append(h.app.Views[side1].Messages, &state.ChatMessage{Mine: true, Text: "帮我看看这段日志"})
 	closedCallback := false
-	if intercepted := h.plugin.InterceptClosePanelTab(nil, tab1.Id, sidechatdomain.PanelKind, func(*ui.Context) {
+	if intercepted := h.plugin.InterceptClosePanelTab(tab1.Id, sidechatdomain.PanelKind, func() {
 		closedCallback = true
 	}); !intercepted {
 		t.Fatal("已有消息的侧边聊天关闭时应弹出确认框拦截关闭")
@@ -370,6 +404,8 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	if !strings.Contains(string(h.host.prefs.raw), `"confirmCloseTab":false`) {
 		t.Fatalf("expected confirmCloseTab=false persisted, raw=%s", string(h.host.prefs.raw))
 	}
+
+	assertCleanReactive(t, tester)
 
 	// 9. 热停用退场：释放审批认领、清理 PanelTabs、禁止工具暴露。
 	if err := h.plugin.Deactivate(context.Background()); err != nil {

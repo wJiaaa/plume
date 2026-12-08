@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -20,14 +21,20 @@ type AvatarPileItem struct {
 
 // AvatarPileOptions 配置头像叠堆的尺寸、最大展示数、焦点项、底面环色与悬停展开态。
 type AvatarPileOptions struct {
-	Key      string
-	Items    []AvatarPileItem
-	FocusID  string
-	Size     float32
-	Max      int
-	Surface  ui.Color
-	Expanded bool
-	Reduced  bool
+	Key          string
+	Items        []AvatarPileItem
+	FocusID      string
+	Size         float32
+	Max          int
+	Surface      s.Color
+	Expanded     bool
+	ExpandedFunc func() bool // 可选响应式展开判定，非空时优先于 Expanded
+	Reduced      bool
+}
+
+// AvatarMoodValue 接受静态 AvatarMood、闭包、信号或 Memo，供 Retained 视图响应式追踪表情变化。
+type AvatarMoodValue interface {
+	AvatarMood | func() AvatarMood | *ui.Signal[AvatarMood] | *ui.Memo[AvatarMood]
 }
 
 // OrderAvatarPile 按聚焦项置顶（放到可见末尾，最贴近右侧标题）并截断到 maxCount；
@@ -76,7 +83,7 @@ func OrderAvatarPile(items []AvatarPileItem, focusID string, maxCount int) (show
 }
 
 // AvatarPile 渲染一组重叠圆形底盘的子智能体头像；支持 FocusID 置顶、超额 +N 币与悬停微扇开。
-func AvatarPile(c *ui.Context, p theme.Palette, opts AvatarPileOptions) ui.Element {
+func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
 	if len(opts.Items) == 0 {
 		return ui.Element{}
 	}
@@ -105,7 +112,7 @@ func AvatarPile(c *ui.Context, p theme.Palette, opts AvatarPileOptions) ui.Eleme
 	step := max(float32(8), float32(math.Round(float64(size)*0.68)))
 	ring := max(float32(1.5), float32(math.Round(float64(size)*0.08)))
 	surface := opts.Surface
-	if surface.A == 0 {
+	if !surface.IsSet() || surface.A == 0 {
 		surface = p.Card
 	} else if surface.A < 255 {
 		// 半透明边框会透出底下叠放的头像，合成到实底后再描边确保挖空视觉干净（对齐 Electron motion.css）。
@@ -123,57 +130,61 @@ func AvatarPile(c *ui.Context, p theme.Palette, opts AvatarPileOptions) ui.Eleme
 	if coinCount > 1 {
 		reservedW = size + float32(coinCount-1)*(step+fanStep)
 	}
-	host := ui.Box(c.Key(key)).Width(reservedW).Height(size).Shrink(0)
-	fanned := coinCount > 1 && (opts.Expanded || host.Hovered())
-	spreadTarget := float32(0)
-	if fanned {
-		spreadTarget = fanStep
+	host := ui.Box().Key(key).Group().Style(s.Width(reservedW), s.Height(size), s.NoShrink(true))
+	spreadTransition := ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut},
+		Pose:      true,
+	})
+
+	coinAttrs := func(idx int) []s.Attr {
+		baseX := float32(idx) * step
+		attrs := make([]s.Attr, 0, 15)
+		attrs = append(attrs,
+			s.Position(s.Absolute),
+			s.Left(baseX), s.Top(0),
+			s.Width(size), s.Height(size),
+			s.Radius(size/2),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.Background(coinBg),
+			s.BorderWidth(ring), s.BorderColor(surface),
+			s.ZIndex(idx+1),
+		)
+		if coinCount > 1 && idx > 0 {
+			dx := float32(idx) * fanStep
+			attrs = append(attrs, s.GroupHover(s.X(dx)))
+			if opts.ExpandedFunc != nil {
+				attrs = append(attrs, s.When(opts.ExpandedFunc, s.X(dx)))
+			} else if opts.Expanded {
+				attrs = append(attrs, s.X(dx))
+			}
+			if !reduced {
+				attrs = append(attrs, spreadTransition)
+			}
+		}
+		return attrs
 	}
-	spreadAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut}
 
 	host.Children(func() {
 		for idx, it := range shown {
-			baseX := float32(idx) * step
 			coinKey := fmt.Sprintf("%s-coin-%d-%s", key, idx, it.ID)
-			coin := ui.Box(c.Key(coinKey)).
-				Absolute().Left(baseX).Top(0).
-				Size(size, size).Radius(size/2).Center().
-				Background(coinBg).Border(ring, surface).
-				ZIndex(idx + 1)
-			dx := float32(idx) * spreadTarget
-			theme.AnimatePoseOrInstant(coin, ui.Pose{X: dx}, spreadAnim, reduced)
-			coin.Children(func() {
-				agentAvatarAnimatedCore(c, coinKey+"-av", it.Avatar, faceSize, it.Mood, p, false, false)
+			ui.Box().Key(coinKey).Style(coinAttrs(idx)...).Children(func() {
+				agentAvatarAnimatedCore(coinKey+"-av", it.Avatar, faceSize, func() AvatarMood { return it.Mood }, true, p, false, false)
 			})
 		}
 		if overflow > 0 {
 			idx := len(shown)
-			baseX := float32(idx) * step
 			coinKey := fmt.Sprintf("%s-overflow", key)
-			coin := ui.Box(c.Key(coinKey)).
-				Absolute().Left(baseX).Top(0).
-				Size(size, size).Radius(size/2).Center().
-				Background(coinBg).Border(ring, surface).
-				ZIndex(idx + 1)
-			dx := float32(idx) * spreadTarget
-			theme.AnimatePoseOrInstant(coin, ui.Pose{X: dx}, spreadAnim, reduced)
 			fontSize := max(float32(9), float32(math.Round(float64(size)*0.40)))
-			coin.Children(func() {
-				ui.Text(c, fmt.Sprintf("+%d", overflow)).
-					Font("monospace").FontFeatures("tnum").
-					FontSize(fontSize).FontWeight(600).
-					TextColor(p.InkMuted).SingleLine()
+			ui.Box().Key(coinKey).Style(coinAttrs(idx)...).Children(func() {
+				ui.Textf("+%d", overflow).Style(
+					s.Font("monospace"), s.FontFeatures("tnum"),
+					s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold),
+					s.TextColor(p.InkMuted), s.SingleLine(true),
+				)
 			})
 		}
 	})
 	return host
-}
-
-type avatarMotionState struct {
-	initialized bool
-	lastMood    AvatarMood
-	reactKind   uint8 // 0=none, 1=cheer, 2=shake
-	reactStart  time.Time
 }
 
 const (
@@ -181,93 +192,193 @@ const (
 	avatarShakeDur = 360 * time.Millisecond
 )
 
-// AgentAvatarAnimated 渲染带微动效的子智能体形象（工作态漂浮、等待态 2.6s 慢呼吸、悬停微抬、完成弹跳与失败轻抖），
-// 严格遵守 p.Reduced 减弱动效偏好并避免任何零时长回退动画。
-func AgentAvatarAnimated(c *ui.Context, key string, avatar Avatar, size float32, mood AvatarMood, p theme.Palette, hostHovered bool) ui.Element {
-	return agentAvatarAnimatedCore(c, key, avatar, size, mood, p, hostHovered, true)
+func avatarMoodReader[M AvatarMoodValue](v M) (func() AvatarMood, bool) {
+	switch x := any(v).(type) {
+	case AvatarMood:
+		return func() AvatarMood { return x }, true
+	case func() AvatarMood:
+		if x == nil {
+			return func() AvatarMood { return AvatarMoodIdle }, true
+		}
+		return x, false
+	case *ui.Signal[AvatarMood]:
+		return x.Get, false
+	case *ui.Memo[AvatarMood]:
+		return x.Get, false
+	default:
+		return func() AvatarMood { return AvatarMoodIdle }, true
+	}
 }
 
-func agentAvatarAnimatedCore(c *ui.Context, key string, avatar Avatar, size float32, mood AvatarMood, p theme.Palette, hostHovered, interactive bool) ui.Element {
+func boolWhenAttr(cond any, attrs ...s.Attr) s.Attr {
+	switch x := cond.(type) {
+	case bool:
+		return s.When(x, attrs...)
+	case func() bool:
+		return s.When(x, attrs...)
+	case *ui.Signal[bool]:
+		return s.When(x, attrs...)
+	case *ui.Memo[bool]:
+		return s.When(x, attrs...)
+	case *ui.Async[bool]:
+		return s.When(x.Get, attrs...)
+	default:
+		return s.Attr{}
+	}
+}
+
+// AgentAvatarAnimated 渲染带微动效的子智能体形象（工作态漂浮、等待态 2.6s 慢呼吸、悬停微抬、完成弹跳与失败轻抖），
+// 严格遵守 p.Reduced 减弱动效偏好并避免任何零时长回退动画。
+func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, p theme.Palette, hostHovered H) ui.Element {
+	readMood, staticMood := avatarMoodReader(mood)
+	return agentAvatarAnimatedCore(key, avatar, size, readMood, staticMood, p, hostHovered, true)
+}
+
+func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood func() AvatarMood, staticMood bool, p theme.Palette, hostHovered any, interactive bool) ui.Element {
+	c := ui.Current()
 	if size <= 0 {
 		size = 20
 	}
 	if key == "" {
 		key = "agent-avatar-anim"
 	}
-	wrap := ui.Box(c.Key(key)).Size(size, size).Shrink(0).Center()
+	var tier uint8
+	switch {
+	case size <= 18:
+		tier = 2
+	case size <= 26:
+		tier = 1
+	}
+
+	wrapAttrs := []s.Attr{s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
+	if interactive && !p.Reduced {
+		lift := -max(float32(0.8), size*0.05)
+		wrapAttrs = append(wrapAttrs,
+			s.Hover(s.Y(lift), s.Scale(1.07)),
+			boolWhenAttr(hostHovered, s.Y(lift), s.Scale(1.07)),
+			ui.Animate(&ui.Transition{
+				Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: theme.EasePlumeOut},
+				Pose:      true,
+			}),
+		)
+	}
+
+	wrap := ui.Box().Key(key).Style(wrapAttrs...)
+
+	curMood := ui.Untrack(readMood)
+	buildAvatarImage := func(extraAttrs ...s.Attr) {
+		attrs := make([]s.Attr, 0, 4+len(extraAttrs))
+		attrs = append(attrs, s.Width(size), s.Height(size), s.NoShrink(true))
+		if staticMood {
+			switch curMood {
+			case AvatarMoodWaiting:
+				attrs = append(attrs, s.Opacity(0.50))
+			case AvatarMoodStopped:
+				attrs = append(attrs, s.Opacity(0.75))
+			}
+			attrs = append(attrs, extraAttrs...)
+			ui.Image(agentAvatarSVGTier(avatar, curMood, tier)).Fit(ui.Contain).Style(attrs...)
+			return
+		}
+		attrs = append(attrs, s.Opacity(func() float32 {
+			switch readMood() {
+			case AvatarMoodWaiting:
+				return 0.50
+			case AvatarMoodStopped:
+				return 0.75
+			default:
+				return 1
+			}
+		}))
+		attrs = append(attrs, extraAttrs...)
+		ui.Image(func() ui.ImageSource {
+			return agentAvatarSVGTier(avatar, readMood(), tier)
+		}).Fit(ui.Contain).Style(attrs...)
+	}
+
 	if p.Reduced {
-		wrap.Children(func() {
-			AgentAvatar(c, avatar, size, mood)
-		})
+		wrap.Children(func() { buildAvatarImage() })
 		return wrap
 	}
 
-	st := ui.Local(wrap, "avatar-motion", func() avatarMotionState { return avatarMotionState{} })
-	now := c.Now()
-	if !st.initialized {
-		st.initialized = true
-		st.lastMood = mood
-	} else if st.lastMood != mood {
-		wasActive := st.lastMood == AvatarMoodWorking || st.lastMood == AvatarMoodWaiting
-		if wasActive && mood == AvatarMoodDone {
-			st.reactKind = 1
-			st.reactStart = now
-		} else if wasActive && (mood == AvatarMoodFailed || mood == AvatarMoodStopped) {
-			st.reactKind = 2
-			st.reactStart = now
-		}
-		st.lastMood = mood
+	poseSig := ui.NewSignal(s.Transform{})
+	var reactKind uint8 // 0=none, 1=cheer, 2=shake
+	var reactStart time.Time
+
+	needsLoop := func(m AvatarMood) bool {
+		return reactKind != 0 || m == AvatarMoodWorking || m == AvatarMoodWaiting
 	}
 
-	var pose ui.Pose
-	hovered := interactive && (hostHovered || wrap.Hovered())
-	switch st.reactKind {
-	case 1:
-		elapsed := now.Sub(st.reactStart)
-		if elapsed < avatarCheerDur {
-			t := float64(elapsed) / float64(avatarCheerDur)
-			wave := math.Sin(math.Pi * t)
-			pose.Y = -float32(wave) * max(float32(1.5), size*0.12)
-			pose.Scale = 1 + float32(wave)*0.08
-			c.After(33 * time.Millisecond)
-		} else {
-			st.reactKind = 0
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		var pose s.Transform
+		switch reactKind {
+		case 1:
+			elapsed := f.Now.Sub(reactStart)
+			if elapsed < avatarCheerDur {
+				t := float64(elapsed) / float64(avatarCheerDur)
+				wave := math.Sin(math.Pi * t)
+				pose.Y = -float32(wave) * max(float32(1.5), size*0.12)
+				pose.Scale = 1 + float32(wave)*0.08
+				poseSig.Set(pose)
+				return true
+			}
+			reactKind = 0
+		case 2:
+			elapsed := f.Now.Sub(reactStart)
+			if elapsed < avatarShakeDur {
+				t := float64(elapsed) / float64(avatarShakeDur)
+				amp := (1 - t) * float64(max(float32(1.5), size*0.10))
+				pose.X = float32(math.Sin(3*math.Pi*t) * amp)
+				poseSig.Set(pose)
+				return true
+			}
+			reactKind = 0
 		}
-	case 2:
-		elapsed := now.Sub(st.reactStart)
-		if elapsed < avatarShakeDur {
-			t := float64(elapsed) / float64(avatarShakeDur)
-			amp := (1 - t) * float64(max(float32(1.5), size*0.10))
-			pose.X = float32(math.Sin(3*math.Pi*t) * amp)
-			c.After(33 * time.Millisecond)
-		} else {
-			st.reactKind = 0
-		}
-	}
 
-	continuous := false
-	if st.reactKind == 0 {
-		if hovered {
-			pose.Y = -max(float32(0.8), size*0.05)
-			pose.Scale = 1.07
-		} else if mood == AvatarMoodWorking {
-			continuous = true
-			sec := float64(now.UnixMilli()%3600) / 1000.0
+		switch curMood {
+		case AvatarMoodWorking:
+			sec := float64(f.Now.UnixMilli()%3600) / 1000.0
 			pose.Y = -float32(math.Sin(2*math.Pi*sec/1.8)) * max(float32(0.5), size*0.04)
 			pose.X = float32(math.Sin(2*math.Pi*sec/3.6)) * max(float32(0.25), size*0.02)
-			c.After(33 * time.Millisecond)
-		} else if mood == AvatarMoodWaiting {
-			continuous = true
-			sec := float64(now.UnixMilli()%2600) / 1000.0
+			poseSig.Set(pose)
+			return true
+		case AvatarMoodWaiting:
+			sec := float64(f.Now.UnixMilli()%2600) / 1000.0
 			pose.Scale = float32(0.975 + 0.025*math.Cos(2*math.Pi*sec/2.6))
-			c.After(50 * time.Millisecond)
+			poseSig.Set(pose)
+			return true
+		default:
+			poseSig.Set(s.Transform{})
+			return false
 		}
+	})
+	if !needsLoop(curMood) {
+		loop.Stop()
+	}
+	ui.OnCleanup(loop.Stop)
+
+	if !staticMood {
+		ui.Watch(readMood, func(next, prev AvatarMood) {
+			wasActive := prev == AvatarMoodWorking || prev == AvatarMoodWaiting
+			if wasActive && next == AvatarMoodDone {
+				reactKind = 1
+				reactStart = c.Now()
+			} else if wasActive && (next == AvatarMoodFailed || next == AvatarMoodStopped) {
+				reactKind = 2
+				reactStart = c.Now()
+			}
+			curMood = next
+			if needsLoop(curMood) {
+				loop.Start()
+			} else {
+				loop.Stop()
+				poseSig.Set(s.Transform{})
+			}
+		})
 	}
 
 	wrap.Children(func() {
-		av := AgentAvatar(c, avatar, size, mood)
-		anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: theme.EasePlumeOut}
-		theme.AnimatePoseOrInstant(av, pose, anim, st.reactKind != 0 || continuous)
+		buildAvatarImage(ui.LivePose(poseSig))
 	})
 	return wrap
 }

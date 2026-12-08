@@ -12,14 +12,29 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio"
 	"plume/internal/core/skinstudio/background"
 	"plume/internal/ui/engines/backdrop"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanSkinSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 func makeBackdropTestPNG(t *testing.T) []byte {
 	t.Helper()
@@ -61,16 +76,19 @@ func TestSkinStudioBackdropCardAndLayerRender(t *testing.T) {
 
 	app.SkinStudio.DialogOpen = true
 	// 验证弹窗卡片与 3 个作用域背景层均可无错真渲染
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("root")).Fill().Children(func() {
-			BuildBackdropLayer(app, h, c, p, "outer")
-			BuildBackdropLayer(app, h, c, p, "new_chat")
-			BuildBackdropLayer(app, h, c, p, "in_chat")
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildBackdropLayer(app, h, p, "outer")
+			BuildBackdropLayer(app, h, p, "new_chat")
+			BuildBackdropLayer(app, h, p, "in_chat")
 		})
-		BuildSkinStudioOverlay(app, h, c, p)
+		BuildSkinStudioOverlay(app, h, p)
 	}, 720, 680)
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
+	assertCleanSkinSignals(t, tester)
 
 	// 验证皮肤背景槽优先级高于全局图且互不覆盖
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
@@ -86,6 +104,7 @@ func TestSkinStudioBackdropCardAndLayerRender(t *testing.T) {
 		t.Fatalf("save skin: %v", err)
 	}
 	(&view{App: app}).syncSkinStudioSnapshot()
+	app.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 	skinKey, skinBG := (&view{App: app}).activeSkinBackground()
 	eff, ok := background.ResolveEffective(dir, skinKey, skinBG, (&view{App: app}).resolveGlobalBackgroundConfig(), background.ScopeNewChat)
 	if !ok || !eff.FromSkin || eff.Effect != background.EffectScanlines {
@@ -95,6 +114,7 @@ func TestSkinStudioBackdropCardAndLayerRender(t *testing.T) {
 		t.Fatalf("global background slot should remain untouched, got %+v", app.Prefs.ChatBackground)
 	}
 	tester.Frame()
+	assertCleanSkinSignals(t, tester)
 }
 
 func TestBackdropReadSafeRejectsSymlinkOutsideRootAndOversize(t *testing.T) {
@@ -168,10 +188,12 @@ func TestBackdropGenGuardAndApplyNilClearsCache(t *testing.T) {
 		},
 	}
 	syncHost := &Host{}
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
-	ui.NewTester(func(c *ui.Context) {
-		BuildBackdropLayer(syncApp, syncHost, c, p, "new_chat")
-	}, 200, 200).Frame()
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	tester := ui.NewTester(func() {
+		BuildBackdropLayer(syncApp, syncHost, p, "new_chat")
+	}, 200, 200)
+	tester.Frame()
+	assertCleanSkinSignals(t, tester)
 
 	rt := syncHost.ensureBackdropRuntime()
 	beforeLen := rt.cache.Len()

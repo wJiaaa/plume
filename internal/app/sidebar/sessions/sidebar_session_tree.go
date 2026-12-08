@@ -1,10 +1,12 @@
-// sidebar_session_tree.go 实现侧栏会话分组 FNV 签名缓存、项目内排序、父子分叉树构建与组状态汇总。
+// sidebar_session_tree.go 实现侧栏会话分组 FNV 签名缓存、项目内排序、父子分叉树、1.0 拖拽排序与组状态汇总。
 package sessions
 
 import (
 	"fmt"
+	"math"
 	"sort"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -31,21 +33,12 @@ func sidebarGroupsSignature(sessions []session.Summary, projects []project.Proje
 	}
 	h = kit.FnvMixUint64(h, uint64(len(sessions)))
 	for i := range sessions {
-		s := &sessions[i]
-		h = kit.FnvMixString(h, s.ID)
-		h = kit.FnvMixString(h, s.Title)
-		h = kit.FnvMixString(h, s.ProjectID)
-		h = kit.FnvMixString(h, s.ForkedFrom)
-		h = kit.FnvMixString(h, s.SpawnedFrom)
-		h = kit.FnvMixString(h, s.SpawnOriginID())
-		h = kit.FnvMixString(h, s.ParentSessionID)
-		h = kit.FnvMixString(h, s.Kind)
-		h = kit.FnvMixBool(h, s.Pinned)
-		h = kit.FnvMixBool(h, s.Archived)
-		h = kit.FnvMixBool(h, s.Unread)
-		h = kit.FnvMixUint64(h, uint64(s.MessageCount))
-		h = kit.FnvMixUint64(h, uint64(s.CreatedAt))
-		h = kit.FnvMixUint64(h, uint64(s.UpdatedAt))
+		item := &sessions[i]
+		for _, v := range []string{item.ID, item.Title, item.ProjectID, item.ForkedFrom, item.SpawnedFrom, item.SpawnOriginID(), item.ParentSessionID, item.Kind} {
+			h = kit.FnvMixString(h, v)
+		}
+		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, item.Pinned), item.Archived), item.Unread)
+		h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(item.MessageCount)), uint64(item.CreatedAt)), uint64(item.UpdatedAt))
 	}
 	return h
 }
@@ -79,9 +72,9 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 		}
 	}
 	sig = kit.FnvMixUint64(sig, uint64(len(a.Drafts)))
-	for _, s := range a.Sessions {
-		if a.sessionIsActivelyRunningOrWaiting(s.ID) {
-			sig = kit.FnvMixString(sig, "run:"+s.ID)
+	for _, item := range a.Sessions {
+		if a.sessionIsActivelyRunningOrWaiting(item.ID) {
+			sig = kit.FnvMixString(sig, "run:"+item.ID)
 		}
 	}
 	c := &a.SessionList.GroupsCache
@@ -95,19 +88,19 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 	}
 	byProject := make(map[string][]session.Summary, len(a.Projects))
 	var pinned, loose []session.Summary
-	for _, s := range a.Sessions {
-		if s.Archived || !a.shouldShowSessionInSidebar(s) {
+	for _, item := range a.Sessions {
+		if item.Archived || !a.shouldShowSessionInSidebar(item) {
 			continue
 		}
-		if s.Pinned {
-			pinned = append(pinned, s)
+		if item.Pinned {
+			pinned = append(pinned, item)
 			continue
 		}
-		if s.ProjectID != "" && validProjects[s.ProjectID] != nil {
-			byProject[s.ProjectID] = append(byProject[s.ProjectID], s)
+		if item.ProjectID != "" && validProjects[item.ProjectID] != nil {
+			byProject[item.ProjectID] = append(byProject[item.ProjectID], item)
 			continue
 		}
-		loose = append(loose, s)
+		loose = append(loose, item)
 	}
 	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].UpdatedAt > pinned[j].UpdatedAt })
 	projectTrees := make(map[string][]state.SessionTreeNode, len(byProject))
@@ -134,26 +127,15 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 	}
 
 	*c = state.SidebarGroupsCache{
-		Valid:              true,
-		Sig:                sig,
-		SessionCount:       len(a.Sessions),
-		ProjectCount:       len(a.Projects),
-		Pinned:             pinned,
-		PinnedTree:         pinnedTree,
-		PinnedRootIDs:      sessionTreeRootIDs(pinnedTree),
-		ByProject:          byProject,
-		ProjectTrees:       projectTrees,
-		ProjectRootIDs:     projectRootIDs,
-		AllProjectSessions: allProjectSessions,
-		Loose:              loose,
-		LooseTree:          looseTree,
-		LooseRootIDs:       sessionTreeRootIDs(looseTree),
+		Valid: true, Sig: sig, SessionCount: len(a.Sessions), ProjectCount: len(a.Projects),
+		Pinned: pinned, PinnedTree: pinnedTree, PinnedRootIDs: sessionTreeRootIDs(pinnedTree),
+		ByProject: byProject, ProjectTrees: projectTrees, ProjectRootIDs: projectRootIDs,
+		AllProjectSessions: allProjectSessions, Loose: loose, LooseTree: looseTree, LooseRootIDs: sessionTreeRootIDs(looseTree),
 	}
 	return c
 }
 
 // groupedSidebarSessions 把未归档会话分成「置顶」、各「项目」分组和未归属项目的「聊天」三段。
-// 置顶和聊天按最近更新倒序排；项目内会话按项目自身或全局排序方式（最近更新 / 最近创建 / 手动顺序）排列。
 func (a *view) groupedSidebarSessions() (pinned []session.Summary, byProject map[string][]session.Summary, loose []session.Summary) {
 	g := a.sidebarGroups()
 	return g.Pinned, g.ByProject, g.Loose
@@ -175,7 +157,6 @@ func sortProjectSessions(list []session.Summary, mode string, proj *project.Proj
 			oj, hasJ := orderIdx[list[j].ID]
 			switch {
 			case !hasI && !hasJ:
-				// 新会话排在手动顺序最前，按创建时间倒序。
 				return list[i].CreatedAt > list[j].CreatedAt
 			case !hasI:
 				return true
@@ -190,38 +171,38 @@ func sortProjectSessions(list []session.Summary, mode string, proj *project.Proj
 	}
 }
 
-// buildSessionTree 把同组内的分叉/派生会话（ForkedFrom / SpawnedFrom）折叠到同组根会话下，统一缩进一层。
+// BuildSessionTree 把同组内的分叉/派生会话（ForkedFrom / SpawnedFrom）折叠到同组根会话下，统一缩进一层。
 // 若来源不在同组（被置顶、归档、移出项目或删除），子会话自动作为独立根会话显示。
 func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
 	if len(list) == 0 {
 		return nil
 	}
 	byID := make(map[string]session.Summary, len(list))
-	for _, s := range list {
-		byID[s.ID] = s
+	for _, item := range list {
+		byID[item.ID] = item
 	}
 	var visited map[string]bool
-	rootOf := func(s session.Summary) string {
-		pid := s.ParentID()
+	rootOf := func(item session.Summary) string {
+		pid := item.ParentID()
 		if pid == "" {
-			return s.ID
+			return item.ID
 		}
 		if _, exists := byID[pid]; !exists {
-			return s.ID
+			return item.ID
 		}
 		if visited == nil {
 			visited = make(map[string]bool, 4)
 		} else {
 			clear(visited)
 		}
-		cur := s.ID
+		cur := item.ID
 		visited[cur] = true
 		for {
-			item, ok := byID[cur]
+			node, ok := byID[cur]
 			if !ok {
-				return s.ID
+				return item.ID
 			}
-			parent := item.ParentID()
+			parent := node.ParentID()
 			if parent == "" {
 				return cur
 			}
@@ -235,22 +216,21 @@ func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
 
 	var childrenByRoot map[string][]session.Summary
 	roots := make([]session.Summary, 0, len(list))
-	for _, s := range list {
-		r := rootOf(s)
-		if r == s.ID {
-			roots = append(roots, s)
+	for _, item := range list {
+		r := rootOf(item)
+		if r == item.ID {
+			roots = append(roots, item)
 		} else {
 			if childrenByRoot == nil {
 				childrenByRoot = map[string][]session.Summary{}
 			}
-			childrenByRoot[r] = append(childrenByRoot[r], s)
+			childrenByRoot[r] = append(childrenByRoot[r], item)
 		}
 	}
 	out := make([]state.SessionTreeNode, 0, len(roots))
 	for _, r := range roots {
 		children := childrenByRoot[r.ID]
 		if len(children) > 1 {
-			// 同分组内的分叉/顶层 SpawnedFrom 派生会话按创建时间升序嵌套展开。
 			sort.SliceStable(children, func(i, j int) bool {
 				if children[i].CreatedAt != children[j].CreatedAt {
 					return children[i].CreatedAt < children[j].CreatedAt
@@ -258,34 +238,118 @@ func BuildSessionTree(list []session.Summary) []state.SessionTreeNode {
 				return children[i].ID < children[j].ID
 			})
 		}
-		out = append(out, state.SessionTreeNode{
-			Summary:  r,
-			Children: children,
-		})
+		out = append(out, state.SessionTreeNode{Summary: r, Children: children})
 	}
 	return out
 }
 
+// SessionRowDragSpec 描述侧栏会话行基于 MyGo 1.0 OnPointer 事件流的拖拽排序绑定参数。
+type SessionRowDragSpec struct {
+	ProjectID string
+	SessionID string
+	Title     string
+	Index     int
+	RootIDs   []string
+	Shell     func() ui.Element
+	OnReorder func(projectID string, rootIDs []string, from, to int)
+}
+
+// BindSessionRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定会话行拖拽排序（按下→阈值判定→重排→松手/取消/卸载全路径清态），
+// 返回 consumeSuppressed 供行 OnClick 判断是否应抑制紧随真实拖拽松手后的单击（0px 原地点击绝不误抑）。
+func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (consumeSuppressed func() bool) {
+	if a == nil || el == (ui.Element{}) {
+		return func() bool { return false }
+	}
+	suppressClick := false
+	clearDrag := func(notify bool) {
+		if a.SessionList.SessDrag.Active && a.SessionList.SessDrag.SessionID == spec.SessionID {
+			a.SessionList.SessDrag = state.SidebarSessionDragState{}
+			if notify {
+				a.Signals.Notify(kit.DomainSidebar)
+			}
+		}
+	}
+	el.OnPointer(func(ev ui.PointerEvent) {
+		sd := &a.SessionList.SessDrag
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			suppressClick = false
+			if spec.Shell != nil {
+				if sh := spec.Shell(); sh != (ui.Element{}) {
+					if a.SessionList.SessRects == nil {
+						a.SessionList.SessRects = map[string]ui.Rect{}
+					}
+					a.SessionList.SessRects[spec.ProjectID+":"+spec.SessionID] = sh.Bounds()
+				}
+			}
+			*sd = state.SidebarSessionDragState{
+				Active: true, Started: false, ProjectID: spec.ProjectID, SessionID: spec.SessionID, Title: spec.Title,
+				From: spec.Index, To: spec.Index, StartX: ev.Window.X, StartY: ev.Window.Y,
+				PointerX: ev.Window.X, PointerY: ev.Window.Y, RootIDs: spec.RootIDs,
+			}
+		case ui.PointerMove:
+			if !sd.Active || sd.SessionID != spec.SessionID {
+				return
+			}
+			sd.DeltaX, sd.DeltaY = ev.Window.X-sd.StartX, ev.Window.Y-sd.StartY
+			sd.PointerX, sd.PointerY = ev.Window.X, ev.Window.Y
+			if !sd.Started && float32(math.Abs(float64(sd.DeltaY))) >= state.SidebarDragThreshold {
+				sd.Started = true
+				a.DismissSidebarHoverCard()
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+			}
+			if sd.Started {
+				if nextTo := kit.ComputeDropTargetIndex(sd.RootIDs, a.SessionList.SessRects, sd.ProjectID+":", sd.From, sd.PointerY); nextTo != sd.To {
+					sd.To = nextTo
+					a.Signals.Notify(kit.DomainSidebar)
+				}
+			}
+		case ui.PointerRelease:
+			if !sd.Active || sd.SessionID != spec.SessionID {
+				return
+			}
+			snap := *sd
+			*sd = state.SidebarSessionDragState{}
+			if snap.Started {
+				suppressClick = true
+				if snap.From != snap.To && spec.OnReorder != nil {
+					spec.OnReorder(snap.ProjectID, snap.RootIDs, snap.From, snap.To)
+				}
+				a.Signals.Notify(kit.DomainSidebar)
+			}
+		case ui.PointerCancel:
+			suppressClick = false
+			clearDrag(sd.Started)
+		}
+	})
+	ui.OnCleanup(func() {
+		suppressClick = false
+		clearDrag(false)
+	})
+	return func() bool {
+		if !suppressClick {
+			return false
+		}
+		suppressClick = false
+		return true
+	}
+}
+
 // groupActivityOf 计算折叠分组标题右侧的状态摘要，汇聚会话及其隐藏子会话树，次序：waiting > running(含 background) > failed > done > none。
 func (a *view) groupActivityOf(sessions []session.Summary) (mark GroupActivityMark, activeCount int) {
-	approvalCount := 0
-	runningCount := 0
-	hasFailed := false
-	hasDone := false
-	for _, s := range sessions {
-		st := a.sessionStatusRollup(s.ID)
+	approvalCount, runningCount, hasFailed, hasDone := 0, 0, false, false
+	for _, item := range sessions {
+		st := a.sessionStatusRollup(item.ID)
 		if st.WaitingCount > 0 {
 			approvalCount++
 		}
 		if st.RunningCount > 0 {
 			runningCount++
 		}
-		if st.HasFailed {
-			hasFailed = true
-		}
-		if st.HasDone {
-			hasDone = true
-		}
+		hasFailed, hasDone = hasFailed || st.HasFailed, hasDone || st.HasDone
 	}
 	switch {
 	case approvalCount > 0:
@@ -301,30 +365,30 @@ func (a *view) groupActivityOf(sessions []session.Summary) (mark GroupActivityMa
 	}
 }
 
-func (a *view) buildGroupActivity(c *ui.Context, sessions []session.Summary, count int, countColor ui.Color, p theme.Palette) {
-	m := locales.In(c.Locale())
+func (a *view) buildGroupActivity(sessions []session.Summary, count int, countColor s.Color, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
 	mark, activeCount := a.groupActivityOf(sessions)
 	switch mark {
 	case GroupMarkApproval:
-		a.groupActivityDot(c, m.SidebarGroupApproval(activeCount), p.Warning)
+		a.groupActivityDot(m.SidebarGroupApproval(activeCount), p.Warning)
 	case groupMarkRunning:
 		tip := m.SidebarGroupRunning(activeCount)
-		ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
-			anim.DrawActionSpinner(c, 14, p.Accent, a.ReduceMotion(c))
+		ui.Box().Style(s.Width(14), s.Height(14), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
+			anim.DrawActionSpinner(14, p.Accent, a.ReduceMotion())
 		})
 	case groupMarkFailed:
-		a.groupActivityDot(c, m.SidebarStatusFailedUnread(), p.Danger)
+		a.groupActivityDot(m.SidebarStatusFailedUnread(), p.Danger)
 	case groupMarkDone:
-		a.groupActivityDot(c, m.SidebarStatusDoneUnread(), p.Ok)
+		a.groupActivityDot(m.SidebarStatusDoneUnread(), p.Ok)
 	default:
 		if count > 0 {
-			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(12).TextColor(countColor).SingleLine()
+			ui.Text(fmt.Sprintf("%d", count)).Style(s.FontSize(12), s.TextColor(countColor), s.SingleLine(true))
 		}
 	}
 }
 
-func (a *view) groupActivityDot(c *ui.Context, tip string, col ui.Color) {
-	ui.Box(c).Size(14, 14).Center().Label(tip).Tooltip(tip).Children(func() {
-		kit.StatusDot(c, 7, col, false)
+func (a *view) groupActivityDot(tip string, col s.Color) {
+	ui.Box().Style(s.Width(14), s.Height(14), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
+		kit.StatusDot(7, col, false)
 	})
 }

@@ -1,13 +1,10 @@
-// panel_header.go 渲染右侧面板顶栏、横滚标签条交互（滚轮横滚、GPU 边缘渐隐、自动滚入视野、中键关闭）与右端操作按钮。
+// panel_header.go 渲染右侧面板折叠开关、macOS 顶行外框、顶栏控制分区与右端操作按钮。
 package frame
 
 import (
-	"fmt"
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -16,79 +13,136 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	panelTabFadeWidth       float32 = 20
-	panelTabNativeWheelSpan         = 250 * time.Millisecond
-)
-
 // buildPanelToggle 画钉在工作区右上角的单颗面板开关，开合时留在原处，图标右侧那格随开合淡入淡出。
-func (a *view) buildPanelToggle(c *ui.Context, p theme.Palette, top, right float32) {
-	m := locales.In(c.Locale())
-	label := m.PanelToggleOpen()
-	if a.Panels.PanelOpen {
-		label = m.PanelToggleClose()
+func (a *view) buildPanelToggle(p theme.Palette, top, right float32) {
+	m := locales.In(currentLocale())
+	reduced := p.Reduced || a.ReduceMotion()
+	openFn := func() bool {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		return a.Panels.PanelOpen
 	}
-	kit.SplitPaneToggleButton(c, "panel-toggle", label, label, a.Panels.PanelOpen, true, a.ReduceMotion(c), p, func() {
-		a.togglePanel(c)
-	}).Absolute().Top(top).Right(right).ZIndex(30)
+	labelFn := func() string {
+		if openFn() {
+			return m.PanelToggleClose()
+		}
+		return m.PanelToggleOpen()
+	}
+	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, reduced, p, func() {
+		a.togglePanel()
+	}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
 }
 
-// buildPanelTopRow 画 macOS 顶行里右侧面板上方的那一段：
-// 常规并排时左端画 20px 竖向分隔线与下方卡片内 1px 分隔线对齐；全屏展开/还原期间按 maxProgress 平滑插值宽度与分隔线透明度，
-// 完全落位全屏态时撑满工作区顶行并按 leftPad 避让左上角红绿灯与导航按钮。
-func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
-	fadeBg := p.WindowOuterColor(c.Vibrancy())
-	fullyMaximized := maxProgress >= 1 && panelProgress >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
-	if fullyMaximized {
-		topRow := ui.Row(c.Key("panel-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch).Clip()
-		topRow.Children(func() {
-			inner := ui.Row(c.Key("panel-top-inner")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).
-				Padding(0, rightPad, 0, leftPad).DragWindow()
-			inner.Children(func() {
-				a.buildPanelHeaderControls(c, p, compact, fadeBg, false)
-			})
-		})
-		return
+type panelTopRowMetrics struct {
+	panelW, panelProgress, maxProgress, leftPad, rightPad float32
+	fullInnerW, innerW, fullClipW, clipW, dividerAlpha    float32
+	fullyMaximized, collapsed, compact, animating         bool
+}
+
+// buildPanelTopRowLive 响应式渲染 macOS 顶行里右侧面板上方的标签条与右端操作区：
+// 拖拽调宽与滑行期间仅更新宽度/内边距/透明度和分隔线重绘，零重建保留横向滚动位置与动画连续性。
+func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout) {
+	vibrant := false
+	if c := currentUIContext(); c != nil {
+		vibrant = c.Vibrancy().Peek()
 	}
-	fullInnerW := kit.SplitShellWidth(max(float32(0), panelW-1), 1)
-	innerW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
-	if innerW < 0.5 && !a.Panels.PanelOpen {
-		ui.Box(c.Key("panel-top-row")).Width(0).Shrink(0).FillHeight().Clip()
-		return
-	}
-	topRow := ui.Row(c.Key("panel-top-row")).Width(1 + innerW).Shrink(0).FillHeight().AlignItems(ui.Stretch).Clip()
-	fadeEnd := min(fullInnerW, rightPad+48)
-	var dividerAlpha float32
-	if innerW > rightPad {
-		if span := fadeEnd - rightPad; span > 0 {
-			dividerAlpha = min(float32(1), (innerW-rightPad)/span)
-		} else {
-			dividerAlpha = 1
+	fadeBg := p.WindowOuterColor(vibrant)
+	readF := func(fn func() float32) float32 {
+		if fn != nil {
+			return fn()
 		}
+		return 0
 	}
-	dividerAlpha *= max(float32(0), 1-maxProgress)
-	if dividerAlpha > 0.005 {
-		dividerColor := p.LineFloat.Alpha(dividerAlpha)
+	readB := func(fn func() bool) bool {
+		return fn != nil && fn()
+	}
+	metricsMemo := ui.NewMemo(func() panelTopRowMetrics {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		pw, pp, mp, lp, rp := readF(live.PanelW), readF(live.PanelProgress), readF(live.MaxProgress), readF(live.LeftPad), readF(live.RightPad)
+		fullyMax := mp >= 1 && pp >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
+		fullInnerW := kit.SplitShellWidth(max(float32(0), pw-1), 1)
+		innerW := kit.SplitShellWidth(max(float32(0), pw-1), pp)
+		collapsed := !fullyMax && innerW < 0.5 && !a.Panels.PanelOpen
+		fadeEnd := min(fullInnerW, rp+48)
+		var divA float32
+		if innerW > rp {
+			if span := fadeEnd - rp; span > 0 {
+				divA = min(float32(1), (innerW-rp)/span)
+			} else {
+				divA = 1
+			}
+		}
+		divA *= max(float32(0), 1-mp)
+		return panelTopRowMetrics{
+			panelW: pw, panelProgress: pp, maxProgress: mp, leftPad: lp, rightPad: rp,
+			fullInnerW: fullInnerW, innerW: innerW,
+			fullClipW: max(float32(0), 1+fullInnerW-rp), clipW: max(float32(0), 1+innerW-rp),
+			dividerAlpha: divA, fullyMaximized: fullyMax, collapsed: collapsed,
+			compact: readB(live.Compact), animating: pp < 1 || mp > 0,
+		}
+	})
+	modeMemo := ui.NewMemo(func() panelShellMode {
+		m := metricsMemo.Get()
+		return panelShellMode{collapsed: m.collapsed, fullyMaximized: m.fullyMaximized, compact: m.compact}
+	})
+	animatingFn := func() bool { return metricsMemo.Get().animating }
+
+	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
+		if mode.collapsed {
+			ui.Box().Key("panel-top-row").Style(s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip))
+			return
+		}
+		if mode.fullyMaximized {
+			ui.Row().Key("panel-top-row").Style(
+				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+			).Children(func() {
+				ui.Row().Key("panel-top-inner").Style(
+					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
+					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
+				).DragWindow().Children(func() {
+					a.buildPanelHeaderControls(p, mode.compact, fadeBg, func() bool { return false })
+				})
+			})
+			return
+		}
+		topRow := ui.Row().Key("panel-top-row").Style(
+			s.Width(func() s.Length { return s.Px(1 + metricsMemo.Get().innerW) }),
+			s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+		).DragWindow()
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, dividerColor, 0)
+			if a := metricsMemo.Peek().dividerAlpha; a > 0.005 {
+				painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, p.LineFloat.Alpha(a), 0)
+			}
 		})
-	}
-	maxMoving := maxProgress > 0
-	topRow.Children(func() {
-		inner := ui.Row(c.Key("panel-top-inner")).Width(1+fullInnerW).Shrink(0).FillHeight().AlignItems(ui.Center).
-			Padding(0, rightPad, 0, leftPad).DragWindow()
-		// 避免整行 Opacity 触发离屏组纹理重建：非毛玻璃外框用同色 DrawOver 遮罩淡入，毛玻璃外框直接依赖外层裁剪滑出。
-		if !c.Vibrancy() && panelProgress < 0.999 {
-			scrim := fadeBg.Alpha(1 - panelProgress)
-			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				painter.Fill(r, scrim, 0)
+		ui.Watch(func() float32 { return metricsMemo.Get().dividerAlpha }, func(_, _ float32) { topRow.Repaint() })
+		topRow.Children(func() {
+			clip := ui.Row().Key("panel-top-clip").Style(
+				s.Width(func() s.Length { return s.Px(metricsMemo.Get().clipW) }),
+				s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+				ui.LiveOpacity(func() float32 {
+					m := metricsMemo.Get()
+					if m.panelProgress >= 0.999 {
+						return 1
+					}
+					fadeSpan := min(m.fullClipW, float32(72))
+					availAlpha := float32(0)
+					if fadeSpan > 0 && m.clipW > 0 {
+						availAlpha = min(float32(1), m.clipW/fadeSpan)
+					}
+					return min(m.panelProgress, availAlpha)
+				}),
+			)
+			clip.Children(func() {
+				ui.Row().Key("panel-top-inner").Style(
+					s.Width(func() s.Length { return s.Px(metricsMemo.Get().fullClipW) }),
+					s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
+					s.Padding(func() s.Edges { return s.Pad(0, 0, 0, metricsMemo.Get().leftPad) }),
+				).DragWindow().IgnoreInput(func() bool {
+					_ = a.Signals.Watch(kit.DomainPanel)
+					return !a.Panels.PanelOpen
+				}).Children(func() {
+					a.buildPanelHeaderControls(p, mode.compact, fadeBg, animatingFn)
+				})
 			})
-		}
-		if !a.Panels.PanelOpen {
-			inner.IgnoreInput(true)
-		}
-		inner.Children(func() {
-			a.buildPanelHeaderControls(c, p, compact, fadeBg, maxMoving)
 		})
 	})
 }
@@ -104,60 +158,60 @@ func (a *view) hasAddablePanel(m locales.Messages) bool {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact bool, fadeBg ui.Color, maxMoving bool) {
-	m := locales.In(c.Locale())
-	active := a.ActivePanelTab()
-	activeID := 0
-	activeLabel := ""
-	if active != nil {
-		activeID = active.Id
-		activeLabel = a.panelTabLabelFor(active, m)
-	}
-	needReveal := a.Panels.PanelHeader.RevealActiveTab ||
-		activeID != a.Panels.PanelHeader.LastActiveTabID ||
-		len(a.Panels.PanelTabs) != a.Panels.PanelHeader.LastTabCount ||
-		activeLabel != a.Panels.PanelHeader.LastActiveLabel ||
-		(a.Panels.PanelOpen && !a.Panels.PanelHeader.LastPanelOpen) ||
-		a.Panels.PanelHeader.Maximized != a.Panels.PanelHeader.LastMaximized ||
-		(a.Panels.PanelHeader.LastMaxMoving && !maxMoving)
-	if a.Panels.PanelOpen {
-		a.Panels.PanelHeader.RevealActiveTab = false
-		a.Panels.PanelHeader.LastActiveTabID = activeID
-		a.Panels.PanelHeader.LastTabCount = len(a.Panels.PanelTabs)
-		a.Panels.PanelHeader.LastActiveLabel = activeLabel
-		a.Panels.PanelHeader.LastPanelOpen = true
-		a.Panels.PanelHeader.LastMaximized = a.Panels.PanelHeader.Maximized
-		a.Panels.PanelHeader.LastMaxMoving = maxMoving
-	} else {
-		a.Panels.PanelHeader.LastPanelOpen = false
-		a.Panels.PanelHeader.LastMaxMoving = false
-	}
+func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, fadeBg s.Color, maxMoving func() bool) {
+	m := locales.In(currentLocale())
+	reduced := p.Reduced || a.ReduceMotion()
+	scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
+	animatingMemo := ui.NewMemo(func() bool { return maxMoving != nil && maxMoving() })
 
-	reduced := a.ReduceMotion(c)
-	hasAddable := a.hasAddablePanel(m)
-	ui.Row(c.Key("panel-heading")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
-		scroll := ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.Panels.PanelTabScroll).
-			Role(ui.RoleTabList).Label(m.PanelTabListLabel()).Shrink(1).MinWidth(0).AlignItems(ui.Center)
-		overX := layout.AttachNativeHorizontalPhysics(c, scroll, &a.Panels.PanelTabScroll, layout.NativeScrollHorizontalOptions{
-			Reduced: reduced,
-			OnInput: func(ev ui.InputEvent) bool { return a.handlePanelTabScrollInput(ev, reduced) },
-		})
-		a.applyPanelTabFadeEdge(c, scroll, fadeBg)
-		scroll.Children(func() {
-			inner := ui.Row(c.Key("panel-tabs-inner")).AlignItems(ui.Center).Gap(2).Shrink(0)
-			if overX != 0 {
-				inner.Translate(-overX, 0)
-			}
-			inner.Children(func() {
-				for _, tab := range a.Panels.PanelTabs {
-					current := tab.Id == activeID
-					a.buildPanelTabChip(c, tab, current, current && needReveal, p)
-				}
+	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
+		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Align(s.Center))
+		wrapSize := wrap.Size()
+		wrap.Children(func() {
+			scroll := ui.ScrollView().Key("panel-tabs-scroll").Scrollbars(false).TrackScroll(scrollSt).
+				Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
+				Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.MinWidth(0), s.Align(s.Center))
+			overX := layout.AttachNativeHorizontalPhysics(scroll, scrollSt, layout.NativeScrollHorizontalOptions{
+				Reduced: reduced,
+				OnScroll: func(ev ui.ScrollEvent) bool {
+					return a.handlePanelTabScrollInput(ev, reduced)
+				},
 			})
+			scroll.Children(func() {
+				inner := ui.Row().Key("panel-tabs-inner").Style(
+					s.Align(s.Center), s.Gap(2), s.NoShrink(true),
+					ui.LivePose(func() s.Transform {
+						ox := overX.Get()
+						if ox == 0 {
+							return s.Transform{}
+						}
+						return s.Transform{X: -ox}
+					}),
+				)
+				inner.Children(func() {
+					ui.Dynamic(func() {
+						_ = a.Signals.Watch(kit.DomainPanel)
+						_ = a.Signals.Watch(kit.DomainPlugins)
+						activeID, needReveal := a.syncPanelHeaderRevealState(m, animatingMemo.Get())
+						multiTab := len(a.Panels.PanelTabs) > 1
+						for idx, tab := range a.Panels.PanelTabs {
+							current := tab.Id == activeID
+							isLast := idx == len(a.Panels.PanelTabs)-1
+							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isLast, scroll, scrollSt, wrapSize, p)
+						}
+					})
+				})
+			})
+			a.buildPanelTabFadeEdges(scrollSt, wrapSize, fadeBg)
 		})
 
-		if hasAddable {
-			kit.IconButton(c, p, kit.IconButtonSpec{
+		ui.Dynamic(func() {
+			_ = a.Signals.Watch(kit.DomainPanel)
+			_ = a.Signals.Watch(kit.DomainPlugins)
+			if !a.hasAddablePanel(m) {
+				return
+			}
+			kit.IconButton(p, kit.IconButtonSpec{
 				Key:              "panel-add-tab",
 				Icon:             icons.Plus,
 				Label:            m.PanelAddLabel(),
@@ -170,30 +224,49 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 				HasExpanded:      true,
 				Expanded:         a.Panels.PanelAddMenuOpen,
 				ShrinkZero:       true,
-				Handle:           &a.Panels.PanelAddBtnHandle,
+				Ref:              &a.Panels.PanelAddBtnHandle,
 				OnClick: func() {
 					next := !a.Panels.PanelAddMenuOpen
 					a.CloseTransientPopovers()
 					a.Panels.PanelAddMenuOpen = next
 					a.Panels.PanelAddMenuIdx = -1
-					if next {
-						a.Panels.PanelAddMenuHandle.Focus(c)
+					a.Signals.Notify(kit.DomainPanel)
+					if !next {
+						a.Signals.Notify(kit.DomainOverlays)
+						return
+					}
+					// 延后到同帧 Post 通知浮层域，确保「+」按钮因 Active 态重建写回新 Ref 后再挂载 Popover 锚点。
+					if c := currentUIContext(); c != nil {
+						c.Post(func() {
+							a.Signals.Notify(kit.DomainOverlays)
+							focusElementDeferred(&a.Panels.PanelAddMenuHandle)
+						})
+					} else {
+						a.Signals.Notify(kit.DomainOverlays)
 					}
 				},
 			})
-		}
+		})
 	})
 
-	ui.Spacer(c).MinWidth(4)
+	ui.Spacer().Style(s.MinWidth(4))
 
-	showPopout := active != nil && active.Kind != state.PanelStart
-	showFullScreen := !compact || a.Panels.PanelHeader.Maximized
-	if showPopout || showFullScreen {
-		ui.Row(c.Key("panel-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		_ = a.Signals.Watch(kit.DomainLayout)
+		active := a.ActivePanelTab()
+		showPopout := active != nil && active.Kind != state.PanelStart
+		showFullScreen := !compact || a.Panels.PanelHeader.Maximized
+		if !showPopout && !showFullScreen {
+			return
+		}
+		ui.Row().Key("panel-top-actions").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 			if showPopout {
 				popID := active.Id
-				a.panelTopActionButton(c, "panel-popout-tab", m.PanelPopoutLabel(), icons.ExternalLink, p, func() {
-					a.host.PopoutPanelTab(c, popID)
+				a.panelTopActionButton("panel-popout-tab", m.PanelPopoutLabel(), icons.ExternalLink, p, func() {
+					if a.host.PopoutPanelTab != nil {
+						a.host.PopoutPanelTab(popID)
+					}
 				})
 			}
 			if showFullScreen {
@@ -203,17 +276,53 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 					fullLabel = m.PanelExitFullScreenLabel()
 					fullIcon = icons.Minimize2
 				}
-				a.panelTopActionButton(c, "panel-maximize-tab", fullLabel, fullIcon, p, func() {
-					a.togglePanelMaximized(c)
+				a.panelTopActionButton("panel-maximize-tab", fullLabel, fullIcon, p, func() {
+					a.togglePanelMaximized()
 				})
 			}
 		})
+	})
+}
+
+func (a *view) syncPanelHeaderRevealState(m locales.Messages, animating bool) (activeID int, needReveal bool) {
+	active := a.ActivePanelTab()
+	activeLabel := ""
+	if active != nil {
+		activeID = active.Id
+		activeLabel = a.panelTabLabelFor(active, m)
 	}
+	changed := a.Panels.PanelHeader.RevealActiveTab ||
+		activeID != a.Panels.PanelHeader.LastActiveTabID ||
+		len(a.Panels.PanelTabs) != a.Panels.PanelHeader.LastTabCount ||
+		activeLabel != a.Panels.PanelHeader.LastActiveLabel ||
+		(a.Panels.PanelOpen && !a.Panels.PanelHeader.LastPanelOpen) ||
+		a.Panels.PanelHeader.Maximized != a.Panels.PanelHeader.LastMaximized ||
+		(a.Panels.PanelHeader.LastMaxMoving && !animating)
+	if a.Panels.PanelOpen {
+		if animating {
+			if changed {
+				a.Panels.PanelHeader.RevealActiveTab = true
+			}
+			a.Panels.PanelHeader.LastMaxMoving = true
+			return activeID, false
+		}
+		a.Panels.PanelHeader.RevealActiveTab = false
+		a.Panels.PanelHeader.LastActiveTabID = activeID
+		a.Panels.PanelHeader.LastTabCount = len(a.Panels.PanelTabs)
+		a.Panels.PanelHeader.LastActiveLabel = activeLabel
+		a.Panels.PanelHeader.LastPanelOpen = true
+		a.Panels.PanelHeader.LastMaximized = a.Panels.PanelHeader.Maximized
+		a.Panels.PanelHeader.LastMaxMoving = false
+		return activeID, changed
+	}
+	a.Panels.PanelHeader.LastPanelOpen = false
+	a.Panels.PanelHeader.LastMaxMoving = false
+	return activeID, false
 }
 
 // panelTopActionButton 绘制面板顶栏右端 20×20（xs）辅助图标按钮，对齐 Electron IconButton size="xs"。
-func (a *view) panelTopActionButton(c *ui.Context, key, label string, icon *ui.SVG, p theme.Palette, onClick func()) {
-	kit.IconButton(c, p, kit.IconButtonSpec{
+func (a *view) panelTopActionButton(key, label string, icon *ui.SVG, p theme.Palette, onClick func()) {
+	kit.IconButton(p, kit.IconButtonSpec{
 		Key:              key,
 		Icon:             icon,
 		Label:            label,
@@ -224,172 +333,5 @@ func (a *view) panelTopActionButton(c *ui.Context, key, label string, icon *ui.S
 		Radius:           p.RSM,
 		ShrinkZero:       true,
 		OnClick:          onClick,
-	})
-}
-
-// handlePanelTabScrollInput 对齐旧版 Sideways(plainWheel: true)：
-// 普通鼠标垂直滚轮直接横滚标签条，忽略 Ctrl+滚轮（缩放），触摸板原生横划 250ms 内防抖不叠加垂直量，Shift+滚轮留给 MyGo 原生横滚。
-func (a *view) handlePanelTabScrollInput(ev ui.InputEvent, reduced bool) bool {
-	if ev.Kind != ui.InputScroll || ev.Mods&ui.Ctrl != 0 {
-		return false
-	}
-	if !a.Panels.PanelHeader.LastWheelAt.IsZero() && ev.Time.Sub(a.Panels.PanelHeader.LastWheelAt) > panelTabNativeWheelSpan {
-		a.Panels.PanelHeader.NativeSideways = false
-	}
-	a.Panels.PanelHeader.LastWheelAt = ev.Time
-	if ev.DX != 0 {
-		a.Panels.PanelHeader.NativeSideways = true
-		a.Panels.PanelHeader.WheelActive = false
-		return false
-	}
-	if a.Panels.PanelHeader.NativeSideways || ev.DY == 0 || a.Panels.PanelTabScroll.MaxX <= 0.5 {
-		return false
-	}
-	if ev.Mods&ui.Shift != 0 {
-		a.Panels.PanelHeader.WheelActive = false
-		return false
-	}
-	if ev.Precise || reduced {
-		a.Panels.PanelHeader.WheelActive = false
-		a.Panels.PanelTabScroll.X = min(a.Panels.PanelTabScroll.MaxX, max(0, a.Panels.PanelTabScroll.X+ev.DY))
-		return true
-	}
-	base := a.Panels.PanelTabScroll.X
-	if a.Panels.PanelHeader.WheelActive && a.Panels.PanelTabScroll.Scrolling() {
-		curDir := a.Panels.PanelHeader.WheelTargetX - a.Panels.PanelTabScroll.X
-		if (ev.DY > 0 && curDir >= 0) || (ev.DY < 0 && curDir <= 0) {
-			base = a.Panels.PanelHeader.WheelTargetX
-		}
-	}
-	targetX := min(a.Panels.PanelTabScroll.MaxX, max(0, base+ev.DY))
-	a.Panels.PanelHeader.WheelTargetX = targetX
-	a.Panels.PanelHeader.WheelActive = true
-	a.Panels.PanelTabScroll.ScrollTo(targetX, 0, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
-	return true
-}
-
-// applyPanelTabFadeEdge 用纯 GPU 渐变叠加条为溢出的标签条左右两端绘制最多 20px 的柔和渐隐，避免 CPU ClipMask 开销。
-func (a *view) applyPanelTabFadeEdge(c *ui.Context, scroll ui.Element, fadeBg ui.Color) {
-	viewW := a.Panels.PanelTabScroll.Bounds(c).W
-	maxX := a.Panels.PanelTabScroll.MaxX
-	if viewW != a.Panels.PanelHeader.LastScrollViewW || maxX != a.Panels.PanelHeader.LastScrollMaxX {
-		a.Panels.PanelHeader.LastScrollViewW = viewW
-		a.Panels.PanelHeader.LastScrollMaxX = maxX
-		c.AnimationFrame()
-	}
-	if viewW <= 1 || maxX <= 1 {
-		return
-	}
-	leftW := min(panelTabFadeWidth, max(float32(0), a.Panels.PanelTabScroll.X))
-	rightW := min(panelTabFadeWidth, max(float32(0), maxX-a.Panels.PanelTabScroll.X))
-	if leftW <= 0.5 && rightW <= 0.5 {
-		return
-	}
-	scroll.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-		if leftW > 0.5 {
-			w := min(leftW, r.W/2)
-			painter.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, layout.EdgeFadeGradient(fadeBg, 90), 0)
-		}
-		if rightW > 0.5 {
-			w := min(rightW, r.W/2)
-			painter.FillGradient(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, layout.EdgeFadeGradient(fadeBg, 270), 0)
-		}
-	})
-}
-
-// buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（最多 160px）+ 仅当前/悬停显露的关闭按钮 + 中键关闭标签。
-func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, reveal bool, p theme.Palette) {
-	m := locales.In(c.Locale())
-	label := a.panelTabLabelFor(tab, m)
-	chip := ui.Row(c.Key(fmt.Sprintf("panel-tab-%d", tab.Id))).Height(26).Shrink(0).AlignItems(ui.Center).
-		Padding(0, 2, 0, 0).Radius(p.RBtn)
-	if reveal {
-		chip.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
-	}
-	chipHovered := chip.Hovered()
-
-	bg := ui.Transparent
-	fg := p.Icon
-	if current {
-		bg = p.CardHover
-		fg = p.Ink
-	} else if chipHovered {
-		bg = p.CardHover.Alpha(0.6)
-		fg = p.Ink
-	}
-	p.Hover(chip.Background(bg))
-
-	tabID := tab.Id
-	chipRect := chip.Bounds()
-	chip.HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button != 2 {
-				return false
-			}
-			a.Panels.PanelHeader.MiddleDownTabID = tabID
-			return true
-		case ui.InputPointerMove:
-			return ev.Button == 2 && a.Panels.PanelHeader.MiddleDownTabID == tabID
-		case ui.InputPointerUp:
-			if ev.Button != 2 {
-				return false
-			}
-			matched := a.Panels.PanelHeader.MiddleDownTabID == tabID
-			a.Panels.PanelHeader.MiddleDownTabID = 0
-			if matched && !ev.Canceled && chipRect.W > 0 && chipRect.H > 0 &&
-				ev.X >= 0 && ev.Y >= 0 && ev.X <= chipRect.W && ev.Y <= chipRect.H {
-				a.Panels.PanelHeader.PendingCloseTabID = tabID
-			}
-			return true
-		}
-		return false
-	})
-
-	chip.Children(func() {
-		sel := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-sel-%d", tabID))).FillHeight().
-			Padding(0, 4, 0, 8).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Role(ui.RoleTab).AccessSelected(current).Label(label)
-		if tip := a.panelTabTooltipFor(tab, m); tip != "" {
-			theme.AttachTooltip(c, sel, tip, theme.TooltipBottom)
-		}
-		sel.Children(func() {
-			unread := a.panelTabUnread(tab, m)
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				a.buildPanelTabIconWithBadge(c, tab, fg, unread, chipHovered, p)
-				ui.Text(c, label).FontSize(13).TextColor(fg).MaxWidth(160).SingleLine()
-			})
-		})
-		sel.OnClick(func() { a.selectPanelTab(c, tabID) })
-		if tab.Kind == state.PanelTerminal {
-			termTab := tab
-			sel.ContextMenu(func(menu *ui.Menu) {
-				if menu.Item(m.TerminalRenameAction()).Chosen() {
-					terminal.OpenTerminalRenameDialog(a.App, a.host.Terminal, c, termTab)
-				}
-			})
-		}
-
-		closeLabel := m.PanelCloseTabLabel(label)
-		closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-close-%d", tabID))).Size(16, 16).Shrink(0).Radius(p.RSM).
-			Center().Cursor(ui.CursorPointer).Label(closeLabel)
-		theme.AttachTooltip(c, closeBtn, closeLabel, theme.TooltipBottom)
-		closeHovered := closeBtn.Hovered()
-		closeBg := ui.Transparent
-		if closeHovered {
-			closeBg = p.Elevated
-		}
-		opacity := float32(0)
-		switch {
-		case closeHovered:
-			opacity = 1
-		case current || chipHovered:
-			opacity = 0.60
-		}
-		p.Hover(closeBtn.Background(closeBg).Opacity(opacity))
-		closeBtn.Children(func() {
-			kit.AnimatedIcon(c, fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, fg, closeHovered, a.ReduceMotion(c))
-		})
-		closeBtn.OnClick(func() { a.closePanelTab(c, tabID) })
 	})
 }

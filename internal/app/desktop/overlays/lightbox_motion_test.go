@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	deskmedia "plume/internal/app/desktop/media"
@@ -84,11 +85,11 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	a.Prefs.ReduceMotion = "off"
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = a.ReduceMotion(c)
-		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
-			BuildGlobalOverlays(a, nil, c, p, 0)
+		p.Reduced = a.ReduceMotion()
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			BuildGlobalOverlays(a, nil, p, 0)
 		})
 	}, 1000, 700)
 	tester.SetLocale("zh-Hans")
@@ -97,10 +98,8 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	// 1. 无起点矩形打开：应温和放大淡入而非首帧直接满尺寸弹出。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath}}, 0)
 	tester.Frame()
-	tester.Advance(16 * time.Millisecond)
 	tester.Frame()
-	tester.Advance(36 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(20 * time.Millisecond)
 	midOpenBox, midCount := lightboxColorBounds(tester.Image(), isGreenTint)
 
 	tester.Advance(360 * time.Millisecond)
@@ -146,10 +145,8 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 		OriginRadius: 10,
 	}}, 0)
 	tester.Frame()
-	tester.Advance(16 * time.Millisecond)
 	tester.Frame()
-	tester.Advance(48 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(32 * time.Millisecond)
 	flightMidBox, flightMidCount := lightboxColorBounds(tester.Image(), isGreenTint)
 	if flightMidCount == 0 || flightMidBox.W <= origin.W+10 || flightMidBox.W >= restBox.W-10 {
 		t.Fatalf("expected origin flight intermediate width: originW=%.1f midW=%.1f restW=%.1f",
@@ -164,8 +161,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	tester.Frame()
 	a.CloseImageLightbox()
 	tester.Frame()
-	tester.Advance(64 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(48 * time.Millisecond)
 	backMidBox, backMidCount := lightboxColorBounds(tester.Image(), isGreenTint)
 	if backMidCount == 0 || backMidBox.W <= origin.W+10 || backMidBox.W >= restBox.W-10 {
 		t.Fatalf("expected return flight intermediate width: originW=%.1f backW=%.1f restW=%.1f",
@@ -229,13 +225,13 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	bluePath := saveColoredTestMedia(t, a, "blue.png", color.RGBA{R: 45, G: 90, B: 230, A: 255}, 420, 280)
 
 	bgClicks := 0
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = a.ReduceMotion(c)
-		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
-			bgBtn := ui.ButtonBase(c.Key("bg-action")).Size(120, 32).Label("背景按钮")
+		p.Reduced = a.ReduceMotion()
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			bgBtn := ui.ButtonBase().Key("bg-action").Style(s.Width(120), s.Height(32)).Label("背景按钮")
 			bgBtn.OnClick(func() { bgClicks++ })
-			BuildGlobalOverlays(a, nil, c, p, 0)
+			BuildGlobalOverlays(a, nil, p, 0)
 		})
 	}, 1000, 700)
 	tester.SetLocale("zh-Hans")
@@ -258,10 +254,8 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	// 2. 按右方向键触发 300ms 同屏横滑：中段红图向左退出、绿图从右进入，两张图同屏可见。
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
-	tester.Advance(16 * time.Millisecond)
 	tester.Frame()
-	tester.Advance(70 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(54 * time.Millisecond)
 	midImg := tester.Image()
 	redMid, redMidCnt := lightboxColorBounds(midImg, isRedTint)
 	greenMid, greenMidCnt := lightboxColorBounds(midImg, isGreenTint)
@@ -287,10 +281,8 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 		t.Fatalf("click next button failed: %v", err)
 	}
 	tester.Frame()
-	tester.Advance(16 * time.Millisecond)
 	tester.Frame()
-	tester.Advance(70 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(54 * time.Millisecond)
 	if a.Overlays.Lightbox.Index != 2 {
 		t.Fatalf("expected index 2 after clicking next, got %d", a.Overlays.Lightbox.Index)
 	}
@@ -345,12 +337,12 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	}
 
 	// 7. 点击暗幕空白区域关闭灯箱，点击图片本体不误关。
-	tester.ClickAt(500, 350)
+	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
 	if a.Overlays.Lightbox == nil {
 		t.Fatal("clicking image stage must not close lightbox")
 	}
-	tester.ClickAt(10, 10)
+	tester.ClickAt(ui.Point{X: 10, Y: 10})
 	tester.Frame()
 	if a.Overlays.Lightbox != nil {
 		t.Fatal("clicking empty backdrop must close lightbox")
@@ -385,14 +377,14 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 	p.Reduced = true
 
 	opened := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		BindPanelPopoutPaneID(c, "popout:panel:9")
+	tester := ui.NewTester(func() {
+		BindPanelPopoutPaneID("popout:panel:9")
 		if !opened {
 			opened = true
-			OpenDocumentMarkdownImageLightbox(a, c, docDir, docMd, "second.png", "图二")
+			OpenDocumentMarkdownImageLightbox(a, docDir, docMd, "second.png", "图二")
 		}
-		ui.Box(c).Fill().Children(func() {
-			BuildPanelWindowLightbox(a, nil, c, p, "popout:panel:9")
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPanelWindowLightbox(a, nil, p, "popout:panel:9")
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")

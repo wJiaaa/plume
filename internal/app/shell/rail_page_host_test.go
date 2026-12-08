@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -54,13 +55,13 @@ func (p *railPageHostTestPlugin) RailPages(locales.Messages) []stateplugins.Rail
 	}
 }
 
-func (p *railPageHostTestPlugin) BuildRailPage(c *ui.Context, pal theme.Palette, _ locales.Messages, pageID string, width, height float32) {
+func (p *railPageHostTestPlugin) BuildRailPage(pal theme.Palette, _ locales.Messages, pageID string, width, height float32) {
 	p.lastPageID = pageID
 	p.lastW = width
 	p.lastH = height
-	ui.Column(c.Key("test-rail-page-" + pageID)).Fill().Padding(20).Gap(8).Children(func() {
-		ui.Text(c, "RAIL-PAGE-BODY:"+pageID).FontSize(16).TextColor(pal.Ink)
-		ui.Text(c, "插件独立页正文内容").FontSize(13).TextColor(pal.InkMuted)
+	ui.Column().Key("test-rail-page-"+pageID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(8)).Children(func() {
+		ui.Text("RAIL-PAGE-BODY:"+pageID).Style(s.FontSize(16), s.TextColor(pal.Ink))
+		ui.Text("插件独立页正文内容").Style(s.FontSize(13), s.TextColor(pal.InkMuted))
 	})
 }
 
@@ -68,11 +69,13 @@ func (p *railPageHostTestPlugin) CmdKEntries(string, locales.Messages) []statepl
 	return nil
 }
 func (p *railPageHostTestPlugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
-func (p *railPageHostTestPlugin) HandleGlobalShortcut(c *ui.Context, _ string) bool {
-	if c.Shortcut(ui.Cmd, ui.KeyBackslash) {
-		p.shortcutHits++
-		return true
+func (p *railPageHostTestPlugin) HandleGlobalShortcut(_ string) bool {
+	if ui.Current() == nil {
+		return false
 	}
+	ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() {
+		p.shortcutHits++
+	})
 	return false
 }
 
@@ -146,12 +149,13 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	// 2. 窄窗下展开侧栏不应弹出侧栏抽屉遮挡插件独立页。
 	m := locales.In("zh-Hans")
 	h.app.SidebarOpen = true
-	h.tester.SetSize(int(kit.CompactWindowWidth)-60, 760)
+	h.app.Signals.Notify()
+	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()
 	if _, found := h.tester.Find(m.SidebarNavLabel()); found {
 		t.Fatal("窄窗处于插件独立页时严禁渲染侧栏抽屉遮挡正文")
 	}
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.settle()
 
 	// 3. inPluginPage 门控：聊天插件全局快捷键与隐藏终端搜索栏均不得误触发。
@@ -171,8 +175,9 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	}
 
 	// 4. 有模态弹窗或浮层打开时，按 Esc 不得误关闭底层插件独立页。
-	h.tester.Move(600, 400)
+	h.tester.MoveTo(ui.Point{X: 600, Y: 400})
 	h.app.Settings.SettingsOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -180,6 +185,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 		t.Fatalf("设置模态弹窗打开时按 Esc 不应关闭底层插件独立页，实际=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 5. 无模态弹窗时按 Esc 退出插件独立页回到聊天，且不会误触发后台会话 stopCurrent。
@@ -227,6 +233,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 
 	// 1. openSession 切到另一会话 s2 时自动清零 ActivePluginRailPage 并回到聊天。
 	h.app.OpenPluginRailPage("scheduled")
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
 		t.Fatalf("前置应处于插件独立页，texts=%q", h.tester.Texts())
@@ -246,6 +253,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 
 	// 2. openSession 重新打开当前同会话 s2 时也必须自动清零 ActivePluginRailPage 回到聊天。
 	h.app.OpenPluginRailPage("scheduled")
+	h.app.Signals.Notify()
 	h.settle()
 	h.app.sessions.OpenSession(s2.ID)
 	h.settle()
@@ -255,6 +263,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 
 	// 3. 插件热停用时自动清零 ActivePluginRailPage、移除活动栏入口并平滑回退聊天。
 	h.app.OpenPluginRailPage("scheduled")
+	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
 		t.Fatal("前置应已渲染插件独立页")
@@ -262,6 +271,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	if err := reg.SetEnabled(plug.id, false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("热停用插件失败: %v", err)
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != "" {
 		t.Fatalf("插件热停用后应自动清零 ActivePluginRailPage，实际=%q", h.app.Overlays.ActivePluginRailPage)
@@ -280,6 +290,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	if err := reg.SetEnabled(plug.id, true, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("热启用插件失败: %v", err)
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("点击顶栏「搜索」失败: %v", err)

@@ -1,5 +1,5 @@
 // modelpicker_test.go 无头测试共享模型选择器的搜索、左侧厂商筛选轨、供应商分组折叠、
-// 跟随默认模型项、品牌标展示与键盘选择流程。
+// 跟随默认模型项、品牌标展示与键盘导航选择流程。
 package modelpicker
 
 import (
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -29,34 +30,47 @@ func samplePickerOptions() []Option {
 	}
 }
 
+func assertCleanReactive(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
 func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 	opts := samplePickerOptions()
 	st := &State{}
-	selected := ""
+	selectedSig := ui.NewSignal("")
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Row(c).FillWidth().Padding(24, 32).Justify(ui.End).Children(func() {
-			BuildTrigger(c, p, st, TriggerSpec{
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
+			BuildTrigger(p, st, TriggerSpec{
 				Key:                "test-model-trigger",
 				Label:              "记忆整理模型",
-				SelectedID:         selected,
+				SelectedFunc:       selectedSig.Get,
 				Options:            opts,
 				FollowDefaultLabel: "跟随默认模型",
 				Width:              220,
 			})
 		})
-		BuildPopover(c, p, st, Spec{
+		BuildPopover(p, st, Spec{
 			Key:                "test-model-popover",
 			Label:              "记忆整理模型",
-			SelectedID:         selected,
+			SelectedFunc:       selectedSig.Get,
 			Options:            opts,
 			FollowDefaultLabel: "跟随默认模型",
 			Reduced:            true,
 			OnSelect: func(modelID string) {
-				selected = modelID
+				selectedSig.Set(modelID)
 			},
 		})
 	}, 520, 560)
@@ -120,8 +134,8 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		t.Fatalf("点击选中 GPT-5.6 Sol 失败：%v", err)
 	}
 	tester.Frame()
-	if st.Open || selected != "magpie/gpt-5.6-sol" {
-		t.Fatalf("选中后应关闭弹层并更新 selected：open=%v selected=%q", st.Open, selected)
+	if st.Open || selectedSig.Peek() != "magpie/gpt-5.6-sol" {
+		t.Fatalf("选中后应关闭弹层并更新 selected：open=%v selected=%q", st.Open, selectedSig.Peek())
 	}
 
 	// 再次打开并测试搜索过滤 + 切回跟随默认模型。
@@ -129,7 +143,7 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		t.Fatalf("再次打开模型弹层失败：%v", err)
 	}
 	tester.Frame()
-	st.Query = "qwen4"
+	st.SetQuery("qwen4")
 	tester.Frame()
 	if _, ok := tester.Find("Qwen/Qwen4-35B-A3B-FP8"); !ok {
 		t.Fatalf("搜索 qwen4 应命中 Qwen4 模型，texts=%v", tester.Texts())
@@ -138,13 +152,174 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		t.Fatal("搜索 qwen4 时不应显示 GPT-6 Astra")
 	}
 
-	st.Query = ""
+	st.SetQuery("")
 	tester.Frame()
 	if err := tester.Click("记忆整理模型 · 跟随默认模型"); err != nil {
 		t.Fatalf("切回跟随默认模型失败：%v", err)
 	}
 	tester.Frame()
-	if selected != "" || st.Open {
-		t.Fatalf("切回跟随默认模型后 selected 应为空且弹层关闭：selected=%q open=%v", selected, st.Open)
+	if selectedSig.Peek() != "" || st.Open {
+		t.Fatalf("切回跟随默认模型后 selected 应为空且弹层关闭：selected=%q open=%v", selectedSig.Peek(), st.Open)
 	}
+
+	assertCleanReactive(t, tester)
+}
+
+func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
+	opts := samplePickerOptions()
+	st := &State{}
+	selectedSig := ui.NewSignal("")
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
+			BuildTrigger(p, st, TriggerSpec{
+				Key:                "kb-model-trigger",
+				Label:              "默认模型",
+				SelectedFunc:       selectedSig.Get,
+				Options:            opts,
+				FollowDefaultLabel: "跟随默认模型",
+				Width:              220,
+			})
+		})
+		BuildPopover(p, st, Spec{
+			Key:                "kb-model-popover",
+			Label:              "默认模型",
+			SelectedFunc:       selectedSig.Get,
+			Options:            opts,
+			FollowDefaultLabel: "跟随默认模型",
+			Reduced:            true,
+			OnSelect: func(modelID string) {
+				selectedSig.Set(modelID)
+			},
+		})
+	}, 520, 560)
+
+	tester.Frame()
+	if err := tester.Click("默认模型"); err != nil {
+		t.Fatalf("打开弹层失败：%v", err)
+	}
+	tester.Frame()
+
+	// 点击 Magpie 分组头应折叠其下模型，再次点击应展开。
+	if err := tester.Click("Magpie"); err != nil {
+		t.Fatalf("点击 Magpie 分组头失败：%v", err)
+	}
+	tester.Frame()
+	if !st.IsCollapsed("Magpie") {
+		t.Fatal("点击后 Magpie 应处于折叠态")
+	}
+	if _, ok := tester.Find("claude-haiku-5-5"); ok {
+		t.Fatal("折叠 Magpie 后不应展示其下模型")
+	}
+	if err := tester.Click("Magpie"); err != nil {
+		t.Fatalf("再次点击 Magpie 分组头失败：%v", err)
+	}
+	tester.Frame()
+	if st.IsCollapsed("Magpie") {
+		t.Fatal("再次点击后 Magpie 应展开")
+	}
+	if _, ok := tester.Find("claude-haiku-5-5"); !ok {
+		t.Fatalf("展开 Magpie 后应恢复展示 claude-haiku-5-5，texts=%v", tester.Texts())
+	}
+
+	// 按 Down 移动高亮到第一条真实模型（index 0 为跟随默认，index 1 为 claude-haiku-5-5），按 Enter 选中。
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	if st.Active != 1 || !st.Keyed {
+		t.Fatalf("按 Down 后 Active 应为 1 且 Keyed=true，got active=%d keyed=%v", st.Active, st.Keyed)
+	}
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if st.Open || selectedSig.Peek() != "magpie/claude-haiku-5-5" {
+		t.Fatalf("键盘 Enter 应选中 claude-haiku-5-5 并关闭弹层：open=%v selected=%q", st.Open, selectedSig.Peek())
+	}
+
+	// 重新打开、写入搜索词，第一次 Esc 仅清空搜索词不关弹层，第二次 Esc 关闭弹层。
+	if err := tester.Click("默认模型"); err != nil {
+		t.Fatalf("重开弹层失败：%v", err)
+	}
+	tester.Frame()
+	st.SetQuery("deepseek")
+	tester.Frame()
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if !st.Open || st.Query != "" {
+		t.Fatalf("搜索非空时首次 Esc 应仅清空搜索并保持弹层打开：open=%v query=%q", st.Open, st.Query)
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if st.Open {
+		t.Fatal("搜索为空时再次按 Esc 应关闭弹层")
+	}
+
+	assertCleanReactive(t, tester)
+}
+
+func TestModelPickerCompactAndDynamicOptionsWithOrphan(t *testing.T) {
+	compactOpts := []Option{
+		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "128K"},
+		{ID: "anthropic/claude-haiku", ModelID: "claude-haiku", Name: "Claude Haiku", Provider: "Anthropic", Window: "200K"},
+	}
+	optsSig := ui.NewSignalFunc(compactOpts, nil)
+	selectedSig := ui.NewSignal("legacy/orphan-model")
+	st := &State{}
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
+			BuildTrigger(p, st, TriggerSpec{
+				Key:                "dyn-model-trigger",
+				Label:              "动态模型",
+				SelectedFunc:       selectedSig.Get,
+				OptionsFunc:        optsSig.Get,
+				FollowDefaultLabel: "跟随默认模型",
+				Width:              220,
+			})
+		})
+		BuildPopover(p, st, Spec{
+			Key:                "dyn-model-popover",
+			Label:              "动态模型",
+			SelectedFunc:       selectedSig.Get,
+			OptionsFunc:        optsSig.Get,
+			FollowDefaultLabel: "跟随默认模型",
+			Reduced:            true,
+			OnSelect: func(modelID string) {
+				selectedSig.Set(modelID)
+			},
+		})
+	}, 520, 560)
+
+	tester.Frame()
+	if err := tester.Click("动态模型"); err != nil {
+		t.Fatalf("打开紧凑弹层失败：%v", err)
+	}
+	tester.Frame()
+
+	// 紧凑模式（< 8 模型）应显示孤立已保存模型与可选模型。
+	for _, want := range []string{"跟随默认模型", "legacy/orphan-model", "GPT-5 Mini", "Claude Haiku"} {
+		if _, ok := tester.Find(want); !ok {
+			t.Fatalf("紧凑弹层缺少预期元素 %q，texts=%v", want, tester.Texts())
+		}
+	}
+
+	// 动态扩充为 >= 8 多厂商模型列表，应平滑切换至带左侧品牌轨与搜索框的完整模式。
+	optsSig.Set(samplePickerOptions())
+	tester.Frame()
+	if _, ok := tester.Find("OpenAI"); !ok {
+		t.Fatalf("动态扩充模型后应渲染左侧 OpenAI 品牌轨，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("动态模型 · GPT-5 Mini"); err != nil {
+		t.Fatalf("点击选中 GPT-5 Mini 失败：%v", err)
+	}
+	tester.Frame()
+	if st.Open || selectedSig.Peek() != "openai/gpt-5-mini" {
+		t.Fatalf("选中 GPT-5 Mini 后应关闭弹层并写回 ID：open=%v selected=%q", st.Open, selectedSig.Peek())
+	}
+
+	assertCleanReactive(t, tester)
 }

@@ -71,7 +71,11 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 		}
 		var note string
 		if tc.Pending && !tc.Done {
-			if lines := CountStreamedContentLines(tc.PartialInput); lines > 0 {
+			lines := tc.StreamedLines
+			if lines == 0 && tc.PartialInput != "" {
+				lines = CountStreamedContentLines(tc.PartialInput)
+			}
+			if lines > 0 {
 				note = m.ToolWriteLinesNote(lines)
 			}
 		}
@@ -372,24 +376,18 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 			}
 		}
 	}
-	fixedKinds := []struct {
+	var parts []string
+	for _, item := range []struct {
 		kind  string
 		label func(int) string
 	}{
-		{"read", m.ToolGroupReadFiles},
-		{"ls", m.ToolGroupListDirs},
-		{"glob", m.ToolGroupFindFiles},
-		{"grep", m.ToolGroupSearch},
-		{"write", m.ToolGroupCreateFiles},
-		{"edit", m.ToolGroupEditFiles},
-		{"bash", m.ToolGroupRunCommands},
-		{"recall", m.ToolGroupRecall},
+		{"read", m.ToolGroupReadFiles}, {"ls", m.ToolGroupListDirs}, {"glob", m.ToolGroupFindFiles},
+		{"grep", m.ToolGroupSearch}, {"write", m.ToolGroupCreateFiles}, {"edit", m.ToolGroupEditFiles},
+		{"bash", m.ToolGroupRunCommands}, {"bash_output", m.ToolGroupBashOutput}, {"recall", m.ToolGroupRecall},
 		{"symbol", func(n int) string { return fmt.Sprintf("查看符号 %d 次", n) }},
 		{"mcp", func(n int) string { return fmt.Sprintf("调用 MCP 工具 %d 次", n) }},
 		{"other", m.ToolGroupOtherCalls},
-	}
-	var parts []string
-	for _, item := range fixedKinds {
+	} {
 		if n := counts[item.kind]; n > 0 {
 			parts = append(parts, item.label(n))
 		}

@@ -3,6 +3,7 @@
 package overlay
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
@@ -20,16 +21,18 @@ const (
 
 // ModalDialogSpec 描述居中模态弹窗的尺寸、遮罩与关闭回调。
 type ModalDialogSpec struct {
-	BackdropKey string
-	DialogKey   string
-	Label       string
-	Width       float32
-	MinWidth    float32
-	EstHeight   float32
-	BlockClose  bool
-	BlockEscape bool
-	OnClose     func()
-	Body        func()
+	BackdropKey     string
+	DialogKey       string
+	Label           string
+	Width           float32
+	MinWidth        float32
+	EstHeight       float32
+	BlockClose      bool
+	BlockCloseFunc  func() bool // 可选动态阻断关闭回调（如子浮层打开期间为 true）
+	BlockEscape     bool
+	BlockEscapeFunc func() bool // 可选动态阻断 Escape 关闭回调（如输入框聚焦时先退焦）
+	OnClose         func()
+	Body            func()
 }
 
 // ConfirmDialogSpec 描述标准确认弹窗（标题、可选警示图标、说明/自定义体与取消/确认按钮）。
@@ -41,9 +44,10 @@ type ConfirmDialogSpec struct {
 	MinWidth          float32
 	EstHeight         float32
 	BlockClose        bool
+	BlockCloseFunc    func() bool
 	Icon              *ui.SVG
 	IconSize          float32
-	IconColor         ui.Color
+	IconColor         s.Color
 	Title             string
 	TitleSize         float32
 	Detail            string
@@ -66,11 +70,12 @@ type ConfirmDialogSpec struct {
 	OnConfirm         func()
 }
 
-// ModalDialog 渲染带半透明暗幕的居中模态卡片，支持外侧按下与 Escape 关闭。
+// ModalDialog 渲染带半透明暗幕的居中模态卡片，支持暗幕按下与 Escape 关闭。
 // 动效与交互对齐旧版 Plume Overlay：200ms EasePlumeOut 原地 0.98→1 缩放淡入、120ms EasePlumeIn 原地淡出，
 // 零纵向位移与零元素级缩放（规避大屏 CPU ClipMask），整屏暗幕拦截点击穿透并遵循应用内三态 ReduceMotion。
-func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
-	winW, winH := c.Size()
+func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
+	c := ui.Current()
+	winSize := c.Size()
 	minW := spec.MinWidth
 	if minW <= 0 {
 		minW = 300
@@ -79,64 +84,86 @@ func ModalDialog(c *ui.Context, p theme.Palette, spec ModalDialogSpec) {
 	if targetW <= 0 {
 		targetW = 400
 	}
-	dialogW := min(targetW, max(minW, winW-32))
-	maxH := max(float32(200), winH-32)
 
 	scrimAlpha := theme.Lerp(0.40, 0.50, p.DarkMix)
-	dialogTr := theme.DialogBackdropTransition(p.Reduced)
+	backdropAttr := theme.DialogBackdropAttr(p.Reduced)
 
 	backdropKey := spec.BackdropKey
 	if backdropKey == "" {
 		backdropKey = spec.DialogKey + "-backdrop"
 	}
 
-	ui.Overlay(c, func() {
-		backdrop := p.Motion(
-			ui.Box(c.Key(backdropKey)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-				Background(ui.RGBA(0, 0, 0, scrimAlpha)),
-			dialogTr,
-		)
-		// 整屏暗幕主动消费指针按下，阻止点击/悬停/顶部标题栏拖动穿透底层窗口，并按 mousedown 立即关闭。
-		backdropPressed := backdrop.Pressed()
-		suppressPress := ui.Local(backdrop, "modal-suppress-backdrop-press", func() bool { return false })
-		if !backdropPressed {
-			*suppressPress = false
-		} else if spec.BlockClose {
-			// 当次按下瞬间若存在子浮层/禁用态（BlockClose==true），锁存至松手，避免子浮层在 Pass 0 关闭后 Pass 1 穿透关闭主弹窗。
-			*suppressPress = true
-		}
+	isCloseBlocked := func() bool {
+		return spec.BlockClose || (spec.BlockCloseFunc != nil && spec.BlockCloseFunc())
+	}
+	isEscapeBlocked := func() bool {
+		return spec.BlockEscape || (spec.BlockEscapeFunc != nil && spec.BlockEscapeFunc())
+	}
 
-		host := p.Motion(
-			ui.Box(c.Key(spec.DialogKey+"-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-				Center().PassThrough(),
-			dialogTr,
+	ui.Overlay(func() {
+		// 整屏暗幕主动消费指针按下，阻止点击/悬停/顶部标题栏拖动穿透底层窗口，并按 mousedown 立即关闭。
+		// 严禁在 card 上叠写 OnPressOutside，避免点击浮在更上层的 Toast 时误关弹窗。
+		suppressPress := false
+		backdrop := ui.Box().Key(backdropKey).Style(
+			s.Position(s.Absolute),
+			s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Background(s.RGBA(0, 0, 0, scrimAlpha)),
+			backdropAttr,
 		)
-		var card ui.Element
+		backdrop.OnPress(func(down bool) {
+			if !down {
+				suppressPress = false
+				return
+			}
+			if isCloseBlocked() {
+				// 当次按下瞬间若存在子浮层/禁用态，锁存至松手，避免子浮层关闭后穿透关闭主弹窗。
+				suppressPress = true
+				return
+			}
+			if !suppressPress && spec.OnClose != nil {
+				spec.OnClose()
+			}
+		})
+
+		host := ui.Box().Key(spec.DialogKey+"-host").Style(
+			s.Position(s.Absolute),
+			s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Align(s.Center), s.Justify(s.Center),
+			backdropAttr,
+		).PassThrough(true)
+
 		host.Children(func() {
-			card = ui.Column(c.Key(spec.DialogKey)).Width(dialogW).MaxHeight(maxH).
-				Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Clip().
-				Modal().Role(ui.RoleDialog).Label(spec.Label)
-			fx := theme.DialogEnterScaleEffect(c, card, p.Reduced)
-			p.CacheLayerIf(card, fx != nil)
-			p.ApplyDialogShadow(card)
-			card.Effect(fx)
+			card := ui.Column().Key(spec.DialogKey).Style(
+				s.Width(func() s.Length {
+					return s.Px(min(targetW, max(minW, winSize.Get().Width-32)))
+				}),
+				s.MaxHeight(func() s.Length {
+					return s.Px(max(float32(200), winSize.Get().Height-32))
+				}),
+				s.Radius(p.RDialog),
+				s.Background(p.Float),
+				s.BorderWidth(1),
+				s.BorderColor(p.LineFloat),
+				s.Overflow(s.Clip),
+				theme.DialogShadowAttr(p.DarkMix),
+			).Modal().Role(ui.RoleDialog).Label(spec.Label)
+
+			theme.AttachDialogEnterScale(card, p.Reduced)
+			// BlockEscape 仅阻止 Escape 快捷键关闭（供输入框 FocusBind 先退焦），绝不阻止点击暗幕关闭。
+			card.OverlayShortcut(0, ui.KeyEscape, func() {
+				if !isCloseBlocked() && !isEscapeBlocked() && spec.OnClose != nil {
+					spec.OnClose()
+				}
+			})
 			if spec.Body != nil {
 				card.Children(spec.Body)
 			}
 		})
-
-		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 时误关弹窗。
-		// BlockEscape 仅阻止 Escape 快捷键关闭（供输入框 FocusBind 先退焦），绝不阻止点击暗幕关闭。
-		backdropClose := backdropPressed && !*suppressPress
-		escapeClose := !spec.BlockEscape && card.OverlayShortcut(0, ui.KeyEscape)
-		if !spec.BlockClose && spec.OnClose != nil && (backdropClose || escapeClose) {
-			spec.OnClose()
-		}
 	})
 }
 
 // ConfirmDialog 渲染标准确认弹窗，取消按钮居左、确认按钮固定居右。
-func ConfirmDialog(c *ui.Context, p theme.Palette, spec ConfirmDialogSpec) {
+func ConfirmDialog(p theme.Palette, spec ConfirmDialogSpec) {
 	label := spec.Label
 	if label == "" {
 		label = spec.Title
@@ -162,57 +189,58 @@ func ConfirmDialog(c *ui.Context, p theme.Palette, spec ConfirmDialogSpec) {
 		gap = theme.Space12
 	}
 
-	ModalDialog(c, p, ModalDialogSpec{
-		BackdropKey: spec.BackdropKey,
-		DialogKey:   spec.DialogKey,
-		Label:       label,
-		Width:       spec.Width,
-		MinWidth:    spec.MinWidth,
-		EstHeight:   spec.EstHeight,
-		BlockClose:  spec.BlockClose,
-		OnClose:     spec.OnCancel,
+	ModalDialog(p, ModalDialogSpec{
+		BackdropKey:    spec.BackdropKey,
+		DialogKey:      spec.DialogKey,
+		Label:          label,
+		Width:          spec.Width,
+		MinWidth:       spec.MinWidth,
+		EstHeight:      spec.EstHeight,
+		BlockClose:     spec.BlockClose,
+		BlockCloseFunc: spec.BlockCloseFunc,
+		OnClose:        spec.OnCancel,
 		Body: func() {
-			ui.Column(c).FillWidth().Padding(theme.Space20, theme.Space20, 0, theme.Space20).Gap(gap).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(gap)).Children(func() {
 				if spec.Icon != nil {
 					iconSize := spec.IconSize
 					if iconSize <= 0 {
 						iconSize = 18
 					}
 					iconColor := spec.IconColor
-					if iconColor == (ui.Color{}) {
+					if !iconColor.IsSet() || iconColor.A == 0 {
 						iconColor = p.Danger
 					}
 					rowGap := theme.Space8
 					if iconSize >= 20 {
 						rowGap = theme.Space10
 					}
-					ui.Row(c).FillWidth().Gap(rowGap).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(iconColor).Shrink(0)
-						ui.Text(c, spec.Title).FontSize(titleSize).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+					ui.Row().Style(s.Width(s.Fill), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
+						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColor), s.NoShrink(true))
+						ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 					})
 				} else {
-					ui.Text(c, spec.Title).FontSize(titleSize).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+					ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 				}
 				if spec.Detail != "" {
-					ui.Text(c, spec.Detail).FontSize(detailSize).LineHeight(detailLH).TextColor(p.InkMuted)
+					ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(p.InkMuted))
 				}
 				if spec.Body != nil {
 					spec.Body()
 				}
 			})
-			ui.Row(c).FillWidth().Wrap().Justify(ui.End).Padding(theme.Space20).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-				DialogActionButton(c, p, spec.CancelKey, cancelLabel, DialogToneSecondary, spec.CancelDisabled, spec.OnCancel)
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				DialogActionButton(p, spec.CancelKey, cancelLabel, DialogToneSecondary, spec.CancelDisabled, spec.OnCancel)
 				if spec.AlternateLabel != "" {
-					DialogActionButton(c, p, spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
+					DialogActionButton(p, spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
 				}
-				DialogActionButton(c, p, spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)
+				DialogActionButton(p, spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)
 			})
 		},
 	})
 }
 
 // DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮。
-func DialogActionButton(c *ui.Context, p theme.Palette, key, label string, tone DialogActionTone, disabled bool, onClick func()) {
+func DialogActionButton(p theme.Palette, key, label string, tone DialogActionTone, disabled bool, onClick func()) {
 	btnTone := action.ToneSecondary
 	switch tone {
 	case DialogTonePrimary:
@@ -220,7 +248,7 @@ func DialogActionButton(c *ui.Context, p theme.Palette, key, label string, tone 
 	case DialogToneDanger:
 		btnTone = action.ToneDanger
 	}
-	action.Button(c, p, action.ButtonSpec{
+	action.Button(p, action.ButtonSpec{
 		Key:      key,
 		Label:    label,
 		Tone:     btnTone,

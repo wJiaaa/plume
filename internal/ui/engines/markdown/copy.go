@@ -11,27 +11,52 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// Copying: as text, a view joins its paragraphs with blank lines, a code
-// block's lines and a tight list's items with newlines and a table's
-// cells with tabs; as Markdown, it copies the source between the
-// selection's ends, with the syntax of emphasis, code and links cut by
-// them completed.
-
-func (st *viewState) elem(id uint64) (elemInfo, bool) {
-	for _, e := range st.elems {
-		if e.id == id {
-			return e, true
-		}
-	}
-	return elemInfo{}, false
+// elemNote 记录已挂载文本元素在块树中的归属（含代码块分块指针），节点卸载时由 OnCleanup 自动回收。
+type elemNote struct {
+	el    ui.Element
+	row   *blockRow
+	chunk *codeChunk
+	line  int
 }
 
-// copyText returns the text of the selected parts.
+type elemInfo struct {
+	row         *blockRow
+	block, line int
+}
+
+func (st *viewState) note(el ui.Element, r *blockRow, chunk *codeChunk, line int) {
+	id := el.ID()
+	if st.elems == nil {
+		st.elems = map[uint64]elemNote{}
+	}
+	st.elems[id] = elemNote{el: el, row: r, chunk: chunk, line: line}
+	ui.OnCleanup(func() { delete(st.elems, id) })
+}
+
+func (st *viewState) elem(id uint64) (elemInfo, bool) {
+	n, ok := st.elems[id]
+	if !ok || n.row == nil || n.row.pass != st.pass {
+		return elemInfo{}, false
+	}
+	inf := elemInfo{row: n.row, block: n.row.i, line: n.line}
+	if n.chunk != nil {
+		k := -1
+		if n.row.code != nil {
+			k = slices.Index(n.row.code.chunks, n.chunk)
+		}
+		if k < 0 {
+			return elemInfo{}, false
+		}
+		inf.line = k * chunkLines
+	}
+	return inf, true
+}
+
 func (st *viewState) copyText(parts []ui.SelectedText) string {
 	var b strings.Builder
 	var prev elemInfo
 	for k, p := range parts {
-		inf, ok := st.elem(p.ID)
+		inf, ok := st.elem(p.Element.ID())
 		if k > 0 {
 			if ok {
 				b.WriteString(st.separator(prev, inf))
@@ -49,16 +74,13 @@ func (st *viewState) copyText(parts []ui.SelectedText) string {
 	return b.String()
 }
 
-// writeText writes the text of a selected part, with the source of the
-// math drawn as objects, as $x_i$, in place of their characters, and
-// without links' icons, which have no source, or their joiners.
 func (st *viewState) writeText(b *strings.Builder, inf elemInfo, p ui.SelectedText) {
 	text := runeSlice(p.Text, p.Start, p.End)
-	if inf.line != -1 || inf.block >= len(st.paras) || !st.paras[inf.block].ok || len(st.paras[inf.block].p.Objects) == 0 {
+	if inf.line != -1 || inf.row == nil || len(inf.row.para.Objects) == 0 {
 		b.WriteString(text)
 		return
 	}
-	objects := st.paras[inf.block].p.Objects
+	objects := inf.row.para.Objects
 	src := st.doc.Source()
 	r := p.Start
 	for _, c := range text {
@@ -78,11 +100,9 @@ func (st *viewState) writeText(b *strings.Builder, inf elemInfo, p ui.SelectedTe
 	}
 }
 
-// copyData returns the selection as Copy puts it on the clipboard: as
-// text, as HTML and as Markdown.
 func (st *viewState) copyData(parts []ui.SelectedText) transfer.Data {
 	md := st.copyMarkdown(parts)
-	d := parser.New(st.doc.Extensions())
+	d := parser.New(st.doc.Extensions() &^ parser.ExtFrontmatter)
 	d.Set(md)
 	return transfer.New(transfer.NewItem(
 		transfer.Bytes(transfer.Text, []byte(st.copyText(parts))),
@@ -91,8 +111,6 @@ func (st *viewState) copyData(parts []ui.SelectedText) transfer.Data {
 	))
 }
 
-// markdownData returns Markdown as Copy as Markdown puts it on the
-// clipboard: as text, and as Markdown.
 func markdownData(md string) transfer.Data {
 	return transfer.New(transfer.NewItem(
 		transfer.Bytes(transfer.Text, []byte(md)),
@@ -121,7 +139,6 @@ func runeSlice(s string, from, to int) string {
 	return s[a:max(a, z)]
 }
 
-// separator returns what goes between the text of two blocks copied.
 func (st *viewState) separator(a, b elemInfo) string {
 	d := st.doc
 	if a.block == b.block {
@@ -134,14 +151,13 @@ func (st *viewState) separator(a, b elemInfo) string {
 		}
 		return "\n"
 	}
-	// Items of the same tight list.
-	if l := st.listOf(b.block); l > 0 && d.Block(l).Tight && st.listOf(a.block) == l || st.listOf(a.block) > 0 && d.Block(st.listOf(a.block)).Tight && st.within(b.block, st.listOf(a.block)) {
+	if l := st.listOf(b.block); l > 0 && d.Block(l).Tight && st.listOf(a.block) == l ||
+		st.listOf(a.block) > 0 && d.Block(st.listOf(a.block)).Tight && st.within(b.block, st.listOf(a.block)) {
 		return "\n"
 	}
 	return "\n\n"
 }
 
-// listOf returns the nearest list around block i, or 0.
 func (st *viewState) listOf(i int) int {
 	for p := st.doc.Block(i).Parent; p > 0; p = st.doc.Block(p).Parent {
 		if st.doc.Block(p).Kind == parser.List {
@@ -160,21 +176,16 @@ func (st *viewState) within(i, anc int) bool {
 	return false
 }
 
-// srcAt returns the source offset of rune r of an element's text, for
-// the end of a selection when end.
 func (st *viewState) srcAt(inf elemInfo, r int, end bool) int {
 	d := st.doc
 	b := d.Block(inf.block)
 	switch b.Kind {
 	case parser.CodeBlock, parser.HTMLBlock, parser.MathBlock:
-		// Lines from inf.line on, each followed by a newline.
 		n := d.LineCount(inf.block)
 		for k := max(inf.line, 0); k < n; k++ {
 			line, at := d.Line(inf.block, k)
 			c := utf8.RuneCountInString(line)
 			if r <= c || k == n-1 {
-				// Spaces standing for a tab partly taken by indentation
-				// are not the source's.
 				pad := linePad(d.Source(), line, at)
 				off := at
 				for j := pad; j < r && off < len(d.Source()); j++ {
@@ -187,24 +198,18 @@ func (st *viewState) srcAt(inf elemInfo, r int, end bool) int {
 		}
 		return b.Start
 	}
-	if inf.block < len(st.paras) && st.paras[inf.block].ok {
-		return st.paras[inf.block].p.SourceAt(d.Source(), r, end)
+	if inf.row != nil && inf.row.built {
+		return inf.row.para.SourceAt(d.Source(), r, end)
 	}
 	return b.Start
 }
 
-// copyMarkdown returns the Markdown of the selected parts, or of the
-// whole document when none is selected. The parts of views sharing the
-// selection (Options.ShareSelection) built within this one's blocks copy
-// as those views copy them, each as the Markdown of its own source,
-// between this one's.
 func (st *viewState) copyMarkdown(parts []ui.SelectedText) string {
 	if len(parts) == 0 {
 		return st.doc.Source()
 	}
 	runs := st.runs(parts)
 	if len(runs) == 1 && runs[0].st == st {
-		// This view's alone, with what it does not know at its ends.
 		return st.ownMarkdown(parts)
 	}
 	if len(runs) == 0 {

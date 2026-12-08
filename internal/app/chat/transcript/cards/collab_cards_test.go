@@ -6,14 +6,29 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("发现 Untracked 信号读取: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("发现 OwnedWrites 信号写入: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("发现 StaticEffects: %v", got)
+	}
+}
 
 type stubCollabCardPlugin struct {
 	matchDelivery  bool
@@ -37,39 +52,41 @@ func (p *stubCollabCardPlugin) Deactivate(context.Context) error        { return
 func (p *stubCollabCardPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.matchTool && req.ToolName == "subagent_run"
 }
-func (p *stubCollabCardPlugin) BuildToolCard(c *ui.Context, pal theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *stubCollabCardPlugin) BuildToolCard(pal theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
 	p.toolCardCalls = append(p.toolCardCalls, req)
-	ui.Box(c.Key("custom-tool-"+req.CallID)).FillWidth().Padding(6, 10).Background(pal.Card).Children(func() {
-		ui.Text(c, p.customTool+":"+req.ToolName).FontSize(12.5).TextColor(pal.Ink)
+	ui.Box().Key("custom-tool-"+req.CallID).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(pal.Card)).Children(func() {
+		ui.Text(p.customTool+":"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
 	})
 }
 func (p *stubCollabCardPlugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return p.matchDelivery && req.DeliveryKind == "subagent_report"
 }
-func (p *stubCollabCardPlugin) BuildDeliveryRow(c *ui.Context, pal theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *stubCollabCardPlugin) BuildDeliveryRow(pal theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
 	p.deliveryCalls = append(p.deliveryCalls, req)
-	ui.Box(c.Key("custom-deliv-"+req.SourceSession)).FillWidth().Padding(6, 10).Background(pal.Card).Children(func() {
-		ui.Text(c, p.customDelivery+":"+req.Summary).FontSize(12.5).TextColor(pal.Ink)
+	ui.Box().Key("custom-deliv-"+req.SourceSession).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(pal.Card)).Children(func() {
+		ui.Text(p.customDelivery+":"+req.Summary).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
 	})
 }
 
 func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
-	dark := false
+	darkSig := ui.NewSignal(false)
 	var jumped []string
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
-		m := locales.In(c.Locale())
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			BuildPeerLetterRow(c, p, m, PeerLetterSpec{
-				Key:           "letter-1",
-				FromSessionID: "sess-backend",
-				FromLabel:     "后端联调会话",
-				Summary:       "接口字段已对齐",
-				Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
-				Status:        "read",
-				Reduced:       true,
-				OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+			m := locales.In(ui.Current().Locale())
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+				BuildPeerLetterRow(p, m, PeerLetterSpec{
+					Key:           "letter-1",
+					FromSessionID: "sess-backend",
+					FromLabel:     "后端联调会话",
+					Summary:       "接口字段已对齐",
+					Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
+					Status:        "read",
+					Reduced:       true,
+					OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
+				})
 			})
 		})
 	}, 480, 320)
@@ -102,11 +119,12 @@ func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
 	}
 
 	// 切换暗黑主题重新渲染零报错。
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	if !tester.HasText("来自 后端联调会话") {
 		t.Fatalf("暗黑主题下 PeerLetterRow 应正常渲染，实际=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
@@ -133,11 +151,11 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 
 	var toolMatched bool
 	var toolUnmatched bool
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-		m := locales.In(c.Locale())
-		ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-			BuildDeliveryRow(a, host, c, p, m, DeliveryRowSpec{
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+		m := locales.In(ui.Current().Locale())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildDeliveryRow(a, host, p, m, DeliveryRowSpec{
 				Key:           "deliv-1",
 				PaneID:        "primary",
 				SessionID:     "sess-main",
@@ -148,12 +166,12 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 				Body:          "未发现越权漏洞，全部 12 项单测通过。",
 				Reduced:       true,
 			})
-			toolMatched = TryBuildPluginToolCard(a, c, p, m, stateplugins.ToolCardReq{
+			toolMatched = TryBuildPluginToolCard(a, p, m, stateplugins.ToolCardReq{
 				CallID:   "call-1",
 				ToolName: "subagent_run",
 				Input:    json.RawMessage(`{"task":"audit"}`),
 			})
-			toolUnmatched = TryBuildPluginToolCard(a, c, p, m, stateplugins.ToolCardReq{
+			toolUnmatched = TryBuildPluginToolCard(a, p, m, stateplugins.ToolCardReq{
 				CallID:   "call-2",
 				ToolName: "read_file",
 			})
@@ -188,14 +206,16 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 
 	// 2. 开启插件 MatchDeliveryRow 后，整行交由插件自绘覆盖默认样式。
 	plug.matchDelivery = true
+	a.Signals.Notify(kit.DomainPlugins)
 	tester.Frame()
 	if !tester.HasText("插件投递卡:安全检查完成") || tester.HasText("来自关联会话 安全检查完成") {
 		t.Fatalf("命中 ChatCardContributor 时应由插件自绘投递行，实际=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestHandedOffStripAndAnsweredByLightDark(t *testing.T) {
-	dark := false
+	darkSig := ui.NewSignal(false)
 	var clicked []string
 	items := []HandedOffItem{
 		{
@@ -215,15 +235,17 @@ func TestHandedOffStripAndAnsweredByLightDark(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
-		m := locales.In(c.Locale())
-		ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-			BuildHandedOffStrip(c, p, m, items, func(sid string) {
-				clicked = append(clicked, sid)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+			m := locales.In(ui.Current().Locale())
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+				BuildHandedOffStrip(p, m, items, func(sid string) {
+					clicked = append(clicked, sid)
+				})
+				BuildAnsweredBy(p, m, "架构评审员")
+				BuildAnsweredBy(p, m, "   ")
 			})
-			BuildAnsweredBy(c, p, m, "架构评审员")
-			BuildAnsweredBy(c, p, m, "   ")
 		})
 	}, 520, 320)
 	tester.SetLocale("zh-Hans")
@@ -246,11 +268,12 @@ func TestHandedOffStripAndAnsweredByLightDark(t *testing.T) {
 	}
 
 	// 深色主题同样正常渲染零 panic。
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	if !tester.HasText("由 架构评审员 代答") || !tester.HasText("前端样式核对") {
 		t.Fatalf("深色主题下 HandedOffStrip/AnsweredBy 渲染异常，实际=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestBuildHandedOffStripForSessionFiltersActiveSpawned(t *testing.T) {
@@ -269,12 +292,12 @@ func TestBuildHandedOffStripForSessionFiltersActiveSpawned(t *testing.T) {
 		},
 	}
 	host := &Host{OpenSession: func(sid string) { opened = append(opened, sid) }}
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		p.Reduced = false
-		m := locales.In(c.Locale())
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			BuildHandedOffStripForSession(a, host, c, p, m, "primary", "parent")
+		m := locales.In(ui.Current().Locale())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			BuildHandedOffStripForSession(a, host, p, m, "primary", "parent")
 		})
 	}, 520, 160)
 	tester.SetLocale("zh-Hans")
@@ -291,6 +314,7 @@ func TestBuildHandedOffStripForSessionFiltersActiveSpawned(t *testing.T) {
 	if len(opened) != 1 || opened[0] != "run-child" {
 		t.Fatalf("点击应打开 run-child，实际=%v", opened)
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *testing.T) {
@@ -305,17 +329,17 @@ func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *tes
 	}
 	var mdRendered string
 	host := &Host{
-		BuildMarkdown: func(c *ui.Context, key, text, _ string, p theme.Palette) {
+		BuildMarkdown: func(key, text, _ string, p theme.Palette) {
 			mdRendered = text
-			ui.Text(c.Key(key), "MD:"+text).FontSize(13).TextColor(p.InkMuted)
+			ui.Text("MD:"+text).Key(key).Style(s.FontSize(13), s.TextColor(p.InkMuted))
 		},
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-		m := locales.In(c.Locale())
-		ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-			BuildHandedOffStripForSession(a, host, c, p, m, "primary", "parent")
-			BuildDeliveryRow(a, host, c, p, m, DeliveryRowSpec{
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+		m := locales.In(ui.Current().Locale())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildHandedOffStripForSession(a, host, p, m, "primary", "parent")
+			BuildDeliveryRow(a, host, p, m, DeliveryRowSpec{
 				Key:           "md-deliv",
 				SessionID:     "parent",
 				SourceSession: "run-idle",
@@ -337,6 +361,7 @@ func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *tes
 	if mdRendered != "## 结论\n- 已完成" || !tester.HasText("MD:## 结论") {
 		t.Fatalf("DeliveryRow 展开正文应走 Host.BuildMarkdown 渲染，mdRendered=%q texts=%q", mdRendered, tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestStripSpawnedReportEnvelopeAndLegacyDetection(t *testing.T) {
@@ -377,12 +402,14 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 		t.Fatalf("unexpected second split spec (failed empty reply): %+v", specs[1])
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		ui.Column(c.Key("multi-deliv-root")).Fill().Padding(12).Gap(6).Background(p.Shell).Children(func() {
+		ui.Column().Key("multi-deliv-root").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(p.Shell),
+		).Children(func() {
 			for _, sp := range specs {
-				BuildDeliveryRow(nil, &Host{}, c, p, locales.In("zh-Hans"), sp)
+				BuildDeliveryRow(nil, &Host{}, p, locales.In("zh-Hans"), sp)
 			}
 		})
 	}, 640, 240)
@@ -393,4 +420,5 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 			t.Fatalf("expected %q in rendered multi DeliveryRow, got %q", want, tester.Texts())
 		}
 	}
+	assertCleanReactive(t, tester)
 }

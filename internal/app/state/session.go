@@ -41,34 +41,36 @@ func (v *SessionView) RecordUnreadIfAway() {
 
 // TranscriptViewport 封装单视口列表滚动、跟底弹簧、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
-	ListState        ui.ListState
-	ScrollState      ui.ScrollState
-	FollowFlow       TranscriptFollowFlow
-	Returning        bool
-	ReturnEndAt      time.Time
-	ReturnGoal       float32
-	HoldUntil        time.Time
-	Slack            float32
-	UnreadWhileAway  int
-	QnavHovered      int
-	QnavCenter       int
-	QnavEngaged      bool
-	QnavDismissed    bool
-	QnavKeyboard     bool
-	QnavLastCount    int
-	SelQuote         SelectionQuoteState
-	Window           kit.TranscriptWindow
-	WindowTotalTurns int
-	WindowLeftBottom bool
-	PendingJumpMsgID int
-	PendingAnchorKey string
-	WindowCacheValid bool
-	WindowCacheSig   uint64
-	WindowCacheCount int
-	WindowCacheStart int
-	WindowCacheEnd   int
-	WindowCacheTotal int
-	WindowCacheItems []TranscriptItem
+	ListEl             *ui.ListElement[TranscriptItem, string]
+	ScrollState        *ui.ScrollState
+	FollowFlow         TranscriptFollowFlow
+	Returning          bool
+	ReturnEndAt        time.Time
+	ReturnGoal         float32
+	HoldUntil          time.Time
+	Slack              float32
+	UnreadWhileAway    int
+	QnavHovered        int
+	QnavCenter         int
+	QnavEngaged        bool
+	QnavDismissed      bool
+	QnavKeyboard       bool
+	QnavLastCount      int
+	SelQuote           SelectionQuoteState
+	Window             kit.TranscriptWindow
+	WindowTotalTurns   int
+	WindowLeftBottom   bool
+	PendingJumpMsgID   int
+	PendingAnchorKey   string
+	PendingScrollToEnd bool
+	LastFadeViewH      float32
+	WindowCacheValid   bool
+	WindowCacheSig     uint64
+	WindowCacheCount   int
+	WindowCacheStart   int
+	WindowCacheEnd     int
+	WindowCacheTotal   int
+	WindowCacheItems   []TranscriptItem
 }
 
 type ChatMessage struct {
@@ -82,7 +84,7 @@ type ChatMessage struct {
 	ThinkingOpen       bool
 	ThinkingStartedAt  time.Time
 	ThinkingDurationMs int64
-	ThinkingScroll     ui.ScrollState
+	ThinkingScroll     *ui.ScrollState
 	ThinkingPinned     bool
 	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态；以下字段缓存测字高度避免每帧重测。
 	BubbleExpanded     bool
@@ -93,7 +95,7 @@ type ChatMessage struct {
 	// inlineEditing 与 inlineEditDraft 承载用户气泡原地编辑状态（对齐旧 Plume MessageEditor）。
 	InlineEditing    bool
 	InlineEditDraft  string
-	InlineEditHandle ui.Handle
+	InlineEditHandle ui.Element
 	InlineEditFocus  bool
 	// Images 存用户消息附带的图片块；FileRefs 存本地文件附件来源路径。
 	Images   []llm.Content
@@ -104,8 +106,9 @@ type ChatMessage struct {
 	ToolsExpanded bool
 	// FileChanges 存本轮外部执行引擎观测到的回合级文件变更快照，独立于 ToolCalls。
 	FileChanges *llm.FileChangeRef
-	// done 为假时回复还在流，用 markdown.Stream 画。
-	Done bool
+	// done 为假时回复还在流，用 markdown.Stream 画；Stream 承载单条消息的高频流式信号。
+	Done   bool
+	Stream *kit.StreamSignals
 	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
 	Pace *anim.StreamPace
 	// streamed 标记回复经历过流式输出；replyRevealedOnce 在末尾完全淡入后置真，

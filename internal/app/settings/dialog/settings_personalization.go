@@ -9,6 +9,7 @@ import (
 
 	persview "plume/internal/app/settings/dialog/personalization"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -31,17 +32,20 @@ func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
 	if trashFn == nil {
 		trashFn = mygo.Shell.TrashItem
 	}
-	a.RT.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
-	return a.RT.PromptPresets
+	if a.RT != nil {
+		a.RT.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
+		return a.RT.PromptPresets
+	}
+	return prompt.NewPresetStore(a.DataDir, trashFn)
 }
 
-func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.Host {
+func (a *view) personalizationHost(_ locales.Messages) persview.Host {
 	inst, rawTone := a.Prefs.ResolvedPersonalization()
 	store := a.ensurePromptPresetStore()
 	return persview.Host{
 		GlobalInstructions: inst,
 		Tone:               prompt.NormalizeTone(rawTone),
-		Reduced:            a.ReduceMotion(c),
+		Reduced:            a.ReduceMotion(),
 		LoadPresets: func() prompt.PresetsView {
 			if store == nil {
 				return prompt.PresetsView{}
@@ -92,22 +96,29 @@ func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.H
 	}
 }
 
-func (a *view) buildPersonalizationSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *view) buildPersonalizationSettingsPage(p theme.Palette, m locales.Messages) {
 	st := a.personalizationState()
-	host := a.personalizationHost(c, m)
+	host := a.personalizationHost(m)
 	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization && !a.Settings.SettingsPersonalizationActive {
 		a.Settings.SettingsPersonalizationActive = true
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false
 	}
-	persview.BuildPage(c, p, m, st, host)
+	persview.BuildPage(p, m, st, host)
 }
 
-func (a *view) buildPersonalizationSettingsOverlays(c *ui.Context, p theme.Palette) {
-	st := a.personalizationState()
-	if !a.Settings.SettingsOpen || a.Settings.SettingsSection != state.SecPersonalization || !st.HasChildOverlay() {
-		return
-	}
-	m := locales.In(c.Locale())
-	persview.BuildOverlays(c, p, m, st, a.personalizationHost(c, m))
+func (a *view) buildPersonalizationSettingsOverlays(p theme.Palette) {
+	c := ui.Current()
+	active := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization
+	})
+	ui.DynamicOn(active.Get, func(on bool) {
+		if !on {
+			return
+		}
+		m := locales.In(c.Locale())
+		persview.BuildOverlays(p, m, a.personalizationState(), a.personalizationHost(m))
+	})
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
@@ -48,15 +49,16 @@ func TestWebSearchLayoutNoOverflowAcrossWidthsAndLocales(t *testing.T) {
 			p := theme.Compute(true, theme.AccentBlue, 0.5)
 			p.Reduced = true
 
-			tester := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell)
-				ui.Row(c).FillWidth().Justify(ui.Center).Padding(20, 16, 24, 16).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-						BuildWebSearchPage(c, p, st, host)
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell))
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+						BuildWebSearchPage(p, st, host)
 					})
 				})
-				BuildWebSearchOverlays(c, p, st, host)
-			}, tc.w, tc.h)
+				BuildWebSearchOverlays(p, st, host)
+			}, float32(tc.w), float32(tc.h))
 			tester.SetDark(true)
 			tester.SetLocale(tc.locale)
 			tester.Frame()
@@ -78,6 +80,7 @@ func TestWebSearchLayoutNoOverflowAcrossWidthsAndLocales(t *testing.T) {
 			if keyField.Bounds.W < 150 {
 				t.Fatalf("%s 密钥输入框被过度挤压：bounds=%#v", tc.name, keyField.Bounds)
 			}
+			assertNoReactiveIssues(t, tester)
 		})
 	}
 }
@@ -110,15 +113,16 @@ func TestWebSearchVisualSnapshots(t *testing.T) {
 		}
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		p.Reduced = true
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 32, 28).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-					BuildWebSearchPage(c, p, st, host)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+					BuildWebSearchPage(p, st, host)
 				})
 			})
-			BuildWebSearchOverlays(c, p, st, host)
-		}, w, h)
+			BuildWebSearchOverlays(p, st, host)
+		}, float32(w), float32(h))
 		tester.SetDark(dark)
 		if locale != "" {
 			tester.SetLocale(locale)

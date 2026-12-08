@@ -4,6 +4,7 @@ package sessionctl
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -57,15 +58,15 @@ func formatProjectBreadcrumbTooltip(proj *project.Project) string {
 }
 
 // BuildChatTitleControl 画主窗顶行项目面包屑、对话标题与「更多」菜单按钮。
-func (s *Controller) BuildChatTitleControl(c *ui.Context, p theme.Palette) {
-	s.BuildChatTitleControlForPane(c, p, s.App.CurrentID, nil)
+func (c *Controller) BuildChatTitleControl(p theme.Palette) {
+	c.BuildChatTitleControlForPane(p, c.App.CurrentID, nil)
 }
 
 // BuildChatTitleControlForPane 为指定会话与窗格画顶行项目面包屑、对话标题与「更多」会话菜单（单屏、双分屏与独立窗共用）。
-func (s *Controller) BuildChatTitleControlForPane(c *ui.Context, p theme.Palette, sessionID string, cp *state.ChatPane) {
-	a := s.App
-	m := locales.In(c.Locale())
-	disp := s.resolveChatTitleDisplay(sessionID, cp, m)
+func (c *Controller) BuildChatTitleControlForPane(p theme.Palette, sessionID string, cp *state.ChatPane) {
+	a := c.App
+	m := locales.In(ui.Current().Locale())
+	disp := c.resolveChatTitleDisplay(sessionID, cp, m)
 	fontSize := a.Prefs.FontSizeValue()
 
 	keyPrefix := "chat-title"
@@ -74,10 +75,12 @@ func (s *Controller) BuildChatTitleControlForPane(c *ui.Context, p theme.Palette
 	}
 
 	if disp.project != nil {
-		s.buildChatProjectBreadcrumb(c, p, m, cp, keyPrefix, disp, fontSize)
+		c.buildChatProjectBreadcrumb(p, m, cp, keyPrefix, disp, fontSize)
 	}
-	ui.Text(c, disp.title).FontSize(fontSize).FontWeight(theme.WeightRegular).
-		TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+	ui.Text(disp.title).Style(
+		s.FontSize(fontSize), s.FontWeight(theme.WeightRegular),
+		s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+	)
 
 	if !disp.hasSession {
 		return
@@ -91,17 +94,21 @@ func (s *Controller) BuildChatTitleControlForPane(c *ui.Context, p theme.Palette
 			btnKey = "chat-title-menu-" + cp.ID
 		}
 	}
-	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
-		(!isPopout || a.Overlays.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.AnchorPaneID))
-	kit.IconButton(c, p, kit.IconButtonSpec{
+	isMenuOpen := func() bool {
+		return a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
+			(!isPopout || a.Overlays.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.AnchorPaneID))
+	}
+	menuOpen := isMenuOpen()
+	kit.IconButton(p, kit.IconButtonSpec{
 		Key: btnKey, Icon: icons.MoreHorizontal,
 		Label: m.SidebarSessionActions(), Tooltip: m.SidebarSessionActions(), NoTooltip: menuOpen,
 		Size: 28, IconSize: 15, Radius: p.RBtn,
-		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Handle: handle,
+		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Ref: handle,
 		OnClick: func() {
-			if menuOpen {
+			if isMenuOpen() {
 				a.CloseSessionMenu()
 				a.ClearAnchorPane()
+				a.Signals.Notify(kit.DomainOverlays)
 				return
 			}
 			sidebarsess.OpenSessionMenuBelowAnchor(a, sessionID)
@@ -110,12 +117,12 @@ func (s *Controller) BuildChatTitleControlForPane(c *ui.Context, p theme.Palette
 			} else {
 				a.ClearAnchorPane()
 			}
+			a.Signals.Notify(kit.DomainOverlays)
 		},
 	})
 }
 
-func (s *Controller) buildChatProjectBreadcrumb(
-	c *ui.Context,
+func (c *Controller) buildChatProjectBreadcrumb(
 	p theme.Palette,
 	m locales.Messages,
 	cp *state.ChatPane,
@@ -123,54 +130,68 @@ func (s *Controller) buildChatProjectBreadcrumb(
 	disp chatTitleDisplay,
 	fontSize float32,
 ) {
-	a := s.App
+	a := c.App
 	proj := disp.project
 	tip := formatProjectBreadcrumbTooltip(proj)
 
 	// 外层紧贴包裹「项目名」与「/」，统一左右视觉留白，并在新建项目对话时支持点击切换/退出项目。
-	ui.Row(c.Key(keyPrefix + "-project-crumb")).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+	ui.Row().Key(keyPrefix+"-project-crumb").Style(s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Children(func() {
 		if disp.canPickProj {
 			pickerOpen := a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
-			btn := ui.ButtonBase(c.Key(keyPrefix+"-project-btn")).Height(chatTitleProjectHeight).
-				Padding(0, 5).Radius(p.RBtn).AlignItems(ui.Center).
-				MinWidth(0).Shrink(1).MaxWidth(chatTitleProjectMaxWidth).
-				Cursor(ui.CursorPointer).Label(m.WorkspaceProjectLabel(proj.Name)).
-				Expanded(pickerOpen)
+			hovered := ui.NewSignal(false)
+			bgAttr := s.Background(s.Transparent)
+			if pickerOpen {
+				bgAttr = s.Background(p.CardHover)
+			}
+			btn := ui.ButtonBase().Key(keyPrefix+"-project-btn").Style(
+				s.Height(chatTitleProjectHeight), s.Padding(0, 5), s.Radius(p.RBtn), s.Align(s.Center),
+				s.MinWidth(0), s.Shrink(1), s.MaxWidth(chatTitleProjectMaxWidth),
+				s.Cursor(s.CursorPointer), bgAttr,
+				s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
+				theme.HoverAttr(p.Animating),
+			).Label(m.WorkspaceProjectLabel(proj.Name)).Expanded(pickerOpen)
 			if !pickerOpen {
-				theme.AttachTooltip(c, btn, tip, theme.TooltipBottom)
+				theme.AttachTooltipWithHover(btn, tip, theme.TooltipBottom, hovered.Set)
+			} else {
+				btn.OnHover(hovered.Set)
 			}
 			if cp != nil {
-				btn.Bind(&cp.ProjectPickerHandle)
+				btn.Ref(&cp.ProjectPickerHandle)
 			}
 			if cp == nil || a.IsLegacyPrimaryPane(cp) {
-				btn.Bind(&a.Workspace.ProjectPickerHandle)
+				btn.Ref(&a.Workspace.ProjectPickerHandle)
 			}
-			bg, fg := ui.Transparent, p.InkMuted
-			if btn.Pressed() {
-				bg, fg = p.Elevated, p.Ink
-			} else if pickerOpen || btn.Hovered() {
-				bg, fg = p.CardHover, p.Ink
-			}
-			p.Hover(btn.Background(bg))
 			btn.Children(func() {
-				ui.Text(c, proj.Name).FontSize(fontSize).FontWeight(theme.WeightRegular).
-					TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(proj.Name).Style(
+					s.FontSize(fontSize), s.FontWeight(theme.WeightRegular),
+					s.TextColor(func() s.Color {
+						if pickerOpen || hovered.Get() {
+							return p.Ink
+						}
+						return p.InkMuted
+					}), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				)
 			})
 			btn.OnClick(func() {
-				sidebarproj.ToggleProjectPickerFor(a, c, cp)
+				sidebarproj.ToggleProjectPickerFor(a, cp)
 			})
 		} else {
-			tag := ui.Row(c.Key(keyPrefix+"-project-tag")).Height(chatTitleProjectHeight).
-				Padding(0, 5).AlignItems(ui.Center).
-				MinWidth(0).Shrink(1).MaxWidth(chatTitleProjectMaxWidth)
-			theme.AttachTooltip(c, tag, tip, theme.TooltipBottom)
+			tag := ui.Row().Key(keyPrefix+"-project-tag").Style(
+				s.Height(chatTitleProjectHeight), s.Padding(0, 5), s.Align(s.Center),
+				s.MinWidth(0), s.Shrink(1), s.MaxWidth(chatTitleProjectMaxWidth),
+			)
+			theme.AttachTooltip(tag, tip, theme.TooltipBottom)
 			tag.Children(func() {
-				ui.Text(c, proj.Name).FontSize(fontSize).FontWeight(theme.WeightRegular).
-					TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(proj.Name).Style(
+					s.FontSize(fontSize), s.FontWeight(theme.WeightRegular),
+					s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				)
 			})
 		}
 		// 项目名项自带右 5px 内距，斜杠左留 1px（合 6px）以与右侧父 Row Gap(6) 保持左右完全对称。
-		ui.Text(c, "/").FontSize(fontSize).FontWeight(theme.WeightRegular).
-			TextColor(p.InkFaint).SingleLine().Shrink(0).Margin(0, 0, 0, 1)
+		ui.Text("/").Style(
+			s.FontSize(fontSize), s.FontWeight(theme.WeightRegular),
+			s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true), s.Margin(0, 0, 0, 1),
+		)
 	})
 }

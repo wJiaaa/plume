@@ -33,6 +33,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 		UpdatedAt:    now - 2000,
 	}
 	h.app.Sessions = append(h.app.Sessions, child)
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 默认展开，可见后续会话且不显示折起条数胶囊。
@@ -42,20 +43,20 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 
 	// 悬停父行：出现行首折叠按钮（aria 标签带标题），点击折叠。
 	parentRow := findSidebarSessionRow(t, h, "父会话主题")
-	h.tester.Move(parentRow.X+24, parentRow.Y+parentRow.H/2)
+	h.tester.MoveTo(ui.Point{X: parentRow.X + 24, Y: parentRow.Y + parentRow.H/2})
 	h.settle()
 	foldBtn, ok := h.tester.AccessByRole(ui.RoleButton, "收起「父会话主题」的后续会话")
 	if !ok {
 		t.Fatalf("悬停有后续会话的父行应显示行首折叠按钮，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.ClickAt(foldBtn.Bounds.X+foldBtn.Bounds.W/2, foldBtn.Bounds.Y+foldBtn.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: foldBtn.Bounds.X + foldBtn.Bounds.W/2, Y: foldBtn.Bounds.Y + foldBtn.Bounds.H/2})
 	h.settle()
 
 	if !sidebarsess.IsParentSessionCollapsed(&h.app.App, parent.ID) {
 		t.Fatal("点击行首折叠按钮后父会话应记录为折起")
 	}
 	// 移开鼠标后应隐藏后续会话并显示折起条数 "1"。
-	h.tester.Move(800, 300)
+	h.tester.MoveTo(ui.Point{X: 800, Y: 300})
 	h.settle()
 	if h.tester.HasText("衍生后续会话") {
 		t.Fatal("折起后不应显示后续会话")
@@ -105,6 +106,7 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 		})
 	}
 	h.app.Sessions = list
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 初始显示 5 条 + 「展开显示（7）」，无「收起」。
@@ -120,7 +122,7 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 	}
 
 	// 第一次点击展开：显示 10 条 + 「展开显示（2）」与「收起」并排。
-	h.tester.ClickAt(moreBtn.X+moreBtn.W/2, moreBtn.Y+moreBtn.H/2)
+	h.tester.ClickAt(ui.Point{X: moreBtn.X + moreBtn.W/2, Y: moreBtn.Y + moreBtn.H/2})
 	h.settle()
 	if !h.tester.HasText("分页会话 10") || h.tester.HasText("分页会话 11") {
 		t.Fatalf("首次展开后应显示 10 条，画面上是 %q", h.tester.Texts())
@@ -131,7 +133,7 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 	}
 
 	// 第二次点击展开：显示全部 12 条 + 仅「收起」。
-	h.tester.ClickAt(more2.X+more2.W/2, more2.Y+more2.H/2)
+	h.tester.ClickAt(ui.Point{X: more2.X + more2.W/2, Y: more2.Y + more2.H/2})
 	h.settle()
 	if !h.tester.HasText("分页会话 12") {
 		t.Fatal("第二次展开后应显示全部 12 条")
@@ -145,7 +147,7 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 	}
 
 	// 点击收起回到 5 条。
-	h.tester.ClickAt(colBtn.Bounds.X+colBtn.Bounds.W/2, colBtn.Bounds.Y+colBtn.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: colBtn.Bounds.X + colBtn.Bounds.W/2, Y: colBtn.Bounds.Y + colBtn.Bounds.H/2})
 	h.settle()
 	if h.tester.HasText("分页会话 06") || !h.tester.HasText("展开显示（7）") {
 		t.Fatalf("点击收起后应回到 5 条并恢复「展开显示（7）」，画面上是 %q", h.tester.Texts())
@@ -181,6 +183,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 
 	// 排序菜单：含「排序方式」，三项顺序 手动排序 / 最近更新 / 最近创建，且仅有一项「收起全部项目」。
 	h.app.SessionList.ProjectSortMenuOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	lbl, okLbl := h.tester.Find("排序方式")
 	mMan, okMan := h.tester.Find("手动排序")
@@ -201,6 +204,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 		t.Fatalf("项目全部折起时排序菜单应只显示「展开全部项目」，画面上是 %q", h.tester.Texts())
 	}
 	h.app.SessionList.ProjectSortMenuOpen = false
+	h.app.Signals.Notify()
 
 	// 在折起的项目里新建会话会自动展开该项目。
 	sidebarproj.NewChatInProject(&h.app.App, &h.app.sidebar.projects, p1.ID)
@@ -220,11 +224,12 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 		ID: "del-child-1", Title: "嵌套子会话", ForkedFrom: s.ID, MessageCount: 1, CreatedAt: now - 1000, UpdatedAt: now - 1000,
 	}
 	h.app.Sessions = append(h.app.Sessions, child)
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 右键打开菜单并核对顺序：置顶 < 重命名 < 归档 < 标记为未读 < 项目 < 打开方式 < 导出为 SQLite < 导出为 Markdown < 复制会话 ID < 删除。
 	row := findSidebarSessionRow(t, h, "菜单与删除测试")
-	h.tester.RightClickAt(row.X+24, row.Y+row.H/2)
+	h.tester.RightClickAt(ui.Point{X: row.X + 24, Y: row.Y + row.H/2})
 	h.settle()
 	ordered := []string{"置顶", "重命名", "归档", "标记为未读", "项目", "打开方式", "导出为 SQLite", "导出为 Markdown", "复制会话 ID", "删除"}
 	var prevY float32 = -1
@@ -239,11 +244,13 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 		prevY = item.Bounds.Y
 	}
 	h.app.CloseSessionMenu()
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 2. 运行中会话的「项目」菜单项置灰不可点。
 	h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
-	h.tester.RightClickAt(row.X+24, row.Y+row.H/2)
+	h.app.Signals.Notify()
+	h.tester.RightClickAt(ui.Point{X: row.X + 24, Y: row.Y + row.H/2})
 	h.settle()
 	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "项目")
 	if !ok || !projItem.Disabled {
@@ -251,6 +258,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	}
 	h.app.Views[s.ID].Cancel = nil
 	h.app.CloseSessionMenu()
+	h.app.Signals.Notify()
 
 	// 3. 置顶 / 标为未读成功后弹提示条。
 	sidebarsess.SetSessionPinned(&h.app.App, &h.app.sidebar.sessions, s.ID, true)
@@ -293,6 +301,7 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 	s, _ = h.store.Rename(ctx, s.ID, "键盘菜单会话")
 	list, _ := h.store.List(ctx)
 	h.app.Sessions = list
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 项目悬停卡：悬停 420ms 显示项目名、会话数与全部源文件夹路径。
@@ -300,7 +309,7 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 	if !ok {
 		t.Fatal("找不到项目行")
 	}
-	h.tester.Move(projRow.X+24, projRow.Y+projRow.H/2)
+	h.tester.MoveTo(ui.Point{X: projRow.X + 24, Y: projRow.Y + projRow.H/2})
 	h.tester.Advance(500 * time.Millisecond)
 	h.tester.Frame()
 	if !h.tester.HasText("1 个聊天") || !h.tester.HasText(d1) || !h.tester.HasText(d2) {
@@ -318,7 +327,7 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 
 	// 2. 聚焦会话行按 Shift+F10 打开会话菜单。
 	sessRow := findSidebarSessionRow(t, h, "键盘菜单会话")
-	h.tester.ClickAt(sessRow.X+24, sessRow.Y+sessRow.H/2)
+	h.tester.ClickAt(ui.Point{X: sessRow.X + 24, Y: sessRow.Y + sessRow.H/2})
 	h.settle()
 	h.tester.Key(ui.Shift, ui.KeyF10)
 	h.settle()
@@ -341,6 +350,7 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 			CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
 		})
 	}
+	h.app.Signals.Notify()
 	h.settle()
 
 	bOpen, ok := h.tester.Find("折叠动效项目B")

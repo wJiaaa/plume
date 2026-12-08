@@ -36,6 +36,9 @@ func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, at
 		}
 	}
 	for _, att := range atts {
+		if att.Loading {
+			continue
+		}
 		if att.IsImage {
 			images = append(images, llm.Content{
 				Type:       "image",

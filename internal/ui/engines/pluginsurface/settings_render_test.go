@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -64,21 +65,23 @@ func TestSettingsModelHelpers(t *testing.T) {
 			}},
 		}
 		draft := &draftState{
-			textValues:   make(map[string]*string),
-			boolValues:   make(map[string]bool),
-			selectValues: make(map[string]string),
-			fieldErrors:  map[string]string{"endpoint": "必填"},
+			textValues:      make(map[string]*ui.Signal[string]),
+			boolValues:      make(map[string]*ui.Signal[bool]),
+			selectValues:    make(map[string]*ui.Signal[string]),
+			fieldErrors:     make(map[string]*ui.Signal[string]),
+			validationError: ui.NewSignal(""),
 		}
 		initDraftNodes(draft, nodes)
+		draft.setFieldError("endpoint", "必填")
 		if draftIsDirty(nodes, draft) {
 			t.Fatal("freshly initialized draft must not be dirty")
 		}
 
-		origPtr := draft.textValues["endpoint"]
-		*origPtr = "https://changed.example.com"
-		draft.boolValues["stream"] = false
-		draft.selectValues["effort"] = "high"
-		draft.validationError = "err"
+		origSig := draft.textValues["endpoint"]
+		origSig.Set("https://changed.example.com")
+		draft.boolValues["stream"].Set(false)
+		draft.selectValues["effort"].Set("high")
+		draft.validationError.Set("err")
 		if !draftIsDirty(nodes, draft) {
 			t.Fatal("mutated draft must report dirty")
 		}
@@ -87,13 +90,13 @@ func TestSettingsModelHelpers(t *testing.T) {
 		if draftIsDirty(nodes, draft) {
 			t.Fatal("reset draft must be clean")
 		}
-		if draft.textValues["endpoint"] != origPtr || *origPtr != "https://api.example.com" {
-			t.Fatalf("reset must restore input pointer in place, got %q", *origPtr)
+		if draft.textValues["endpoint"] != origSig || origSig.Peek() != "https://api.example.com" {
+			t.Fatalf("reset must restore input signal in place, got %q", origSig.Peek())
 		}
-		if !draft.boolValues["stream"] || draft.selectValues["effort"] != "medium" {
-			t.Fatalf("reset did not restore toggle/select: bool=%v select=%q", draft.boolValues["stream"], draft.selectValues["effort"])
+		if !draft.boolValues["stream"].Peek() || draft.selectValues["effort"].Peek() != "medium" {
+			t.Fatalf("reset did not restore toggle/select: bool=%v select=%q", draft.boolValues["stream"].Peek(), draft.selectValues["effort"].Peek())
 		}
-		if len(draft.fieldErrors) != 0 || draft.validationError != "" {
+		if draft.fieldErrors["endpoint"].Peek() != "" || draft.validationError.Peek() != "" {
 			t.Fatal("reset must clear validation errors")
 		}
 	})
@@ -171,11 +174,12 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 			})
 			st.SetSurfaces([]Surface{makeDashboardSettingsSurface(1)})
 
-			tester := ui.NewTester(func(c *ui.Context) {
-				p := testPalette(c.Theme().Dark)
-				c.Root().Background(p.Shell)
-				ui.Column(c.Key("dash-root")).Fill().Padding(theme.Space12, theme.Space16).Children(func() {
-					st.BuildNativeSettings(c, p, "com.plume.codex")
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				p := testPalette(dark)
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Key("dash-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space16)).Children(func() {
+					st.BuildNativeSettings(p, "com.plume.codex")
 				})
 			}, 960, 1400)
 			tester.SetDark(dark)
@@ -285,12 +289,12 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 
 			// 模拟模型搜索实时过滤、空匹配状态与清除筛选。
 			uiKey := draftKey("com.plume.codex", "codex_settings")
-			st.settingsUI[uiKey].modelQuery = "claude"
+			st.settingsUI[uiKey].modelQuery.Set("claude")
 			tester.Frame()
 			if !tester.HasText("Claude Sonnet") || !tester.HasText("1 / 4") || tester.HasText("GPT-5 Codex") {
 				t.Fatalf("model search filter mismatch, texts=%q", tester.Texts())
 			}
-			st.settingsUI[uiKey].modelQuery = "not-found-xyz"
+			st.settingsUI[uiKey].modelQuery.Set("not-found-xyz")
 			tester.Frame()
 			if !tester.HasText("未找到匹配的模型") {
 				t.Fatalf("expected empty model match state, texts=%q", tester.Texts())
@@ -304,11 +308,11 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 			}
 
 			// 跨 Revision 刷新必须保留当前标签页与模型搜索词。
-			st.settingsUI[uiKey].modelQuery = "codex"
+			st.settingsUI[uiKey].modelQuery.Set("codex")
 			st.SetSurfaces([]Surface{makeDashboardSettingsSurface(2)})
 			tester.Frame()
-			if st.settingsUI[uiKey].activeTab != 1 || st.settingsUI[uiKey].modelQuery != "codex" {
-				t.Fatalf("settingsUI must survive Revision refresh: %+v", st.settingsUI[uiKey])
+			if st.settingsUI[uiKey].activeTab.Peek() != 1 || st.settingsUI[uiKey].modelQuery.Peek() != "codex" {
+				t.Fatalf("settingsUI must survive Revision refresh: tab=%d query=%q", st.settingsUI[uiKey].activeTab.Peek(), st.settingsUI[uiKey].modelQuery.Peek())
 			}
 			if !tester.HasText("GPT-5 Codex") || tester.HasText("Claude Sonnet") {
 				t.Fatalf("expected persisted tab and filter after revision bump, texts=%q", tester.Texts())
@@ -328,6 +332,7 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 			if len(st.settingsUI) != 0 {
 				t.Fatalf("settingsUI must be pruned when surface disappears, got %d", len(st.settingsUI))
 			}
+			assertCleanReactive(t, tester)
 		})
 	}
 }
@@ -354,11 +359,12 @@ func TestSimpleNativeSettingsCompat(t *testing.T) {
 		},
 	}})
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		p := testPalette(false)
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("simple-root")).Fill().Padding(theme.Space12, theme.Space16).Children(func() {
-			st.BuildNativeSettings(c, p, "com.demo.simple")
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("simple-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space16)).Children(func() {
+			st.BuildNativeSettings(p, "com.demo.simple")
 		})
 	}, 840, 640)
 	tester.Frame()
@@ -381,6 +387,7 @@ func TestSimpleNativeSettingsCompat(t *testing.T) {
 	if len(submitted) != 1 || string(submitted[0].ev.Values["enabled"]) != "true" {
 		t.Fatalf("unexpected simple submission: %+v", submitted)
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestNativeSettingsVisualSnapshots(t *testing.T) {
@@ -392,22 +399,23 @@ func TestNativeSettingsVisualSnapshots(t *testing.T) {
 		t.Fatalf("mkdir snapshot dir failed: %v", err)
 	}
 
-	renderSnap := func(name string, dark bool, s Surface, activeTab int, mutate func(*State)) {
+	renderSnap := func(name string, dark bool, surf Surface, activeTab int, mutate func(*State)) {
 		t.Helper()
 		st := NewState(nil)
-		st.SetSurfaces([]Surface{s})
-		key := draftKey(s.Owner, s.Document.ID)
-		st.settingsUIState(key).activeTab = activeTab
+		st.SetSurfaces([]Surface{surf})
+		key := draftKey(surf.Owner, surf.Document.ID)
+		st.settingsUIState(key).activeTab.Set(activeTab)
 		if mutate != nil {
 			mutate(st)
 		}
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		p.Reduced = true
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 32, 28).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-					st.BuildNativeSettings(c, p, s.Owner)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+					st.BuildNativeSettings(p, surf.Owner)
 				})
 			})
 		}, 780, 860)
@@ -429,7 +437,7 @@ func TestNativeSettingsVisualSnapshots(t *testing.T) {
 	surf := makeDashboardSettingsSurface(1)
 	renderSnap("01_dark_tab0_prefs", true, surf, 0, func(st *State) {
 		d := st.drafts[draftKey(surf.Owner, surf.Document.ID)]
-		d.selectValues["effort"] = "high"
+		d.selectValues["effort"].Set("high")
 	})
 	renderSnap("02_dark_tab1_quota_models", true, surf, 1, nil)
 	renderSnap("03_light_tab2_diagnostics", false, surf, 2, nil)

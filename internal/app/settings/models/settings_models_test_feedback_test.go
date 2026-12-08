@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
@@ -119,10 +120,10 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	m := locales.In("zh-Hans")
 
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildModelsPage(a, host, c, p, m)
-		BuildSettingsModelsOverlays(a, host, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildModelsPage(a, host, p, m)
+		BuildSettingsModelsOverlays(a, host, p)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -206,6 +207,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	if _, exists := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
 		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
 	}
+	assertCleanModelsSignals(t, tester)
 }
 
 func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.T) {
@@ -261,10 +263,10 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	m := locales.In("zh-Hans")
 
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildModelsPage(a, host, c, p, m)
-		BuildSettingsModelsOverlays(a, host, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildModelsPage(a, host, p, m)
+		BuildSettingsModelsOverlays(a, host, p)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -326,6 +328,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	if a.Settings.SettingsModels.TestingModels["custom/m-one"] {
 		t.Fatal("取消单模型测试后 TestingModels 应清空")
 	}
+	assertCleanModelsSignals(t, tester)
 }
 
 func imagesEqual(a, b *image.RGBA) bool {

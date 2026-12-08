@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -59,13 +60,13 @@ func TestReplyAndDocumentLocalImagesWithAbsolutePathAndSymlink(t *testing.T) {
 func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	a := &state.App{}
 	v := &view{App: a, host: &Host{}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
 	// 1. 对话回复选项禁止远程图自动拉取，文档预览选项开启远程 HTTPS 拉取。
 	var replyOpts, docOpts uimd.Options
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.configureMarkdownOptionsForSession(c, &replyOpts, p, t.TempDir(), "s1", 1, KindReply)
-		v.configureDocumentMarkdownOptions(c, &docOpts, p, t.TempDir(), "")
+	tt := ui.NewTester(func() {
+		v.configureMarkdownOptionsForSession(&replyOpts, p, t.TempDir(), "s1", 1, KindReply)
+		v.configureDocumentMarkdownOptions(&docOpts, p, t.TempDir(), "")
 	}, 400, 200)
 	tt.Frame()
 	if replyOpts.AllowsRemoteImages() {
@@ -74,6 +75,7 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	if !docOpts.AllowsRemoteImages() {
 		t.Fatalf("文档预览 Markdown 应允许安全拉取 HTTPS 远程图片")
 	}
+	assertCleanReactive(t, tt)
 
 	// 2. HTTPS 远程图安全拉取：不带 Cookie、阻止降级到 HTTP、限制大小。
 	var gotCookie string
@@ -138,7 +140,7 @@ func TestFetchSafeHTTPSImageBlocksPrivateAndLoopbackSSRF(t *testing.T) {
 func TestCodeStylePreferencesConsumedByMarkdownTheme(t *testing.T) {
 	a := &state.App{}
 	v := &view{App: a, host: &Host{}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
 	thOff := v.replyMarkdownTheme(p)
 	bgOff := thOff.CodeBackground
@@ -172,7 +174,7 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 	v := &view{
 		App: &state.App{},
 		host: &Host{
-			OpenDocumentMarkdownImageLightbox: func(_ *ui.Context, root, text, dest, alt string) {
+			OpenDocumentMarkdownImageLightbox: func(root, text, dest, alt string) {
 				gotRoot, gotText, gotDest, gotAlt = root, text, dest, alt
 			},
 			OpenURL: func(rawURL, _ string, _ bool) error {
@@ -181,10 +183,10 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 			},
 		},
 	}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	var docOpts uimd.Options
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.configureDocumentMarkdownOptions(c, &docOpts, p, dir, docMd)
+	tt := ui.NewTester(func() {
+		v.configureDocumentMarkdownOptions(&docOpts, p, dir, docMd)
 	}, 400, 200)
 	tt.Frame()
 

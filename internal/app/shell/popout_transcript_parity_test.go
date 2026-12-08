@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	style "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	deskwin "plume/internal/app/desktop/windows"
@@ -70,7 +71,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.Panels.SessionWindows[s.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 820, 660)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 820, 660)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -136,7 +137,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.Panels.SessionWindows[s.ID]
 
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 520)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 520)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Frame()
 	swTester.Frame()
@@ -153,13 +154,13 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	}
 
 	// 2. 独立窗真实滚到顶部、主窗口保持贴底，流式新字到达仅在独立窗累计未读，不影响主窗口。
-	sw.Viewport.ListState.ScrollTo(0, ui.Start)
+	sw.Viewport.ListEl.ScrollTo(0, style.Start)
 	swTester.Frame()
 	h.tester.Frame()
-	if sw.Viewport.ListState.AtEnd() {
+	if sw.Viewport.ListEl != nil && sw.Viewport.ListEl.AtEnd() {
 		t.Fatal("独立窗滚动到顶部后应脱离贴底状态")
 	}
-	if !view.ListState.AtEnd() {
+	if view.ListEl == nil || !view.ListEl.AtEnd() {
 		t.Fatal("主窗口未滚动时应继续保持贴底状态，不受独立窗滚动影响")
 	}
 
@@ -174,6 +175,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	// 3. 在 780px 窄独立窗中点开悬浮环境卡片，仅独立窗打开，主窗口环境卡状态不受影响。
 	h.app.Overlays.EnvCard.OverlayOpen = false
 	sw.EnvCard.OverlayOpen = false
+	h.notifyAll()
 	m := locales.In("zh-Hans")
 	if err := swTester.Click(m.EnvToggleLabel()); err != nil {
 		t.Fatalf("点击独立窗环境卡开关失败：%v", err)
@@ -229,7 +231,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	h.app.sessions.OpenSession(sA.ID)
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
 	sw := h.app.Panels.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Frame()
 	swTester.Frame()
@@ -266,6 +268,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
 	h.app.Overlays.RetryConfirm = true
 	h.app.OpenImageLightboxFor(sw.Pane.ID, []state.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
+	h.notifyAll()
 	swTester.Frame()
 	h.tester.Frame()
 	if !swTester.HasText(m.RetryConfirmTitle()) {
@@ -318,7 +321,7 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.Panels.SessionWindows[s.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 

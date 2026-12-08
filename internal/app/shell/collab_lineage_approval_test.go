@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
@@ -126,27 +127,29 @@ func (p *m2CollabTestPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 func (p *m2CollabTestPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.matchTool != "" && req.ToolName == p.matchTool
 }
-func (p *m2CollabTestPlugin) BuildToolCard(c *ui.Context, pal theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *m2CollabTestPlugin) BuildToolCard(pal theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
 	p.mu.Lock()
 	p.toolHits++
 	p.lastTool = req
 	p.mu.Unlock()
-	ui.Row(c.Key("m2-plugin-tool-"+req.CallID)).FillWidth().Padding(6, 10).Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Text(c, "插件自绘工具卡:"+req.ToolName).FontSize(12.5).TextColor(pal.Ink)
+	ui.Row().Key("m2-plugin-tool-"+req.CallID).Style(
+		s.Width(s.Fill), s.Padding(6, 10), s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Text("插件自绘工具卡:"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
 	})
 }
 func (p *m2CollabTestPlugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return p.matchDeliv != "" && req.DeliveryKind == p.matchDeliv
 }
-func (p *m2CollabTestPlugin) BuildDeliveryRow(c *ui.Context, pal theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *m2CollabTestPlugin) BuildDeliveryRow(pal theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
 	p.mu.Lock()
 	p.delivHits++
 	p.lastDeliv = req
 	p.mu.Unlock()
-	ui.Row(c.Key("m2-plugin-deliv-"+req.SourceSession)).FillWidth().Padding(6, 10).Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Text(c, "插件自绘投递行:"+req.Summary).FontSize(12.5).TextColor(pal.Ink)
+	ui.Row().Key("m2-plugin-deliv-"+req.SourceSession).Style(
+		s.Width(s.Fill), s.Padding(6, 10), s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Text("插件自绘投递行:"+req.Summary).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
 	})
 }
 
@@ -519,30 +522,35 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	})
 	t.Cleanup(cpChild.ReleaseAll)
 
-	showChildPanel := false
+	showChildSig := ui.NewSignal(false)
+	revSig := ui.NewSignal(0)
 	var parentAreaText, childAreaText bool
 	pLight := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	pDark := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
-	dark := false
+	darkSig := ui.NewSignal(false)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := pLight
-		if dark {
-			pal = pDark
-		}
-		ui.Row(c.Key("m2-approval-root")).Fill().Gap(8).Children(func() {
-			ui.Column(c.Key("m2-parent-col")).Width(480).FillHeight().Children(func() {
-				chattools.BuildApprovalBannerFor(a, toolsHost, c, pal, a.Composer.Panes.Primary)
-			})
-			if showChildPanel {
-				cpChild.Build(a, c, pal, childchat.Options{
-					PaneID:         "subagents-panel",
-					SessionID:      "sess-child",
-					Width:          360,
-					Height:         600,
-					ClaimApprovals: true,
-				})
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			_ = revSig.Get()
+			pal := pLight
+			if darkSig.Get() {
+				pal = pDark
 			}
+			showChild := showChildSig.Get()
+			ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+				ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
+					chattools.BuildApprovalBannerFor(a, toolsHost, pal, a.Composer.Panes.Primary)
+				})
+				if showChild {
+					cpChild.Build(a, pal, childchat.Options{
+						PaneID:         "subagents-panel",
+						SessionID:      "sess-child",
+						Width:          360,
+						Height:         600,
+						ClaimApprovals: true,
+					})
+				}
+			})
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
@@ -557,8 +565,9 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	}
 
 	// 2. 认领态：ChildPane 认领后审批从父会话撤离至子面板，且父会话不误报「其他会话等待批准」。
-	showChildPanel = true
+	showChildSig.Set(true)
 	tester.Frame()
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if !a.RT.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("ChildPane 开启 ClaimApprovals 后必须登记 ApprovalClaims")
@@ -576,9 +585,11 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	}
 
 	// 3. 深色主题下释放认领：审批即时回退至父会话并恢复来源标注。
-	showChildPanel = false
-	dark = true
+	showChildSig.Set(false)
+	darkSig.Set(true)
 	cpChild.Release("subagents-panel")
+	revSig.Set(revSig.Peek() + 1)
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.SetDark(true)
 	tester.Frame()
 	if a.RT.ApprovalClaims.IsClaimed("sess-child") {
@@ -697,9 +708,12 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 	a.Views["sess-main"] = sv
 
 	pLight := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("m2-transcript-host")).Fill().Children(func() {
-			chattranscript.BuildTranscriptFor(a, trHost, c, sv, a.Composer.Panes.Primary, pLight)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			a.Signals.Watch(kit.DomainAll)
+			ui.Column().Key("m2-transcript-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary, pLight)
+			})
 		})
 	}, 820, 760)
 	tester.SetLocale("zh-Hans")
@@ -731,6 +745,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 	if err := shellbuiltin.SetPluginEnabled(a, nil, plugin.id, false); err != nil {
 		t.Fatalf("热停用卡片插件失败: %v", err)
 	}
+	a.Signals.Notify()
 	tester.Frame()
 	if tester.HasText("插件自绘工具卡:subagent_spawn") || tester.HasText("插件自绘投递行:子代理汇报") {
 		t.Fatalf("插件停用后应退回宿主默认卡片渲染，实际=%q", tester.Texts())

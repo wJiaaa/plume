@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/desktop/bridge"
@@ -34,26 +35,25 @@ func (p *stubPopoutPlugin) Manifest() stateplugins.BuiltinManifest {
 }
 func (p *stubPopoutPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (p *stubPopoutPlugin) Deactivate(context.Context) error        { return nil }
-func (p *stubPopoutPlugin) InterceptClosePanelTab(*ui.Context, int, string, func(*ui.Context)) bool {
+func (p *stubPopoutPlugin) InterceptClosePanelTab(int, string, func()) bool {
 	return false
 }
-func (p *stubPopoutPlugin) BuildPanelTabOverlay(*ui.Context, theme.Palette, locales.Messages) {
+func (p *stubPopoutPlugin) BuildPanelTabOverlay(theme.Palette, locales.Messages) {
 	p.overlayBuilt++
 }
 func (p *stubPopoutPlugin) CmdKEntries(string, locales.Messages) []stateplugins.PluginCmdKEntry {
 	return nil
 }
 func (p *stubPopoutPlugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
-func (p *stubPopoutPlugin) HandleGlobalShortcut(c *ui.Context, sid string) bool {
+func (p *stubPopoutPlugin) HandleGlobalShortcut(sid string) bool {
 	mod := ui.Cmd
 	if runtime.GOOS != "darwin" {
 		mod = ui.Ctrl
 	}
-	if c.Shortcut(mod, ui.KeyT) {
+	ui.Shortcut(mod, ui.KeyT, func() {
 		p.shortcutHit++
 		p.shortcutSID = sid
-		return true
-	}
+	})
 	return false
 }
 
@@ -101,10 +101,12 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 		RT:        &state.Runtime{Plugins: reg},
 	}
 	h := &Host{
-		PanelTabIcon:               func(*state.PanelTab) *ui.SVG { return icons.Folder },
-		PanelTabLabelFor:           func(*state.PanelTab, locales.Messages) string { return "项目文件" },
-		PanelTabHasGitDialog:       func(*state.PanelTab) bool { return false },
-		BuildSinglePanelTabContent: func(c *ui.Context, _ *state.PanelTab, _ theme.Palette, _ float32) { ui.Box(c).Fill() },
+		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.Folder },
+		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "项目文件" },
+		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
+		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ theme.Palette, _ float32) {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		},
 	}
 
 	pw := &state.PanelPopoutWindow{
@@ -116,10 +118,11 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
 	v := &view{App: a, host: h}
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.buildPanelWindowView(c, pw)
+	tester := ui.NewTester(func() {
+		v.buildPanelWindowView(pw)
 	}, 720, 560)
 	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	if plug.overlayBuilt == 0 {
 		t.Fatal("独立面板弹出窗必须挂接 BuildPanelTabOverlays")
@@ -131,6 +134,7 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 	}
 	tester.Key(mod, ui.KeyT)
 	tester.Frame()
+	assertReactiveClean(t, tester)
 	if plug.shortcutHit != 1 || plug.shortcutSID != "sess-pop" {
 		t.Fatalf("弹出面板窗应派发全局快捷键给插件并传入 OwnerSessionID，got hit=%d sid=%q", plug.shortcutHit, plug.shortcutSID)
 	}
@@ -146,11 +150,11 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 	}
 	h := &Host{
 		SessionTitleByID: func(string) string { return "独立窗会话" },
-		BuildBackdropLayer: func(_ *ui.Context, _ theme.Palette, scope string) {
+		BuildBackdropLayer: func(_ theme.Palette, scope string) {
 			scopes = append(scopes, scope)
 		},
-		BuildComposerFor: func(c *ui.Context, _ theme.Palette, _ *state.ChatPane) {
-			ui.Box(c.Key("stub-composer")).Height(40).FillWidth()
+		BuildComposerFor: func(_ theme.Palette, _ *state.ChatPane) {
+			ui.Box().Key("stub-composer").Style(s.Height(40), s.Width(s.Fill))
 		},
 	}
 	sw := &state.SessionPopoutWindow{
@@ -158,25 +162,29 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 		Win:       &stubPanelPopoutWin{focused: true},
 	}
 	v := &view{App: a, host: h}
-	tester := ui.NewTester(func(c *ui.Context) {
-		v.buildSessionWindowView(c, sw)
+	tester := ui.NewTester(func() {
+		v.buildSessionWindowView(sw)
 	}, 780, 640)
 	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	if len(scopes) < 2 || scopes[0] != "outer" || scopes[1] != "in_chat" {
 		t.Fatalf("独立会话窗应先挂 outer 再挂底层 in_chat 背景层，got=%v", scopes)
 	}
 
-	tester.ClickAtWith(ui.Shift, 200, 200)
+	tester.HoldModifiers(ui.Shift)
+	tester.ClickAt(ui.Point{X: 200, Y: 200})
 	tester.Frame()
 	if !a.Overlays.ShiftHeld {
 		t.Fatal("独立会话窗按住 Shift 点击后应同步更新 a.Overlays.ShiftHeld = true")
 	}
-	tester.ClickAtWith(0, 200, 200)
+	tester.HoldModifiers(0)
+	tester.ClickAt(ui.Point{X: 200, Y: 200})
 	tester.Frame()
 	if a.Overlays.ShiftHeld {
 		t.Fatal("独立会话窗释放 Shift 后应重置 a.Overlays.ShiftHeld = false")
 	}
+	assertReactiveClean(t, tester)
 }
 
 type stubPanelSpecPlugin struct {
@@ -192,10 +200,10 @@ func (p *stubPanelSpecPlugin) Deactivate(context.Context) error        { return 
 func (p *stubPanelSpecPlugin) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return p.specs
 }
-func (p *stubPanelSpecPlugin) BuildPanelBody(*ui.Context, theme.Palette, locales.Messages, stateplugins.PanelBodyReq) {
+func (p *stubPanelSpecPlugin) BuildPanelBody(theme.Palette, locales.Messages, stateplugins.PanelBodyReq) {
 }
-func (p *stubPanelSpecPlugin) CleanupPanelTab(int, string)                       {}
-func (p *stubPanelSpecPlugin) PanelConsumesEscape(*ui.Context, int, string) bool { return false }
+func (p *stubPanelSpecPlugin) CleanupPanelTab(int, string)          {}
+func (p *stubPanelSpecPlugin) PanelConsumesEscape(int, string) bool { return false }
 
 func TestDockPanelWindowDedupesSingletonPluginPanels(t *testing.T) {
 	// R2-L4-01: 停靠收回主窗时，插件非多实例面板 (Multiple == false) 必须同步去重清理主窗已有同类标签；

@@ -296,7 +296,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		mu.Unlock()
 		return &scriptedToolModel{toolName: "", finalTxt: "重发完成"}
 	}
-	h.app.chat.transcript.BeginInlineEditFor(nil, sB.ID, msgB)
+	h.app.chat.transcript.BeginInlineEditFor(sB.ID, msgB)
 	if !msgB.InlineEditing || msgA.InlineEditing {
 		t.Fatalf("BeginInlineEditFor 应仅开启 sB 消息编辑态：msgB=%v msgA=%v", msgB.InlineEditing, msgA.InlineEditing)
 	}
@@ -322,7 +322,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	// 2. 对非激活会话 sB 的排队项调用 editQueueItem：恢复到 sB 的 Drafts，绝不覆写 sA 输入框。
 	h.app.turns.EnqueueToView(h.app.Views[sB.ID], "B 的排队内容", nil)
 	qid := h.app.Views[sB.ID].Queue[0].ID
-	h.app.turns.EditQueueItem(nil, h.app.Views[sB.ID], qid)
+	h.app.turns.EditQueueItem(h.app.Views[sB.ID], qid)
 	if h.app.Composer.Input != "A 的活跃草稿" || h.app.Composer.PendingDraftSet {
 		t.Fatalf("编辑非激活会话 sB 排队项不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Composer.Input, h.app.Composer.PendingDraftSet)
 	}
@@ -348,7 +348,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 
 	// 4. 对非激活会话 sB 快捷撤回最后一条消息：恢复草稿至 sB，不污染 sA 输入框与消息。
 	lastUserB := h.app.Views[sB.ID].Messages[0]
-	h.app.chat.transcript.RequestRevertMessageFor(nil, sB.ID, lastUserB, true)
+	h.app.chat.transcript.RequestRevertMessageFor(sB.ID, lastUserB, true)
 	h.applyUntil("等待 sB 撤回写库完成", func() bool {
 		return !h.app.Views[sB.ID].Truncating && len(h.app.Views[sB.ID].Messages) == 0
 	})

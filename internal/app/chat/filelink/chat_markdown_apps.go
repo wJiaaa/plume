@@ -18,7 +18,7 @@ type markdownDefaultAppCache struct {
 
 var markdownDefaultApps markdownDefaultAppCache
 
-func MarkdownDefaultAppName(rawURL string, services ui.Services) string {
+func MarkdownDefaultAppName(rawURL string, ctx *ui.Context) string {
 	markdownDefaultApps.mu.Lock()
 	if markdownDefaultApps.names == nil {
 		markdownDefaultApps.names = make(map[string]string)
@@ -32,13 +32,13 @@ func MarkdownDefaultAppName(rawURL string, services ui.Services) string {
 	}
 	if !markdownDefaultApps.loading[rawURL] {
 		markdownDefaultApps.loading[rawURL] = true
-		go loadMarkdownDefaultAppName(rawURL, services)
+		go loadMarkdownDefaultAppName(rawURL, ctx)
 	}
 	markdownDefaultApps.mu.Unlock()
 	return ""
 }
 
-func loadMarkdownDefaultAppName(rawURL string, services ui.Services) {
+func loadMarkdownDefaultAppName(rawURL string, ctx *ui.Context) {
 	app, err := mygo.Shell.DefaultApp(rawURL)
 	name := ""
 	if err == nil {
@@ -54,5 +54,7 @@ func loadMarkdownDefaultAppName(rawURL string, services ui.Services) {
 	}
 	markdownDefaultApps.names[rawURL] = name
 	markdownDefaultApps.mu.Unlock()
-	services.Invalidate()
+	if ctx != nil {
+		ctx.Post(func() {})
+	}
 }

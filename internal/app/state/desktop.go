@@ -21,31 +21,31 @@ type OverlayUIState struct {
 	ModelsGen                          uint64
 	ModelCache                         ModelMenuCache
 	ModelMenuOpen                      bool
-	ModelBtnHandle                     ui.Handle
-	ModelSelectHandle                  ui.Handle
+	ModelBtnHandle                     ui.Element
+	ModelSelectHandle                  ui.Element
 	ModelMenuCollapsed                 map[string]bool
 	ModelMenuQuery, ModelMenuPrevQuery string
 	ModelMenuPick                      ModelRailPick
 	ModelMenuActive                    int
 	ModelMenuKeyed, ModelMenuPtrInit   bool
 	ModelMenuLastPtr                   ui.Point
-	ModelMenuScroll                    ui.ScrollState
-	ModelSearchHandle                  ui.Handle
+	ModelMenuScroll                    *ui.ScrollState
+	ModelSearchHandle                  ui.Element
 
 	CmdKOpen                 bool
 	CmdKQuery, CmdKPrevQuery string
 	CmdKActive               int
-	CmdKInputHandle          ui.Handle
-	CmdKScroll               ui.ScrollState
+	CmdKInputHandle          ui.Element
+	CmdKScroll               *ui.ScrollState
 	NotifyMenuOpen           bool
 	NotifyClosedAt           time.Time
-	NotifyBtnHandle          ui.Handle
+	NotifyBtnHandle          ui.Element
 	ContextMenuOpen          bool
-	ContextBtnHandle         ui.Handle
+	ContextBtnHandle         ui.Element
 	ThinkingMenuOpen         bool
 	ThinkingHelpOpen         bool
 	ThinkingSliderVal        float64
-	ThinkingBtnHandle        ui.Handle
+	ThinkingBtnHandle        ui.Element
 	RevertConfirm            *RevertConfirmState
 	RetryConfirm             bool
 	Lightbox                 *ImageLightboxState
@@ -67,7 +67,7 @@ type OverlayUIState struct {
 	Approvals           []*PendingApproval
 	CollapsedApprovalID string
 	PermMenuOpen        bool
-	PermBtnHandle       ui.Handle
+	PermBtnHandle       ui.Element
 	FullAccessConfirm   bool
 	EnvCard             envview.State
 
@@ -141,7 +141,7 @@ type UpdateState struct {
 	Paused      bool
 	OpGen       uint64
 	DialogOpen  bool
-	NotesScroll ui.ScrollState
+	NotesScroll *ui.ScrollState
 }
 
 // popoutWindow 抽象独立窗口句柄，生产环境由 *mygo.Window 实现，测试中可注入轻量替身。
@@ -173,6 +173,7 @@ type SessionPanelState struct {
 type SessionPopoutWindow struct {
 	SessionID                      string
 	Win                            PopoutWindow
+	UICtx                          *ui.Context
 	AlwaysOnTop                    bool
 	Viewport                       TranscriptViewport
 	EnvCard                        envview.State
@@ -216,8 +217,8 @@ const (
 	SidebarShortcutMaxVisible            = stateprefs.SidebarShortcutMaxVisible
 
 	// 跨垂直大域共享的媒体缩略图尺寸与虚拟供应商标识常量。
-	MediaThumbLargeMax, MediaThumbSmallMax = 800, 128
-	MagpieVirtualProviderID                = "magpie"
+	MediaThumbLargeMax, MediaThumbCardMax, MediaThumbSmallMax = 800, 256, 128
+	MagpieVirtualProviderID                                   = "magpie"
 )
 
 var (
@@ -341,24 +342,24 @@ func AnchorPane(a *App) *ChatPane {
 	return a.ActivePane()
 }
 
-// AnchorPaneHandle 返回当前锚定弹层所在窗格的列容器句柄；单屏或尚未绑定时自动等价 a.ChatPaneHandle。
-func AnchorPaneHandle(a *App) ui.Handle {
+// AnchorPaneHandle 返回当前锚定弹层所在窗格的列容器元素；单屏或尚未绑定时自动等价 a.ChatPaneHandle。
+func AnchorPaneHandle(a *App) ui.Element {
 	if a == nil {
-		return ui.Handle{}
+		return ui.Element{}
 	}
 	if a.Overlays.AnchorPaneID != "" || a.Composer.Panes.IsSplit() {
-		if cp := AnchorPane(a); cp != nil && cp.PaneHandle != (ui.Handle{}) {
+		if cp := AnchorPane(a); cp != nil && cp.PaneHandle != (ui.Element{}) {
 			return cp.PaneHandle
 		}
 	}
 	return a.ChatPaneHandle
 }
 
-// AnchorButtonHandle 返回当前锚定弹层来源窗格上的触发按钮句柄，未绑定时平滑回落全局句柄。
-func AnchorButtonHandle(a *App, pick func(*ChatPane) ui.Handle, fallback ui.Handle) ui.Handle {
+// AnchorButtonHandle 返回当前锚定弹层来源窗格上的触发按钮元素，未绑定时平滑回落全局元素。
+func AnchorButtonHandle(a *App, pick func(*ChatPane) ui.Element, fallback ui.Element) ui.Element {
 	if a != nil && pick != nil {
 		if cp := AnchorPane(a); cp != nil && (a.Composer.Panes.IsSplit() || cp.IsChild() || cp.IsPopout() || a.Overlays.AnchorPaneID != "") {
-			if h := pick(cp); h != (ui.Handle{}) {
+			if h := pick(cp); h != (ui.Element{}) {
 				return h
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -25,7 +26,7 @@ const (
 
 var zhWeekdays = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 
-func formatGalleryDayHeading(c *ui.Context, m locales.Messages, day, now time.Time) string {
+func formatGalleryDayHeading(locale string, m locales.Messages, day, now time.Time) string {
 	nowLocal := now.In(time.Local)
 	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.Local)
 	// 按日历退一天，不减 24 小时，兼容夏令时切换日。
@@ -41,7 +42,7 @@ func formatGalleryDayHeading(c *ui.Context, m locales.Messages, day, now time.Ti
 		return m.GalleryYesterday()
 	}
 	sameYear := dayStart.Year() == today.Year()
-	if isGalleryZhLocale(c) {
+	if isGalleryZhLocale(locale) {
 		if sameYear {
 			return fmt.Sprintf("%d月%d日 %s", int(dayStart.Month()), dayStart.Day(), zhWeekdays[dayStart.Weekday()])
 		}
@@ -54,7 +55,6 @@ func formatGalleryDayHeading(c *ui.Context, m locales.Messages, day, now time.Ti
 }
 
 func (p *Plugin) buildGalleryGrid(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	entries []domain.GalleryEntry,
@@ -68,10 +68,12 @@ func (p *Plugin) buildGalleryGrid(
 	if narrow {
 		targetH = galleryTargetN
 	}
+	c := ui.Current()
 	now := c.Now()
+	locale := c.Locale()
 	p.detailMotion.beginTileFrame()
 
-	ui.Column(c.Key("gallery-grid")).FillWidth().Children(func() {
+	ui.Column().Key("gallery-grid").Style(s.Width(s.Fill)).Children(func() {
 		for _, sec := range sections {
 			dayKey := sec.Day.Format("2006-01-02")
 			aspects := make([]float32, len(sec.Items))
@@ -80,25 +82,31 @@ func (p *Plugin) buildGalleryGrid(
 			}
 			rows := domain.Justify(aspects, gridW, targetH, galleryGridGap)
 
-			ui.Column(c.Key("gallery-day-"+dayKey)).FillWidth().Padding(20, 0, 0, 0).Children(func() {
-				ui.Row(c.Key("gallery-day-head-"+dayKey)).AlignItems(ui.Baseline).Gap(8).
-					Margin(0, 0, 10, 0).Children(func() {
-					ui.Text(c, formatGalleryDayHeading(c, m, sec.Day, now)).
-						FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-					ui.Text(c, strconv.Itoa(len(sec.Items))).
-						FontSize(theme.FontCaption).TextColor(pal.InkFaint).FontFeatures("tnum")
+			ui.Column().Key("gallery-day-"+dayKey).Style(
+				s.Width(s.Fill), s.Padding(20, 0, 0, 0),
+			).Children(func() {
+				ui.Row().Key("gallery-day-head-"+dayKey).Style(
+					s.Align(s.Baseline), s.Gap(8), s.Margin(0, 0, 10, 0),
+				).Children(func() {
+					ui.Text(formatGalleryDayHeading(locale, m, sec.Day, now)).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+					)
+					ui.Text(strconv.Itoa(len(sec.Items))).Style(
+						s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.FontFeatures("tnum"),
+					)
 				})
 
-				ui.Column(c.Key("gallery-rows-" + dayKey)).FillWidth().Gap(galleryGridGap).Children(func() {
+				ui.Column().Key("gallery-rows-"+dayKey).Style(s.Width(s.Fill), s.Gap(galleryGridGap)).Children(func() {
 					for rIdx, row := range rows {
-						ui.Row(c.Key(fmt.Sprintf("gallery-row-%s-%d", dayKey, rIdx))).FillWidth().
-							Gap(galleryGridGap).Children(func() {
+						ui.Row().Key(fmt.Sprintf("gallery-row-%s-%d", dayKey, rIdx)).Style(
+							s.Width(s.Fill), s.Gap(galleryGridGap),
+						).Children(func() {
 							for _, placed := range row.Tiles {
 								if placed.Index < 0 || placed.Index >= len(sec.Items) {
 									continue
 								}
 								entry := sec.Items[placed.Index]
-								p.buildGalleryTile(c, pal, m, entry, placed.Width, placed.Height, idx.FamilySizes[entry.Record.MediaPath], reduced)
+								p.buildGalleryTile(pal, m, entry, placed.Width, placed.Height, idx.FamilySizes[entry.Record.MediaPath], reduced)
 							}
 						})
 					}
@@ -109,7 +117,6 @@ func (p *Plugin) buildGalleryGrid(
 }
 
 func (p *Plugin) buildGalleryTile(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
@@ -120,82 +127,121 @@ func (p *Plugin) buildGalleryTile(
 	media := entry.Record.MediaPath
 	words := entryAskWords(entry.Record)
 	sessTitle := p.liveSessionTitle(entry.Record)
-	whiteText := ui.RGBA(255, 255, 255, 0.96)
+	whiteText := s.RGBA(255, 255, 255, 0.96)
 
-	tileBg := pal.Card
-	hideForFlight := p.detailMotion.hidesTile(media)
-	if hideForFlight {
-		tileBg = ui.Transparent
+	hoveredSig := ui.NewSignal(false)
+	var tile ui.Element
+	hideForFlight := func() bool {
+		_ = p.motionRev.Get()
+		return p.detailMotion.hidesTile(media)
 	}
-	tile := ui.ButtonBase(c.Key("gtile-" + media)).Width(tileW).Height(tileH).Shrink(0).
-		Radius(pal.RBtn).Background(tileBg).Clip().Cursor(ui.CursorPointer).Label(words)
-	tileRect := tile.Bounds()
-	p.detailMotion.recordTileBounds(media, tileRect)
-	hovered := !hideForFlight && (tile.Hovered() || tile.FocusWithin())
+	tile = ui.ButtonBase().Key("gtile-"+media).Ref(&tile).Label(words).Style(
+		s.Width(tileW), s.Height(tileH), s.NoShrink(true),
+		s.Radius(pal.RBtn), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			if hideForFlight() {
+				return s.Transparent
+			}
+			return pal.Card
+		}),
+	).OnHover(hoveredSig.Set)
+	tile.Draw(func(_ *ui.Painter, r ui.Rect) {
+		p.detailMotion.recordTileBounds(media, r)
+	})
+
+	isActive := func() bool {
+		return !hideForFlight() && (hoveredSig.Get() || tile.FocusWithin())
+	}
+	scaleAnim := theme.AnimateToOrJump(func() float32 {
+		if isActive() {
+			return 1.03
+		}
+		return 1.0
+	}, ui.Animation{
+		Duration: 260 * time.Millisecond,
+		Ease:     theme.EasePlumeOut,
+	}, p.reduceMotion)
+
+	capAlpha := theme.AnimateToOrJump(func() float32 {
+		if isActive() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{
+		Duration:  140 * time.Millisecond,
+		Ease:      theme.EasePlumeOut,
+		NonMotion: true,
+	}, p.reduceMotion)
 
 	tile.Children(func() {
-		if hideForFlight {
-			return
-		}
-		imgWrap := ui.Box(c.Key("gtile-img-" + media)).Absolute().Fill().IgnoreInput(true)
-		scale := float32(1.0)
-		if hovered {
-			scale = 1.03
-		}
-		theme.AnimatePoseOrInstant(imgWrap, ui.Pose{Scale: scale}, ui.Animation{
-			Duration: 260 * time.Millisecond,
-			Ease:     theme.EasePlumeOut,
-		}, reduced)
-		imgWrap.Children(func() {
-			if bmp, _ := p.thumbBitmapState(media, galleryTileThumb); bmp != nil {
-				ui.Image(c, bmp).Absolute().Fill().Fit(ui.Cover)
+		ui.Show(func() bool { return !hideForFlight() }, func() {
+			imgWrap := ui.Box().Key("gtile-img-"+media).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				ui.LivePose(ui.AnimatedPose{Scale: scaleAnim}),
+			).IgnoreInput(true)
+			imgWrap.Children(func() {
+				if bmp, _ := p.thumbBitmapState(media, galleryTileThumb); bmp != nil {
+					ui.Image(bmp).Fit(ui.Cover).Style(
+						s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+					)
+				}
+			})
+
+			if familySize > 1 {
+				tip := m.GalleryChainTip(familySize)
+				ui.Row().Key("gtile-chip-"+media).Label(tip).Tooltip(tip).Style(
+					s.Position(s.Absolute), s.Top(8), s.Left(8), s.Height(20),
+					s.Padding(0, 7), s.Radius(pal.RCard), s.Background(s.RGBA(0, 0, 0, 0.42)),
+					s.Align(s.Center), s.Gap(3),
+				).Children(func() {
+					ui.Icon(icons.Layers).Style(s.Width(11), s.Height(11), s.TextColor(whiteText))
+					ui.Text(strconv.Itoa(familySize)).Style(
+						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),
+						s.FontFeatures("tnum"), s.TextColor(whiteText), s.SingleLine(true),
+					)
+				})
 			}
+
+			ui.Show(func() bool { return capAlpha.Get() > 0.01 }, func() {
+				capBox := ui.Column().Key("gtile-cap-"+media).Style(
+					s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
+					s.Padding(28, 10, 9, 10),
+					ui.LiveOpacity(capAlpha),
+					ui.LivePose(func() s.Transform {
+						return s.Transform{Y: (1 - capAlpha.Get()) * 4}
+					}),
+				).IgnoreInput(true)
+				capBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+					painter.FillGradient(r, ui.LinearGradient{
+						Angle: 180,
+						From:  s.Transparent,
+						To:    s.RGBA(0, 0, 0, 0.62),
+					}, 0)
+				})
+				capBox.Children(func() {
+					if words != "" {
+						ui.Text(words).Style(s.FontSize(theme.FontSmall), s.TextColor(whiteText), s.MaxLines(2))
+					}
+					if sessTitle != "" {
+						ui.Text(sessTitle).Style(
+							s.Margin(2, 0, 0, 0), s.FontSize(theme.FontCaption),
+							s.TextColor(s.RGBA(255, 255, 255, 0.70)), s.SingleLine(true),
+						)
+					}
+				})
+			})
 		})
-
-		if familySize > 1 {
-			tip := m.GalleryChainTip(familySize)
-			ui.Row(c.Key("gtile-chip-"+media)).Absolute().Top(8).Left(8).Height(20).
-				Padding(0, 7).Radius(pal.RCard).Background(ui.RGBA(0, 0, 0, 0.42)).
-				AlignItems(ui.Center).Gap(3).Label(tip).Tooltip(tip).Children(func() {
-				ui.Icon(c, icons.Layers).Size(11, 11).TextColor(whiteText)
-				ui.Text(c, strconv.Itoa(familySize)).FontSize(theme.FontCaption).
-					FontWeight(theme.WeightSemibold).FontFeatures("tnum").TextColor(whiteText).SingleLine()
-			})
-		}
-
-		targetAlpha := float32(0)
-		if hovered {
-			targetAlpha = 1
-		}
-		capAlpha := theme.AnimateToOrJump(tile, "cap", targetAlpha, ui.Animation{
-			Duration: 140 * time.Millisecond,
-			Ease:     theme.EasePlumeOut,
-		}, reduced)
-		if capAlpha > 0.01 {
-			capBox := ui.Column(c.Key("gtile-cap-"+media)).Absolute().Left(0).Right(0).Bottom(0).
-				Padding(28, 10, 9, 10).IgnoreInput(true).
-				Translate(0, (1-capAlpha)*4).Opacity(capAlpha)
-			gradAlpha := 0.62 * capAlpha
-			capBox.Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.FillGradient(r, ui.LinearGradient{
-					Angle: 180,
-					From:  ui.Transparent,
-					To:    ui.RGBA(0, 0, 0, gradAlpha),
-				}, 0)
-			})
-			capBox.Children(func() {
-				if words != "" {
-					ui.Text(c, words).FontSize(theme.FontSmall).TextColor(whiteText).MaxLines(2)
-				}
-				if sessTitle != "" {
-					ui.Text(c, sessTitle).Margin(2, 0, 0, 0).FontSize(theme.FontCaption).
-						TextColor(ui.RGBA(255, 255, 255, 0.70)).SingleLine()
-				}
-			})
-		}
 	})
 
 	tile.OnClick(func() {
-		p.openGalleryMediaFrom(media, tileRect, pal.RBtn, c.Now(), reduced)
+		rect := tile.Bounds()
+		if rect.W <= 0 || rect.H <= 0 {
+			rect = p.detailMotion.tileBounds[media]
+		}
+		curNow := time.Now()
+		if ctx := ui.Current(); ctx != nil {
+			curNow = ctx.Now()
+		}
+		p.openGalleryMediaFrom(media, rect, pal.RBtn, curNow, p.reduceMotion())
 	})
 }

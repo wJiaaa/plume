@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace/gitutil"
@@ -23,63 +24,41 @@ const (
 	defaultBranchDlgW  float32 = 420
 )
 
-func buildBranchPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Host) {
 	cwd := strings.TrimSpace(host.CWD)
 	if cwd == "" || !host.GitIsRepo || strings.TrimSpace(host.GitRepoProblem) != "" {
-		st.BranchMenu = false
-		st.BranchFocus = false
+		ui.Current().Post(func() {
+			st.BranchMenu = false
+			st.BranchFocus = false
+			st.Touch()
+		})
 		return
-	}
-
-	if st.BranchFocus {
-		st.BranchFocus = false
-		st.BranchSearch.Focus(c)
 	}
 
 	closeMenu := func() {
 		st.BranchMenu = false
 		st.BranchFocus = false
-		st.BranchQuery = ""
-		st.BranchSearch.CancelFocus(c)
+		st.SetBranchQuery("")
+		st.Touch()
 	}
 
 	menuW := overlay.PopoverWidthWide
-	if r := st.BranchAnchor.Bounds(c); r.W > 0 {
-		menuW = max(overlay.PopoverWidthDefault, r.W)
+	if st.BranchAnchor.Valid() {
+		if r := st.BranchAnchor.Bounds(); r.W > 0 {
+			menuW = max(overlay.PopoverWidthDefault, r.W)
+		}
 	}
 
 	currentBranch := ""
 	if host.GitStatus != nil {
 		currentBranch = strings.TrimSpace(host.GitStatus.Branch)
 	}
-	list := host.GitBranches
-	needle := strings.ToLower(strings.TrimSpace(st.BranchQuery))
-	match := func(name string) bool {
-		return needle == "" || strings.Contains(strings.ToLower(name), needle)
-	}
+	querySig := st.BranchQuerySignal()
+	scrollSt := st.EnsureBranchScroll()
 
-	var local, remote []string
-	if list != nil {
-		for _, name := range list.Local {
-			if match(name) {
-				local = append(local, name)
-			}
-		}
-		for _, name := range list.Remote {
-			if match(name) {
-				remote = append(remote, name)
-			}
-		}
-	}
-
-	sanitizedNew := SanitizeNewBranchName(st.BranchQuery)
-	exactMatch := sanitizedNew != "" && list != nil &&
-		(slices.Contains(list.Local, sanitizedNew) || slices.Contains(list.Remote, sanitizedNew))
-	canCreate := list != nil && sanitizedNew != "" && !exactMatch
-
-	overlay.Popover(c, p, overlay.PopoverSpec{
+	overlay.Popover(p, overlay.PopoverSpec{
 		Key:          "env-branch-popover",
-		AnchorHandle: st.BranchAnchor,
+		Anchor:       st.BranchAnchor,
 		Placement:    overlay.PlacementBottom,
 		Align:        overlay.AlignStart,
 		Width:        menuW,
@@ -87,93 +66,127 @@ func buildBranchPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *
 		Surface:      overlay.SurfaceMenu,
 		Role:         ui.RoleMenu,
 		Label:        m.BranchMenuLabel(),
-		ScrollState:  &st.BranchScroll,
+		ScrollState:  scrollSt,
 		HandleEscape: true,
 		OnClose:      closeMenu,
 		OnCard: func(card ui.Element) {
-			if card.OverlayShortcut(0, ui.KeyEscape) {
-				if st.BranchQuery != "" {
-					st.BranchQuery = ""
-					st.BranchScroll.Y = 0
+			card.OverlayShortcut(0, ui.KeyEscape, func() {
+				if querySig.Peek() != "" {
+					st.SetBranchQuery("")
+					scrollSt.ScrollTo(0, 0)
 				} else {
 					closeMenu()
 				}
-			}
+			})
 		},
 		Header: func() {
-			form.PopoverSearchBar(c, p, form.PopoverSearchSpec{
+			form.PopoverSearchBar(p, form.PopoverSearchSpec{
 				BarKey:      "env-branch-search-bar",
 				InputKey:    "env-branch-search-in",
 				ClearKey:    "env-branch-search-clear",
-				Query:       &st.BranchQuery,
-				Handle:      &st.BranchSearch,
+				Query:       querySig,
+				Ref:         &st.BranchSearch,
 				Placeholder: m.BranchMenuSearchPlaceholder(),
 				AutoFocus:   true,
-				OnClear:     func() { st.BranchScroll.Y = 0 },
-				OnEscape:    closeMenu,
+				OnChange: func(q string) {
+					st.BranchQuery = q
+				},
+				OnClear:  func() { scrollSt.ScrollTo(0, 0) },
+				OnEscape: closeMenu,
 			})
 		},
 		Body: func(ui.Element) {
-			ui.Column(c).FillWidth().Gap(theme.Space2).Children(func() {
-				if list == nil {
-					renderBranchSkeleton(c, p)
-					return
+			ui.Dynamic(func() {
+				rawQuery := querySig.Get()
+				_ = st.Version()
+				list := host.GitBranches
+				if host.GitBranchesFunc != nil {
+					list = host.GitBranchesFunc()
 				}
-				if len(local) == 0 && len(remote) == 0 && !canCreate {
-					emptyText := m.BranchMenuNoMatch()
-					if len(list.Local) == 0 && len(list.Remote) == 0 {
-						emptyText = m.BranchMenuNotGitRepo()
+				needle := strings.ToLower(strings.TrimSpace(rawQuery))
+				match := func(name string) bool {
+					return needle == "" || strings.Contains(strings.ToLower(name), needle)
+				}
+				var local, remote []string
+				if list != nil {
+					for _, name := range list.Local {
+						if match(name) {
+							local = append(local, name)
+						}
 					}
-					overlay.MenuEmpty(c, p, emptyText)
-					return
-				}
-				if canCreate {
-					targetNew := sanitizedNew
-					overlay.MenuItem(c, p, overlay.MenuItemSpec{
-						Key:           "env-branch-create-" + targetNew,
-						Title:         m.EnvGitCreateBranch(targetNew),
-						Tooltip:       targetNew,
-						Icon:          icons.Plus,
-						IconSize:      branchMenuIconSize,
-						IconSlotWidth: -1,
-						TitleSize:     theme.FontSmall,
-						OnClick: func() {
-							closeMenu()
-							if host.OnCreateBranch != nil {
-								host.OnCreateBranch(cwd, targetNew)
-							}
-						},
-					})
-					if len(local) > 0 || len(remote) > 0 {
-						overlay.MenuSeparator(c, p)
+					for _, name := range list.Remote {
+						if match(name) {
+							remote = append(remote, name)
+						}
 					}
 				}
-				for _, name := range local {
-					renderEnvBranchItem(c, p, host, cwd, "env-branch-local-", name, name == currentBranch, closeMenu)
-				}
-				if len(remote) > 0 {
-					overlay.MenuSection(c, p, "env-branch-remote-hdr", m.BranchMenuRemoteSection(), theme.Space6)
-					for _, name := range remote {
-						renderEnvBranchItem(c, p, host, cwd, "env-branch-remote-", name, false, closeMenu)
+				sanitizedNew := SanitizeNewBranchName(rawQuery)
+				exactMatch := sanitizedNew != "" && list != nil &&
+					(slices.Contains(list.Local, sanitizedNew) || slices.Contains(list.Remote, sanitizedNew))
+				canCreate := list != nil && sanitizedNew != "" && !exactMatch
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+					if list == nil {
+						renderBranchSkeleton(p)
+						return
 					}
-				}
+					if len(local) == 0 && len(remote) == 0 && !canCreate {
+						emptyText := m.BranchMenuNoMatch()
+						if len(list.Local) == 0 && len(list.Remote) == 0 {
+							emptyText = m.BranchMenuNotGitRepo()
+						}
+						overlay.MenuEmpty(p, emptyText)
+						return
+					}
+					if canCreate {
+						targetNew := sanitizedNew
+						overlay.MenuItem(p, overlay.MenuItemSpec{
+							Key:           "env-branch-create-" + targetNew,
+							Title:         m.EnvGitCreateBranch(targetNew),
+							Tooltip:       targetNew,
+							Icon:          icons.Plus,
+							IconSize:      branchMenuIconSize,
+							IconSlotWidth: -1,
+							TitleSize:     theme.FontSmall,
+							OnClick: func() {
+								closeMenu()
+								if host.OnCreateBranch != nil {
+									host.OnCreateBranch(cwd, targetNew)
+								}
+							},
+						})
+						if len(local) > 0 || len(remote) > 0 {
+							overlay.MenuSeparator(p)
+						}
+					}
+					for _, name := range local {
+						renderEnvBranchItem(p, host, cwd, "env-branch-local-", name, name == currentBranch, closeMenu)
+					}
+					if len(remote) > 0 {
+						overlay.MenuSection(p, "env-branch-remote-hdr", m.BranchMenuRemoteSection(), theme.Space6)
+						for _, name := range remote {
+							renderEnvBranchItem(p, host, cwd, "env-branch-remote-", name, false, closeMenu)
+						}
+					}
+				})
 			})
 		},
 	})
 }
 
-func renderBranchSkeleton(c *ui.Context, p theme.Palette) {
+func renderBranchSkeleton(p theme.Palette) {
 	for i := range branchSkeletonRows {
 		barW := float32(140 - i*16)
-		ui.Row(c.Key(fmt.Sprintf("env-branch-skel-%d", i))).FillWidth().Height(30).
-			Padding(0, theme.Space8).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(13, 13).Radius(p.RXS).Background(p.CardHover)
-			ui.Box(c).Size(barW, 11).Radius(p.RXS).Background(p.CardHover)
+		ui.Row().Key(fmt.Sprintf("env-branch-skel-%d", i)).Style(
+			s.Width(s.Fill), s.Height(30), s.Padding(0, theme.Space8), s.Gap(theme.Space8), s.Align(s.Center),
+		).Children(func() {
+			ui.Box().Style(s.Width(13), s.Height(13), s.Radius(p.RXS), s.Background(p.CardHover))
+			ui.Box().Style(s.Width(barW), s.Height(11), s.Radius(p.RXS), s.Background(p.CardHover))
 		})
 	}
 }
 
-func renderEnvBranchItem(c *ui.Context, p theme.Palette, host Host, cwd, keyPrefix, name string, isCurrent bool, closeMenu func()) {
+func renderEnvBranchItem(p theme.Palette, host Host, cwd, keyPrefix, name string, isCurrent bool, closeMenu func()) {
 	target := name
 	syncText := ""
 	if isCurrent && host.GitStatus != nil {
@@ -186,7 +199,7 @@ func renderEnvBranchItem(c *ui.Context, p theme.Palette, host Host, cwd, keyPref
 		}
 		syncText = strings.Join(parts, " ")
 	}
-	overlay.MenuItem(c, p, overlay.MenuItemSpec{
+	overlay.MenuItem(p, overlay.MenuItemSpec{
 		Key:           keyPrefix + name,
 		Title:         name,
 		Tooltip:       name,
@@ -207,10 +220,13 @@ func renderEnvBranchItem(c *ui.Context, p theme.Palette, host Host, cwd, keyPref
 	})
 }
 
-func buildGitActionsPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildGitActionsPopover(p theme.Palette, m locales.Messages, st *State, host Host) {
 	cwd := strings.TrimSpace(host.CWD)
 	if cwd == "" || !host.GitIsRepo || host.GitStatus == nil || strings.TrimSpace(host.GitRepoProblem) != "" {
-		st.GitActionsMenu = false
+		ui.Current().Post(func() {
+			st.GitActionsMenu = false
+			st.Touch()
+		})
 		return
 	}
 
@@ -220,30 +236,33 @@ func buildGitActionsPopover(c *ui.Context, p theme.Palette, m locales.Messages, 
 	notice := gitActionsMenuNotice(status, m)
 
 	menuW := overlay.PopoverWidthDefault
-	if r := st.GitActionsAnchor.Bounds(c); r.W > 0 {
-		menuW = r.W
+	if st.GitActionsAnchor.Valid() {
+		if r := st.GitActionsAnchor.Bounds(); r.W > 0 {
+			menuW = r.W
+		}
 	}
 
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "env-git-actions-popover",
-		AnchorHandle: st.GitActionsAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        menuW,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        m.EnvGitMoreActions(),
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key:       "env-git-actions-popover",
+		Anchor:    st.GitActionsAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     menuW,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     m.EnvGitMoreActions(),
 		OnClose: func() {
 			st.GitActionsMenu = false
+			st.Touch()
 		},
 		Body: func(ui.Element) {
 			if notice != "" {
-				renderGitMenuNotice(c, p, notice)
+				renderGitMenuNotice(p, notice)
 			}
 			for _, item := range items {
 				it := item
-				btn := overlay.MenuItem(c, p, overlay.MenuItemSpec{
+				btn := overlay.MenuItem(p, overlay.MenuItemSpec{
 					Key:      "env-git-act-" + it.ID,
 					Title:    it.Label,
 					Icon:     gitActionSVG(it.Icon),
@@ -252,6 +271,7 @@ func buildGitActionsPopover(c *ui.Context, p theme.Palette, m locales.Messages, 
 					Tooltip:  it.DisabledReason,
 					OnClick: func() {
 						st.GitActionsMenu = false
+						st.Touch()
 						if it.ID == "commit" {
 							if host.OnOpenCommitDialog != nil {
 								host.OnOpenCommitDialog(cwd)
@@ -282,18 +302,20 @@ func gitActionsMenuNotice(st gitutil.Status, m locales.Messages) string {
 	}
 }
 
-func renderGitMenuNotice(c *ui.Context, p theme.Palette, notice string) {
-	ui.Row(c.Key("env-git-menu-notice")).FillWidth().Padding(theme.Space6, theme.Space8).
-		Margin(0, 0, theme.Space4, 0).Gap(theme.Space6).AlignItems(ui.Start).
-		Radius(overlay.PopoverRowRadius(p)).Background(p.Warning.Alpha(0.10)).Children(func() {
-		ui.Box(c).Padding(theme.Space2, 0, 0, 0).Shrink(0).Children(func() {
-			ui.Icon(c, icons.TriangleAlert).Size(12, 12).TextColor(p.Warning)
+func renderGitMenuNotice(p theme.Palette, notice string) {
+	ui.Row().Key("env-git-menu-notice").Style(
+		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8),
+		s.Margin(0, 0, theme.Space4, 0), s.Gap(theme.Space6), s.Align(s.Start),
+		s.Radius(overlay.PopoverRowRadius(p)), s.Background(p.Warning.Alpha(0.10)),
+	).Children(func() {
+		ui.Box().Style(s.Padding(theme.Space2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(p.Warning))
 		})
-		ui.Text(c, notice).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Warning).Grow(1).MinWidth(0)
+		ui.Text(notice).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Warning), s.Grow(1), s.MinWidth(0))
 	})
 }
 
-func buildDefaultBranchConfirmDialog(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildDefaultBranchConfirmDialog(p theme.Palette, m locales.Messages, st *State, host Host) {
 	confirm := st.GitWork.ConfirmDefault
 	if confirm == nil {
 		return
@@ -306,29 +328,31 @@ func buildDefaultBranchConfirmDialog(c *ui.Context, p theme.Palette, m locales.M
 	}
 	onCancel := func() {
 		st.GitWork.ConfirmDefault = nil
+		st.Touch()
 	}
 	onConfirm := func() {
 		pending := confirm.Action
 		st.GitWork.ConfirmDefault = nil
+		st.Touch()
 		if host.OnGitAction != nil {
 			host.OnGitAction(cwd, pending, "")
 		}
 	}
 
-	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
+	overlay.ModalDialog(p, overlay.ModalDialogSpec{
 		DialogKey: "env-git-default-confirm",
 		Label:     title,
 		Width:     defaultBranchDlgW,
 		OnClose:   onCancel,
 		Body: func() {
-			ui.Column(c).FillWidth().Padding(theme.Space20, theme.Space20, 0, theme.Space20).Gap(theme.Space8).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				ui.Text(c, detail).FontSize(theme.FontControl).LineHeight(1.5).TextColor(p.InkMuted)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space8)).Children(func() {
+				ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(p.InkMuted))
 			})
-			ui.Row(c).FillWidth().Padding(theme.Space20).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				overlay.DialogActionButton(c, p, "env-git-default-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, onCancel)
-				overlay.DialogActionButton(c, p, "env-git-default-ok", m.EnvGitDefaultBranchConfirm(), overlay.DialogTonePrimary, false, onConfirm)
+			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				ui.Spacer()
+				overlay.DialogActionButton(p, "env-git-default-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, onCancel)
+				overlay.DialogActionButton(p, "env-git-default-ok", m.EnvGitDefaultBranchConfirm(), overlay.DialogTonePrimary, false, onConfirm)
 			})
 		},
 	})

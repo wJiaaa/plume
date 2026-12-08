@@ -8,12 +8,26 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现视图/绑定内写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T) {
 	dataDir := t.TempDir()
@@ -36,15 +50,17 @@ func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildPage(c, p, st, host)
-		BuildOverlays(c, p, st, host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildPage(p, st, host)
+		BuildOverlays(p, st, host)
 	}, 840, 760)
 
 	// 1. 初始在全局默认作用域；切换至项目作用域「Plume App」，初始应显示继承提示条。
 	tester.Frame()
 	st.SelectProject("p1")
+	Notify(st)
 	tester.Frame()
 	if _, ok := tester.Find("当前继承全局默认脚本；编辑或添加后将为该项目保存独立配置。"); !ok {
 		t.Fatalf("未覆写项目应展示继承说明条，texts=%v", tester.Texts())
@@ -119,6 +135,7 @@ func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T
 	if overridden || len(eff) != 1 || eff[0].Name != "Dev Server" {
 		t.Fatalf("重置后应恢复继承全局默认：overridden=%v list=%+v", overridden, eff)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
@@ -142,19 +159,27 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 		TabID:      "term-3",
 	}, t0)
 
-	nameFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildSetupStatusBar(c, p, bar, DefaultLabels(), Icons{}, t0.Add(12*time.Second))
-		BuildPage(c, p, st, host)
-		BuildOverlays(c, p, st, host)
-		nameFocused = st.Editor.NameHandle.Focused(c)
+	isNameFocused := func() bool {
+		return st.Editor.NameHandle.Valid() && ui.Untrack(st.Editor.NameHandle.Focused)
+	}
+
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildSetupStatusBar(p, bar, DefaultLabels(), Icons{}, t0.Add(12*time.Second))
+		BuildPage(p, st, host)
+		BuildOverlays(p, st, host)
 	}, 840, 760)
 
-	// 1. 验证工作树等待条显示运行中脚本名、12s 耗时与「查看终端」回调。
+	// 1. 验证工作树等待条显示运行中脚本名、12s 耗时与「查看终端」回调，推进 1 秒后走到 13s。
 	tester.Frame()
 	if _, ok := tester.Find("12s"); !ok {
 		t.Fatalf("等待条应显示 12s 耗时，texts=%v", tester.Texts())
+	}
+	tester.Advance(time.Second)
+	tester.Frame()
+	if _, ok := tester.Find("13s"); !ok {
+		t.Fatalf("等待条 1 秒后应更新为 13s，texts=%v", tester.Texts())
 	}
 	if err := tester.Click("查看终端"); err != nil {
 		t.Fatalf("点击查看终端按钮失败：%v", err)
@@ -165,15 +190,16 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 
 	// 2. 打开 480px 新建脚本弹窗 -> 名称输入框经 FocusBind 聚焦 -> 按 Esc 先将焦点退出输入框而不关窗 -> 填写并保存。
 	st.Editor.OpenCreate()
+	Notify(st)
 	tester.Frame()
-	if !nameFocused {
+	if !isNameFocused() {
 		t.Fatal("打开新建弹窗后名称输入框应经 FocusBind 自动聚焦")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !st.Editor.Open || st.Editor.FocusField != "dialog" || nameFocused {
+	if !st.Editor.Open || st.Editor.FocusField != "dialog" || isNameFocused() {
 		t.Fatalf("输入框聚焦时按 Esc 应先退出输入态并保留弹窗：open=%v focus=%q focused=%v",
-			st.Editor.Open, st.Editor.FocusField, nameFocused)
+			st.Editor.Open, st.Editor.FocusField, isNameFocused())
 	}
 
 	st.Editor.Name = "Lint Code"
@@ -181,6 +207,7 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	st.Editor.Icon = corescripts.IconLint
 	st.Editor.RunOnWorktreeCreate = true
 	st.Editor.WaitForSetup = true
+	Notify(st)
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("点击保存脚本失败：%v", err)
@@ -199,26 +226,31 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 
 	// 3. 验证 BlockEscape 拆分：输入框聚焦时点击暗幕直接关闭，Saving=true 时点击暗幕仍被阻止。
 	st.Editor.OpenCreate()
+	Notify(st)
 	tester.Frame()
-	if !st.Editor.Open || !nameFocused {
+	if !st.Editor.Open || !isNameFocused() {
 		t.Fatal("再次打开新建脚本弹窗后名称输入框应聚焦")
 	}
 	st.Editor.Saving = true
+	Notify(st)
 	tester.Frame()
-	tester.Press(8, 8)
+	backdropPt := ui.Point{X: 8, Y: 8}
+	tester.Press(backdropPt, 0)
 	tester.Frame()
-	tester.Release(8, 8)
+	tester.Release(backdropPt)
 	tester.Frame()
 	if !st.Editor.Open {
 		t.Fatal("Saving=true 时点击暗幕不应关闭脚本编辑弹窗")
 	}
 	st.Editor.Saving = false
+	Notify(st)
 	tester.Frame()
-	tester.Press(8, 8)
+	tester.Press(backdropPt, 0)
 	tester.Frame()
-	tester.Release(8, 8)
+	tester.Release(backdropPt)
 	tester.Frame()
 	if st.Editor.Open {
 		t.Fatal("输入框聚焦但非保存中时，点击暗幕应立即关闭脚本编辑弹窗")
 	}
+	assertNoReactiveIssues(t, tester)
 }

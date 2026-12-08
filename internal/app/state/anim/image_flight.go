@@ -3,9 +3,12 @@
 package anim
 
 import (
+	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -70,14 +73,7 @@ func (t *ImageFlightTrack) StartOpen(now time.Time, from ImageFlightRect, flight
 	if dur <= 0 {
 		dur = ImageFlightFallbackEnterDuration
 	}
-	*t = ImageFlightTrack{
-		Phase:        ImageFlightOpening,
-		From:         from,
-		StartAt:      now,
-		StartPending: true,
-		Duration:     dur,
-		FadeOnly:     fadeOnly,
-	}
+	*t = ImageFlightTrack{Phase: ImageFlightOpening, From: from, StartAt: now, StartPending: true, Duration: dur, FadeOnly: fadeOnly}
 }
 
 // StartClose 开始一段关闭飞行（飞回 target 或原位轻缩淡出）；reduced 为 true 或起点无效时立即归零。
@@ -95,14 +91,7 @@ func (t *ImageFlightTrack) StartClose(now time.Time, current, target ImageFlight
 		dur = ImageFlightFallbackExitDuration
 	}
 	// 关闭瞬间内容已在屏上，立即开始计时以支持半途折返平滑衔接。
-	*t = ImageFlightTrack{
-		Phase:    ImageFlightClosing,
-		From:     current,
-		To:       target,
-		StartAt:  now,
-		Duration: dur,
-		FadeOnly: fadeOnly,
-	}
+	*t = ImageFlightTrack{Phase: ImageFlightClosing, From: current, To: target, StartAt: now, Duration: dur, FadeOnly: fadeOnly}
 }
 
 // SetTarget 在打开阶段登记由真实布局得到的目标矩形与圆角。
@@ -115,9 +104,7 @@ func (t *ImageFlightTrack) SetTarget(rect ui.Rect, radius float32) {
 // Settle 将进行中的打开飞行立即收口为稳态。
 func (t *ImageFlightTrack) Settle() {
 	if t.Phase == ImageFlightOpening {
-		t.Phase = ImageFlightSettled
-		t.StartPending = false
-		t.Duration = 0
+		t.Phase, t.StartPending, t.Duration = ImageFlightSettled, false, 0
 	}
 }
 
@@ -162,9 +149,12 @@ func (t *ImageFlightTrack) Sample(now time.Time) (k float32, moving bool, remain
 }
 
 // SyncBuild 在视图构建阶段推进状态机并在过渡期内调度落定重建，返回当前是否仍处于飞行期。
-func (t *ImageFlightTrack) SyncBuild(c *ui.Context) bool {
+func (t *ImageFlightTrack) SyncBuild(c *ui.Context, onTick ...func()) bool {
 	if t == nil || (t.Phase != ImageFlightOpening && t.Phase != ImageFlightClosing) {
 		return false
+	}
+	if c == nil {
+		c = ui.Current()
 	}
 	_, moving, remaining := t.Sample(c.Now())
 	if !moving {
@@ -176,7 +166,11 @@ func (t *ImageFlightTrack) SyncBuild(c *ui.Context) bool {
 		return false
 	}
 	if remaining > 0 {
-		c.After(remaining)
+		cb := func() {}
+		if len(onTick) > 0 && onTick[0] != nil {
+			cb = onTick[0]
+		}
+		c.After(remaining, cb)
 	}
 	return true
 }
@@ -214,24 +208,21 @@ func (t *ImageFlightTrack) BackdropAlpha(now time.Time, fadeDur time.Duration) (
 		return 1, false
 	}
 	opening := t.Phase == ImageFlightOpening
-	if fadeDur <= 0 {
-		if opening {
-			return 1, false
+	endVal := func(on bool) float32 {
+		if on {
+			return 1
 		}
-		return 0, false
+		return 0
+	}
+	if fadeDur <= 0 {
+		return endVal(opening), false
 	}
 	elapsed := t.Elapsed(now)
 	if elapsed <= 0 {
-		if opening {
-			return 0, true
-		}
-		return 1, true
+		return endVal(!opening), true
 	}
 	if elapsed >= fadeDur {
-		if opening {
-			return 1, false
-		}
-		return 0, false
+		return endVal(opening), false
 	}
 	k := clamp01(theme.EasePlumeOut(float32(elapsed.Seconds() / fadeDur.Seconds())))
 	if opening {
@@ -253,12 +244,11 @@ func (t *ImageFlightTrack) GalleryChromeState(now time.Time) (alpha, offsetY flo
 		if elapsed <= GalleryChromeDelay {
 			return 0, 6, true
 		}
-		rel := elapsed - GalleryChromeDelay
-		if rel >= GalleryChromeEnterDuration {
-			return 1, 0, false
+		if rel := elapsed - GalleryChromeDelay; rel < GalleryChromeEnterDuration {
+			k := clamp01(theme.EasePlumeOut(float32(rel.Seconds() / GalleryChromeEnterDuration.Seconds())))
+			return k, 6 * (1 - k), true
 		}
-		k := clamp01(theme.EasePlumeOut(float32(rel.Seconds() / GalleryChromeEnterDuration.Seconds())))
-		return k, 6 * (1 - k), true
+		return 1, 0, false
 	}
 	if elapsed <= 0 {
 		return 1, 0, true
@@ -266,20 +256,14 @@ func (t *ImageFlightTrack) GalleryChromeState(now time.Time) (alpha, offsetY flo
 	if elapsed >= GalleryChromeExitDuration {
 		return 0, 0, false
 	}
-	k := clamp01(theme.EasePlumeOut(float32(elapsed.Seconds() / GalleryChromeExitDuration.Seconds())))
-	return 1 - k, 0, true
+	return 1 - clamp01(theme.EasePlumeOut(float32(elapsed.Seconds()/GalleryChromeExitDuration.Seconds()))), 0, true
 }
 
 // LerpFlightRect 线性插值两个带圆角的矩形。
 func LerpFlightRect(a, b ImageFlightRect, k float32) ImageFlightRect {
 	k = clamp01(k)
 	return ImageFlightRect{
-		Rect: ui.Rect{
-			X: a.Rect.X + (b.Rect.X-a.Rect.X)*k,
-			Y: a.Rect.Y + (b.Rect.Y-a.Rect.Y)*k,
-			W: max(float32(0), a.Rect.W+(b.Rect.W-a.Rect.W)*k),
-			H: max(float32(0), a.Rect.H+(b.Rect.H-a.Rect.H)*k),
-		},
+		Rect:   ui.Rect{X: a.Rect.X + (b.Rect.X-a.Rect.X)*k, Y: a.Rect.Y + (b.Rect.Y-a.Rect.Y)*k, W: max(float32(0), a.Rect.W+(b.Rect.W-a.Rect.W)*k), H: max(float32(0), a.Rect.H+(b.Rect.H-a.Rect.H)*k)},
 		Radius: max(float32(0), a.Radius+(b.Radius-a.Radius)*k),
 	}
 }
@@ -287,10 +271,7 @@ func LerpFlightRect(a, b ImageFlightRect, k float32) ImageFlightRect {
 // ScaleFlightRect 围绕矩形几何中心等比缩放。
 func ScaleFlightRect(r ImageFlightRect, scale float32) ImageFlightRect {
 	w, h := r.Rect.W*scale, r.Rect.H*scale
-	return ImageFlightRect{
-		Rect:   ui.Rect{X: r.Rect.X + (r.Rect.W-w)/2, Y: r.Rect.Y + (r.Rect.H-h)/2, W: w, H: h},
-		Radius: r.Radius * scale,
-	}
+	return ImageFlightRect{Rect: ui.Rect{X: r.Rect.X + (r.Rect.W-w)/2, Y: r.Rect.Y + (r.Rect.H-h)/2, W: w, H: h}, Radius: r.Radius * scale}
 }
 
 // TransformedImageRect 计算灯箱在给定缩放与偏移下图片当前在屏幕上的可视外接矩形。
@@ -298,12 +279,8 @@ func TransformedImageRect(rest ui.Rect, radius, scale, offX, offY float32) Image
 	if scale <= 0 {
 		scale = 1
 	}
-	cx, cy := rest.X+rest.W/2+offX, rest.Y+rest.H/2+offY
-	w, h := rest.W*scale, rest.H*scale
-	return ImageFlightRect{
-		Rect:   ui.Rect{X: cx - w/2, Y: cy - h/2, W: w, H: h},
-		Radius: radius * scale,
-	}
+	cx, cy, w, h := rest.X+rest.W/2+offX, rest.Y+rest.H/2+offY, rest.W*scale, rest.H*scale
+	return ImageFlightRect{Rect: ui.Rect{X: cx - w/2, Y: cy - h/2, W: w, H: h}, Radius: radius * scale}
 }
 
 // ContainImageBox 按等比不放大原则计算图片在 maxW×maxH 空间内 Contain 布局的精确尺寸。
@@ -349,7 +326,7 @@ func PaintFlightImage(p *ui.Painter, src ui.ImageSource, dst ImageFlightRect, al
 			}
 			var opts ui.ImageOptions
 			if alpha < 1-imageFlightEpsilon {
-				opts.Tint = ui.RGBA(255, 255, 255, alpha)
+				opts.Tint = s.RGBA(255, 255, 255, alpha)
 			}
 			p.ImageRegion(bmp, CoverCropRect(bw, bh, dst.Rect.W, dst.Rect.H), dst.Rect, opts)
 			return
@@ -359,33 +336,53 @@ func PaintFlightImage(p *ui.Painter, src ui.ImageSource, dst ImageFlightRect, al
 }
 
 // LightboxChromeTransition 返回全屏灯箱顶栏、缩放条与翻页控件的 260ms 纯淡入淡出过渡（遵循三态 ReduceMotion）。
-func LightboxChromeTransition(reduced bool) ui.ElementTransition {
+func LightboxChromeTransition(reduced bool) motion.Spec {
 	if reduced {
-		return ui.ElementTransition{Duration: -1, ExitDuration: -1, Position: true}
+		return motion.Spec{}
 	}
-	return ui.ElementTransition{
-		Duration:     LightboxFlightDuration,
-		Ease:         theme.EasePlumeOut,
-		ExitDuration: LightboxFlightDuration,
-		ExitEase:     theme.EasePlumeOut,
-		Position:     true,
-		Enter:        &ui.Motion{Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
+	return motion.Spec{
+		Transition: ui.Transition{
+			Animation: ui.Animation{Duration: LightboxFlightDuration, Ease: theme.EasePlumeOut},
+			Opacity:   true, Pose: true, ExitDuration: LightboxFlightDuration, ExitEase: theme.EasePlumeOut,
+		},
+		Enter: s.Opacity(0), Exit: s.Opacity(0), HasEnter: true, HasExit: true,
 	}
 }
 
-type lightboxOwnedSource struct{ media string }
-type lightboxOwnedSourceKey struct{}
+var lightboxOwnedByCtx sync.Map // *ui.Context -> *ui.Signal[string]
+
+func lightboxOwnedSignal(c *ui.Context) *ui.Signal[string] {
+	if c == nil {
+		return nil
+	}
+	if v, ok := lightboxOwnedByCtx.Load(c); ok {
+		return v.(*ui.Signal[string])
+	}
+	sig := ui.NewSignal("")
+	actual, _ := lightboxOwnedByCtx.LoadOrStore(c, sig)
+	return actual.(*ui.Signal[string])
+}
 
 // SetLightboxOwnedSource 记录当前窗口由灯箱视觉接管（飞行中或展示中）的来源媒体路径。
 func SetLightboxOwnedSource(c *ui.Context, media string) {
-	if c != nil {
-		ui.Local(c.Root(), lightboxOwnedSourceKey{}, func() lightboxOwnedSource { return lightboxOwnedSource{} }).media = media
+	if c == nil {
+		c = ui.Current()
+	}
+	if sig := lightboxOwnedSignal(c); sig != nil && sig.Peek() != media {
+		sig.Set(media)
 	}
 }
 
-// LightboxOwnsSource 查询当前窗口灯箱是否正在视觉接管指定来源媒体路径。
+// LightboxOwnsSource 响应式查询当前窗口灯箱是否正在视觉接管指定来源媒体路径。
 func LightboxOwnsSource(c *ui.Context, media string) bool {
-	return c != nil && media != "" &&
-		ui.Local(c.Root(), lightboxOwnedSourceKey{}, func() lightboxOwnedSource { return lightboxOwnedSource{} }).media == media
+	if media == "" {
+		return false
+	}
+	if c == nil {
+		c = ui.Current()
+	}
+	if sig := lightboxOwnedSignal(c); sig != nil {
+		return sig.Get() == media
+	}
+	return false
 }

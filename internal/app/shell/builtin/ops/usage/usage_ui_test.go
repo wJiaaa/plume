@@ -22,6 +22,19 @@ func i64Ptr(v int64) *int64                                 { return &v }
 func f64Ptr(v float64) *float64                             { return &v }
 func cPtr(v session.CacheMissCause) *session.CacheMissCause { return &v }
 
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在视图/绑定内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖副作用 StaticEffects=%v", se)
+	}
+}
+
 func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 	app := &state.App{DataDir: t.TempDir()}
 	plug := New(app)
@@ -63,9 +76,9 @@ func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
 		pal.DarkMix = mix
 		pal.Reduced = true
-		tester := ui.NewTester(func(c *ui.Context) {
-			plug.BuildSettingsBody(c, pal, locales.In("zh-Hans"))
-			plug.BuildSettingsOverlays(c, pal, locales.In("zh-Hans"))
+		tester := ui.NewTester(func() {
+			plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
+			plug.BuildSettingsOverlays(pal, locales.In("zh-Hans"))
 		}, 920, 1400)
 		tester.SetLocale("zh-Hans")
 		tester.Frame()
@@ -75,44 +88,63 @@ func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 				t.Fatalf("darkMix=%.1f 缺少文案 %q，实际文本=%v", mix, want, tester.Texts())
 			}
 		}
+		assertCleanReactive(t, tester)
 	}
 
 	// 2. 切换至「自定义」区间展开日期选择器，打开供应商浮层时 HasSettingsOverlay 必须为真。
 	plug.rangeIdx = 4
 	plug.filter.Range = domain.RangeCustom
 	plug.recomputeReport()
-	plug.providerMenuOpen = true
+	plug.setProviderMenuOpen(true)
 	if !plug.HasSettingsOverlay() {
 		t.Fatal("打开供应商下拉菜单后 HasSettingsOverlay 应为 true")
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		plug.BuildSettingsBody(c, pal, locales.In("zh-Hans"))
-		plug.BuildSettingsOverlays(c, pal, locales.In("zh-Hans"))
+		plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
+		plug.BuildSettingsOverlays(pal, locales.In("zh-Hans"))
 	}, 920, 1400)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	if !tester.HasText("anthropic") || !tester.HasText("openai") {
 		t.Fatalf("供应商下拉浮层未渲染候选项: %v", tester.Texts())
 	}
+	// 点击筛选 anthropic 后验证供应商过滤响应并收起浮层。
+	if err := tester.Click("anthropic"); err != nil {
+		t.Fatalf("点击供应商选项 anthropic 失败: %v", err)
+	}
+	tester.Frame()
+	if plug.filter.Provider != "anthropic" || plug.HasSettingsOverlay() {
+		t.Fatalf("选择供应商后状态异常: provider=%q overlay=%v", plug.filter.Provider, plug.HasSettingsOverlay())
+	}
+	// 点击堆叠图例切换系列显隐与点击热力图层级图例 L1 均保持零信号违例。
+	if err := tester.Click("L1"); err != nil {
+		t.Fatalf("点击热力图层级图例 L1 失败: %v", err)
+	}
+	tester.Frame()
+	if !plug.hiddenHeatLvl[1] {
+		t.Fatal("点击 L1 后应切换 hiddenHeatLvl[1]=true")
+	}
 	plug.ResetSettingsOverlays()
 	if plug.HasSettingsOverlay() {
 		t.Fatal("ResetSettingsOverlays 后 HasSettingsOverlay 应为 false")
 	}
+	assertCleanReactive(t, tester)
 
 	// 3. 停用后不再渲染页面内容。
 	if err := plug.Deactivate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	testerOff := ui.NewTester(func(c *ui.Context) {
+	testerOff := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
-		plug.BuildSettingsBody(c, pal, locales.In("zh-Hans"))
+		plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
 	}, 920, 900)
 	testerOff.Frame()
 	if testerOff.HasText("有效 Token") {
 		t.Fatal("停用插件后不应再渲染使用统计设置页主体")
 	}
+	assertCleanReactive(t, testerOff)
 }
 
 func TestUsageAutoRefreshVisibleSyncNoDataRace(t *testing.T) {

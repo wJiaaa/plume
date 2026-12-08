@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/app/state/kit"
 
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
@@ -21,7 +24,6 @@ import (
 )
 
 func (p *Plugin) buildPRDiffSection(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	prKey string,
@@ -29,10 +31,12 @@ func (p *Plugin) buildPRDiffSection(
 	paneWidth float32,
 	reduced bool,
 ) {
-	ui.Column(c.Key("pr-diff-sec-" + prKey)).Grow(1).MinWidth(0).MinHeight(0).FillWidth().Background(pal.Shell).Children(func() {
+	ui.Column().Key("pr-diff-sec-"+prKey).Style(
+		s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell),
+	).Children(func() {
 		if len(diff.Files) == 0 {
-			ui.Box(c).Grow(1).FillWidth().Padding(theme.Space24).Center().Children(func() {
-				ui.Text(c, m.PrNoDiff()).FontSize(theme.FontSmall).TextColor(pal.InkFaint)
+			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Padding(theme.Space24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(m.PrNoDiff()).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint))
 			})
 			return
 		}
@@ -54,14 +58,18 @@ func (p *Plugin) buildPRDiffSection(
 		}
 
 		// 顶部紧凑统计栏（对齐 .plume-pr-code-count：无外框底色）
-		ui.Row(c.Key("pr-diff-tb-"+prKey)).Shrink(0).FillWidth().
-			Padding(0, theme.Space16, theme.Space6, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.PrMetaFiles(fileCount)).FontSize(theme.FontCaption).FontFeatures("tnum").
-				TextColor(pal.InkFaint).SingleLine().Shrink(0)
+		ui.Row().Key("pr-diff-tb-"+prKey).Style(
+			s.NoShrink(true), s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space6, theme.Space16),
+			s.Gap(theme.Space8), s.Align(s.Center),
+		).Children(func() {
+			ui.Text(m.PrMetaFiles(fileCount)).Style(
+				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+				s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true),
+			)
 			if totalAdded > 0 || totalRemoved > 0 {
-				display.DiffStat(c, pal, totalAdded, totalRemoved, theme.FontLabel, 5, false, false)
+				display.DiffStat(pal, totalAdded, totalRemoved, theme.FontLabel, 5, false, false)
 			}
-			ui.Spacer(c)
+			ui.Spacer()
 			if canSplit {
 				sel := 0
 				if p.diffSplit {
@@ -71,12 +79,12 @@ func (p *Plugin) buildPRDiffSection(
 					{Label: m.GitDiffUnified(), Tooltip: m.GitDiffUnified(), Icon: icons.Rows3, IconSize: 12, IconOnly: true},
 					{Label: m.GitDiffSplit(), Tooltip: m.GitDiffSplit(), Icon: icons.Columns, IconSize: 12, IconOnly: true},
 				}
-				if form.SegmentedOptions(c, pal, "pr-diff-layout-"+prKey, &sel, opts, true, reduced) {
-					p.diffSplit = sel == 1
-					c.Invalidate()
-				}
+				form.SegmentedOptions(pal, "pr-diff-layout-"+prKey, ui.NewSignal(sel), opts, true, reduced, func(next int) {
+					p.diffSplit = next == 1
+					p.bumpPage()
+				})
 			}
-			action.IconButton(c, pal, action.IconSpec{
+			action.IconButton(pal, action.IconSpec{
 				Key:        "pr-diff-wrap-" + prKey,
 				Icon:       icons.WrapText,
 				Label:      m.PreviewWrapTooltip(),
@@ -88,14 +96,14 @@ func (p *Plugin) buildPRDiffSection(
 				ShrinkZero: true,
 				OnClick: func() {
 					p.diffWrap = !p.diffWrap
-					c.Invalidate()
+					p.bumpPage()
 				},
 			})
 			toggleLabel := m.GitDiffExpandAll()
 			if anyExpanded {
 				toggleLabel = m.GitDiffCollapseAll()
 			}
-			action.Button(c, pal, action.ButtonSpec{
+			action.Button(pal, action.ButtonSpec{
 				Key:   "pr-diff-toggle-all-" + prKey,
 				Label: toggleLabel,
 				Tone:  action.ToneGhost,
@@ -113,14 +121,14 @@ func (p *Plugin) buildPRDiffSection(
 							delete(p.diffOpenFiles, fk)
 						}
 					}
-					c.Invalidate()
+					p.bumpPage()
 				},
 			})
 		})
 
 		if diff.TruncatedFiles {
-			ui.Box(c).Shrink(0).FillWidth().Padding(0, theme.Space16, theme.Space8, theme.Space16).Children(func() {
-				feedback.Banner(c, pal, feedback.BannerSpec{
+			ui.Box().Style(s.NoShrink(true), s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space8, theme.Space16)).Children(func() {
+				feedback.Banner(pal, feedback.BannerSpec{
 					Key:   "pr-diff-trunc-files-" + prKey,
 					Tone:  feedback.BannerWarning,
 					Icon:  icons.TriangleAlert,
@@ -129,12 +137,12 @@ func (p *Plugin) buildPRDiffSection(
 			})
 		}
 
-		layout.NativeScroll(c, pal, "pr-code-scroll-"+prKey, &p.codeScroll, layout.NativeScrollOptions{
+		layout.NativeScroll(pal, "pr-code-scroll-"+prKey, kit.EnsureScroll(&p.codeScroll), layout.NativeScrollOptions{
 			Reduced:     reduced,
 			TopInset:    2,
 			BottomInset: 10,
 		}, func() {
-			ui.Column(c.Key("pr-code-body-"+prKey)).FillWidth().Padding(0, theme.Space8, theme.Space16, theme.Space8).Children(func() {
+			ui.Column().Key("pr-code-body-"+prKey).Style(s.Width(s.Fill), s.Padding(0, theme.Space8, theme.Space16, theme.Space8)).Children(func() {
 				for idx, file := range diff.Files {
 					f := file
 					fk := diffFileKey(prKey, f.Path)
@@ -144,7 +152,7 @@ func (p *Plugin) buildPRDiffSection(
 					look := icons.FileLookFor(filepath.Base(f.Path), false, false)
 					badge, badgeCol := prDiffStatusLook(f.Status, pal)
 
-					diffstream.FileItem(c, pal, diffstream.FileItemSpec{
+					diffstream.FileItem(pal, diffstream.FileItemSpec{
 						Key:         fmt.Sprintf("pr-df-%s-%d", prKey, idx),
 						Path:        f.Path,
 						Icon:        look.Icon,
@@ -172,10 +180,10 @@ func (p *Plugin) buildPRDiffSection(
 									p.diffStates[fk] = buildPREditorDiffState(f)
 								}
 							}
-							c.Invalidate()
+							p.bumpPage()
 						},
 						Body: func() {
-							p.buildPRDiffFileBody(c, pal, m, fk, f, ds, canSplit && p.diffSplit, p.diffWrap)
+							p.buildPRDiffFileBody(pal, m, fk, f, ds, canSplit && p.diffSplit, p.diffWrap)
 						},
 					})
 				}
@@ -185,7 +193,6 @@ func (p *Plugin) buildPRDiffSection(
 }
 
 func (p *Plugin) buildPRDiffFileBody(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	fk string,
@@ -193,17 +200,19 @@ func (p *Plugin) buildPRDiffFileBody(
 	ds *editor.DiffState,
 	useSplit, wrap bool,
 ) {
-	ui.Column(c.Key("pr-df-body-" + fk)).FillWidth().Background(pal.CodeBg).Children(func() {
+	ui.Column().Key("pr-df-body-"+fk).Style(s.Width(s.Fill), s.Background(pal.CodeBg)).Children(func() {
 		if f.TruncatedLines {
-			ui.Box(c).FillWidth().Padding(theme.Space6, theme.Space12).BorderWidth(0, 0, 1, 0).
-				BorderColor(pal.LineSoft).Children(func() {
-				ui.Text(c, m.PrDiffTruncatedLines()).FontSize(theme.FontLabel).TextColor(pal.Warning)
+			ui.Box().Style(
+				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space12),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+			).Children(func() {
+				ui.Text(m.PrDiffTruncatedLines()).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.Warning))
 			})
 		}
 		switch {
 		case f.Binary:
-			ui.Box(c).FillWidth().Padding(theme.Space12).Center().Children(func() {
-				ui.Text(c, m.GitDiffBinary()).FontSize(theme.FontCaption).TextColor(pal.InkFaint)
+			ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(m.GitDiffBinary()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint))
 			})
 		case ds != nil:
 			if useSplit && f.Status != 'A' && f.Status != 'D' {
@@ -223,24 +232,24 @@ func (p *Plugin) buildPRDiffFileBody(
 				codeSize = p.app.Prefs.CodeFontSizeValue()
 				codeLH = p.app.Prefs.CodeLineHeightValue()
 			}
-			ds.Font = ui.Font{Family: codeFont, Size: codeSize}
+			ds.Font = editor.Font{Family: codeFont, Size: codeSize}
 			ds.LineHeight = codeLH
 			if ds.FitContent {
-				editor.DiffView(c.Key("pr-dv-"+fk), ds).FillWidth()
+				editor.DiffView(kit.IsolatedDiffState(ds)).Key("pr-dv-" + fk).Style(s.Width(s.Fill))
 			} else {
-				ui.Box(c.Key("pr-dv-box-" + fk)).FillWidth().Height(360).Clip().Children(func() {
-					editor.DiffView(c.Key("pr-dv-"+fk), ds).Fill()
+				ui.Box().Key("pr-dv-box-"+fk).Style(s.Width(s.Fill), s.Height(360), s.Overflow(s.Clip)).Children(func() {
+					editor.DiffView(kit.IsolatedDiffState(ds)).Key("pr-dv-"+fk).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		default:
-			ui.Box(c).FillWidth().Padding(theme.Space12).Center().Children(func() {
-				ui.Text(c, m.GitDiffNoLineDiff()).FontSize(theme.FontCaption).TextColor(pal.InkFaint)
+			ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(m.GitDiffNoLineDiff()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint))
 			})
 		}
 	})
 }
 
-func prDiffStatusLook(st byte, pal theme.Palette) (string, ui.Color) {
+func prDiffStatusLook(st byte, pal theme.Palette) (string, s.Color) {
 	switch st {
 	case 'A':
 		return "A", pal.Ok

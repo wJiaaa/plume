@@ -65,7 +65,8 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	h.app.Prefs.PreferredEditor = "vscode"
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Settings.SettingsScroll.Y = 240
+	h.settle()
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 240)
 	h.settle()
 
 	var box ui.Rect
@@ -89,7 +90,7 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 		t.Fatalf("选中 VS Code 时触发框左侧未绘制蓝色图标像素：got=%d box=%+v", got, box)
 	}
 
-	h.tester.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	h.tester.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	menuItems := h.tester.Menu()
 	for _, want := range []string{"自动（优先 Zed）", "VS Code", "Xcode"} {
 		if !slices.Contains(menuItems, want) {
@@ -108,7 +109,7 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 		t.Fatalf("切换到 Xcode 后触发框左侧未绘制绿色图标像素：got=%d box=%+v", got, box)
 	}
 
-	h.tester.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	h.tester.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	if err := h.tester.ChooseMenuItem("自动（优先 Zed）"); err != nil {
 		t.Fatalf("切换回自动模式失败：%v", err)
 	}
@@ -119,4 +120,5 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	if got := countRectColorPixels(h.tester.Image(), iconSlot, isGreen); got != 0 {
 		t.Fatalf("切回自动后触发框左侧不应残留绿色编辑器图标：got=%d", got)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }

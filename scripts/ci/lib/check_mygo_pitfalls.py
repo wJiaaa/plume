@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验 MyGo v0.10.0 七类已实证高频 API 误用与真机回归陷阱，机械阻断复发。"""
+"""校验 MyGo v1.0.0-beta.4 十一类已实证高频 API 误用与真机回归陷阱，机械阻断复发。"""
 
 import os
 import re
@@ -104,12 +104,16 @@ def main() -> int:
     re_drag_call = re.compile(r"\.Dragged\(")
     re_drag_sq_delta = re.compile(r"\bdx\s*\*\s*dx\s*\+\s*dy\s*\*\s*dy\b")
     re_backdrop_hint = re.compile(r"\bbackdropPressed\b|\bbackdrop\b|BackdropFade\(")
-    re_pressed_outside = re.compile(r"\.PressedOutside\(\)")
+    re_pressed_outside = re.compile(r"\.(?:PressedOutside|OnPressOutside)\(")
     re_tray_cfg = re.compile(r"mygo\.Tray(?:Options|Config)\b")
     re_tray_menu = re.compile(r"\bMenu\s*:")
     re_tray_onclick = re.compile(r"\b(?:tray|tr)\w*\.OnClick\(|NewTray\([^)]*\)\.OnClick\(")
     re_drag_ended = re.compile(r"\.DragEnded\(")
     re_press_canceled = re.compile(r"\.PressCanceled\(")
+    re_raw_style_color = re.compile(r"(?<!\])\b(?:s|style)\.Color\{[^}\n]+\}")
+    re_neg_inset_px = re.compile(r"\b(?:s|style)\.(?:Left|Top|Right|Bottom)\(\s*(?:s|style)\.Px\(\s*-")
+    re_ctx_set_theme = re.compile(r"\b(?:c|ctx)\.SetTheme\(")
+    re_el_size_get = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.Size\(\)\.Get\(\)")
 
     toast_files = {"internal/app/desktop/overlays/overlays_toast.go", "internal/ui/atoms/feedback/toast_card.go"}
 
@@ -162,13 +166,39 @@ def main() -> int:
                     f"{rel}:{lineno}: 禁止对 Dragged() 单帧增量做 dx*dx+dy*dy 阈值判定，必须累计位移并用指针坐标命中可见行 Bounds | {raw_line}"
                 )
 
-            # 规则 5：全屏暗幕模态窗已有 backdrop 时严禁使用 PressedOutside()（防点击上层 Toast 误关弹窗；仅扫去注释代码）
+            # 规则 5：全屏暗幕模态窗已有 backdrop 时严禁使用 PressedOutside/OnPressOutside（防点击上层 Toast 误关弹窗；仅扫去注释代码）
             if ui_scope and re_backdrop_hint.search(line):
                 last_backdrop_line = lineno
             if ui_scope and (lineno - last_backdrop_line) <= 180 and re_pressed_outside.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 存在全屏暗幕 backdrop 时禁止使用 PressedOutside()，请改用 backdrop.Pressed() 避免点击上层 Toast 误关弹窗 | {raw_line}"
+                    f"{rel}:{lineno}: 存在全屏暗幕 backdrop 时禁止使用 PressedOutside/OnPressOutside，请改用 backdrop.OnPress 避免点击上层 Toast 误关弹窗 | {raw_line}"
                 )
+
+            # 规则 8（MyGo 1.0）：严禁裸写 s.Color{R:...} 字面量（防 0.x uint8 0..255 结构体残余，请用 style.RGB/RGBA/Hex）
+            if ui_scope and re_raw_style_color.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止裸写 style.Color{{...}} 非零字面量，请统一使用 style.RGB/RGBA/Hex 或 theme.Palette 语义色 | {raw_line}"
+                )
+
+            # 规则 9（MyGo 1.0）：严禁向 s.Left/Top/Right/Bottom 传负像素 s.Px(-...)，视觉偏移请改用 s.X/s.Y 或 Margin
+            if ui_scope and re_neg_inset_px.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止向 s.Left/Top/Right/Bottom 传入负值 s.Px(-...)，视觉偏移请使用 s.X/s.Y 或 s.Margin | {raw_line}"
+                )
+
+            # 规则 10（MyGo 1.0）：严禁调用 Context.SetTheme(...) 锁死单主题覆盖系统外观
+            if ui_scope and re_ctx_set_theme.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止调用 c.SetTheme(...) 锁死单主题覆盖系统外观，请交由 theme.Resolver 与响应式 Palette 驱动 | {raw_line}"
+                )
+
+            # 规则 11（MyGo 1.0）：严禁直接连调非 Context 元素的 el.Size().Get()（每次调用会分配新测量订阅），应先在构建期绑定 sz := el.Size()
+            if ui_scope:
+                for m in re_el_size_get.finditer(line):
+                    if m.group(1) not in {"c", "ctx"}:
+                        violations.append(
+                            f"{rel}:{lineno}: 禁止直接连调 {m.group(1)}.Size().Get()（重复分配测量信号），请在构建期绑定 sz := {m.group(1)}.Size() 再读 sz.Get() | {raw_line}"
+                        )
 
         # 规则 6（文件级）：带 Menu 的托盘不得注册 Tray.OnClick（MyGo 契约仅无 Menu 时生效且破坏 Linux AppIndicator）
         if re_tray_cfg.search(stripped) and re_tray_menu.search(stripped) and re_tray_onclick.search(stripped):

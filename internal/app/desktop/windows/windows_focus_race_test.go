@@ -152,7 +152,7 @@ func TestHasFocusedPopoutWindow_ConcurrentLifecycleZeroRace(t *testing.T) {
 	a.Panels.PanelTabs = []*state.PanelTab{tab}
 	a.Panels.ActivePanelTabID = 10
 	a.Panels.PanelOpen = true
-	PopoutPanelTab(a, h, nil, 10)
+	PopoutPanelTab(a, h, 10)
 	if len(a.Panels.PanelWindows) != 1 {
 		t.Fatalf("期望 1 个弹出面板窗，got=%d", len(a.Panels.PanelWindows))
 	}
@@ -196,7 +196,7 @@ func TestHasFocusedPopoutWindow_ConcurrentLifecycleZeroRace(t *testing.T) {
 
 		pt := &state.PanelTab{Id: 100 + i, Kind: state.PanelTerminal}
 		a.Panels.PanelTabs = []*state.PanelTab{pt}
-		PopoutPanelTab(a, h, nil, pt.Id)
+		PopoutPanelTab(a, h, pt.Id)
 		if len(a.Panels.PanelWindows) > 0 {
 			pw := a.Panels.PanelWindows[len(a.Panels.PanelWindows)-1]
 			pw.Win.(*racePopoutWin).SetFocused(true)

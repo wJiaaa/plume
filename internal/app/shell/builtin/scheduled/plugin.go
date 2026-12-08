@@ -75,7 +75,9 @@ type Plugin struct {
 	enabled         atomic.Bool
 
 	// 以下字段仅在 UI 主线程读写。
-	pageScroll    ui.ScrollState
+	pageScroll    *ui.ScrollState
+	uiRev         *ui.Signal[uint64]
+	overlayRev    *ui.Signal[uint64]
 	focusTaskID   string
 	litTaskID     string
 	litUntil      time.Time
@@ -204,6 +206,7 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.openTimeMenu = nil
 	p.alertShown = nil
 	clear(p.drafts)
+	p.notifyAllUI()
 
 	if host != nil {
 		host.RequestRepaint()
@@ -283,6 +286,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	switch ev.Kind {
 	case stateplugins.EventTurnStarted:
 		p.setSessionTrackedRunning(sid, true)
+		p.dispatchUI(p.notifyUI)
 	case stateplugins.EventTurnFinished:
 		p.setSessionTrackedRunning(sid, false)
 		sched := p.Scheduler()
@@ -296,10 +300,12 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 			errMsg = p.extractTurnError(ev)
 		}
 		_, _, _ = sched.OnTurnFinished(sid, failed, errMsg)
+		p.dispatchUI(p.notifyAllUI)
 	case stateplugins.EventSessionDeleted:
 		p.setSessionTrackedRunning(sid, false)
 		if sched := p.Scheduler(); sched != nil {
 			_, _ = sched.OnSessionDeleted(sid)
+			p.dispatchUI(p.notifyAllUI)
 		}
 	}
 }

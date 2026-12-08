@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/commands"
@@ -49,8 +48,8 @@ func (h sshPromptHook) DynamicPromptSections(ctx agent.PromptHookContext) []prom
 	}
 	var b strings.Builder
 	b.WriteString("Currently open SSH sessions:\n")
-	for _, s := range snaps {
-		fmt.Fprintf(&b, "- session_id=%s host=%s (%s@%s) connected=%v\n", s.SessionID, s.Name, s.User, s.Addr, s.Connected)
+	for _, snap := range snaps {
+		fmt.Fprintf(&b, "- session_id=%s host=%s (%s@%s) connected=%v\n", snap.SessionID, snap.Name, snap.User, snap.Addr, snap.Connected)
 	}
 	return []prompt.Section{{ID: "ssh-ops-live-sessions", Text: b.String()}}
 }
@@ -109,11 +108,11 @@ func (p *Plugin) EnsureAssistantSession() string {
 		return cur
 	}
 	if p.app != nil {
-		for _, s := range p.app.Sessions {
-			if s.Owner == domain.AssistantOwnerID {
-				p.storeAssistantID(s.ID)
-				p.ensureAssistantView(s.ID)
-				return s.ID
+		for _, sess := range p.app.Sessions {
+			if sess.Owner == domain.AssistantOwnerID {
+				p.storeAssistantID(sess.ID)
+				p.ensureAssistantView(sess.ID)
+				return sess.ID
 			}
 		}
 	}
@@ -172,7 +171,7 @@ func (p *Plugin) ensureAssistantView(sid string) *state.SessionView {
 }
 
 // AskAIFromActiveTerminal 提取当前终端末 200 行（或用户给定选区文本），经 redact.Text 严格脱敏后发往右侧运维助手。
-func (p *Plugin) AskAIFromActiveTerminal(c *ui.Context, selectedOverride string) string {
+func (p *Plugin) AskAIFromActiveTerminal(selectedOverride string) string {
 	tab := p.activeTab()
 	raw := strings.TrimSpace(selectedOverride)
 	if raw == "" {
@@ -182,7 +181,7 @@ func (p *Plugin) AskAIFromActiveTerminal(c *ui.Context, selectedOverride string)
 		raw = st.RedactHostSecrets(raw)
 	}
 	sanitized := redact.Text(raw)
-	p.rightOpen = true
+	p.setRightOpen(true)
 	sid := p.EnsureAssistantSession()
 
 	var promptBuf strings.Builder
@@ -206,12 +205,16 @@ func (p *Plugin) AskAIFromActiveTerminal(c *ui.Context, selectedOverride string)
 		} else if p.childPane != nil {
 			if cp := p.childPane.Pane(sshChildPaneID); cp != nil {
 				cp.Composer.Input = msgText
+				cp.Composer.PendingDraft = msgText
+				cp.Composer.PendingDraftSet = true
+				if p.app.RT != nil && p.app.RT.HasDispatch() {
+					p.app.RT.PostUI(func() { p.app.Signals.Notify(kit.DomainComposer) })
+				}
 			}
 		}
 	}
-	if c != nil && p.childPane != nil {
-		p.childPane.FocusComposer(c, sshChildPaneID)
-		c.Invalidate()
+	if p.childPane != nil {
+		p.childPane.FocusComposer(sshChildPaneID)
 	}
 	return sanitized
 }

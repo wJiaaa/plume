@@ -19,6 +19,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/gitutil"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 )
@@ -101,11 +102,12 @@ func (a *view) saveEnvironmentCardPrefs(next envview.Prefs) {
 	norm := next.Normalized()
 	a.Prefs.EnvironmentCard = &norm
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 // populateEnvironmentRefHost 从当前会话消息流按序去重采集文件引用与图片缩略图（零同步磁盘 I/O）并挂接预览/灯箱回调。
-func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, view *state.SessionView) {
-	if host == nil || view == nil || len(view.Messages) == 0 {
+func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionView) {
+	if host == nil || sv == nil || len(sv.Messages) == 0 {
 		return
 	}
 	seenFiles := make(map[string]struct{})
@@ -138,7 +140,7 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 		dedupedImages = append(dedupedImages, img)
 	}
 
-	for _, msg := range view.Messages {
+	for _, msg := range sv.Messages {
 		if msg == nil {
 			continue
 		}
@@ -167,7 +169,7 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 		}
 	}
 
-	if cachedPlans := a.cachedApprovedPlansForEnv(view); len(cachedPlans) > 0 {
+	if cachedPlans := a.cachedApprovedPlansForEnv(sv); len(cachedPlans) > 0 {
 		approvedPlans = make([]envview.ApprovedPlanRef, 0, len(cachedPlans))
 		for _, pl := range cachedPlans {
 			approvedPlans = append(approvedPlans, envview.ApprovedPlanRef{
@@ -181,33 +183,35 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 	host.RefFiles = refFiles
 	host.RefImages = refImages
 	host.ApprovedPlans = approvedPlans
-	popoutPaneID := state.WindowPopoutPaneID(c)
+	popoutPaneID := a.WindowPopoutPaneID()
 	fromPopout := popoutPaneID != ""
 	if len(refFiles) > 0 {
 		host.OnOpenFile = func(path string) {
-			a.host.OpenFilePreview(c, path)
+			if a.host.OpenFilePreview != nil {
+				a.host.OpenFilePreview(path)
+			}
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
 	if len(dedupedImages) > 0 {
-		host.OnOpenImage = func(index int) { a.openContentImagesLightboxFor(c, popoutPaneID, dedupedImages, index) }
+		host.OnOpenImage = func(index int) { a.openContentImagesLightboxFor(popoutPaneID, dedupedImages, index) }
 	}
 	if len(approvedPlans) > 0 && a.host.OpenPlanPanel != nil {
-		sid := view.Id
+		sid := sv.Id
 		host.OnOpenPlan = func(pl envview.ApprovedPlanRef) {
-			a.host.OpenPlanPanel(c, sid, "", pl.Title, pl.FilePath, pl.Markdown)
+			a.host.OpenPlanPanel(sid, "", pl.Title, pl.FilePath, pl.Markdown)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
 }
 
-func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.ApprovedPlanEntry {
-	if view == nil {
+func (a *view) cachedApprovedPlansForEnv(sv *state.SessionView) []statewf.ApprovedPlanEntry {
+	if sv == nil {
 		return nil
 	}
 	var sigBuf strings.Builder
-	fmt.Fprintf(&sigBuf, "m:%d", len(view.Messages))
-	for i, msg := range view.Messages {
+	fmt.Fprintf(&sigBuf, "m:%d", len(sv.Messages))
+	for i, msg := range sv.Messages {
 		if msg == nil || msg.Mine {
 			continue
 		}
@@ -218,13 +222,13 @@ func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.Appr
 		}
 	}
 	sig := sigBuf.String()
-	sid := view.UiKey()
+	sid := sv.UiKey()
 	a.AgentRuntime.Workflow.EnsureInit()
 	if cached, ok := a.AgentRuntime.Workflow.ApprovedPlansCache[sid]; ok && cached.Signature == sig {
 		return cached.Items
 	}
 	var out []statewf.ApprovedPlanEntry
-	for _, msg := range view.Messages {
+	for _, msg := range sv.Messages {
 		if msg == nil || msg.Mine {
 			continue
 		}
@@ -253,7 +257,7 @@ func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.Appr
 	return out
 }
 
-func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envview.Host {
+func (a *view) environmentHostFor(m locales.Messages, sessionID string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envview.Host {
 	if envState == nil {
 		envState = &a.Overlays.EnvCard
 	}
@@ -263,12 +267,17 @@ func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID s
 	cwd := a.SessionCWD(sessionID)
 	proj := a.ProjectForSession(sessionID)
 	host := envview.Host{
-		SessionID:       sessionID,
-		CWD:             cwd,
-		HasProject:      proj != nil,
-		Running:         a.IsRunning(sessionID),
-		Reduced:         a.ReduceMotion(c),
-		Prefs:           a.Prefs.EnvironmentCardPrefs(),
+		SessionID:  sessionID,
+		CWD:        cwd,
+		HasProject: proj != nil,
+		Running:    a.IsRunning(sessionID),
+		Reduced:    a.ReduceMotion(),
+		Prefs:      a.Prefs.EnvironmentCardPrefs(),
+		PrefsFunc: func() envview.Prefs {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			return a.Prefs.EnvironmentCardPrefs()
+		},
 		OnSavePrefs:     a.saveEnvironmentCardPrefs,
 		Mode:            envview.ResolveCardMode(envState.LastStageWidth),
 		HasOpenSubMenu:  envRt.ScriptsMenuOpen,
@@ -291,12 +300,8 @@ func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID s
 	if a.host.PopulateEnvironmentGitHost != nil {
 		a.host.PopulateEnvironmentGitHost(&host, cwd)
 	}
-	a.populateEnvironmentRefHost(c, &host, sv)
+	a.populateEnvironmentRefHost(&host, sv)
 	return host
-}
-
-func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
-	return a.environmentHostFor(c, m, a.CurrentID, a.CurrentView(), &a.Overlays.EnvCard, &a.AgentRuntime.EnvRuntime, includeDetails)
 }
 
 const repoScriptsCacheTTL = 10 * time.Second
@@ -335,6 +340,7 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 					a.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
 					a.AgentRuntime.RepoScriptsCache.At = time.Now()
 					a.AgentRuntime.RepoScriptsCache.Loading = false
+					a.Signals.Notify(kit.DomainOverlays)
 				})
 			}()
 		}
@@ -343,4 +349,50 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 		return nil
 	}
 	return corescripts.FilterImportableScripts(configured, cache.Scripts)
+}
+
+// watchEnvCardSig 订阅影响环境卡片主体结构变化的渲染域并返回内容签名（不含折叠/隐藏偏好），
+// 宽屏模式拒绝在悬浮槽位重复渲染，确保 Git 探测与引用变更实时刷新且不打断分组折叠动画。
+func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, dockSlot, hasPaneHost bool) uint64 {
+	for _, d := range []kit.UIDomain{kit.DomainOverlays, kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins} {
+		_ = a.Signals.Watch(d)
+	}
+	_, _ = envState.Version(), envRt.Version()
+	mode := envview.ResolveCardMode(envState.LastStageWidth)
+	if !dockSlot && hasPaneHost && mode == envview.ModeDocked {
+		return 0
+	}
+	open := envState.IsEffectiveOpen(mode, a.Prefs.EnvironmentCardPrefs())
+	if !dockSlot && !open {
+		if prog, moving, _ := envState.Motion.Sample(c.Now()); !moving && prog <= 0.001 {
+			return 0
+		}
+	}
+	cwd := a.SessionCWD(sid)
+	h := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(14695981039346656037, sid), cwd), uint64(mode)), envState.DockedActive), open)
+	h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixString(h, a.Prefs.PreferredEditor), a.Workspace.BranchSwitching), a.Workspace.GitStatusBusy && a.Workspace.GitStatusPath == cwd)
+	var st *gitutil.Status
+	if a.Workspace.GitStatusPath == cwd && a.Workspace.GitStatus != nil {
+		st = a.Workspace.GitStatus
+	} else if cached, ok := a.Workspace.GitStatusCache[cwd]; ok {
+		st = &cached
+	}
+	if st != nil {
+		h = kit.FnvMixBool(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(kit.FnvMixBool(kit.FnvMixBool(h, true), st.IsRepo), st.Branch), st.ErrReason), uint64(len(st.Changes))), uint64(st.Ahead)), uint64(st.Behind)), st.Upstream != "")
+	} else {
+		h = kit.FnvMixBool(h, false)
+	}
+	if sv != nil {
+		h = kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(len(sv.Messages))), uint64(len(sv.CompactionRuns)))
+	}
+	if a.RT != nil && a.RT.BgJobs != nil && sid != "" {
+		h = kit.FnvMixUint64(h, uint64(len(a.RT.BgJobs.List(sid))))
+	}
+	if a.RT != nil && a.RT.Wakeups != nil && sid != "" {
+		h = kit.FnvMixUint64(h, uint64(len(a.RT.Wakeups.List(sid))))
+	}
+	if a.AgentRuntime.RunningScripts != nil && a.AgentRuntime.RunningScripts[sid] != nil {
+		h = kit.FnvMixString(h, a.AgentRuntime.RunningScripts[sid].JobID)
+	}
+	return kit.FnvMixUint64(h, uint64(len(a.AgentRuntime.RepoScriptsCache.Scripts)))
 }

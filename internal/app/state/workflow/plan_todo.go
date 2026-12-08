@@ -100,12 +100,12 @@ type PlanReviewState struct {
 	RequestID           string
 	Revising            bool
 	Feedback            string
-	FeedbackInputHandle ui.Handle
+	FeedbackInputHandle ui.Element
 	FeedbackFocus       string // 经 ui.FocusBind 支持按 Esc 真正失焦（rt.focused = 0）
 	Comments            []PlanComment
 	HandoffModel        string
 	ModelMenuOpen       bool
-	ModelBtnHandle      ui.Handle
+	ModelBtnHandle      ui.Element
 	DraftComment        string
 	PendingStart        int
 	PendingEnd          int
@@ -211,7 +211,23 @@ type PlanPanelState struct {
 	SelectedIndex      int
 	Plans              []ApprovedPlanEntry
 	PickerOpen         bool
-	PickerBtnHandle    ui.Handle
-	CommentInputHandle ui.Handle
-	Scroll             ui.ScrollState
+	PickerBtnHandle    ui.Element
+	CommentInputHandle ui.Element
+	Scroll             *ui.ScrollState
+}
+
+// ScrollState 返回计划面板的非空滚动状态（首次访问时惰性创建）。
+func (s *PlanPanelState) ScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.Scroll)
+}
+
+// ResetScroll 将计划面板滚动位置安全复位至顶部（未初始化时先创建滚动状态）。
+func (s *PlanPanelState) ResetScroll() {
+	if s == nil {
+		return
+	}
+	resetScroll(&s.Scroll)
 }

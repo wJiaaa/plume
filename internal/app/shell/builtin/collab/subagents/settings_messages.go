@@ -40,14 +40,14 @@ type settingsMsg struct {
 	avatarShapes, avatarColors, avatarTaken                                   string
 }
 
-func settingsMsgFor(c *ui.Context, m locales.Messages) settingsMsg {
+func settingsMsgFor(m locales.Messages) settingsMsg {
 	binZH, binEN := "回收站", "the Trash"
 	if runtime.GOOS == "darwin" {
 		binZH = "废纸篓"
 	} else if runtime.GOOS == "windows" {
 		binEN = "the Recycle Bin"
 	}
-	if isEnglishLocale(c, m) {
+	if isEnglishLocale(m) {
 		return settingsMsg{
 			en: true, agentsTitle: "Subagents", searchPlaceholder: "Search subagents...",
 			groupInstalled: "Installed", groupBuiltin: "Built-in subagents",
@@ -171,17 +171,17 @@ var avatarColorNamesZH = map[display.AvatarColor]string{
 	"rose": "玫红", "mint": "薄荷", "coral": "珊瑚", "plum": "梅紫",
 }
 
-func shapeDisplayName(s display.AvatarShape, en bool) string {
+func shapeDisplayName(sh display.AvatarShape, en bool) string {
 	if en {
-		if v, ok := avatarShapeNamesEN[s]; ok {
+		if v, ok := avatarShapeNamesEN[sh]; ok {
 			return v
 		}
-		return string(s)
+		return string(sh)
 	}
-	if v, ok := avatarShapeNamesZH[s]; ok {
+	if v, ok := avatarShapeNamesZH[sh]; ok {
 		return v
 	}
-	return string(s)
+	return string(sh)
 }
 
 func colorDisplayName(col display.AvatarColor, en bool) string {
@@ -310,25 +310,16 @@ func matchesAgentQuery(def domain.RoleSpec, needle string) bool {
 	})
 }
 
+var roleIconMap = map[string]*ui.SVG{
+	"explore": icons.Compass, "review": icons.Eye, "verify": icons.ShieldCheck, "plan": icons.ListTodo,
+	"plan-review": icons.ListChecks, "simple": icons.Zap, "reason": icons.Brain,
+}
+
 func roleIcon(roleName string) *ui.SVG {
-	switch strings.ToLower(strings.TrimSpace(roleName)) {
-	case "explore":
-		return icons.Compass
-	case "review":
-		return icons.Eye
-	case "verify":
-		return icons.ShieldCheck
-	case "plan":
-		return icons.ListTodo
-	case "plan-review":
-		return icons.ListChecks
-	case "simple":
-		return icons.Zap
-	case "reason":
-		return icons.Brain
-	default:
-		return icons.Bot
+	if ic, ok := roleIconMap[strings.ToLower(strings.TrimSpace(roleName))]; ok {
+		return ic
 	}
+	return icons.Bot
 }
 
 type cardTaskMeta struct {
@@ -347,13 +338,7 @@ func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
 	}
 	if nativeview.IsNativeSubagentTool(req.ToolName) {
 		p := subnative.ParseToolInput(req.Input)
-		meta.NativeID = p.NativeID
-		if meta.Agent == "" {
-			meta.Agent = p.Agent
-		}
-		if meta.Description == "" {
-			meta.Description = p.Description
-		}
+		meta.NativeID, meta.Agent, meta.Description = p.NativeID, chooseStr(meta.Agent != "", meta.Agent, p.Agent), chooseStr(meta.Description != "", meta.Description, p.Description)
 		if meta.TaskID == "" && (req.CallID != "" || p.NativeID != "") {
 			meta.TaskID = subnative.TaskID(req.SessionID, req.CallID, p.NativeID)
 		}
@@ -367,27 +352,47 @@ func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
 			Resume       string `json:"resume"`
 		}
 		if json.Unmarshal(req.Input, &in) == nil {
-			if meta.TaskID == "" {
-				if in.ID != "" {
-					meta.TaskID = in.ID
-				} else if in.Resume != "" {
-					meta.TaskID = in.Resume
-				}
-			}
-			if meta.Description == "" {
-				meta.Description = in.Description
-			}
-			if meta.Agent == "" && in.SubagentType != "" {
-				meta.Agent = in.SubagentType
-			}
+			meta.TaskID = chooseStr(meta.TaskID != "", meta.TaskID, chooseStr(in.ID != "", in.ID, in.Resume))
+			meta.Description, meta.Agent = chooseStr(meta.Description != "", meta.Description, in.Description), chooseStr(meta.Agent != "", meta.Agent, in.SubagentType)
 		}
 	}
 	if meta.TaskID == "" {
-		if id := subnative.ExtractTaskIDFromText(req.Result); id != "" {
-			meta.TaskID = id
-		} else if id := subnative.ExtractTaskIDFromText(req.Summary); id != "" {
-			meta.TaskID = id
-		}
+		meta.TaskID = chooseStr(subnative.ExtractTaskIDFromText(req.Result) != "", subnative.ExtractTaskIDFromText(req.Result), subnative.ExtractTaskIDFromText(req.Summary))
 	}
 	return meta
+}
+
+func chooseStr(cond bool, yes, no string) string {
+	if cond {
+		return yes
+	}
+	return no
+}
+func rosterIDsSignature(tasks []domain.TaskRecord) string {
+	ids := make([]string, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.ID
+	}
+	return strings.Join(ids, "\x00")
+}
+func findTaskByID(tasks []domain.TaskRecord, id string) (domain.TaskRecord, bool) {
+	for _, t := range tasks {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.TaskRecord{}, false
+}
+func avatarMapFromRecords(records []domain.AgentRecord) map[string]display.Avatar {
+	seeds := make([]display.AvatarSeed, len(records))
+	for i, rec := range records {
+		seeds[i] = display.AvatarSeed{Name: rec.Definition.Name, Avatar: rec.Definition.Avatar}
+	}
+	return display.AssignAvatars(seeds, nil)
+}
+func avatarFor(avatars map[string]display.Avatar, name string) display.Avatar {
+	if av, ok := avatars[name]; ok {
+		return av
+	}
+	return display.HashedAvatar(name, nil)
 }

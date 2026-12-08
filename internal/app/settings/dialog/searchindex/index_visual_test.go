@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
@@ -86,15 +87,16 @@ func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 			p := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
 			p.Reduced = true
 
-			tester := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell)
-				ui.Row(c).FillWidth().Justify(ui.Center).Padding(20, 16, 24, 16).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-						BuildIndexPage(c, p, st, host)
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell))
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+						BuildIndexPage(p, st, host)
 					})
 				})
-				BuildIndexOverlays(c, p, st, host)
-			}, tc.w, tc.h)
+				BuildIndexOverlays(p, st, host)
+			}, float32(tc.w), float32(tc.h))
 			tester.SetDark(tc.dark)
 			tester.Frame()
 			tester.Frame()
@@ -115,6 +117,7 @@ func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 			if searchField.Bounds.W < 150 {
 				t.Fatalf("%s 试搜输入框被过度挤压：bounds=%#v", tc.name, searchField.Bounds)
 			}
+			assertNoReactiveIssues(t, tester)
 		})
 	}
 }
@@ -136,15 +139,16 @@ func TestIndexVisualSnapshots(t *testing.T) {
 		}
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		p.Reduced = true
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 32, 28).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-					BuildIndexPage(c, p, st, host)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+					BuildIndexPage(p, st, host)
 				})
 			})
-			BuildIndexOverlays(c, p, st, host)
-		}, w, h)
+			BuildIndexOverlays(p, st, host)
+		}, float32(w), float32(h))
 		tester.SetDark(dark)
 		tester.Frame()
 		tester.Frame()

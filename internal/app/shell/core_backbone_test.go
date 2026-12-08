@@ -271,6 +271,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	h.app.CurrentID = "s-files-preview"
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-files-preview"
+	h.app.Signals.Notify()
 	h.settle()
 
 	// ⌘P 打开「项目文件」面板并加载文件树。
@@ -300,7 +301,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	}
 
 	// 打开 Markdown 预览并切换渲染 / 源码模式。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, mdFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, mdFile)
 	h.applyUntil("Markdown 预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
@@ -310,10 +311,11 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 		t.Fatalf("Markdown 预览应渲染标题，画面上是 %q", h.tester.Texts())
 	}
 	h.app.ActivePanelTab().Preview.ShowSource = true
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.tester.Frame()
 
 	// 打开图片预览 -> 解码为 *ui.Bitmap。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, imgFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, imgFile)
 	h.applyUntil("图片预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage
@@ -365,6 +367,7 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		return ent != nil && !ent.Loading && ent.DiffState != nil
 	})
 	h.app.Prefs.DiffSplit = true
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.tester.Frame()
 
 	// 点击分区头「全部暂存」并通过提交弹窗提交。
@@ -394,6 +397,7 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		t.Fatal("点击同步行提交按钮后应打开提交弹窗")
 	}
 	gitTab.Git.CommitMsg = "feat: update demo"
+	h.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 	h.tester.Frame()
 	if err := h.tester.Click("提交"); err != nil {
 		t.Fatalf("点击弹窗内提交按钮失败：%v", err)
@@ -423,6 +427,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	// 切到「请求批准」档：read 自动放行，edit 会弹审批卡并带 editor.DiffView。
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Signals.Notify()
 	h.settle()
 
 	readArgs, _ := json.Marshal(map[string]any{"path": "app.txt"})
@@ -577,6 +582,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Signals.Notify()
 	h.settle()
 
 	writeArgs, _ := json.Marshal(map[string]any{"path": "keep.txt", "content": "overwritten\n"})
@@ -703,6 +709,7 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 		t.Fatalf("⇧⌘R 应打开 Git 面板：panelOpen=%v tab=%v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
 	h.app.Panels.PanelOpen = false
+	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	h.settle()
 
 	// 加载分支列表并切换到 dev 分支，验证工作区 Git 状态同步更新。

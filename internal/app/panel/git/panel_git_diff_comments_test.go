@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
@@ -79,7 +81,7 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} },
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
 	}
 	st := &state.GitPanelState{
 		Cwd:    repo,
@@ -115,10 +117,11 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 		t.Fatalf("图片 Diff 应完成双侧位图解码：isImage=%v old=%v new=%v err=%q", entry.IsImage, entry.OldImage != nil, entry.NewImage != nil, entry.ErrText)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildGitPane(c, tab, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildGitPane(tab, p)
 	}, 640, 620)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	joined := strings.Join(tester.Texts(), "\n")
 	if !strings.Contains(joined, "改动前") || !strings.Contains(joined, "改动后") {
@@ -127,6 +130,7 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 	if !strings.Contains(joined, "pkg/old_name.go → pkg/new_name.go") {
 		t.Fatalf("重命名文件应展示 OldPath → Path 副标，实际文本：\n%s", joined)
 	}
+	assertCleanGitSignals(t, tester)
 }
 
 func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
@@ -139,7 +143,7 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	var sentSession, sentPrompt string
 	var sentPopout bool
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} },
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
 		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
 			sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
 		},
@@ -187,10 +191,11 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildGitPane(c, tab, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildGitPane(tab, p)
 	}, 640, 620)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if !changeDS.LineSelection || changeDS.OnGutterButton == nil {
@@ -233,10 +238,12 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	st.ExpandedCommit = "deadbeef"
 	st.CommitFiles = []gitutil.RefFileChange{{Path: "main.go", Status: 'M', Added: 1, Removed: 1}}
 	st.CommitOpenFiles = map[string]bool{"main.go": true}
+	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
 	if histDS.LineSelection || histDS.OnGutterButton != nil || len(histDS.Annotations) != 0 {
 		t.Fatal("历史提交只读视图必须禁用 LineSelection / OnGutterButton / Annotations")
 	}
+	assertCleanGitSignals(t, tester)
 }
 
 func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
@@ -255,10 +262,11 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildGitPane(c, tab, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildGitPane(tab, p)
 	}, 520, 480)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	joined := strings.Join(tester.Texts(), "\n")
@@ -271,6 +279,7 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 	if !canceled || st.SilentFetching {
 		t.Fatalf("点击停止应触发独立取消句柄并清零 SilentFetching：canceled=%v fetching=%v", canceled, st.SilentFetching)
 	}
+	assertCleanGitSignals(t, tester)
 }
 
 func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.T) {
@@ -283,7 +292,7 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	var sentSession, sentPrompt string
 	var sentPopout bool
 	h := &Host{
-		PlumeEditorTheme: func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} },
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
 		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
 			sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
 		},
@@ -360,10 +369,11 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildGitPane(c, tab, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildGitPane(tab, p)
 	}, 640, 720)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if len(stagedDS.Annotations) != 1 || len(unstagedDS.Annotations) != 1 {
@@ -383,4 +393,5 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	if !strings.Contains(sentPrompt, "`app.go:2`") || !strings.Contains(sentPrompt, "暂存区评论") || !strings.Contains(sentPrompt, "未暂存区评论") {
 		t.Fatalf("发给 Agent 的 Prompt 缺少干净路径或评论内容：%q", sentPrompt)
 	}
+	assertCleanGitSignals(t, tester)
 }

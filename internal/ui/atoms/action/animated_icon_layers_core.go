@@ -3,6 +3,7 @@
 package action
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -98,190 +99,190 @@ func animatedCoreIconLayers(icon *ui.SVG) []iconMotionLayer {
 	switch icon {
 	case icons.ArrowLeft:
 		return []iconMotionLayer{
-			{suffix: "stem", svg: animArrowLeftStem, hoverPos: ui.Pose{X: -0.5}, anim: iconSpringSnappy},
-			{suffix: "head", svg: animArrowLeftHead, hoverPos: ui.Pose{X: -1.6}, anim: iconSpringBouncy},
+			{suffix: "stem", svg: animArrowLeftStem, hoverPos: s.Transform{X: -0.5}, anim: iconSpringSnappy},
+			{suffix: "head", svg: animArrowLeftHead, hoverPos: s.Transform{X: -1.6}, anim: iconSpringBouncy},
 		}
 	case icons.ArrowRight:
 		return []iconMotionLayer{
-			{suffix: "stem", svg: animArrowRightStem, hoverPos: ui.Pose{X: 0.5}, anim: iconSpringSnappy},
-			{suffix: "head", svg: animArrowRightHead, hoverPos: ui.Pose{X: 1.6}, anim: iconSpringBouncy},
+			{suffix: "stem", svg: animArrowRightStem, hoverPos: s.Transform{X: 0.5}, anim: iconSpringSnappy},
+			{suffix: "head", svg: animArrowRightHead, hoverPos: s.Transform{X: 1.6}, anim: iconSpringBouncy},
 		}
 	case icons.ArrowDown:
 		return []iconMotionLayer{
-			{suffix: "stem", svg: animArrowDownStem, hoverPos: ui.Pose{Y: 0.4}, anim: iconSpringSnappy},
-			{suffix: "head", svg: animArrowDownHead, hoverPos: ui.Pose{Y: 1.5}, anim: iconSpringBouncy},
+			{suffix: "stem", svg: animArrowDownStem, hoverPos: s.Transform{Y: 0.4}, anim: iconSpringSnappy},
+			{suffix: "head", svg: animArrowDownHead, hoverPos: s.Transform{Y: 1.5}, anim: iconSpringBouncy},
 		}
 	case icons.ArrowUpRight:
 		return []iconMotionLayer{
-			{suffix: "stem", svg: animArrowURStem, hoverPos: ui.Pose{X: 0.4, Y: -0.4}, anim: iconSpringSnappy},
-			{suffix: "head", svg: animArrowURHead, hoverPos: ui.Pose{X: 1.3, Y: -1.3}, anim: iconSpringBouncy},
+			{suffix: "stem", svg: animArrowURStem, hoverPos: s.Transform{X: 0.4, Y: -0.4}, anim: iconSpringSnappy},
+			{suffix: "head", svg: animArrowURHead, hoverPos: s.Transform{X: 1.3, Y: -1.3}, anim: iconSpringBouncy},
 		}
 	case icons.ArrowDownToLine:
 		return []iconMotionLayer{
-			{suffix: "bar", svg: animArrowDnLineBar, hoverPos: ui.Pose{Y: 0.35}, anim: iconSpringSnappy},
-			{suffix: "arr", svg: animArrowDnLineArr, hoverPos: ui.Pose{Y: 1.45}, anim: iconSpringBouncy},
+			{suffix: "bar", svg: animArrowDnLineBar, hoverPos: s.Transform{Y: 0.35}, anim: iconSpringSnappy},
+			{suffix: "arr", svg: animArrowDnLineArr, hoverPos: s.Transform{Y: 1.45}, anim: iconSpringBouncy},
 		}
 	case icons.ArrowUpFromLine:
 		return []iconMotionLayer{
-			{suffix: "bar", svg: animArrowUpLineBar, hoverPos: ui.Pose{Y: 0.3}, anim: iconSpringSnappy},
-			{suffix: "arr", svg: animArrowUpLineArr, hoverPos: ui.Pose{Y: -1.45}, anim: iconSpringBouncy},
+			{suffix: "bar", svg: animArrowUpLineBar, hoverPos: s.Transform{Y: 0.3}, anim: iconSpringSnappy},
+			{suffix: "arr", svg: animArrowUpLineArr, hoverPos: s.Transform{Y: -1.45}, anim: iconSpringBouncy},
 		}
 	case icons.Send:
 		return []iconMotionLayer{
-			{suffix: "stem", svg: animSendStem, hoverPos: ui.Pose{Y: -0.45}, anim: iconSpringSnappy},
-			{suffix: "head", svg: animSendHead, hoverPos: ui.Pose{Y: -1.6}, anim: iconSpringBouncy},
+			{suffix: "stem", svg: animSendStem, hoverPos: s.Transform{Y: -0.45}, anim: iconSpringSnappy},
+			{suffix: "head", svg: animSendHead, hoverPos: s.Transform{Y: -1.6}, anim: iconSpringBouncy},
 		}
 	case icons.Chevron, icons.ChevronBold:
 		return []iconMotionLayer{
-			{suffix: "chev", svg: icon, hoverPos: ui.Pose{X: 1.3}, anim: iconSpringSnappy},
+			{suffix: "chev", svg: icon, hoverPos: s.Transform{X: 1.3}, anim: iconSpringSnappy},
 		}
 	case icons.ChevronLeft:
 		return []iconMotionLayer{
-			{suffix: "chev", svg: icons.ChevronLeft, hoverPos: ui.Pose{X: -1.3}, anim: iconSpringSnappy},
+			{suffix: "chev", svg: icons.ChevronLeft, hoverPos: s.Transform{X: -1.3}, anim: iconSpringSnappy},
 		}
 	case icons.ChevronDown:
 		return []iconMotionLayer{
-			{suffix: "chev", svg: icons.ChevronDown, hoverPos: ui.Pose{Y: 1.2}, anim: iconSpringSnappy},
+			{suffix: "chev", svg: icons.ChevronDown, hoverPos: s.Transform{Y: 1.2}, anim: iconSpringSnappy},
 		}
 	case icons.ChevronUp:
 		return []iconMotionLayer{
-			{suffix: "chev", svg: icons.ChevronUp, hoverPos: ui.Pose{Y: -1.2}, anim: iconSpringSnappy},
+			{suffix: "chev", svg: icons.ChevronUp, hoverPos: s.Transform{Y: -1.2}, anim: iconSpringSnappy},
 		}
 	case icons.ChevronsUpDown:
 		return []iconMotionLayer{
-			{suffix: "top", svg: animChevUDTop, hoverPos: ui.Pose{Y: -1.1}, anim: iconSpringSnappy},
-			{suffix: "bot", svg: animChevUDBot, hoverPos: ui.Pose{Y: 1.1}, anim: iconSpringSnappy},
+			{suffix: "top", svg: animChevUDTop, hoverPos: s.Transform{Y: -1.1}, anim: iconSpringSnappy},
+			{suffix: "bot", svg: animChevUDBot, hoverPos: s.Transform{Y: 1.1}, anim: iconSpringSnappy},
 		}
 	case icons.ChevronsDownUp:
 		return []iconMotionLayer{
-			{suffix: "top", svg: animChevDUTop, hoverPos: ui.Pose{Y: 1.0}, anim: iconSpringSnappy},
-			{suffix: "bot", svg: animChevDUBot, hoverPos: ui.Pose{Y: -1.0}, anim: iconSpringSnappy},
+			{suffix: "top", svg: animChevDUTop, hoverPos: s.Transform{Y: 1.0}, anim: iconSpringSnappy},
+			{suffix: "bot", svg: animChevDUBot, hoverPos: s.Transform{Y: -1.0}, anim: iconSpringSnappy},
 		}
 	case icons.Plus:
 		return []iconMotionLayer{
-			{suffix: "cross", svg: icons.Plus, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Rotate: 90, Scale: 1.08}, anim: iconSpringSnappy},
+			{suffix: "cross", svg: icons.Plus, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Rotate: 90, Scale: 1.08}, anim: iconSpringSnappy},
 		}
 	case icons.Close:
 		return []iconMotionLayer{
-			{suffix: "a", svg: animCloseSlashA, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Rotate: 12}, anim: iconSpringSnappy},
-			{suffix: "b", svg: animCloseSlashB, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Rotate: -12}, anim: iconSpringSnappy},
+			{suffix: "a", svg: animCloseSlashA, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Rotate: 12}, anim: iconSpringSnappy},
+			{suffix: "b", svg: animCloseSlashB, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Rotate: -12}, anim: iconSpringSnappy},
 		}
 	case icons.Search:
 		return []iconMotionLayer{
-			{suffix: "lens", svg: animSearchLens, hoverPos: ui.Pose{X: -0.4, Y: -0.5, Scale: 1.04}, anim: iconSpringSnappy},
-			{suffix: "handle", svg: animSearchHandle, hoverPos: ui.Pose{X: 0.5, Y: 0.5}, anim: iconSpringSnappy},
+			{suffix: "lens", svg: animSearchLens, hoverPos: s.Transform{X: -0.4, Y: -0.5, Scale: 1.04}, anim: iconSpringSnappy},
+			{suffix: "handle", svg: animSearchHandle, hoverPos: s.Transform{X: 0.5, Y: 0.5}, anim: iconSpringSnappy},
 		}
 	case icons.Copy:
 		return []iconMotionLayer{
-			{suffix: "back", svg: animCopyBack, hoverPos: ui.Pose{X: -0.95, Y: -0.85}, anim: iconSpringSnappy},
-			{suffix: "front", svg: animCopyFront, hoverPos: ui.Pose{X: 0.85, Y: 0.85}, anim: iconSpringSnappy},
+			{suffix: "back", svg: animCopyBack, hoverPos: s.Transform{X: -0.95, Y: -0.85}, anim: iconSpringSnappy},
+			{suffix: "front", svg: animCopyFront, hoverPos: s.Transform{X: 0.85, Y: 0.85}, anim: iconSpringSnappy},
 		}
 	case icons.Check, icons.CheckBold:
 		return []iconMotionLayer{
-			{suffix: "tick", svg: icon, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Y: -0.45, Scale: 1.12}, anim: iconSpringBouncy},
+			{suffix: "tick", svg: icon, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Y: -0.45, Scale: 1.12}, anim: iconSpringBouncy},
 		}
 	case icons.CheckCircle:
 		return []iconMotionLayer{
-			{suffix: "ring", svg: animCheckCircleRing, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
-			{suffix: "tick", svg: animCheckCircleTick, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Scale: 1.14}, anim: iconSpringBouncy},
+			{suffix: "ring", svg: animCheckCircleRing, hoverPos: s.Transform{}, anim: iconSpringSnappy},
+			{suffix: "tick", svg: animCheckCircleTick, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Scale: 1.14}, anim: iconSpringBouncy},
 		}
 	case icons.RotateCcw:
 		return []iconMotionLayer{
-			{suffix: "arc", svg: icons.RotateCcw, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Rotate: -48}, anim: iconSpringSmooth},
+			{suffix: "arc", svg: icons.RotateCcw, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Rotate: -48}, anim: iconSpringSmooth},
 		}
 	case icons.RefreshCw:
 		return []iconMotionLayer{
-			{suffix: "arc", svg: icons.RefreshCw, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Rotate: 54}, anim: iconSpringSmooth},
+			{suffix: "arc", svg: icons.RefreshCw, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Rotate: 54}, anim: iconSpringSmooth},
 		}
 	case icons.Undo:
 		return []iconMotionLayer{
-			{suffix: "arc", svg: animUndoArc, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
-			{suffix: "head", svg: animUndoHead, hoverPos: ui.Pose{X: -1.45}, anim: iconSpringBouncy},
+			{suffix: "arc", svg: animUndoArc, hoverPos: s.Transform{}, anim: iconSpringSnappy},
+			{suffix: "head", svg: animUndoHead, hoverPos: s.Transform{X: -1.45}, anim: iconSpringBouncy},
 		}
 	case icons.Pencil:
 		return []iconMotionLayer{
-			{suffix: "pen", svg: icons.Pencil, originX: 0.2, originY: 0.85, hasOrig: true, hoverPos: ui.Pose{Y: -0.8, Rotate: -10}, anim: iconSpringBouncy},
+			{suffix: "pen", svg: icons.Pencil, originX: 0.2, originY: 0.85, hasOrig: true, hoverPos: s.Transform{Y: -0.8, Rotate: -10}, anim: iconSpringBouncy},
 		}
 	case icons.SquarePen:
 		return []iconMotionLayer{
-			{suffix: "box", svg: animSquarePenBox, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
-			{suffix: "pen", svg: animSquarePenTip, originX: 0.35, originY: 0.65, hasOrig: true, hoverPos: ui.Pose{X: 0.45, Y: -0.85, Rotate: -9}, anim: iconSpringBouncy},
+			{suffix: "box", svg: animSquarePenBox, hoverPos: s.Transform{}, anim: iconSpringSnappy},
+			{suffix: "pen", svg: animSquarePenTip, originX: 0.35, originY: 0.65, hasOrig: true, hoverPos: s.Transform{X: 0.45, Y: -0.85, Rotate: -9}, anim: iconSpringBouncy},
 		}
 	case icons.Trash2:
 		return []iconMotionLayer{
-			{suffix: "body", svg: animTrashBody, hoverPos: ui.Pose{Y: 0.45}, anim: iconSpringSnappy},
-			{suffix: "lid", svg: animTrashLid, originX: 0.85, originY: 0.25, hasOrig: true, hoverPos: ui.Pose{Y: -1.6, Rotate: 16}, anim: iconSpringBouncy},
+			{suffix: "body", svg: animTrashBody, hoverPos: s.Transform{Y: 0.45}, anim: iconSpringSnappy},
+			{suffix: "lid", svg: animTrashLid, originX: 0.85, originY: 0.25, hasOrig: true, hoverPos: s.Transform{Y: -1.6, Rotate: 16}, anim: iconSpringBouncy},
 		}
 	case icons.ExternalLink:
 		return []iconMotionLayer{
-			{suffix: "box", svg: animExtBox, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
-			{suffix: "arrow", svg: animExtArrow, hoverPos: ui.Pose{X: 1.35, Y: -1.35}, anim: iconSpringBouncy},
+			{suffix: "box", svg: animExtBox, hoverPos: s.Transform{}, anim: iconSpringSnappy},
+			{suffix: "arrow", svg: animExtArrow, hoverPos: s.Transform{X: 1.35, Y: -1.35}, anim: iconSpringBouncy},
 		}
 	case icons.SquareArrowOutUpRight:
 		return []iconMotionLayer{
-			{suffix: "box", svg: animOutBox, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
-			{suffix: "arrow", svg: animOutArrow, hoverPos: ui.Pose{X: 1.35, Y: -1.35}, anim: iconSpringBouncy},
+			{suffix: "box", svg: animOutBox, hoverPos: s.Transform{}, anim: iconSpringSnappy},
+			{suffix: "arrow", svg: animOutArrow, hoverPos: s.Transform{X: 1.35, Y: -1.35}, anim: iconSpringBouncy},
 		}
 	case icons.Maximize2:
 		return []iconMotionLayer{
-			{suffix: "tr", svg: animMaxTR, hoverPos: ui.Pose{X: 1.15, Y: -1.15}, anim: iconSpringBouncy},
-			{suffix: "bl", svg: animMaxBL, hoverPos: ui.Pose{X: -1.15, Y: 1.15}, anim: iconSpringBouncy},
+			{suffix: "tr", svg: animMaxTR, hoverPos: s.Transform{X: 1.15, Y: -1.15}, anim: iconSpringBouncy},
+			{suffix: "bl", svg: animMaxBL, hoverPos: s.Transform{X: -1.15, Y: 1.15}, anim: iconSpringBouncy},
 		}
 	case icons.Minimize2:
 		return []iconMotionLayer{
-			{suffix: "tr", svg: animMinTR, hoverPos: ui.Pose{X: -1.0, Y: 1.0}, anim: iconSpringBouncy},
-			{suffix: "bl", svg: animMinBL, hoverPos: ui.Pose{X: 1.0, Y: -1.0}, anim: iconSpringBouncy},
+			{suffix: "tr", svg: animMinTR, hoverPos: s.Transform{X: -1.0, Y: 1.0}, anim: iconSpringBouncy},
+			{suffix: "bl", svg: animMinBL, hoverPos: s.Transform{X: 1.0, Y: -1.0}, anim: iconSpringBouncy},
 		}
 	case icons.Download:
 		return []iconMotionLayer{
-			{suffix: "tray", svg: animDownloadTray, hoverPos: ui.Pose{Y: 0.35}, anim: iconSpringSnappy},
-			{suffix: "arrow", svg: animDownloadArrow, hoverPos: ui.Pose{Y: 1.55}, anim: iconSpringBouncy},
+			{suffix: "tray", svg: animDownloadTray, hoverPos: s.Transform{Y: 0.35}, anim: iconSpringSnappy},
+			{suffix: "arrow", svg: animDownloadArrow, hoverPos: s.Transform{Y: 1.55}, anim: iconSpringBouncy},
 		}
 	case icons.MoreHorizontal:
 		return []iconMotionLayer{
-			{suffix: "l", svg: animMoreLeft, hoverPos: ui.Pose{X: -0.7}, anim: iconSpringSnappy},
-			{suffix: "m", svg: animMoreMid, hoverPos: ui.Pose{Y: -1.15}, anim: iconSpringBouncy},
-			{suffix: "r", svg: animMoreRgt, hoverPos: ui.Pose{X: 0.7}, anim: iconSpringSnappy},
+			{suffix: "l", svg: animMoreLeft, hoverPos: s.Transform{X: -0.7}, anim: iconSpringSnappy},
+			{suffix: "m", svg: animMoreMid, hoverPos: s.Transform{Y: -1.15}, anim: iconSpringBouncy},
+			{suffix: "r", svg: animMoreRgt, hoverPos: s.Transform{X: 0.7}, anim: iconSpringSnappy},
 		}
 	case icons.Play:
 		return []iconMotionLayer{
-			{suffix: "tri", svg: icons.Play, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{X: 1.05, Scale: 1.08}, anim: iconSpringBouncy},
+			{suffix: "tri", svg: icons.Play, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{X: 1.05, Scale: 1.08}, anim: iconSpringBouncy},
 		}
 	case icons.Stop:
 		return []iconMotionLayer{
-			{suffix: "sq", svg: icons.Stop, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Scale: 0.90}, anim: iconSpringSnappy},
+			{suffix: "sq", svg: icons.Stop, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Scale: 0.90}, anim: iconSpringSnappy},
 		}
 	case icons.Pause:
 		return []iconMotionLayer{
-			{suffix: "l", svg: animPauseLeft, hoverPos: ui.Pose{X: -0.65}, anim: iconSpringSnappy},
-			{suffix: "r", svg: animPauseRgt, hoverPos: ui.Pose{X: 0.65}, anim: iconSpringSnappy},
+			{suffix: "l", svg: animPauseLeft, hoverPos: s.Transform{X: -0.65}, anim: iconSpringSnappy},
+			{suffix: "r", svg: animPauseRgt, hoverPos: s.Transform{X: 0.65}, anim: iconSpringSnappy},
 		}
 	case icons.ThumbsUp, icons.ThumbsUpFilled:
 		return []iconMotionLayer{
-			{suffix: "hand", svg: icon, originX: 0.25, originY: 0.80, hasOrig: true, hoverPos: ui.Pose{Y: -1.0, Rotate: -10}, anim: iconSpringBouncy},
+			{suffix: "hand", svg: icon, originX: 0.25, originY: 0.80, hasOrig: true, hoverPos: s.Transform{Y: -1.0, Rotate: -10}, anim: iconSpringBouncy},
 		}
 	case icons.ThumbsDown, icons.ThumbsDownFilled:
 		return []iconMotionLayer{
-			{suffix: "hand", svg: icon, originX: 0.25, originY: 0.20, hasOrig: true, hoverPos: ui.Pose{Y: 0.9, Rotate: 10}, anim: iconSpringBouncy},
+			{suffix: "hand", svg: icon, originX: 0.25, originY: 0.20, hasOrig: true, hoverPos: s.Transform{Y: 0.9, Rotate: 10}, anim: iconSpringBouncy},
 		}
 	case icons.Zap:
 		return []iconMotionLayer{
-			{suffix: "bolt", svg: icons.Zap, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: ui.Pose{Y: -0.6, Rotate: -7, Scale: 1.09}, anim: iconSpringBouncy},
+			{suffix: "bolt", svg: icons.Zap, originX: 0.5, originY: 0.5, hasOrig: true, hoverPos: s.Transform{Y: -0.6, Rotate: -7, Scale: 1.09}, anim: iconSpringBouncy},
 		}
 	case icons.Pin, icons.PinOff:
 		return []iconMotionLayer{
-			{suffix: "pin", svg: icon, originX: 0.5, originY: 0.85, hasOrig: true, hoverPos: ui.Pose{Y: 0.75, Rotate: -8}, anim: iconSpringBouncy},
+			{suffix: "pin", svg: icon, originX: 0.5, originY: 0.85, hasOrig: true, hoverPos: s.Transform{Y: 0.75, Rotate: -8}, anim: iconSpringBouncy},
 		}
 	case icons.Split:
 		return []iconMotionLayer{
-			{suffix: "l", svg: animSplitLeft, hoverPos: ui.Pose{X: -0.7, Y: -0.5}, anim: iconSpringSnappy},
-			{suffix: "r", svg: animSplitRgt, hoverPos: ui.Pose{X: 0.7, Y: -0.5}, anim: iconSpringSnappy},
+			{suffix: "l", svg: animSplitLeft, hoverPos: s.Transform{X: -0.7, Y: -0.5}, anim: iconSpringSnappy},
+			{suffix: "r", svg: animSplitRgt, hoverPos: s.Transform{X: 0.7, Y: -0.5}, anim: iconSpringSnappy},
 		}
 	case icons.Volume2:
 		return []iconMotionLayer{
-			{suffix: "spk", svg: animVolSpeaker, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
-			{suffix: "w1", svg: animVolWaveIn, hoverPos: ui.Pose{X: 0.65}, anim: iconSpringSnappy},
-			{suffix: "w2", svg: animVolWaveOut, hoverPos: ui.Pose{X: 1.35}, anim: iconSpringBouncy},
+			{suffix: "spk", svg: animVolSpeaker, hoverPos: s.Transform{}, anim: iconSpringSnappy},
+			{suffix: "w1", svg: animVolWaveIn, hoverPos: s.Transform{X: 0.65}, anim: iconSpringSnappy},
+			{suffix: "w2", svg: animVolWaveOut, hoverPos: s.Transform{X: 1.35}, anim: iconSpringBouncy},
 		}
 	default:
 		return nil

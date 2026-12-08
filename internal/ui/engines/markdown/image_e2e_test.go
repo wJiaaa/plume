@@ -31,7 +31,7 @@ func TestMarkdownImagesLoadInlineAndBlockThenOpenLightbox(t *testing.T) {
 		OpenImage: func(info ImageInfo) { opened = info },
 	}
 	source := "![hero](hero.svg)\n\ninline ![hero](hero.svg)"
-	tt := ui.NewTester(func(c *ui.Context) { View(c, source, opts) }, 500, 300)
+	tt := ui.NewTester(func() { View(source, opts) }, 500, 300)
 	tt.Frame()
 	<-started
 	if calls.Load() != 1 {
@@ -50,6 +50,7 @@ func TestMarkdownImagesLoadInlineAndBlockThenOpenLightbox(t *testing.T) {
 	if opened.URL != "hero.svg" || opened.Alt != "hero" || opened.State != ImageReady {
 		t.Fatalf("图片加载完成并刷新后应打开灯箱，回调信息异常：%+v", opened)
 	}
+	assertCleanTester(t, tt)
 }
 
 func TestMarkdownImageFailureKeepsAccessibleFallback(t *testing.T) {
@@ -58,29 +59,42 @@ func TestMarkdownImageFailureKeepsAccessibleFallback(t *testing.T) {
 		close(done)
 		return nil, os.ErrNotExist
 	}}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, "![missing](missing.svg)", opts) }, 400, 160)
+	tt := ui.NewTester(func() { View("![missing](missing.svg)", opts) }, 400, 160)
 	tt.Frame()
 	<-done
+	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("missing") {
 		t.Fatalf("图片失败后应保留 alt 占位文字，画面为 %q", tt.Texts())
 	}
+	assertCleanTester(t, tt)
 }
 
 func TestMarkdownImageInsideLinkKeepsLinkAction(t *testing.T) {
+	done := make(chan struct{})
 	var linked string
 	opts := &Options{
-		LoadImage: func(string) (ui.ImageSource, error) { return ui.ParseSVG([]byte(tinySVG)) },
-		OnLink:    func(url string) { linked = url },
+		LoadImage: func(string) (ui.ImageSource, error) {
+			defer close(done)
+			return ui.ParseSVG([]byte(tinySVG))
+		},
+		OnLink: func(url string) { linked = url },
 	}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, "[![linked](hero.svg)](https://example.com)", opts) }, 500, 160)
+	tt := ui.NewTester(func() { View("[![linked](hero.svg)](https://example.com)", opts) }, 500, 160)
 	tt.Frame()
-	if err := tt.Click("linked"); err != nil {
-		t.Fatalf("链接中的图片应可点击：%v", err)
+	<-done
+	var clickErr error
+	for attempt := 0; attempt < 100 && linked == ""; attempt++ {
+		tt.Frame()
+		clickErr = tt.Click("linked")
+	}
+	if clickErr != nil {
+		t.Fatalf("链接中的图片应可点击：%v", clickErr)
 	}
 	if linked != "https://example.com" {
 		t.Fatalf("链接中的图片不应打开灯箱，应触发外层链接：%q", linked)
 	}
+	assertCleanTester(t, tt)
 }
 
 func TestFileImagePathDoesNotAliasSameNameAcrossWorkspaces(t *testing.T) {

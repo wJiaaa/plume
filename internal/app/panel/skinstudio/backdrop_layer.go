@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio/background"
 	"plume/internal/ui/engines/backdrop"
 	"plume/internal/ui/tokens/theme"
@@ -82,43 +83,46 @@ func (a *view) activeSkinBackground() (skinKey string, skinBG *background.SkinBa
 
 // buildBackdropLayer 根据 scope（"outer" | "new_chat" | "in_chat"）挂载底层背景图与无偏色磨砂层。
 // 磨砂层（Grain）与背景图完全解耦；外圈只叠磨砂，对话/新对话按皮肤优先决策叠绘背景与磨砂。
-func (a *view) buildBackdropLayer(c *ui.Context, p theme.Palette, scope string) {
-	grain := a.Prefs.GrainEnabled()
-	if scope == "outer" {
-		if !grain {
+func (a *view) buildBackdropLayer(p theme.Palette, scope string) {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainTheme)
+		grain := a.Prefs.GrainEnabled()
+		if scope == "outer" {
+			if !grain {
+				return
+			}
+			backdrop.BuildBackdropOverlay("plume-backdrop-outer", nil, nil, backdrop.LayerSpec{Grain: true}, p.DarkMix)
 			return
 		}
-		backdrop.BuildBackdropOverlay(c, "plume-backdrop-outer", nil, nil, backdrop.LayerSpec{Grain: true}, p.DarkMix)
-		return
-	}
 
-	bgScope := background.ScopeInChat
-	if scope == string(background.ScopeNewChat) {
-		bgScope = background.ScopeNewChat
-	}
-
-	skinKey, skinBG := a.activeSkinBackground()
-	eff, hasBG := background.ResolveEffective(a.DataDir, skinKey, skinBG, a.resolveGlobalBackgroundConfig(), bgScope)
-	if !hasBG {
-		if grain {
-			backdrop.BuildBackdropOverlay(c, "plume-backdrop-"+scope, nil, nil, backdrop.LayerSpec{Grain: true}, p.DarkMix)
+		bgScope := background.ScopeInChat
+		if scope == string(background.ScopeNewChat) {
+			bgScope = background.ScopeNewChat
 		}
-		return
-	}
 
-	rt := a.host.ensureBackdropRuntime()
-	engineEff := backdrop.Effect(eff.Effect)
-	src, bmp, _, _, ok := rt.cache.Lookup(eff.CacheKey, engineEff)
-	if !ok {
-		src, bmp = a.loadBackdropResource(rt, eff, engineEff)
-	}
-	backdrop.BuildBackdropOverlay(c, "plume-backdrop-"+scope, src, bmp, backdrop.LayerSpec{
-		Key:      eff.CacheKey,
-		Fit:      backdrop.Fit(eff.Fit),
-		Strength: float32(eff.Strength),
-		Effect:   engineEff,
-		Grain:    grain,
-	}, p.DarkMix)
+		skinKey, skinBG := a.activeSkinBackground()
+		eff, hasBG := background.ResolveEffective(a.DataDir, skinKey, skinBG, a.resolveGlobalBackgroundConfig(), bgScope)
+		if !hasBG {
+			if grain {
+				backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, nil, nil, backdrop.LayerSpec{Grain: true}, p.DarkMix)
+			}
+			return
+		}
+
+		rt := a.host.ensureBackdropRuntime()
+		engineEff := backdrop.Effect(eff.Effect)
+		src, bmp, _, _, ok := rt.cache.Lookup(eff.CacheKey, engineEff)
+		if !ok {
+			src, bmp = a.loadBackdropResource(rt, eff, engineEff)
+		}
+		backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, src, bmp, backdrop.LayerSpec{
+			Key:      eff.CacheKey,
+			Fit:      backdrop.Fit(eff.Fit),
+			Strength: float32(eff.Strength),
+			Effect:   engineEff,
+			Grain:    grain,
+		}, p.DarkMix)
+	})
 }
 
 // readSafeGlobalBackdropFile 在读盘前校验位于 <dataDir>/backgrounds 根目录内、
@@ -232,6 +236,7 @@ func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.Effectiv
 			if err != nil {
 				rt.failed[entryKey] = true
 			}
+			a.Signals.Notify(kit.DomainTheme)
 		})
 	}()
 	return nil, nil
@@ -250,6 +255,7 @@ func (a *view) applyGlobalBackgroundFile(fileName string) {
 	ClearBackdropCache(a.host)
 	a.SavePreferences()
 	a.notifyPopout()
+	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 	if dataDir := strings.TrimSpace(a.DataDir); dataDir != "" {
 		keep := fileName
 		go func() { _, _ = background.PruneOrphans(dataDir, keep) }()
@@ -261,6 +267,7 @@ func (a *view) clearGlobalBackground() {
 	ClearBackdropCache(a.host)
 	a.SavePreferences()
 	a.notifyPopout()
+	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 	if dataDir := strings.TrimSpace(a.DataDir); dataDir != "" {
 		go func() { _, _ = background.PruneOrphans(dataDir) }()
 	}

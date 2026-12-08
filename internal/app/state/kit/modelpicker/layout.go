@@ -1,7 +1,9 @@
-// layout.go 实现共享模型选择器的厂商分组、搜索过滤与虚拟列表几何布局计算。
+// layout.go 实现共享模型选择器的虚拟列表几何布局、可见窗口切片与键盘滚动定位计算。
 package modelpicker
 
 import (
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -9,166 +11,6 @@ import (
 
 	"plume/internal/app/state/kit"
 )
-
-func optionBrand(opt Option) kit.ModelBrand {
-	mid := strings.TrimSpace(opt.ModelID)
-	if mid == "" {
-		mid = strings.TrimSpace(opt.ID)
-	}
-	return kit.BrandOfModel(mid, opt.Name)
-}
-
-func optionTitle(opt Option) string {
-	if name := strings.TrimSpace(opt.Name); name != "" {
-		return name
-	}
-	return strings.TrimSpace(opt.ID)
-}
-
-func normalizeSearch(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-type pickerGroup struct {
-	provider     string
-	normProvider string
-	indices      []int
-}
-
-type pickerCatalog struct {
-	groups       []pickerGroup
-	clashes      map[string]bool
-	houses       []kit.ModelBrand
-	byHouse      map[kit.ModelBrand][]pickerGroup
-	brands       []kit.ModelBrand
-	matchedSaved bool
-}
-
-func buildCatalog(options []Option, selectedID string) pickerCatalog {
-	n := len(options)
-	groups := make([]pickerGroup, 0, 8)
-	byProvider := make(map[string]int, 8)
-	seenName := make(map[string]string, n)
-	clashes := make(map[string]bool)
-	seenHouse := make(map[kit.ModelBrand]bool, 8)
-	houses := make([]kit.ModelBrand, 0, 8)
-	hasOther := false
-	brands := make([]kit.ModelBrand, n)
-	sel := strings.TrimSpace(selectedID)
-	matchedSaved := sel == ""
-
-	for i, opt := range options {
-		id := strings.TrimSpace(opt.ID)
-		if id == "" {
-			continue
-		}
-		if id == sel {
-			matchedSaved = true
-		}
-		brand := optionBrand(opt)
-		brands[i] = brand
-		prov := strings.TrimSpace(opt.Provider)
-		if gi, ok := byProvider[prov]; ok {
-			groups[gi].indices = append(groups[gi].indices, i)
-		} else {
-			byProvider[prov] = len(groups)
-			groups = append(groups, pickerGroup{
-				provider:     prov,
-				normProvider: normalizeSearch(prov),
-				indices:      []int{i},
-			})
-		}
-
-		lower := strings.ToLower(optionTitle(opt))
-		if owner, ok := seenName[lower]; !ok {
-			seenName[lower] = prov
-		} else if owner != prov {
-			clashes[lower] = true
-		}
-
-		if !seenHouse[brand] {
-			seenHouse[brand] = true
-			if brand == kit.BrandOther {
-				hasOther = true
-			} else {
-				houses = append(houses, brand)
-			}
-		}
-	}
-	if hasOther {
-		houses = append(houses, kit.BrandOther)
-	}
-
-	byHouse := make(map[kit.ModelBrand][]pickerGroup, len(houses))
-	for _, h := range houses {
-		var filtered []pickerGroup
-		for _, g := range groups {
-			var matched []int
-			for _, idx := range g.indices {
-				if brands[idx] == h {
-					matched = append(matched, idx)
-				}
-			}
-			if len(matched) > 0 {
-				filtered = append(filtered, pickerGroup{
-					provider:     g.provider,
-					normProvider: g.normProvider,
-					indices:      matched,
-				})
-			}
-		}
-		byHouse[h] = filtered
-	}
-
-	return pickerCatalog{
-		groups:       groups,
-		clashes:      clashes,
-		houses:       houses,
-		byHouse:      byHouse,
-		brands:       brands,
-		matchedSaved: matchedSaved,
-	}
-}
-
-func filterGroups(options []Option, groups []pickerGroup, query string) []pickerGroup {
-	needle := normalizeSearch(query)
-	if needle == "" {
-		return groups
-	}
-	var out []pickerGroup
-	for _, g := range groups {
-		if g.normProvider != "" && strings.Contains(g.normProvider, needle) {
-			out = append(out, g)
-			continue
-		}
-		var matched []int
-		for _, idx := range g.indices {
-			opt := options[idx]
-			if strings.Contains(normalizeSearch(optionTitle(opt)), needle) ||
-				strings.Contains(normalizeSearch(opt.ModelID), needle) ||
-				strings.Contains(normalizeSearch(opt.ID), needle) {
-				matched = append(matched, idx)
-			}
-		}
-		if len(matched) > 0 {
-			out = append(out, pickerGroup{
-				provider:     g.provider,
-				normProvider: g.normProvider,
-				indices:      matched,
-			})
-		}
-	}
-	return out
-}
 
 type flatItemKind uint8
 
@@ -196,6 +38,45 @@ type pickerLayout struct {
 	reachable    []int // flatIdx -> optionIdx（含 -1 / -2）
 	activeToItem []int // flatIdx -> items 下标
 	totalH       float32
+}
+
+type pickerSnapshot struct {
+	cat         pickerCatalog
+	shownGroups []pickerGroup
+	layout      pickerLayout
+	followLabel string
+	followHint  string
+	selectedID  string
+}
+
+// visibleRow 描述当前虚拟视口内的一条可稳定比较行项，供 ui.For 复用零重建。
+// 折叠态、选中态与高亮态不纳入结构体字段，而是由行内信号闭包细粒度驱动。
+type visibleRow struct {
+	key          string
+	kind         flatItemKind
+	optionIdx    int
+	flatIdx      int
+	topGap       float32
+	provider     string
+	groupCount   int
+	title        string
+	displayLabel string
+	hint         string
+	window       string
+	brand        kit.ModelBrand
+	optionID     string
+}
+
+type visibleWindow struct {
+	topSpacer    float32
+	bottomSpacer float32
+	rows         []visibleRow
+}
+
+func sameVisibleWindow(a, b visibleWindow) bool {
+	return a.topSpacer == b.topSpacer &&
+		a.bottomSpacer == b.bottomSpacer &&
+		slices.Equal(a.rows, b.rows)
 }
 
 func buildPickerLayout(
@@ -279,6 +160,87 @@ func buildPickerLayout(
 	return out
 }
 
+func buildVisibleWindow(snap pickerSnapshot, popKey string, scrollY, viewH float32) visibleWindow {
+	items := snap.layout.items
+	if len(items) == 0 {
+		return visibleWindow{}
+	}
+	clampedY := min(max(float32(0), snap.layout.totalH-viewH), max(float32(0), scrollY))
+	startIdx, endIdx := visibleRange(items, clampedY, viewH)
+	if startIdx >= endIdx {
+		return visibleWindow{topSpacer: snap.layout.totalH}
+	}
+	first := items[startIdx]
+	topSpacer := max(float32(0), first.top-first.topGap)
+	last := items[endIdx-1]
+	bottomSpacer := max(float32(0), snap.layout.totalH-(last.top+last.height))
+
+	rows := make([]visibleRow, 0, endIdx-startIdx)
+	for i := startIdx; i < endIdx; i++ {
+		item := items[i]
+		switch item.kind {
+		case itemFollowDefault:
+			rows = append(rows, visibleRow{
+				key:       popKey + "-default",
+				kind:      itemFollowDefault,
+				optionIdx: followDefaultOptionIdx,
+				flatIdx:   item.flatIdx,
+				topGap:    item.topGap,
+				title:     snap.followLabel,
+				hint:      snap.followHint,
+			})
+		case itemOrphanSaved:
+			rows = append(rows, visibleRow{
+				key:       popKey + "-saved",
+				kind:      itemOrphanSaved,
+				optionIdx: orphanSelectedIdx,
+				flatIdx:   item.flatIdx,
+				topGap:    item.topGap,
+				title:     snap.selectedID,
+			})
+		case itemSeparator:
+			rows = append(rows, visibleRow{
+				key:    popKey + "-sep",
+				kind:   itemSeparator,
+				topGap: item.topGap,
+			})
+		case itemSectionHead:
+			g := snap.shownGroups[item.groupIdx]
+			rows = append(rows, visibleRow{
+				key:        popKey + "-sec-" + g.provider,
+				kind:       itemSectionHead,
+				topGap:     item.topGap,
+				provider:   g.provider,
+				groupCount: len(g.indices),
+			})
+		case itemModelRow:
+			opt := snap.cat.options[item.optionIdx]
+			title := optionTitle(opt)
+			display := title
+			if snap.cat.clashes[strings.ToLower(title)] && strings.TrimSpace(opt.Provider) != "" {
+				display = title + " · " + strings.TrimSpace(opt.Provider)
+			}
+			rows = append(rows, visibleRow{
+				key:          fmt.Sprintf("%s-row-%d", popKey, item.optionIdx),
+				kind:         itemModelRow,
+				optionIdx:    item.optionIdx,
+				flatIdx:      item.flatIdx,
+				topGap:       item.topGap,
+				title:        title,
+				displayLabel: display,
+				window:       strings.TrimSpace(opt.Window),
+				brand:        snap.cat.brands[item.optionIdx],
+				optionID:     strings.TrimSpace(opt.ID),
+			})
+		}
+	}
+	return visibleWindow{
+		topSpacer:    topSpacer,
+		bottomSpacer: bottomSpacer,
+		rows:         rows,
+	}
+}
+
 func clampActive(active, count int) int {
 	if count <= 0 {
 		return -1
@@ -292,11 +254,12 @@ func clampActive(active, count int) int {
 	return active
 }
 
-func viewportHeight(c *ui.Context, scroll *ui.ScrollState, searchable bool) float32 {
-	if scroll != nil {
-		if b := scroll.Handle.Bounds(c); b.H > 20 {
-			return b.H
+func viewportHeightFromCard(cardH float32, searchable bool) float32 {
+	if cardH > 64 {
+		if searchable {
+			return max(pickerRowHeight, cardH-49)
 		}
+		return max(pickerRowHeight, cardH-14)
 	}
 	if searchable {
 		return pickerMaxHeight - 49
@@ -324,22 +287,21 @@ func visibleRange(items []flatItem, scrollY, viewH float32) (int, int) {
 }
 
 func scrollActiveIntoView(st *State, layout pickerLayout, viewH float32) {
-	if st == nil || !st.Keyed || len(layout.reachable) == 0 {
+	if st == nil || len(layout.reachable) == 0 {
 		return
 	}
 	active := clampActive(st.Active, len(layout.reachable))
 	if active < 0 || active >= len(layout.activeToItem) {
-		st.Keyed = false
 		return
 	}
+	scroll := st.EnsureScroll()
 	item := layout.items[layout.activeToItem[active]]
 	maxScroll := max(float32(0), layout.totalH-viewH)
-	y := min(maxScroll, max(float32(0), st.Scroll.Y))
+	y := min(maxScroll, max(float32(0), ui.Untrack(scroll.Y)))
 	if item.top < y {
 		y = item.top
 	} else if item.top+item.height > y+viewH {
 		y = item.top + item.height - viewH
 	}
-	st.Scroll.Y = min(maxScroll, max(float32(0), y))
-	st.Keyed = false
+	scroll.ScrollTo(0, min(maxScroll, max(float32(0), y)))
 }

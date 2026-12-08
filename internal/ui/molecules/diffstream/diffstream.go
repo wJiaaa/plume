@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
@@ -50,11 +50,11 @@ type FileItemSpec struct {
 	Key          string
 	Path         string
 	Icon         *ui.SVG
-	IconColor    ui.Color
+	IconColor    s.Color
 	Added        int
 	Removed      int
 	StatusBadge  string
-	StatusColor  ui.Color
+	StatusColor  s.Color
 	Deleted      bool
 	Open         bool
 	Indent       float32
@@ -81,48 +81,47 @@ func FormatStatCount(n int) string {
 }
 
 // StatRow 渲染等宽数字对齐的 +Added / −Removed 统计。
-func StatRow(c *ui.Context, p theme.Palette, added, removed int, alignEnd bool) {
+func StatRow(p theme.Palette, added, removed int, alignEnd bool) {
 	if added <= 0 && removed <= 0 {
 		if alignEnd {
-			ui.Box(c).MinWidth(44).Shrink(0)
+			ui.Box().Style(s.MinWidth(44), s.NoShrink(true))
 		}
 		return
 	}
-	row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(5)
+	attrs := []s.Attr{s.NoShrink(true), s.Align(s.Center), s.Gap(5)}
 	if alignEnd {
-		row.MinWidth(44).Justify(ui.End).Gap(6)
+		attrs = append(attrs, s.MinWidth(44), s.Justify(s.End), s.Gap(6))
 	}
-	row.Children(func() {
+	ui.Row().Style(attrs...).Children(func() {
 		if added > 0 {
-			ui.Text(c, "+"+FormatStatCount(added)).Font("monospace").FontSize(12).
-				FontFeatures("tnum").TextColor(p.Ok).SingleLine()
+			ui.Text("+"+FormatStatCount(added)).Style(s.Font("monospace"), s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(p.Ok), s.SingleLine(true))
 		}
 		if removed > 0 {
-			ui.Text(c, "−"+FormatStatCount(removed)).Font("monospace").FontSize(12).
-				FontFeatures("tnum").TextColor(p.Danger).SingleLine()
+			ui.Text("−"+FormatStatCount(removed)).Style(s.Font("monospace"), s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(p.Danger), s.SingleLine(true))
 		}
 	})
 }
 
 // Toolbar 渲染 34px 固定工具栏：文件数、总增删统计、全展/全折、统一/分栏切换（<540px 自动隐藏）、自动换行与尾部扩展槽。
-func Toolbar(c *ui.Context, p theme.Palette, spec ToolbarSpec) {
-	ui.Row(c.Key(spec.Key)).Shrink(0).FillWidth().Height(34).
-		Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).Background(p.Shell).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Text(c, spec.FileCountText).FontSize(12).FontFeatures("tnum").
-			TextColor(p.InkMuted).SingleLine().Shrink(0)
-		StatRow(c, p, spec.TotalAdded, spec.TotalRemoved, false)
+func Toolbar(p theme.Palette, spec ToolbarSpec) {
+	ui.Row().Key(spec.Key).Style(
+		s.NoShrink(true), s.Width(s.Fill), s.Height(34),
+		s.Padding(0, 10, 0, 12), s.Gap(8), s.Align(s.Center),
+		s.Background(p.Shell), s.BorderColor(p.LineSoft), s.BorderWidth(0, 0, 1, 0),
+	).Children(func() {
+		ui.Text(spec.FileCountText).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
+		StatRow(p, spec.TotalAdded, spec.TotalRemoved, false)
 
-		ui.Spacer(c).MinWidth(4)
+		ui.Spacer().Style(s.MinWidth(4))
 
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
 			toggleTip := spec.ExpandAllTip
 			toggleIcon := icons.ChevronsUpDown
 			if spec.AnyExpanded {
 				toggleTip = spec.CollapseAllTip
 				toggleIcon = icons.ChevronsDownUp
 			}
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:        spec.Key + "-toggle-all",
 				Icon:       toggleIcon,
 				Label:      toggleTip,
@@ -135,22 +134,23 @@ func Toolbar(c *ui.Context, p theme.Palette, spec ToolbarSpec) {
 			})
 
 			if spec.CanSplit {
-				sel := 0
+				initSel := 0
 				if spec.Split {
-					sel = 1
+					initSel = 1
 				}
+				selSig := ui.NewSignal(initSel)
 				opts := []form.SegmentedOption{
 					{Label: spec.UnifiedLabel, Tooltip: spec.UnifiedLabel, Icon: icons.Rows3, IconSize: 12.5, IconOnly: true},
 					{Label: spec.SplitLabel, Tooltip: spec.SplitLabel, Icon: icons.Columns, IconSize: 12.5, IconOnly: true},
 				}
-				if form.SegmentedOptions(c, p, spec.Key+"-layout", &sel, opts, true, spec.Reduced) {
+				form.SegmentedOptions(p, spec.Key+"-layout", selSig, opts, true, spec.Reduced, func(idx int) {
 					if spec.OnSplitChange != nil {
-						spec.OnSplitChange(sel == 1)
+						spec.OnSplitChange(idx == 1)
 					}
-				}
+				})
 			}
 
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:        spec.Key + "-wrap",
 				Icon:       icons.WrapText,
 				Label:      spec.WrapTip,
@@ -171,7 +171,7 @@ func Toolbar(c *ui.Context, p theme.Palette, spec ToolbarSpec) {
 }
 
 // FileItem 渲染 32px 吸顶手风琴文件行：展开时贴顶、不透明底、左缘 2px 状态边、悬停复制与扩展动作、右键菜单及正文槽。
-func FileItem(c *ui.Context, p theme.Palette, spec FileItemSpec) {
+func FileItem(p theme.Palette, spec FileItemSpec) {
 	dir, name := splitDisplayPath(spec.Path)
 	indent := spec.Indent
 	if indent <= 0 {
@@ -181,146 +181,140 @@ func FileItem(c *ui.Context, p theme.Palette, spec FileItemSpec) {
 	if spec.Open {
 		borderCol = p.Line
 	}
-	section := ui.Column(c.Key(spec.Key)).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(borderCol)
+	section := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.BorderColor(borderCol), s.BorderWidth(0, 0, 1, 0))
 	section.Children(func() {
 		baseBg := p.Shell
 		if spec.Open {
 			baseBg = p.CodeBg
 		}
-		pin := ui.Box(c.Key(spec.Key + "-pin")).FillWidth().Shrink(0).Background(baseBg)
+		pinAttrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Background(baseBg)}
 		if spec.Open {
-			pin.Sticky().Top(0).ZIndex(10).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft)
+			pinAttrs = append(pinAttrs, s.Position(s.Sticky), s.Top(0), s.ZIndex(10), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft))
 		}
+		pin := ui.Box().Key(spec.Key + "-pin").Style(pinAttrs...)
 		pin.Children(func() {
-			head := ui.Row(c.Key(spec.Key+"-hd")).FillWidth().Height(32).Shrink(0).
-				Padding(0, 12, 0, indent).Gap(6).AlignItems(ui.Center)
-			copiedUntil := ui.Local(head, "copy-until", func() time.Time { return time.Time{} })
-			now := c.Now()
-			copied := now.Before(*copiedUntil)
-			if copied {
-				c.After((*copiedUntil).Sub(now))
-			}
-			hovered := head.Hovered()
-			bg := baseBg
-			if hovered {
-				bg = baseBg.MixOklab(p.Ink, 0.055)
-			}
-			p.Hover(head.Background(bg))
+			hovered := ui.NewSignal(false)
+			copied := ui.NewSignal(false)
 
-			var leftBar ui.Color
+			head := ui.Row().Key(spec.Key+"-hd").Style(
+				s.Width(s.Fill), s.Height(32), s.NoShrink(true),
+				s.Padding(0, 12, 0, indent), s.Gap(6), s.Align(s.Center),
+				s.Background(baseBg),
+				s.Hover(s.Background(baseBg.MixOklab(p.Ink, 0.055))),
+				theme.HoverAttr(p.Animating),
+			)
+			head.OnHover(hovered.Set)
+
 			if spec.Open {
-				leftBar = p.Accent
-			} else if hovered {
-				leftBar = p.Ink.Alpha(0.26)
-			}
-			if leftBar.A > 0 {
 				head.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-					painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, leftBar, 0)
+					painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, p.Accent, 0)
+				})
+			} else {
+				ui.Effect(func() {
+					_ = hovered.Get()
+					head.Repaint()
+				})
+				head.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+					if hovered.Peek() {
+						painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, p.Ink.Alpha(0.26), 0)
+					}
 				})
 			}
-			if spec.OnRightClick != nil && head.RightClicked() {
-				if px, py, ok := head.PointerPosition(); ok {
-					spec.OnRightClick(px, py)
-				} else {
-					b := head.Bounds()
-					spec.OnRightClick(b.X+16, b.Y+b.H)
+
+			onRightPress := func(ev ui.PointerEvent) {
+				if spec.OnRightClick != nil && ev.Kind == ui.PointerPress && ev.Button == 1 {
+					spec.OnRightClick(ev.Window.X, ev.Window.Y)
 				}
 			}
+			if spec.OnRightClick != nil {
+				head.OnPointer(onRightPress)
+			}
 
-			wide := head.Bounds().W == 0 || head.Bounds().W >= WideRowMinWidth
-			showActions := hovered || copied
-			showMeta := wide || !showActions
+			headSize := head.Size()
+			showActions := func() bool { return hovered.Get() || copied.Get() }
+			showMeta := func() bool {
+				w := headSize.Get().Width
+				return w == 0 || w >= WideRowMinWidth || !showActions()
+			}
 
 			head.Children(func() {
 				chev := icons.Chevron
 				if spec.Open {
 					chev = icons.ChevronDown
 				}
-				chevCol := p.InkFaint
-				if hovered || spec.Open {
-					chevCol = p.InkMuted
-				}
-				toggle := ui.ButtonBase(c.Key(spec.Key + "-tg")).Grow(1).MinWidth(0).
-					FillHeight().AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Expanded(spec.Open).Label(spec.Path).Tooltip(spec.Path)
-				if spec.OnRightClick != nil && !head.RightClicked() && toggle.RightClicked() {
-					if px, py, ok := toggle.PointerPosition(); ok {
-						spec.OnRightClick(px, py)
-					} else {
-						b := toggle.Bounds()
-						spec.OnRightClick(b.X+16, b.Y+b.H)
-					}
+				toggle := ui.ButtonBase().Key(spec.Key+"-tg").Style(
+					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				).Expanded(spec.Open).Label(spec.Path).Tooltip(spec.Path)
+				if spec.OnRightClick != nil {
+					toggle.OnPointer(onRightPress)
 				}
 				toggle.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Icon(c, chev).Size(12, 12).TextColor(chevCol).Shrink(0)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+						chevAttrs := []s.Attr{s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(p.InkFaint)}
+						if spec.Open {
+							chevAttrs = append(chevAttrs, s.TextColor(p.InkMuted))
+						} else {
+							chevAttrs = append(chevAttrs, s.When(hovered, s.TextColor(p.InkMuted)))
+						}
+						ui.Icon(chev).Style(chevAttrs...)
 						if spec.Icon != nil {
 							icCol := spec.IconColor
-							if icCol == (ui.Color{}) {
+							if !icCol.IsSet() || icCol.A == 0 {
 								icCol = p.InkMuted
 							}
-							ui.Icon(c, spec.Icon).Size(13, 13).TextColor(icCol).Shrink(0)
+							ui.Icon(spec.Icon).Style(s.Width(13), s.Height(13), s.TextColor(icCol), s.NoShrink(true))
 						}
-						nameCol := p.Ink
+						nameAttrs := []s.Attr{s.FontSize(13), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true)}
 						if spec.Deleted {
-							nameCol = p.InkMuted
+							nameAttrs = append(nameAttrs, s.TextColor(p.InkMuted), s.Strikethrough(true))
 						}
-						nameEl := ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(nameCol).SingleLine().Shrink(0)
-						if spec.Deleted {
-							nameEl.Strikethrough()
-						}
+						ui.Text(name).Style(nameAttrs...)
 						if spec.ShowDir && dir != "" {
-							ui.Text(c, dir).FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+							ui.Text(dir).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						} else {
-							ui.Spacer(c)
+							ui.Spacer()
 						}
 					})
 				})
-				toggle.OnClick(spec.OnToggle)
+				if spec.OnToggle != nil {
+					toggle.OnClick(spec.OnToggle)
+				}
 
-				if showActions {
-					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
+				ui.Show(showActions, func() {
+					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 						if spec.OnCopy != nil {
-							tip, ic := spec.CopyTip, icons.Copy
-							if copied {
-								tip, ic = spec.CopiedTip, icons.Check
-							}
-							action.IconButton(c, p, action.IconSpec{
-								Key:        spec.Key + "-cp",
-								Icon:       ic,
-								Label:      tip,
-								Tooltip:    tip,
-								Size:       22,
-								IconSize:   12,
-								Radius:     p.RBtn,
-								ShrinkZero: true,
-								OnClick: func() {
-									*copiedUntil = c.Now().Add(1500 * time.Millisecond)
-									spec.OnCopy(spec.Path)
-								},
+							action.CopyButton(p, action.CopySpec{
+								Key:      spec.Key + "-cp",
+								Label:    spec.CopyTip,
+								Tooltip:  spec.CopyTip,
+								Text:     spec.Path,
+								Copied:   copied,
+								Size:     22,
+								IconSize: 12,
+								Radius:   p.RBtn,
+								OnWrite:  spec.OnCopy,
 							})
 						}
 						if spec.ExtraActions != nil {
 							spec.ExtraActions()
 						}
 					})
-				}
+				})
 
-				if showMeta {
-					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-						StatRow(c, p, spec.Added, spec.Removed, true)
+				ui.Show(showMeta, func() {
+					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(8)).Children(func() {
+						StatRow(p, spec.Added, spec.Removed, true)
 						if spec.StatusBadge != "" {
 							col := spec.StatusColor
-							if col == (ui.Color{}) {
+							if !col.IsSet() || col.A == 0 {
 								col = p.InkMuted
 							}
-							ui.Box(c).MinWidth(16).Center().Shrink(0).Children(func() {
-								ui.Text(c, spec.StatusBadge).Font("monospace").FontSize(11).FontWeight(600).
-									TextColor(col).SingleLine()
+							ui.Box().Style(s.MinWidth(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+								ui.Text(spec.StatusBadge).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(600), s.TextColor(col), s.SingleLine(true))
 							})
 						}
 					})
-				}
+				})
 			})
 		})
 

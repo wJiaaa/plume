@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -32,17 +33,18 @@ func (s *slideStubSidebarPlugin) HasRailPageSidebar(pageID string) bool {
 	return pageID == s.sidebarPageID
 }
 
-func (s *slideStubSidebarPlugin) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
-	ui.Column(c.Key(req.KeyPrefix+"slide-stub-"+s.sidebarPageID)).Grow(1).FillWidth().Padding(8, 10).Gap(6).Children(func() {
-		ui.Text(c, s.headerText).FontSize(13).TextColor(p.Ink)
-		btn := ui.ButtonBase(c.Key(req.KeyPrefix+"slide-stub-btn-"+s.sidebarPageID)).FillWidth().Height(32).
-			Padding(0, 10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(s.actionLabel)
+func (sb *slideStubSidebarPlugin) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
+	ui.Column().Key(req.KeyPrefix+"slide-stub-"+sb.sidebarPageID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(8, 10), s.Gap(6)).Children(func() {
+		ui.Text(sb.headerText).Style(s.FontSize(13), s.TextColor(p.Ink))
+		btn := ui.ButtonBase().Key(req.KeyPrefix+"slide-stub-btn-"+sb.sidebarPageID).Style(
+			s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+		).Label(sb.actionLabel)
 		btn.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.actionLabel).FontSize(13).TextColor(p.Ink).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text(sb.actionLabel).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
 			})
 		})
-		btn.OnClick(func() { s.clicked++ })
+		btn.OnClick(func() { sb.clicked++ })
 	})
 }
 
@@ -103,16 +105,18 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	return fx
 }
 
-func newPermanentSidebarTester(a *state.App, h *Host, reduced bool, sidebarW float32) *ui.Tester {
+func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool, sidebarW float32) *ui.Tester {
+	t.Helper()
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = reduced
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, sidebarW, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, sidebarW, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 	return tester
 }
@@ -134,8 +138,13 @@ func mustClick(t *testing.T, tester *ui.Tester, label string) {
 }
 
 func stepFrame(tester *ui.Tester, d time.Duration) {
+	if d > 16*time.Millisecond {
+		tester.Advance(d - 16*time.Millisecond)
+		return
+	}
 	if d > 0 {
 		tester.Advance(d)
+		return
 	}
 	tester.Frame()
 }
@@ -177,7 +186,7 @@ func assertRectNear(t *testing.T, label string, got, want ui.Rect, tol float64) 
 func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 24)
-	tester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
 	stepFrame(tester, 300*time.Millisecond)
 
 	m := locales.In("zh-Hans")
@@ -190,10 +199,14 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 
 	// 验证绝对定位面板内的默认会话列表可正常滚轮滚动且可点击。
 	firstSess := mustFind(t, tester, "常规聊天会话 1")
-	tester.Wheel(firstSess.X+firstSess.W/2, firstSess.Y+firstSess.H/2, 0, 120)
+	tester.Wheel(ui.Point{X: firstSess.X + firstSess.W/2, Y: firstSess.Y + firstSess.H/2}, 0, 120, false, 0)
 	stepFrame(tester, 300*time.Millisecond)
-	if fx.app.SidebarScroll.Y <= 0 {
-		t.Fatalf("默认主体内 NativeScroll 应可正常滚动，scrollY=%v", fx.app.SidebarScroll.Y)
+	if fx.app.SidebarScroll == nil || fx.app.SidebarScroll.Y() <= 0 {
+		var sy float32
+		if fx.app.SidebarScroll != nil {
+			sy = fx.app.SidebarScroll.Y()
+		}
+		t.Fatalf("默认主体内 NativeScroll 应可正常滚动，scrollY=%v", sy)
 	}
 	mustClick(t, tester, "常规聊天会话 5")
 	if fx.opened != "s5" {
@@ -264,12 +277,13 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 	}
 	stepFrame(tester, 120*time.Millisecond)
 	assertRectNear(t, "SSH->主页 收敛归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarBodySlideSkipsSameBodyAndTracksNavOrder(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	tester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
 	stepFrame(tester, 300*time.Millisecond)
 
 	m := locales.In("zh-Hans")
@@ -289,12 +303,13 @@ func TestSidebarBodySlideSkipsSameBodyAndTracksNavOrder(t *testing.T) {
 	stepFrame(tester, 55*time.Millisecond)
 	assertNudgedRight(t, "定时任务->SSH 退场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, 2, sidebarSlideExitDist+0.5)
 	assertNudgedLeft(t, "定时任务->SSH 入场 SSH 层", mustFind(t, tester, "SSH 侧栏操作"), newChatRest, 3, sidebarSlideEnterDist+0.5)
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	tester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
 	stepFrame(tester, 300*time.Millisecond)
 
 	m := locales.In("zh-Hans")
@@ -361,12 +376,13 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 	}
 	stepFrame(tester, 120*time.Millisecond)
 	assertRectNear(t, "折返收敛默认面板归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarBodySlideReducedMotionInstantCut(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	tester := newPermanentSidebarTester(fx.app, fx.host, true, sidebarW)
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, true, sidebarW)
 
 	m := locales.In("zh-Hans")
 	newChatRest := mustFind(t, tester, m.MenuNewChat())
@@ -387,6 +403,7 @@ func TestSidebarBodySlideReducedMotionInstantCut(t *testing.T) {
 		t.Fatal("减弱动效切回主页后不应残留 PR 退场层")
 	}
 	assertRectNear(t, "减弱动效切回主页归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
@@ -395,12 +412,13 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
-	permTester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
-	drawerTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		BuildSidebarDrawer(fx.app, fx.host, c, p, 40)
+	permTester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
+	drawerTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(fx.app, fx.host, p, 40)
 	}, 520, 560)
 	drawerTester.SetLocale("zh-Hans")
+	t.Cleanup(func() { drawerTester.SetLocale("") })
 	drawerTester.Frame()
 
 	stepFrame(permTester, 300*time.Millisecond)
@@ -412,6 +430,7 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	// 切换至 PR 页：常驻侧栏先推进至收敛，抽屉按自身独立时钟仍停留在 55ms 双层中段，验证零状态串扰。
 	fx.app.OpenPluginRailPage("pull-requests")
+	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	permTester.Frame()
 	drawerTester.Frame()
 
@@ -436,6 +455,7 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	// 抽屉切回主页（向左切）：验证独立反向轻推与收敛归位。
 	fx.app.LeavePluginRailPage()
+	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	drawerTester.Frame()
 	stepFrame(drawerTester, 55*time.Millisecond)
 	assertNudgedRight(t, "抽屉切回退场 PR 层", mustFind(t, drawerTester, "PR 侧栏操作"), drawerPRDone, 2, sidebarSlideExitDist+0.5)
@@ -447,4 +467,6 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	}
 	stepFrame(drawerTester, 120*time.Millisecond)
 	assertRectNear(t, "抽屉切回收敛默认面板归位", mustFind(t, drawerTester, m.MenuNewChat()), drawerRest, 0.5)
+	assertCleanRailSignals(t, permTester)
+	assertCleanRailSignals(t, drawerTester)
 }

@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	domain "plume/internal/plugin/builtin/scheduled"
 )
@@ -99,17 +100,70 @@ func (p *Plugin) dispatchUI(fn func()) {
 	fn()
 }
 
+func (p *Plugin) ensureUISignals() {
+	if p == nil {
+		return
+	}
+	if p.uiRev == nil {
+		p.uiRev = ui.NewSignal[uint64](0)
+	}
+	if p.overlayRev == nil {
+		p.overlayRev = ui.NewSignal[uint64](0)
+	}
+}
+
+func (p *Plugin) watchUI() uint64 {
+	p.ensureUISignals()
+	v := p.uiRev.Get()
+	if p.app != nil {
+		v ^= p.app.Signals.Watch(kit.DomainPlugins) << 1
+	}
+	return v
+}
+
+func (p *Plugin) watchOverlay() uint64 {
+	p.ensureUISignals()
+	return p.overlayRev.Get()
+}
+
+func (p *Plugin) notifyUI() {
+	if p == nil {
+		return
+	}
+	if p.uiRev != nil {
+		p.uiRev.Set(p.uiRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainPlugins)
+	}
+}
+
+func (p *Plugin) notifyOverlay() {
+	if p == nil {
+		return
+	}
+	if p.overlayRev != nil {
+		p.overlayRev.Set(p.overlayRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainOverlays)
+	}
+}
+
+func (p *Plugin) notifyAllUI() {
+	p.notifyUI()
+	p.notifyOverlay()
+}
+
 func (p *Plugin) requestRepaint() {
 	p.mu.RLock()
 	host := p.host
 	p.mu.RUnlock()
 	if host != nil {
 		host.RequestRepaint()
-		return
 	}
-	if p.app != nil && p.app.RT.HasDispatch() {
-		p.app.RT.Dispatch(func() {})
-	}
+	// 统一经受控调度器 dispatchUI 切回主线程（生产异步期/关停期绝不在后台协程直接触碰 UI 信号）。
+	p.dispatchUI(p.notifyUI)
 }
 
 func (p *Plugin) notifyToast(text string, isError bool) {

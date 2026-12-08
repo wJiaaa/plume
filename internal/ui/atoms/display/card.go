@@ -3,6 +3,7 @@
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -29,7 +30,7 @@ type CardSpec struct {
 }
 
 // Card 渲染带清晰实面与 1px 细腻描边的卡片容器。
-func Card(c *ui.Context, p theme.Palette, spec CardSpec, body func()) ui.Element {
+func Card(p theme.Palette, spec CardSpec, body func()) ui.Element {
 	padY := spec.PadY
 	if padY <= 0 {
 		padY = theme.Space12
@@ -57,15 +58,21 @@ func Card(c *ui.Context, p theme.Palette, spec CardSpec, body func()) ui.Element
 		border = p.LineSoft
 	}
 
-	var col ui.Element
+	col := ui.Column()
 	if spec.Key != "" {
-		col = ui.Column(c.Key(spec.Key))
-	} else {
-		col = ui.Column(c)
+		col.Key(spec.Key)
 	}
-	col.FillWidth().Padding(padY, padX).Gap(gap).Radius(radius).Background(bg).Border(1, border)
+	col.Style(
+		s.Width(s.Fill),
+		s.Padding(padY, padX),
+		s.Gap(gap),
+		s.Radius(radius),
+		s.Background(bg),
+		s.BorderWidth(1),
+		s.BorderColor(border),
+	)
 	if spec.Dividers {
-		col.Dividers(1, p.LineSoft)
+		col.Dividers(s.Rule{Width: 1, Color: p.LineSoft})
 	}
 	if body != nil {
 		col.Children(body)

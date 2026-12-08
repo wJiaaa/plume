@@ -103,7 +103,7 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 
 	// 点击左屏内容区将焦点切到 s1。
 	leftRect := h.app.Composer.Panes.Primary.PaneRect
-	h.tester.ClickAt(leftRect.X+leftRect.W/2, leftRect.Y+80)
+	h.tester.ClickAt(ui.Point{X: leftRect.X + leftRect.W/2, Y: leftRect.Y + 80})
 	if h.app.CurrentID != s1.ID {
 		t.Fatalf("点击左屏后 CurrentID 应切到 %q，实际=%q", s1.ID, h.app.CurrentID)
 	}
@@ -111,7 +111,7 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 
 	// 再点击右屏内容区将焦点切回 s2。
 	rightRect := h.app.Composer.Panes.Secondary.PaneRect
-	h.tester.ClickAt(rightRect.X+rightRect.W/2, rightRect.Y+80)
+	h.tester.ClickAt(ui.Point{X: rightRect.X + rightRect.W/2, Y: rightRect.Y + 80})
 	if h.app.CurrentID != s2.ID {
 		t.Fatalf("点击右屏后 CurrentID 应切到 %q，实际=%q", s2.ID, h.app.CurrentID)
 	}
@@ -154,6 +154,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	// 打开锚定到子窗格的模型菜单并通过界面点击选择「模型 B」。
 	h.app.Overlays.ModelMenuOpen = true
 	h.app.SetAnchorPane(childPane)
+	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("模型 B"); err != nil {
 		t.Fatalf("点击模型菜单中的「模型 B」失败: %v，texts=%q", err, h.tester.Texts())
@@ -176,6 +177,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	// 打开锚定到子窗格的思考强度弹层，向最右端点击切换为最高档。
 	h.app.Overlays.ThinkingMenuOpen = true
 	h.app.SetAnchorPane(childPane)
+	h.app.Signals.Notify()
 	h.settle()
 	var sliderRect ui.Rect
 	for _, info := range h.tester.AccessAll() {
@@ -187,7 +189,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	if sliderRect.W <= 0 {
 		t.Fatalf("未找到思考强度滑杆控件，access=%+v", h.tester.AccessAll())
 	}
-	h.tester.ClickAt(sliderRect.X+sliderRect.W-4, sliderRect.Y+sliderRect.H/2)
+	h.tester.ClickAt(ui.Point{X: sliderRect.X + sliderRect.W - 4, Y: sliderRect.Y + sliderRect.H/2})
 	h.applyUntil("子会话思考档位写入完成", func() bool {
 		got, err := h.store.Get(ctx, childSess.ID)
 		return err == nil && got.ThinkingEffort != string(llm.ThinkingLow) && got.ThinkingEffort != ""

@@ -48,6 +48,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
@@ -128,7 +129,7 @@ type app struct {
 	frameVisibleCodeBlocks map[string]map[string]struct{}
 	pluginRT               atomic.Pointer[pluginruntime.Runtime]
 	mainWin                atomic.Pointer[mygo.Window]
-	buildBackdropLayer     func(c *ui.Context, p theme.Palette, scope string)
+	buildBackdropLayer     func(p theme.Palette, scope string)
 	claimStewardFn         func(pluginID string) error
 	stopStewardFn          func()
 }
@@ -147,7 +148,10 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		OnPrefsWriteErr: func(err error) {
 			message := locales.ErrorPrefsSaveFailed(err.Error())
 			if a != nil && a.RT != nil {
-				a.RT.Dispatch(func() { a.ErrorText = message })
+				a.RT.Dispatch(func() {
+					a.ErrorText = message
+					a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+				})
 			}
 		},
 		InitialConfig: state.RuntimeConfig{
@@ -204,7 +208,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
 	}
 	rt.AlwaysAllow.SetOnChange(func() {
-		rt.Dispatch(func() {})
+		rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays) })
 	})
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.FileChanges = rt.FileChanges
@@ -234,8 +238,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			}
 		})
 		turnhost.InitExtensionsRuntime(&a.App, &a.turnHost, reg)
-		fcStore := rt.FileChanges.Store
-		lifeCtx := rt.LifeCtx
+		fcStore, lifeCtx := rt.FileChanges.Store, rt.LifeCtx
 		rt.Spawn(func() {
 			if lifeCtx != nil && lifeCtx.Err() != nil {
 				return
@@ -294,15 +297,9 @@ func (a *app) close() {
 }
 
 func anthropicModel(gateway magpie.Gateway, modelID string) agent.Model {
-	api := llm.APIFormat(gateway.API)
-	if api == llm.APIOpenAIResponses || api == llm.APIOpenAIChat {
+	if api := llm.APIFormat(gateway.API); api == llm.APIOpenAIResponses || api == llm.APIOpenAIChat {
 		return ops.NewProviderClient(llm.ProviderConfig{
-			ID:      "magpie",
-			Name:    "Magpie",
-			API:     api,
-			BaseURL: gateway.BaseURL,
-			APIKey:  gateway.APIKey,
-			Enabled: true,
+			ID: "magpie", Name: "Magpie", API: api, BaseURL: gateway.BaseURL, APIKey: gateway.APIKey, Enabled: true,
 		}, modelID, llm.DefaultMaxOutputTokens, nil)
 	}
 	// Magpie 的网关替 Chat Completions、Responses、Anthropic Messages 都做翻译，默认走 Messages 协议。
@@ -365,17 +362,32 @@ func (a *app) installedPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
 	return out
 }
 
+func (a *app) scheduleToastFlushEffect(c *ui.Context) {
+	var scheduled bool
+	ui.Effect(func() {
+		a.watchDomains(kit.DomainOverlays)
+		if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 && !scheduled {
+			scheduled = true
+			c.Post(func() {
+				scheduled = false
+				if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 {
+					for _, t := range a.PendingToasts {
+						c.AddToast(t)
+					}
+					a.PendingToasts = a.PendingToasts[:0]
+				}
+			})
+		}
+	})
+}
+
 func installScrollGestureBridge() func() {
 	stopMon := platform.InstallMacScrollPhaseMonitor()
-	restore := anim.SetScrollGestureResolver(func(ev ui.InputEvent) anim.ScrollGestureInfo {
-		m, ok := platform.LookupMacScrollWheelMeta(ev.Time, ev.DX, ev.DY, ev.Precise, ev.Momentum)
-		if !ok {
-			return anim.ScrollGestureInfo{Precise: ev.Precise}
+	restore := anim.SetScrollGestureResolver(func(ev ui.ScrollEvent) anim.ScrollGestureInfo {
+		if m, ok := platform.LookupMacScrollWheelMeta(time.Now(), ev.DX, ev.DY, ev.Precise, ev.Momentum); ok {
+			return anim.ScrollGestureInfo{Known: true, Precise: m.Precise, Phase: anim.ScrollPhase(m.Phase), MomentumPhase: anim.ScrollPhase(m.MomentumPhase), RealTouchGesture: m.RealTouchGesture}
 		}
-		return anim.ScrollGestureInfo{
-			Known: true, Precise: m.Precise, Phase: anim.ScrollPhase(m.Phase),
-			MomentumPhase: anim.ScrollPhase(m.MomentumPhase), RealTouchGesture: m.RealTouchGesture,
-		}
+		return anim.ScrollGestureInfo{Precise: ev.Precise}
 	})
 	return func() { restore(); stopMon() }
 }

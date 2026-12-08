@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -187,4 +189,124 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			t.Fatalf("后台子会话告警不应弹出全局 Toast，got=%+v", subApp.PendingToasts)
 		}
 	})
+}
+
+func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
+	view := &state.SessionView{Id: "s-stream"}
+	reply := &state.ChatMessage{Id: 1}
+	stream := reply.EnsureStream()
+	curReply := reply
+	app := &state.App{
+		CurrentID: "s-stream",
+		Views:     map[string]*state.SessionView{"s-stream": view},
+	}
+	chatSig := app.Signals.Signal(kit.DomainChat)
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:             app,
+		View:            view,
+		CurReply:        &curReply,
+		SessionID:       "s-stream",
+		Update:          func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) { fn() },
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			return &state.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnThinking("step-1")
+	if stream.Thinking.Peek() != "step-1" || stream.Progress.Peek() == 0 {
+		t.Fatalf("OnThinking 应同步流式思考信号: thinking=%q progress=%d", stream.Thinking.Peek(), stream.Progress.Peek())
+	}
+	afterFirstThink := chatSig.Peek()
+	cb.OnThinking(" more")
+	if stream.Thinking.Peek() != "step-1 more" || chatSig.Peek() != afterFirstThink {
+		t.Fatalf("连续思考增量应走 StreamSignals 热路径，不触发无关全聊域重绘: rev=%d->%d", afterFirstThink, chatSig.Peek())
+	}
+
+	cb.OnText("hello")
+	afterFirstWord := chatSig.Peek()
+	if stream.Text.Peek() != "hello" || afterFirstWord <= afterFirstThink {
+		t.Fatalf("首字应同步 StreamSignals 并通知 DomainChat: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstThink, afterFirstWord)
+	}
+	cb.OnText(" world")
+	if stream.Text.Peek() != "hello world" || chatSig.Peek() != afterFirstWord {
+		t.Fatalf("中间文本增量应仅推 StreamSignals: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstWord, chatSig.Peek())
+	}
+
+	cb.OnStepStart(1, 2)
+	if !stream.Done.Peek() || chatSig.Peek() <= afterFirstWord || curReply == reply {
+		t.Fatalf("OnStepStart 应将旧步流式信号置 Done 并切换新步通知 DomainChat: done=%v rev=%d->%d", stream.Done.Peek(), afterFirstWord, chatSig.Peek())
+	}
+}
+
+func TestBackgroundSubagentStreamDeltasDoNotSpamDomainChat(t *testing.T) {
+	parentView := &state.SessionView{Id: "parent-sess"}
+	app := &state.App{
+		CurrentID: "parent-sess",
+		Views:     map[string]*state.SessionView{"parent-sess": parentView},
+	}
+	chatSig := app.Signals.Signal(kit.DomainChat)
+	baseRev := chatSig.Peek()
+
+	type subFixture struct {
+		view  *state.SessionView
+		reply *state.ChatMessage
+		cb    agent.TurnCallbacks
+	}
+	subs := make([]subFixture, 4)
+	for i := range subs {
+		sid := "sub-bg-" + string(rune('1'+i))
+		v := &state.SessionView{Id: sid}
+		r := &state.ChatMessage{Id: 100 + i}
+		cur := r
+		app.Views[sid] = v
+		cb := BuildTurnCallbacks(CallbackDeps{
+			App:             app,
+			View:            v,
+			CurReply:        &cur,
+			SessionID:       sid,
+			Update:          func(fn func()) { fn() },
+			UpdateAndNotify: func(fn func()) { fn() },
+			NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+				return &state.ChatMessage{Mine: mine, Text: text}
+			},
+			MarkWaitingRetries: func(*state.ChatMessage, string) {},
+			RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+			RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+		})
+		subs[i] = subFixture{view: v, reply: r, cb: cb}
+	}
+
+	// 4 个后台不可见子代理（cur.Stream == nil）并发各推 500 思考 + 500 正文 + 200 工具参数 + 200 工具输出（共 5600 次 delta）。
+	for idx := range subs {
+		s := &subs[idx]
+		s.cb.OnToolUseStart("tc-1", "write")
+		for k := 0; k < 500; k++ {
+			s.cb.OnThinking("思")
+		}
+		for k := 0; k < 500; k++ {
+			s.cb.OnText("文")
+		}
+		for k := 0; k < 200; k++ {
+			s.cb.OnToolUseDelta("tc-1", `{"content":"x"}`)
+			s.cb.OnToolOutputDelta("tc-1", "line\n")
+		}
+	}
+
+	notifies := chatSig.Peek() - baseRev
+	// 每个子代理仅 OnToolUseStart(1) + firstThink(1) + firstWord(1) = 3 次，4 个共 12 次；旧代码会狂轰 5600+ 次。
+	if notifies > 16 {
+		t.Fatalf("后台不可见子代理 5600 次流式 delta 绝不可轰炸全局 DomainChat：实际通知 %d 次", notifies)
+	}
+	for idx, s := range subs {
+		if len([]rune(s.reply.Thinking)) != 500 || len([]rune(s.reply.Text)) != 500 {
+			t.Fatalf("子代理 %d 内存内容必须完整无损：think=%d text=%d", idx, len([]rune(s.reply.Thinking)), len([]rune(s.reply.Text)))
+		}
+		if len(s.reply.ToolCalls) != 1 || s.reply.ToolCalls[0].LiveOutput == "" {
+			t.Fatalf("子代理 %d 工具输出应完整保留在内存", idx)
+		}
+	}
 }

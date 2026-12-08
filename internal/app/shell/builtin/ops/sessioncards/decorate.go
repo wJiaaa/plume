@@ -5,6 +5,7 @@ package sessioncards
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -76,10 +77,11 @@ func (p *Plugin) buildApprovalDecoration(
 		HideLeadingStatus: true,
 		HideUpdatedAt:     true,
 		Pill:              pill,
-		TrailingWidget: func(c *ui.Context, _ theme.Palette, _ bool) {
-			ui.Box(c.Key("sc-approval-icon-"+sessionID)).Size(14, 14).Shrink(0).Center().
-				Label(tip).Tooltip(tip).Children(func() {
-				ui.Icon(c, icons.CircleHelp).Size(14, 14).TextColor(iconCol)
+		TrailingWidget: func(_ theme.Palette, _ bool) {
+			ui.Box().Key("sc-approval-icon-"+sessionID).Style(
+				s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+			).Label(tip).Tooltip(tip).Children(func() {
+				ui.Icon(icons.CircleHelp).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
 			})
 		},
 	}

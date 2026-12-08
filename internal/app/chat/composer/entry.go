@@ -27,22 +27,32 @@ func newView(a *state.App, h *Host) *view {
 	return &view{App: a, host: h.orEmpty()}
 }
 
-// paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与锚点句柄视图。
+// paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与元素引用视图。
 type paneComposer struct {
-	cp                                  *pane.ChatPane
-	sid, cwd                            string
-	isLegacy                            bool
-	draft                               *pane.ComposerDraftState
-	ac                                  *pane.ComposerAutocompleteState
-	histCursor                          *int
-	paneHandle, compHandle, inputHandle *ui.Handle
+	app                     *state.App
+	cp                      *pane.ChatPane
+	isLegacy                bool
+	draft                   *pane.ComposerDraftState
+	ac                      *pane.ComposerAutocompleteState
+	histCursor              *int
+	paneEl, compEl, inputEl *ui.Element
 }
 
-func (pc paneComposer) key(c *ui.Context, name string) *ui.Context {
-	if pc.cp != nil {
-		return pc.cp.Key(c, name)
+func (pc paneComposer) sid() string {
+	if pc.cp != nil && pc.cp.SessionID != "" {
+		return pc.cp.SessionID
 	}
-	return c.Key(name)
+	if pc.isLegacy && pc.app != nil {
+		return pc.app.CurrentID
+	}
+	return ""
+}
+
+func (pc paneComposer) cwd() string {
+	if pc.app == nil {
+		return ""
+	}
+	return pc.app.SessionCWD(pc.sid())
 }
 
 func (pc paneComposer) scoped(name string) string {
@@ -56,7 +66,10 @@ func composerColWidth(stageW float32, outer ui.Element) float32 {
 	if stageW > 0 {
 		return stageW
 	}
-	return outer.Bounds().W
+	if outer.Valid() {
+		return outer.Bounds().W
+	}
+	return 0
 }
 
 func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
@@ -66,49 +79,30 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	if cp == nil {
 		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	}
-	sid := cp.SessionID
-	cwd := a.SessionCWD(sid)
 	if a.IsLegacyPrimaryPane(cp) {
-		return paneComposer{
-			cp:          cp,
-			sid:         sid,
-			cwd:         cwd,
-			isLegacy:    true,
-			draft:       &a.Composer.ComposerDraftState,
-			ac:          &a.Composer.Ac,
-			histCursor:  &a.Composer.InputHistoryCursor,
-			paneHandle:  &a.ChatPaneHandle,
-			compHandle:  &a.Composer.ComposerHandle,
-			inputHandle: &a.Composer.InputHandle,
-		}
+		return paneComposer{app: a.App, cp: cp, isLegacy: true, draft: &a.Composer.ComposerDraftState, ac: &a.Composer.Ac, histCursor: &a.Composer.InputHistoryCursor, paneEl: &a.ChatPaneHandle, compEl: &a.Composer.ComposerHandle, inputEl: &a.Composer.InputHandle}
 	}
-	return paneComposer{
-		cp:          cp,
-		sid:         sid,
-		cwd:         cwd,
-		isLegacy:    false,
-		draft:       &cp.Composer.ComposerDraftState,
-		ac:          &cp.Composer.Ac,
-		histCursor:  &cp.Composer.InputHistoryCursor,
-		paneHandle:  &cp.PaneHandle,
-		compHandle:  &cp.Composer.ComposerHandle,
-		inputHandle: &cp.Composer.InputHandle,
-	}
+	return paneComposer{app: a.App, cp: cp, draft: &cp.Composer.ComposerDraftState, ac: &cp.Composer.Ac, histCursor: &cp.Composer.InputHistoryCursor, paneEl: &cp.PaneHandle, compEl: &cp.Composer.ComposerHandle, inputEl: &cp.Composer.InputHandle}
 }
 
 // syncDraftCrossWindow 根据窗格归属执行主窗与独立会话窗的双向草稿同步。
 func (a *view) syncDraftCrossWindow(pc paneComposer) {
-	if pc.sid == "" {
+	sid := pc.sid()
+	if sid == "" {
 		return
 	}
 	if pc.cp.IsPopout() {
 		if a.host.SyncSessionWindowDraft != nil {
-			a.host.SyncSessionWindowDraft(pc.sid)
+			a.host.SyncSessionWindowDraft(sid)
+			a.Signals.Notify(kit.DomainComposer)
 		}
 		return
 	}
 	if a.host.PushDraftToSessionWindow != nil {
-		a.host.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+		a.host.PushDraftToSessionWindow(sid, pc.draft.Input)
+		if sw := a.Panels.SessionWindows[sid]; sw != nil && !sw.Closing {
+			a.Signals.Notify(kit.DomainComposer)
+		}
 	}
 }
 
@@ -140,9 +134,10 @@ func (a *view) hasModelForPane(pc paneComposer) bool {
 }
 
 func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionView, later bool) {
+	sid := pc.sid()
 	if pc.cp.IsPopout() {
 		if a.host.SubmitPopoutComposer != nil {
-			a.host.SubmitPopoutComposer(pc.sid, pc.draft.Input, later, func(s string) {
+			a.host.SubmitPopoutComposer(sid, pc.draft.Input, later, func(s string) {
 				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
 			})
 		}
@@ -167,7 +162,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		return
 	}
 	raw := pc.draft.Input
-	if strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 {
+	if (strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0) || pc.draft.HasLoadingAttachments() {
 		return
 	}
 	clearDraft := func() {
@@ -177,11 +172,12 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		pc.draft.QuoteChips.Reset()
 		pc.ac.Open, pc.ac.Items, pc.ac.SlashWasActive = false, nil, false
 		*pc.histCursor, pc.draft.InputHistoryBackup = -1, ""
+		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}
 	// 仅在命中并成功执行已注册插件斜杠或 $ 命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Plugins != nil {
-		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest)) ||
-			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, pc.sid, inv.Name, inv.Rest)) {
+		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(sid, inv.Name, inv.Rest)) ||
+			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, sid, inv.Name, inv.Rest)) {
 			clearDraft()
 			return
 		}
@@ -190,8 +186,8 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		return
 	}
 	hasModel := len(a.Models) > 0
-	if !hasModel && pc.sid != "" {
-		_, hasModel = modelmenu.ModelForSession(a.App, a.host.ModelMenu, pc.sid)
+	if !hasModel && sid != "" {
+		_, hasModel = modelmenu.ModelForSession(a.App, a.host.ModelMenu, sid)
 	}
 	if !hasModel || (pc.cp.Child.SteerMode && targetView.Cancel == nil) {
 		return
@@ -224,22 +220,22 @@ func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig stat
 	return v.buildAutocompleteItemsFor(v.composerBinding(a.ActivePane()), m, trig, now)
 }
 
-func BuildComposer(a *state.App, h *Host, c *ui.Context, p theme.Palette, centered bool) {
-	newView(a, h).buildComposerFor(c, p, centered, a.ActivePane())
+func BuildComposer(a *state.App, h *Host, p theme.Palette, centered bool) {
+	newView(a, h).buildComposerFor(p, centered, a.ActivePane())
 }
 
 // BuildComposerFor 为指定 ChatPane 渲染会话与键隔离的底部输入框卡片（含插件扩展槽与子窗格精简）。
-func BuildComposerFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(c, p, false, cp)
+func BuildComposerFor(a *state.App, h *Host, p theme.Palette, cp *pane.ChatPane) {
+	newView(a, h).buildComposerFor(p, false, cp)
 }
 
 // BuildComposerCenteredFor 为指定 ChatPane 渲染居中欢迎页或底部停靠形态的输入框卡片。
-func BuildComposerCenteredFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, centered bool, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(c, p, centered, cp)
+func BuildComposerCenteredFor(a *state.App, h *Host, p theme.Palette, centered bool, cp *pane.ChatPane) {
+	newView(a, h).buildComposerFor(p, centered, cp)
 }
 
-func BuildComposerAutocompletePopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	newView(a, h).buildComposerAutocompletePopover(c, p)
+func BuildComposerAutocompletePopover(a *state.App, h *Host, p theme.Palette) {
+	newView(a, h).buildComposerAutocompletePopover(p)
 }
 
 func CaptureComposerExpandSnapshot(a *state.App, raw string) (ComposerExpandSnapshot, bool) {
@@ -296,13 +292,14 @@ func FinishAsyncComposerSend(a *state.App, h *Host, originAc *state.ComposerAuto
 	newView(a, h).finishAsyncComposerSend(originAc, extKey, targetID, targetView, initialInput, atts, qs, later, res)
 }
 
-func HandleAutocompleteTextKey(a *state.App, h *Host, key ui.TextKey) bool {
-	return newView(a, h).handleAutocompleteTextKey(key)
+// HandleAutocompleteKey 处理主输入框激活时的自动补全键盘导航与确认事件。
+func HandleAutocompleteKey(a *state.App, h *Host, key ui.Key, mods ui.Modifiers) bool {
+	return newView(a, h).handleAutocompleteKeyFor(newView(a, h).composerBinding(a.ActivePane()), key, mods)
 }
 
 // ApplyAutocompleteFromClick 将点击选中的自动补全项应用到输入框或直接执行内置命令。
-func ApplyAutocompleteFromClick(a *state.App, h *Host, c *ui.Context, item state.AcItem) {
-	newView(a, h).applyAutocompleteFromClick(c, item)
+func ApplyAutocompleteFromClick(a *state.App, h *Host, item state.AcItem) {
+	newView(a, h).applyAutocompleteFromClick(item)
 }
 
 // ActiveCommandArgHint 返回当前输入斜杠命令的参数提示（名称、提示文案与是否命中）。
@@ -335,18 +332,18 @@ func AttachPendingAttachmentsFor(a *state.App, h *Host, cp *pane.ChatPane, added
 }
 
 // OpenSentAttachmentTarget 执行已发消息内联附件芯片的左键打开或预览动作（默认当前会话工作区）。
-func OpenSentAttachmentTarget(a *state.App, h *Host, c *ui.Context, target kit.SentAttachment, onPreviewImage func()) {
-	newView(a, h).openSentAttachmentTargetFor(c, a.CurrentID, target, onPreviewImage)
+func OpenSentAttachmentTarget(a *state.App, h *Host, target kit.SentAttachment, onPreviewImage func()) {
+	newView(a, h).openSentAttachmentTargetFor(a.CurrentID, target, onPreviewImage)
 }
 
 // OpenSentAttachmentTargetFor 执行指定会话已发消息内联附件芯片的左键打开或预览动作。
-func OpenSentAttachmentTargetFor(a *state.App, h *Host, c *ui.Context, sessionID string, target kit.SentAttachment, onPreviewImage func()) {
-	newView(a, h).openSentAttachmentTargetFor(c, sessionID, target, onPreviewImage)
+func OpenSentAttachmentTargetFor(a *state.App, h *Host, sessionID string, target kit.SentAttachment, onPreviewImage func()) {
+	newView(a, h).openSentAttachmentTargetFor(sessionID, target, onPreviewImage)
 }
 
 // BuildSentAttachmentContextMenu 构建已发消息附件芯片的只读右键菜单（与输入框同源，无剪切/移除项）。
-func BuildSentAttachmentContextMenu(a *state.App, h *Host, c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
-	newView(a, h).buildSentAttachmentContextMenu(c, target, onPreviewImage, nil, menu)
+func BuildSentAttachmentContextMenu(a *state.App, h *Host, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
+	newView(a, h).buildSentAttachmentContextMenu(target, onPreviewImage, nil, menu)
 }
 
 func (a *view) isPathInWorkspaceFor(sid, target string) bool {

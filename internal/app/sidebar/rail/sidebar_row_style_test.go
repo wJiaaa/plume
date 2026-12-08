@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -55,9 +56,9 @@ func (p *stubRowStylePlugin) DecorateSidebarRow(req stateplugins.SidebarRowStyle
 				BorderColor: pal.Accent.Alpha(0.48),
 				Mono:        true,
 			},
-			TrailingWidget: func(c *ui.Context, _ theme.Palette, _ bool) {
+			TrailingWidget: func(_ theme.Palette, _ bool) {
 				p.trailingHits++
-				ui.Box(c.Key("test-trailing-"+req.SessionID)).Size(14, 14).Shrink(0)
+				ui.Box().Key("test-trailing-"+req.SessionID).Style(s.Width(14), s.Height(14), s.NoShrink(true))
 			},
 			RefreshAfter: time.Second,
 		}
@@ -122,12 +123,13 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		{Summary: a.Sessions[2]},
 	}
 	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(280).Height(320).Padding(8).Children(func() {
-			BuildSessionTreeNodes(a, h, c, "sess-", "", nodes, []string{"s-run", "s-done", "s-idle"}, false, now, pal)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(280), s.Height(320), s.Padding(8)).Children(func() {
+			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-run", "s-done", "s-idle"}, false, now, pal)
 		})
 	}, 320, 360)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 运行中与已完成行渲染插件计时胶囊及尾部组件，普通空闲行保留相对时间。
@@ -143,12 +145,12 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到运行中任务行")
 	}
-	tester.Move(runRect.X+runRect.W/2, runRect.Y+runRect.H/2)
+	tester.MoveTo(ui.Point{X: runRect.X + runRect.W/2, Y: runRect.Y + runRect.H/2})
 	tester.Frame()
 	if tester.HasText("00:45") {
 		t.Fatalf("悬停展示三按钮时应隐藏运行胶囊避免叠字，实际文本=%q", tester.Texts())
 	}
-	tester.Move(310, 350)
+	tester.MoveTo(ui.Point{X: 310, Y: 350})
 	tester.Frame()
 	if !tester.HasText("00:45") {
 		t.Fatalf("移开悬停后应恢复显示运行胶囊 00:45，实际文本=%q", tester.Texts())
@@ -158,8 +160,10 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 	if err := reg.SetEnabled("plume.test-row-style", false, nil); err != nil {
 		t.Fatalf("停用插件失败: %v", err)
 	}
+	a.Signals.Notify(kit.DomainPlugins)
 	tester.Frame()
 	if tester.HasText("00:45") || tester.HasText("02:27") {
 		t.Fatalf("热停用后不应再渲染插件胶囊，实际文本=%q", tester.Texts())
 	}
+	assertCleanRailSignals(t, tester)
 }

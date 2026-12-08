@@ -16,11 +16,21 @@ type sideMessages struct {
 	en bool
 }
 
-func msgFor(c *ui.Context, m locales.Messages) sideMessages {
-	if c != nil {
-		if loc := strings.TrimSpace(c.Locale()); loc != "" {
-			return sideMessages{en: strings.HasPrefix(strings.ToLower(loc), "en")}
-		}
+func currentUIContext() (ctx *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func currentUILocale() string {
+	if c := currentUIContext(); c != nil {
+		return strings.TrimSpace(c.Locale())
+	}
+	return ""
+}
+
+func msgFor(m locales.Messages) sideMessages {
+	if loc := currentUILocale(); loc != "" {
+		return sideMessages{en: strings.HasPrefix(strings.ToLower(loc), "en")}
 	}
 	return msgFromLocale(m)
 }

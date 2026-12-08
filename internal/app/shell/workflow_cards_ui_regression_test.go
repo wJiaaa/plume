@@ -46,6 +46,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	}
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
+	h.app.Signals.Notify()
 	h.settle()
 
 	texts := h.tester.Texts()
@@ -68,6 +69,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 		t.Fatalf("关闭第一张卡不得误藏第二张卡，画面=%q", h.tester.Texts())
 	}
 	h.app.RT.WaitTurns()
+	h.app.RT.FlushDB()
 	ctxRec, err := h.app.RT.Store.Context(context.Background(), sess.ID)
 	if err != nil {
 		t.Fatalf("load context: %v", err)
@@ -83,6 +85,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	}
 	h.settle()
 	h.app.RT.WaitTurns()
+	h.app.RT.FlushDB()
 	ctxRec, err = h.app.RT.Store.Context(context.Background(), sess.ID)
 	if err != nil || ctxRec.DismissedChoiceCard == firstKey || !slices.Contains(h.tester.Texts(), "卡二：") {
 		t.Fatalf("第二张卡关闭失败或未累积写入: ctxRec=%+v err=%v", ctxRec, err)
@@ -97,7 +100,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	// 验证会话正在加载等不可发送状态下点击选择卡报错并记录 ChoiceError。
 	view.Loading = true
 	cardKey := sess.ID + ":seq:1:idx:9"
-	turnhost.SendChoiceCardMessage(&h.app.App, &h.app.turnHost, nil, cardKey, "重试发送")
+	turnhost.SendChoiceCardMessage(&h.app.App, &h.app.turnHost, cardKey, "重试发送")
 	if h.app.AgentRuntime.Workflow.ChoiceError[cardKey] == "" {
 		t.Fatalf("会话加载中发送选择卡应写入 ChoiceError 提示")
 	}
@@ -106,7 +109,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	// 对齐 Electron：会话运行中点击选择卡可正常排队发送（入队后不写入 ChoiceError）。
 	view.Cancel = func() {}
 	runCardKey := sess.ID + ":seq:1:idx:10"
-	turnhost.SendChoiceCardMessage(&h.app.App, &h.app.turnHost, nil, runCardKey, "排队发送")
+	turnhost.SendChoiceCardMessage(&h.app.App, &h.app.turnHost, runCardKey, "排队发送")
 	if h.app.AgentRuntime.Workflow.ChoiceError[runCardKey] != "" {
 		t.Fatalf("会话运行中发送选择卡应允许入队而非报错，err=%q", h.app.AgentRuntime.Workflow.ChoiceError[runCardKey])
 	}
@@ -154,6 +157,7 @@ func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 会话隔离检查：s1 有问答卡，s2 无待响应请求。
@@ -168,7 +172,7 @@ func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	}
 
 	// 聚焦主输入框后按 1 和 Esc，问答卡不得抢吞快捷键或意外跳过。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦主输入框失败: %v", err)
 	}
 	h.tester.Type("1")
@@ -200,6 +204,7 @@ func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h.app.Sessions = []session.Summary{sess}
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 	h.app.CurrentID = sess.ID
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. BuildHumanRequester 收到 HumanKindPlan 时应自动展开右侧计划面板，并在 ctx 取消后自动清理。
@@ -312,7 +317,7 @@ func TestWave4ReviewPanelRefreshAfterUndo(t *testing.T) {
 	}
 	f := revTab.Review.Summary.Files[0]
 	turnhost.RequestDeliveryUndo(&h.app.App, view.Id, cwd, revTab.Review.TurnKey, f.DisplayPath, f.ChangeIDs)
-	turnhost.ExecuteDeliveryUndo(&h.app.App, &h.app.turnHost, nil)
+	turnhost.ExecuteDeliveryUndo(&h.app.App, &h.app.turnHost)
 	h.applyUntil("撤销并异步刷新审核面板", func() bool {
 		raw, err := os.ReadFile(absPath)
 		if err != nil || string(raw) != "package src\nconst V = 1\n" {
@@ -343,6 +348,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	h.app.Prefs.ShowThinking = true
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
+	h.app.Signals.Notify()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "思考选项A") {
 		t.Fatalf("思考过程块内的 choices 不应渲染成交互选择卡按钮，画面=%q", h.tester.Texts())
@@ -386,6 +392,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 		PlanPayload: &statewf.PlanPayload{Title: "防误批计划", Plan: "## Goal\n测试"},
 		ExpiresAt:   time.Now().Add(30 * time.Minute),
 	})
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
@@ -415,6 +422,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
 	h.app.Overlays.ModelMenuOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.Key1)
 	h.tester.Key(0, ui.KeyEnter)
@@ -425,6 +433,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	default:
 	}
 	h.app.Overlays.ModelMenuOpen = false
+	h.app.Signals.Notify()
 
 	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。
 	h.settle()
@@ -463,7 +472,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 		},
 	}
 	h.app.Panels.PanelWindows = append(h.app.Panels.PanelWindows, otherPop)
-	h.app.turnHost.OpenPlanPanel(nil, sess.ID, "", "会话B新计划", "", "## B")
+	h.app.turnHost.OpenPlanPanel(sess.ID, "", "会话B新计划", "", "## B")
 	if otherPop.Tab.Plan.Title != "会话A旧计划" {
 		t.Fatalf("打开当前会话计划不得跨会话覆写其他会话的独立计划窗：actual=%+v", otherPop.Tab.Plan)
 	}
@@ -527,7 +536,7 @@ func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	}}
 	h.app.Composer.AttachmentChips.Inserted = map[string]bool{"att-stale-old": true}
 
-	h.app.turns.EditQueueItem(nil, view, view.Queue[0].ID)
+	h.app.turns.EditQueueItem(view, view.Queue[0].ID)
 	h.settle()
 
 	if strings.Contains(h.app.Composer.Input, "// 附件：") || !strings.Contains(h.app.Composer.Input, "请处理") {

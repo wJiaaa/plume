@@ -2,70 +2,85 @@
 package market
 
 import (
-	"fmt"
-	"strings"
-
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 // BuildTabFilterBar 按当前一级分类提取货架名并根据视口宽度自适应计算内联货架数后渲染筛选条。
-func BuildTabFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel string) {
+func BuildTabFilterBar(p theme.Palette, st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel string) {
 	if st == nil {
 		return
 	}
-	BuildTabFilterBarFor(c, p, st, stateext.NormalizeHubTab(st.ActiveTab), true, installedLabel, allLabel, moreLabel, otherLabel)
+	sig, _ := AcquireHubSignals(st)
+	ui.Dynamic(func() {
+		tab := sig.ActiveTab.Get()
+		buildTabFilterBarDynamic(p, st, sig, tab, true, installedLabel, allLabel, moreLabel, otherLabel)
+	})
 }
 
 // BuildTabFilterBarFor 为指定一级分类渲染筛选条；interactive 为 false（滑轨退场层）时跳过共享句柄绑定与弹层渲染。
-func BuildTabFilterBarFor(c *ui.Context, p theme.Palette, st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel string) {
+func BuildTabFilterBarFor(p theme.Palette, st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel string) {
 	if st == nil {
 		return
 	}
-	tab = stateext.NormalizeHubTab(tab)
+	sig, _ := AcquireHubSignals(st)
+	normTab := stateext.NormalizeHubTab(tab)
+	ui.Dynamic(func() {
+		buildTabFilterBarDynamic(p, st, sig, normTab, interactive, installedLabel, allLabel, moreLabel, otherLabel)
+	})
+}
+
+func buildTabFilterBarDynamic(
+	p theme.Palette, st *stateext.HubState, sig *HubSignals, tab stateext.HubTab, interactive bool,
+	installedLabel, allLabel, moreLabel, otherLabel string,
+) {
+	vw := sig.ViewWidth.Get()
+	_ = sig.Rev.Get()
 	kind := coremarket.KindPlugin
-	if tab == stateext.TabSkills {
+	switch stateext.NormalizeHubTab(tab) {
+	case stateext.TabSkills:
 		kind = coremarket.KindSkill
-	} else if tab == stateext.TabConnectors {
+	case stateext.TabConnectors:
 		kind = coremarket.KindConnector
 	}
 	shelves := coremarket.Shelves(coremarket.EntriesByKind(st.Market.Catalog.Entries, kind))
 	names := make([]string, 0, len(shelves))
-	for _, s := range shelves {
-		names = append(names, s.Category)
+	for _, sh := range shelves {
+		names = append(names, sh.Category)
 	}
 	maxInline := 5
-	if st.Market.LastWidth > 0 && st.Market.LastWidth < 760 {
+	if vw > 0 && vw < 760 {
 		maxInline = 2
-	} else if st.Market.LastWidth > 0 && st.Market.LastWidth < 960 {
+	} else if vw > 0 && vw < 960 {
 		maxInline = 4
 	}
-	buildFilterBar(c, p, st, tab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline, interactive)
+	buildFilterBarWithSignals(p, st, sig, tab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline, interactive)
 }
 
 // BuildFilterBar 渲染单行筛选条：「已安装」（Blocks 图标）｜「全部分类」（LayoutGrid 图标）+ 货架签（超出收进「更多」）。
 func BuildFilterBar(
-	c *ui.Context, p theme.Palette, st *stateext.HubState, tab stateext.HubTab,
+	p theme.Palette, st *stateext.HubState, tab stateext.HubTab,
 	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int,
-) {
-	buildFilterBar(c, p, st, tab, shelves, installedLabel, allLabel, moreLabel, otherLabel, maxInline, true)
-}
-
-func buildFilterBar(
-	c *ui.Context, p theme.Palette, st *stateext.HubState, tab stateext.HubTab,
-	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int, interactive bool,
 ) {
 	if st == nil {
 		return
 	}
-	cur := st.Market.FilterFor(tab)
+	sig, _ := AcquireHubSignals(st)
+	buildFilterBarWithSignals(p, st, sig, tab, shelves, installedLabel, allLabel, moreLabel, otherLabel, maxInline, true)
+}
+
+func buildFilterBarWithSignals(
+	p theme.Palette, st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
+	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int, interactive bool,
+) {
+	filterSig := sig.FilterSignal(tab)
 	shown := shelves
 	if len(shown) <= 1 {
 		shown = nil
@@ -86,96 +101,149 @@ func buildFilterBar(
 		return cat
 	}
 
-	ui.Row(c.Key("market-filters-" + string(tab))).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-		buildFilterChip(c, p, "market-f-installed-"+string(tab), installedLabel, icons.Blocks, cur == stateext.FilterInstalled, func() {
-			st.Market.ToggleFilter(tab, stateext.FilterInstalled)
-		})
-		ui.Box(c).Width(1).Height(16).Background(p.Line).Margin(0, theme.Space6).Shrink(0)
-		buildFilterChip(c, p, "market-f-all-"+string(tab), allLabel, icons.LayoutGrid, cur == stateext.FilterAll, func() {
-			st.Market.SetFilter(tab, stateext.FilterAll)
-		})
+	ui.Row().Key("market-filters-"+string(tab)).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4)).Children(func() {
+		buildFilterChip(p, "market-f-installed-"+string(tab), installedLabel, icons.Blocks,
+			func() bool { return filterSig.Get() == stateext.FilterInstalled },
+			func() {
+				if interactive {
+					st.Market.ToggleFilter(tab, stateext.FilterInstalled)
+					sig.SyncFromState()
+				}
+			},
+		)
+		ui.Box().Style(style.Width(1), style.Height(16), style.Background(p.Line), style.Margin(0, theme.Space6), style.NoShrink(true))
+		buildFilterChip(p, "market-f-all-"+string(tab), allLabel, icons.LayoutGrid,
+			func() bool { return filterSig.Get() == stateext.FilterAll },
+			func() {
+				if interactive {
+					st.Market.SetFilter(tab, stateext.FilterAll)
+					sig.SyncFromState()
+				}
+			},
+		)
 		for _, cat := range visible {
 			shelf := cat
-			buildFilterChip(c, p, "market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), shelfIconFor(shelf), cur == shelf, func() {
-				st.Market.ToggleFilter(tab, shelf)
-			})
+			buildFilterChip(p, "market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), shelfIconFor(shelf),
+				func() bool { return filterSig.Get() == shelf },
+				func() {
+					if interactive {
+						st.Market.ToggleFilter(tab, shelf)
+						sig.SyncFromState()
+					}
+				},
+			)
 		}
 		if len(overflow) > 0 {
-			moreText := moreLabel
-			moreIcon := icons.MoreHorizontal
-			moreActive := false
-			for _, cat := range overflow {
-				if cur == cat {
-					moreText = nameOf(cat)
-					moreIcon = shelfIconFor(cat)
-					moreActive = true
-					break
-				}
-			}
-			btn := ui.ButtonBase(c.Key("market-f-more-"+string(tab))).
-				Height(theme.HeightForm).Padding(0, 14).Radius(16).
-				Cursor(ui.CursorPointer).Label(moreText)
-			if interactive {
-				btn.Bind(&st.Market.MoreShelvesAnchor)
-			}
-			bg, fg, icFg, weight := ui.Transparent, p.InkMuted, p.Icon, theme.WeightRegular
-			if moreActive {
-				bg, fg, icFg, weight = p.CardHover, p.Ink, p.Ink, theme.WeightMedium
-			} else if interactive && btn.Hovered() {
-				bg, fg, icFg = p.CardHover.Alpha(0.6), p.Ink, p.Ink
-			}
-			p.Hover(btn.Background(bg))
-			if interactive {
-				btn.OnClick(func() { st.Market.ToggleMenu("more-shelves") })
-			}
-			moreHov := interactive && (btn.Hovered() || st.Market.OpenMenu == "more-shelves")
-			btn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					action.AnimatedIcon(c, "market-f-more-ico-"+string(tab), moreIcon, 15, icFg, moreHov, p.Reduced)
-					ui.Text(c, moreText).FontSize(marketFontLabel).FontWeight(weight).TextColor(fg).SingleLine()
-					action.AnimatedIcon(c, "market-f-more-chev-"+string(tab), icons.ChevronDown, 13, p.IconMuted, moreHov, p.Reduced)
-				})
-			})
-			if interactive && st.Market.OpenMenu == "more-shelves" {
-				overlay.Popover(c, p, overlay.PopoverSpec{
-					Key: "market-more-shelves-pop", AnchorHandle: st.Market.MoreShelvesAnchor,
-					Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-					Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
-					HandleEscape: true, OnClose: st.Market.CloseMenu,
-					Body: func(_ ui.Element) {
-						for _, cat := range overflow {
-							shelf := cat
-							overlay.MenuItem(c, p, overlay.MenuItemSpec{
-								Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf), Selected: cur == shelf,
-								OnClick: func() {
-									st.Market.ToggleFilter(tab, shelf)
-								},
-							})
-						}
-					},
-				})
-			}
+			buildOverflowShelvesButton(p, st, sig, tab, filterSig, overflow, moreLabel, nameOf, interactive)
 		}
 	})
 }
 
-func buildFilterChip(c *ui.Context, p theme.Palette, key, label string, icon *ui.SVG, active bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightForm).Padding(0, 14).
-		Radius(16).Cursor(ui.CursorPointer).Label(label)
-	bg, fg, icFg, weight := ui.Transparent, p.InkMuted, p.Icon, theme.WeightRegular
-	if active {
-		bg, fg, icFg, weight = p.CardHover, p.Ink, p.Ink, theme.WeightMedium
-	} else if btn.Hovered() {
-		bg, fg, icFg = p.CardHover.Alpha(0.6), p.Ink, p.Ink
+func buildOverflowShelvesButton(
+	p theme.Palette, st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
+	filterSig *ui.Signal[string], overflow []string, moreLabel string, nameOf func(string) string, interactive bool,
+) {
+	activeCat := func() (string, bool) {
+		cur := filterSig.Get()
+		for _, cat := range overflow {
+			if cur == cat {
+				return cat, true
+			}
+		}
+		return "", false
 	}
-	p.Hover(btn.Background(bg))
+	moreActiveFn := func() bool { _, ok := activeCat(); return ok }
+	hoveredSig := ui.NewSignal(false)
+	moreHovFn := func() bool { return interactive && (hoveredSig.Get() || sig.OpenMenu.Get() == "more-shelves") }
+
+	btn := ui.ButtonBase().Key("market-f-more-"+string(tab)).Group().Style(
+		style.Height(theme.HeightForm), style.Padding(0, 14), style.Radius(16),
+		style.Cursor(style.CursorPointer), style.Background(style.Transparent),
+		style.Hover(style.Background(p.CardHover.Alpha(0.6))),
+		style.When(moreActiveFn, style.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Label(moreLabel)
+	if interactive {
+		btn.Ref(&st.Market.MoreShelvesAnchor)
+		btn.OnHover(hoveredSig.Set)
+		btn.OnClick(func() { st.Market.ToggleMenu("more-shelves"); sig.SyncFromState() })
+	}
+	btn.Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
+			ui.Dynamic(func() {
+				cat, active := activeCat()
+				moreText, moreIcon := moreLabel, icons.MoreHorizontal
+				if active {
+					moreText, moreIcon = nameOf(cat), shelfIconFor(cat)
+				}
+				ui.Box().Style(
+					style.TextColor(p.Icon), style.GroupHover(style.TextColor(p.Ink)),
+					style.When(active, style.TextColor(p.Ink)),
+				).Children(func() {
+					action.AnimatedIcon("market-f-more-ico-"+string(tab), moreIcon, 15, style.Color{}, moreHovFn, p.Reduced)
+				})
+				weight := theme.WeightRegular
+				if active {
+					weight = theme.WeightMedium
+				}
+				ui.Text(moreText).Style(
+					style.FontSize(marketFontLabel), style.FontWeight(style.Weight(weight)),
+					style.TextColor(p.InkMuted), style.GroupHover(style.TextColor(p.Ink)),
+					style.When(active, style.TextColor(p.Ink)), style.SingleLine(true),
+				)
+				action.AnimatedIcon("market-f-more-chev-"+string(tab), icons.ChevronDown, 13, p.IconMuted, moreHovFn, p.Reduced)
+			})
+		})
+	})
+
+	if !interactive {
+		return
+	}
+	ui.Show(func() bool { return sig.OpenMenu.Get() == "more-shelves" }, func() {
+		cur := filterSig.Peek()
+		overlay.Popover(p, overlay.PopoverSpec{
+			Key: "market-more-shelves-pop", Anchor: st.Market.MoreShelvesAnchor,
+			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
+			Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
+			HandleEscape: true, OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
+			Body: func(_ ui.Element) {
+				for _, cat := range overflow {
+					shelf := cat
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf), Selected: cur == shelf,
+						OnClick: func() { st.Market.ToggleFilter(tab, shelf); sig.SyncFromState() },
+					})
+				}
+			},
+		})
+	})
+}
+
+func buildFilterChip(p theme.Palette, key, label string, icon *ui.SVG, activeFn func() bool, onClick func()) {
+	btn := ui.ButtonBase().Key(key).Group().Style(
+		style.Height(theme.HeightForm), style.Padding(0, 14), style.Radius(16),
+		style.Cursor(style.CursorPointer), style.Background(style.Transparent),
+		style.Hover(style.Background(p.CardHover.Alpha(0.6))),
+		style.When(activeFn, style.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Label(label)
 	btn.OnClick(onClick)
 	btn.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
 			if icon != nil {
-				action.AnimatedIcon(c, key+"-ico", icon, 15, icFg, btn.Hovered(), p.Reduced)
+				ui.Box().Style(
+					style.TextColor(p.Icon), style.GroupHover(style.TextColor(p.Ink)),
+					style.When(activeFn, style.TextColor(p.Ink)),
+				).Children(func() {
+					action.AnimatedIconGroup(key+"-ico", icon, 15, style.Color{}, p.Reduced)
+				})
 			}
-			ui.Text(c, label).FontSize(marketFontLabel).FontWeight(weight).TextColor(fg).SingleLine()
+			ui.Text(label).Style(
+				style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightRegular)),
+				style.TextColor(p.InkMuted), style.GroupHover(style.TextColor(p.Ink)),
+				style.When(activeFn, style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(p.Ink)),
+				style.SingleLine(true),
+			)
 		})
 	})
 }
@@ -224,149 +292,4 @@ func shelfIconFor(name string) *ui.SVG {
 	default:
 		return icons.Shapes
 	}
-}
-
-func buildDetailStewardSection(c *ui.Context, p theme.Palette, st *stateext.HubState, entry coremarket.Entry, installed bool, cb DetailCallbacks) {
-	isCurrent := cb.StewardActivePluginID != "" && cb.StewardActivePluginID == entry.ID
-	otherActive := cb.StewardActivePluginID != "" && !isCurrent
-	statusText, statusTone := "未开启", display.BadgeNeutral
-	if isCurrent {
-		statusText, statusTone = "当前代管中", display.BadgeWarning
-	} else if otherActive {
-		holder := cb.StewardDisplayName
-		if holder == "" {
-			holder = cb.StewardActivePluginID
-		}
-		statusText, statusTone = "由 "+holder+" 代管", display.BadgeInfo
-	}
-	disabled := (!installed && !isCurrent) || (!isCurrent && cb.OnClaimSteward == nil) || (isCurrent && cb.OnStopSteward == nil)
-
-	ui.Row(c.Key("market-detail-steward")).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space12).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icons.ShieldAlert).Size(18, 18).TextColor(p.Warning).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, "独占代管会话（Steward）").FontSize(marketFontLabel).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-				display.Badge(c, p, display.BadgeSpec{Key: "market-detail-steward-status", Text: statusText, Tone: statusTone, Dot: true})
-			})
-			ui.Text(c, "安全边界：代管插件发起的转话一律标注为「来源未核实」，且代管期间永久禁用「以后不再问」永久授权；全局仅允许一个插件独占代管。").
-				FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
-			if !installed && !isCurrent {
-				ui.Text(c, "请先安装该插件后再开启独占代管授权。").FontSize(theme.FontCaption).TextColor(p.InkFaint)
-			}
-		})
-		swLabel := "开启独占代管"
-		if isCurrent {
-			swLabel = "停止独占代管"
-		}
-		buildStewardSwitch(c, p, "market-detail-steward-switch", swLabel, isCurrent, disabled, func() {
-			if isCurrent {
-				if cb.OnStopSteward != nil {
-					cb.OnStopSteward()
-					st.ActionError = ""
-					st.ActionNotice = "已停止插件会话代管。"
-				}
-				return
-			}
-			st.OpenStewardConfirm(entry.ID, entry.Name)
-		})
-	})
-}
-
-func buildStewardSwitch(c *ui.Context, p theme.Palette, key, label string, checked, disabled bool, onToggle func()) {
-	bg := p.Line
-	if checked {
-		bg = p.Warning
-	}
-	track := ui.ButtonBase(c.Key(key)).Width(38).Height(22).Padding(3).Radius(11).
-		Label(label).Disabled(disabled)
-	if !disabled {
-		track.Cursor(ui.CursorPointer)
-		if track.Hovered() {
-			bg = bg.Alpha(0.86)
-		}
-		if onToggle != nil {
-			track.OnClick(onToggle)
-		}
-	} else {
-		track.Opacity(0.42)
-	}
-	p.Hover(track.Background(bg))
-	track.Children(func() {
-		row := ui.Row(c).Fill().AlignItems(ui.Center)
-		if checked {
-			row.Justify(ui.End)
-		} else {
-			row.Justify(ui.Start)
-		}
-		row.Children(func() {
-			ui.Box(c).Size(16, 16).Radius(8).Background(p.Shell)
-		})
-	})
-}
-
-// BuildStewardConfirmDialog 渲染开启 Steward 独占代管前的二次确认弹窗，强制告知安全边界。
-func BuildStewardConfirmDialog(c *ui.Context, p theme.Palette, st *stateext.HubState, onClaim func(pluginID string) error) {
-	if st == nil || strings.TrimSpace(st.StewardConfirmPluginID) == "" {
-		return
-	}
-	pid := st.StewardConfirmPluginID
-	name := st.StewardConfirmName
-	if name == "" {
-		name = pid
-	}
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
-		BackdropKey:  "market-steward-confirm-backdrop",
-		DialogKey:    "market-steward-confirm-dialog",
-		Label:        "确认开启 Steward 独占代管",
-		Width:        460,
-		Icon:         icons.ShieldAlert,
-		IconColor:    p.Warning,
-		Title:        fmt.Sprintf("授权「%s」独占代管会话？", name),
-		Detail:       "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 代管转话一律标注为「来源未核实」\n• 代管期间永久禁用审批中的「以后不再问」永久授权",
-		CancelKey:    "market-steward-confirm-cancel",
-		CancelLabel:  "取消",
-		ConfirmKey:   "market-steward-confirm-ok",
-		ConfirmLabel: "确认开启代管",
-		ConfirmTone:  overlay.DialogToneDanger,
-		OnCancel:     st.CloseStewardConfirm,
-		OnConfirm: func() {
-			st.CloseStewardConfirm()
-			if onClaim == nil {
-				return
-			}
-			if err := onClaim(pid); err != nil {
-				st.ActionError = err.Error()
-				return
-			}
-			st.ActionError = ""
-			st.ActionNotice = fmt.Sprintf("已授权「%s」独占代管会话。", name)
-		},
-	})
-}
-
-func detailHasObserveAll(entry coremarket.Entry, observeScope string) bool {
-	if strings.EqualFold(strings.TrimSpace(observeScope), "all") {
-		return true
-	}
-	for _, raw := range entry.Permissions {
-		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-		if norm == "observe:all" || norm == "observe=all" || norm == "session.observe" || norm == "sessions.observe" {
-			return true
-		}
-	}
-	return false
-}
-
-func detailHasManageSessions(entry coremarket.Entry, manageScope string) bool {
-	if strings.EqualFold(strings.TrimSpace(manageScope), "sessions") {
-		return true
-	}
-	for _, raw := range entry.Permissions {
-		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-		if norm == "manage:sessions" || norm == "manage=sessions" || norm == "session.manage" || norm == "sessions.manage" || norm == "steward" {
-			return true
-		}
-	}
-	return false
 }

@@ -99,6 +99,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	docPath := filepath.Join(cwd, "design-notes.txt")
@@ -197,6 +198,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	filePaths := make([]string, 10)
@@ -310,6 +312,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	f1 := filepath.Join(cwd, "alpha.txt")
@@ -367,6 +370,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 
 	// 应用重载偏好后重绘，确认仍处于折叠态且保留计数。
 	h.app.Prefs.EnvironmentCard = reloaded.EnvironmentCard
+	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText("alpha.txt") || !h.tester.HasText("2") {
 		t.Fatalf("重载偏好渲染后应保持折叠且显示计数 2，画面=%q", h.tester.Texts())
@@ -382,6 +386,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
+	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
 	fileAtts := make([]llm.FileAttachment, 0, 20)
@@ -414,6 +419,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 
 	// 展开全部 40 项并预热异步缩略图解码缓存，使稳态帧只测纯构建与渲染开销。
 	h.app.Overlays.EnvCard.AllReferences = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("等待 20 张缩略图解码缓存就绪", func() bool {
 		h.tester.Frame()

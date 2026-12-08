@@ -219,9 +219,9 @@ type externalSettingsContributor struct {
 	pluginID string
 }
 
-func (e externalSettingsContributor) BuildSettingsBody(c *ui.Context, p theme.Palette, _ locales.Messages) {
+func (e externalSettingsContributor) BuildSettingsBody(p theme.Palette, _ locales.Messages) {
 	if e.provider != nil {
-		e.provider.BuildPluginSettingsBody(c, p, e.pluginID)
+		e.provider.BuildPluginSettingsBody(p, e.pluginID)
 	}
 }
 

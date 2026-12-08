@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
@@ -23,6 +24,19 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked signal reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites detected: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects detected: %v", got)
+	}
+}
 
 func saveAlignPNG(t *testing.T, name string, tt *ui.Tester) {
 	t.Helper()
@@ -43,7 +57,7 @@ func saveAlignPNG(t *testing.T, name string, tt *ui.Tester) {
 	}
 }
 
-func firstNonBgX(img *image.RGBA, bg ui.Color, x0, x1, y0, y1 int, tol int) int {
+func firstNonBgX(img *image.RGBA, bg s.Color, x0, x1, y0, y1 int, tol int) int {
 	bd := img.Bounds()
 	x0, y0 = max(bd.Min.X, x0), max(bd.Min.Y, y0)
 	x1, y1 = min(bd.Max.X, x1), min(bd.Max.Y, y1)
@@ -58,7 +72,7 @@ func firstNonBgX(img *image.RGBA, bg ui.Color, x0, x1, y0, y1 int, tol int) int 
 	return -1
 }
 
-func lastNonBgX(img *image.RGBA, bg ui.Color, x0, x1, y0, y1 int, tol int) int {
+func lastNonBgX(img *image.RGBA, bg s.Color, x0, x1, y0, y1 int, tol int) int {
 	bd := img.Bounds()
 	x0, y0 = max(bd.Min.X, x0), max(bd.Min.Y, y0)
 	x1, y1 = min(bd.Max.X, x1), min(bd.Max.Y, y1)
@@ -155,18 +169,20 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 
 	host := &chattranscript.Host{
 		Cards: &cards.Host{
-			OpenReviewPanel:     func(*ui.Context, string, string, string, string, string, filechanges.Summary) {},
+			OpenReviewPanel:     func(string, string, string, string, string, filechanges.Summary) {},
 			RequestDeliveryUndo: func(string, string, string, string, []string) {},
 		},
 	}
 
-	dark := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.PlumePalette(dark, theme.AccentBlue, 0.5)
-		p.Reduced = true
-		theme.ApplyContextWithFont(c, p, "")
-		ui.Column(c).Fill().Background(p.Shell).Children(func() {
-			chattranscript.BuildTranscript(a, host, c, view, p)
+	darkSig := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(darkSig.Get, func(dark bool) {
+			p := kit.PlumePalette(dark, theme.AccentBlue, 0.5)
+			p.Reduced = true
+			theme.ApplyContextWithFont(p, "")
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				chattranscript.BuildTranscript(a, host, view, p)
+			})
 		})
 	}, 960, 1080)
 	tt.SetLocale("zh-Hans")
@@ -205,7 +221,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 		t.Fatalf("顶部工具汇总胶囊左外框应与正文左缘齐平：pillRect=%+v colLeft=%d", pillRect, colLeft)
 	}
 	pillBgPx := img.RGBAAt(int(pillRect.X+pillRect.W)-4, int(pillRect.Y+pillRect.H/2))
-	pillBg := ui.RGBA(pillBgPx.R, pillBgPx.G, pillBgPx.B, float32(pillBgPx.A)/255)
+	pillBg := s.RGBA(pillBgPx.R, pillBgPx.G, pillBgPx.B, float32(pillBgPx.A)/255)
 	pillIconLeft := firstNonBgX(img, pillBg, int(pillRect.X)+3, int(pillRect.X)+36, int(pillRect.Y)+5, int(pillRect.Y+pillRect.H)-5, 22)
 
 	subRowRect, okRow := tt.Find("运行脚本验证输出")
@@ -289,7 +305,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	}
 
 	// 7. 悬停工具子行：核验悬停高亮底色左缘与正文/胶囊外框（colLeft）齐平且完整显示。
-	tt.Move(subRowRect.X+24, subRowRect.Y+subRowRect.H/2)
+	tt.MoveTo(ui.Point{X: subRowRect.X + 24, Y: subRowRect.Y + subRowRect.H/2})
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
@@ -301,11 +317,12 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	}
 
 	// 8. 切暗黑模式核验纯净暗底与对齐。
-	dark = true
+	darkSig.Set(true)
 	tt.SetDark(true)
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
 	saveAlignPNG(t, "03_transcript_align_dark", tt)
+	assertCleanReactiveExt(t, tt)
 }

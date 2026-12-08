@@ -4,6 +4,7 @@ package state
 import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui/editor"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -15,59 +16,45 @@ import (
 )
 
 type ParsedToolArgs struct {
-	Valid       bool
-	Name        string
-	Pending     bool
-	Done        bool
-	InputPtr    *byte
-	InputLen    int
-	Partial     string
-	Effective   json.RawMessage
-	Category    string
-	Path        string
-	Command     string
-	Pattern     string
-	Description string
-	Offset      int
-	HasOffset   bool
-	Limit       int
-	HasLimit    bool
-	BashSummary string
+	Valid, Pending, Done        bool
+	Name, Category, BashSummary string
+	InputPtr                    *byte
+	InputLen, PartialLen        int
+	Effective                   json.RawMessage
+	Path, Command, Pattern      string
+	Description, URL, Query     string
+	Offset, Limit               int
+	HasOffset, HasLimit         bool
+}
+
+type toolCallLightArgs struct {
+	Path, Command, Pattern, Description, URL, Query string
+	Offset, Limit                                   *float64
 }
 
 type ToolCallEntry struct {
-	Id             string
-	Name           string
-	Input          json.RawMessage
-	PartialInput   string
-	Pending        bool
-	Summary        string
-	Result         string
-	LiveOutput     string
-	IsError        bool
-	Status         string // "stopped" | "denied" | ""
-	Done           bool
-	Expanded       bool
-	DurationMs     int64
-	StartedAt      time.Time
-	FinishedAt     time.Time
-	DiffPath       string
-	DiffOld        string
-	DiffNew        string
-	DiffAdded      int
-	DiffRemoved    int
-	DiffTruncated  int
-	DiffState      *editor.DiffState
-	DiffFits       bool
-	Changes        *llm.FileChangeRef
-	Details        json.RawMessage
-	ReadEdState    *editor.State
-	ReadEdFits     bool
-	ReadEdParsed   bool
-	ReadEdTailNote string
-	CopiedUntil    time.Time
-	OutCopiedUntil time.Time
-	ParsedArgs     ParsedToolArgs
+	Id, Name, Status, Summary, Result, LiveOutput string
+	Input                                         json.RawMessage
+	PartialInput                                  string
+	partialBuf                                    *strings.Builder
+	streamedContentOpen, streamedEscape           bool
+	StreamedLines                                 int
+	StreamedPath                                  string
+	LastDeltaNotifyAt                             time.Time
+	Pending, IsError, Done, Expanded              bool
+	DurationMs                                    int64
+	StartedAt, FinishedAt                         time.Time
+	DiffPath, DiffOld, DiffNew                    string
+	DiffAdded, DiffRemoved, DiffTruncated         int
+	DiffState                                     *editor.DiffState
+	DiffFits                                      bool
+	Changes                                       *llm.FileChangeRef
+	Details                                       json.RawMessage
+	ReadEdState                                   *editor.State
+	ReadEdFits, ReadEdParsed                      bool
+	ReadEdTailNote                                string
+	CopiedUntil, OutCopiedUntil                   time.Time
+	ParsedArgs                                    ParsedToolArgs
 	// AnsweredBy 记录由父会话或守护代理代答时的归属标签（为空时不展示注脚）。
 	AnsweredBy string
 }
@@ -105,61 +92,124 @@ func (tc *ToolCallEntry) IsRealFailure() bool {
 	return tc.Done && tc.IsError && tc.Status != "stopped" && tc.Status != "denied" && tc.Status != "unanswered"
 }
 
+// AppendPartialInput 以 O(1) 均摊成本增量追加工具参数流碎片，并同步增量统计 write 的内容行数与路径，
+// 彻底消灭每 token 对 25KB 参数做 O(N^2) 字符串拼接与全量重扫。返回 pathJustFound 供回调决定是否立即刷新 UI。
+func (tc *ToolCallEntry) AppendPartialInput(chunk string) (pathJustFound bool) {
+	if tc == nil || chunk == "" {
+		return false
+	}
+	if tc.partialBuf == nil {
+		tc.partialBuf = &strings.Builder{}
+		if tc.PartialInput != "" {
+			tc.partialBuf.WriteString(tc.PartialInput)
+		}
+	}
+	prevLen := tc.partialBuf.Len()
+	tc.partialBuf.WriteString(chunk)
+	if tc.Name == "write" {
+		if tc.StreamedPath == "" && tc.partialBuf.Len() <= 4096 {
+			if p := ExtractStreamedJSONString(tc.partialBuf.String(), "path"); p != "" {
+				tc.StreamedPath, pathJustFound = p, true
+			}
+		}
+		if !tc.streamedContentOpen {
+			full, start := tc.partialBuf.String(), max(0, prevLen-16)
+			if rel := strings.Index(full[start:], `"content"`); rel >= 0 {
+				if rest := full[start+rel+len(`"content"`):]; strings.IndexByte(rest, ':') >= 0 {
+					after := strings.TrimLeft(rest[strings.IndexByte(rest, ':')+1:], " \t\r\n")
+					if len(after) > 0 && after[0] == '"' {
+						tc.streamedContentOpen, tc.StreamedLines = true, 1
+						tc.countDeltaEscapedNewlines(after[1:])
+					}
+				}
+			}
+		} else {
+			tc.countDeltaEscapedNewlines(chunk)
+		}
+	}
+	return pathJustFound
+}
+
+func (tc *ToolCallEntry) countDeltaEscapedNewlines(chunk string) {
+	for i := 0; i < len(chunk); i++ {
+		ch := chunk[i]
+		if tc.streamedEscape {
+			if ch == 'n' {
+				tc.StreamedLines++
+			}
+			tc.streamedEscape = false
+			continue
+		}
+		if ch == '\\' {
+			tc.streamedEscape = true
+		} else if ch == '"' {
+			tc.streamedContentOpen = false
+			return
+		}
+	}
+}
+
+// SetFinalInput 在完整工具参数到达时落定 Input，并释放流式拼接缓冲。
+func (tc *ToolCallEntry) SetFinalInput(raw json.RawMessage) {
+	if tc != nil {
+		tc.Input, tc.partialBuf, tc.PartialInput = raw, nil, ""
+	}
+}
+
 func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 	p := &tc.ParsedArgs
 	var ptr *byte
 	if len(tc.Input) > 0 {
 		ptr = &tc.Input[0]
 	}
-	if p.Valid && p.Name == tc.Name && p.Pending == tc.Pending && p.Done == tc.Done &&
-		p.InputPtr == ptr && p.InputLen == len(tc.Input) && p.Partial == tc.PartialInput {
-		return p
+	partialLen := len(tc.PartialInput)
+	if tc.partialBuf != nil {
+		partialLen = tc.partialBuf.Len()
+	}
+	// 流式 write 已拿到路径且尚未落定完整 Input 时，无需每多 1 字节就失效重建 ParsedArgs。
+	if p.Valid && p.Name == tc.Name && p.Pending == tc.Pending && p.Done == tc.Done && p.InputPtr == ptr && p.InputLen == len(tc.Input) {
+		if len(tc.Input) > 0 || (tc.Pending && !tc.Done && (tc.Name != "write" || p.Path != "" || tc.StreamedPath == p.Path)) || p.PartialLen == partialLen {
+			return p
+		}
 	}
 	var eff json.RawMessage
 	if len(tc.Input) > 0 {
 		eff = tc.Input
-	} else if !tc.Pending && strings.TrimSpace(tc.PartialInput) != "" && json.Valid([]byte(tc.PartialInput)) {
-		eff = json.RawMessage(tc.PartialInput)
+	} else if !tc.Pending {
+		rawPartial := tc.PartialInput
+		if tc.partialBuf != nil {
+			rawPartial = tc.partialBuf.String()
+		}
+		if strings.TrimSpace(rawPartial) != "" && json.Valid([]byte(rawPartial)) {
+			eff = json.RawMessage(rawPartial)
+		}
 	}
 	next := ParsedToolArgs{
-		Valid:     true,
-		Name:      tc.Name,
-		Pending:   tc.Pending,
-		Done:      tc.Done,
-		InputPtr:  ptr,
-		InputLen:  len(tc.Input),
-		Partial:   tc.PartialInput,
-		Effective: eff,
+		Valid: true, Name: tc.Name, Pending: tc.Pending, Done: tc.Done,
+		InputPtr: ptr, InputLen: len(tc.Input), PartialLen: partialLen, Effective: eff,
 	}
 	var effCmd string
 	if len(eff) > 0 {
-		var m map[string]any
-		if json.Unmarshal(eff, &m) == nil {
-			if s, ok := m["path"].(string); ok {
-				next.Path = s
+		// 使用精简结构反序列化，encoding/json 自动跳过 25KB+ 的 content/old_string/new_string 避免 AppendUnquote 打爆 GC。
+		var light toolCallLightArgs
+		if json.Unmarshal(eff, &light) == nil {
+			next.Path, next.Command, next.Pattern = light.Path, light.Command, light.Pattern
+			next.Description, next.URL, next.Query = light.Description, light.URL, light.Query
+			effCmd = light.Command
+			if light.Offset != nil {
+				next.Offset, next.HasOffset = int(*light.Offset), true
 			}
-			if s, ok := m["command"].(string); ok {
-				effCmd = s
-				next.Command = s
-			}
-			if s, ok := m["pattern"].(string); ok {
-				next.Pattern = s
-			}
-			if s, ok := m["description"].(string); ok {
-				next.Description = s
-			}
-			if f, ok := m["offset"].(float64); ok {
-				next.Offset, next.HasOffset = int(f), true
-			}
-			if f, ok := m["limit"].(float64); ok {
-				next.Limit, next.HasLimit = int(f), true
+			if light.Limit != nil {
+				next.Limit, next.HasLimit = int(*light.Limit), true
 			}
 		}
 	}
-	// 对齐旧 Plume ToolCard.tsx writeDraft + streamed-arguments.ts：
-	// 参数流式未收尾时仅 write 提前提取路径（配合行数统计），其余工具等参数落定（tc.input）再解析。
-	if tc.Name == "write" && tc.Pending && !tc.Done && tc.PartialInput != "" && next.Path == "" {
-		next.Path = ExtractStreamedJSONString(tc.PartialInput, "path")
+	if tc.Name == "write" && tc.Pending && !tc.Done && next.Path == "" {
+		if tc.StreamedPath != "" {
+			next.Path = tc.StreamedPath
+		} else if tc.PartialInput != "" {
+			next.Path = ExtractStreamedJSONString(tc.PartialInput, "path")
+		}
 	}
 	switch tc.Name {
 	case "read", "ls", "glob", "grep":
@@ -194,63 +244,14 @@ func (tc *ToolCallEntry) EffectiveInput() json.RawMessage {
 	}
 	return tc.EnsureParsedArgs().Effective
 }
-
 func (tc *ToolCallEntry) Category() string {
 	if tc == nil {
 		return ""
 	}
 	return tc.EnsureParsedArgs().Category
 }
-
-// extractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值（对齐 streamed-arguments.ts）。
 func ExtractStreamedJSONString(partial, key string) string {
-	if partial == "" || key == "" {
-		return ""
-	}
-	needle := `"` + key + `"`
-	idx := strings.Index(partial, needle)
-	if idx < 0 {
-		return ""
-	}
-	rest := partial[idx+len(needle):]
-	colon := strings.IndexByte(rest, ':')
-	if colon < 0 {
-		return ""
-	}
-	rest = strings.TrimLeft(rest[colon+1:], " \t\r\n")
-	if len(rest) == 0 || rest[0] != '"' {
-		return ""
-	}
-	var out strings.Builder
-	escaped := false
-	for i := 1; i < len(rest); i++ {
-		ch := rest[i]
-		if escaped {
-			switch ch {
-			case 'n':
-				out.WriteByte('\n')
-			case 't':
-				out.WriteByte('\t')
-			case 'r':
-				out.WriteByte('\r')
-			case '"', '\\', '/':
-				out.WriteByte(ch)
-			default:
-				out.WriteByte(ch)
-			}
-			escaped = false
-			continue
-		}
-		if ch == '\\' {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			return out.String()
-		}
-		out.WriteByte(ch)
-	}
-	return ""
+	return kit.ExtractStreamedJSONString(partial, key)
 }
 
 // ContextUsageInfo 描述当前会话最近一次回复的上下文窗口占比、各项 Token 读数与多色分段明细。
@@ -268,39 +269,38 @@ type ContextUsageInfo struct {
 	MemoryFiles     []session.MemoryFileToken
 }
 
-// DismissApprovalsForSession 同步清除指定会话在主窗队列中的全部待审批/问答/计划请求并唤醒阻塞通道，
-// 防止删除或弃置会话后底栏残留幽灵确认横幅或泄漏后台等待协程。
+// DismissApprovalsForSession 同步清除指定会话在主窗队列中的全部待审批/问答/计划请求并唤醒阻塞通道。
 func (a *App) DismissApprovalsForSession(sessionID string) {
 	if a == nil || sessionID == "" || len(a.Overlays.Approvals) == 0 {
 		return
 	}
 	kept := a.Overlays.Approvals[:0]
 	for _, pa := range a.Overlays.Approvals {
-		if pa != nil && pa.Req.SessionID == sessionID {
-			pa.SettleOnce.Do(func() {
-				pa.Answering = true
-				if pa.OnDismiss != nil {
-					pa.OnDismiss()
-				}
-			})
-			if pa.RespCh != nil {
-				select {
-				case pa.RespCh <- agent.DecisionDeny:
-				default:
-				}
-			}
-			if pa.HumanRespCh != nil {
-				select {
-				case pa.HumanRespCh <- workflow.HumanResponse{Declined: true}:
-				default:
-				}
-			}
-			if a.Overlays.CollapsedApprovalID == pa.Req.ID {
-				a.Overlays.CollapsedApprovalID = ""
-			}
+		if pa == nil || pa.Req.SessionID != sessionID {
+			kept = append(kept, pa)
 			continue
 		}
-		kept = append(kept, pa)
+		pa.SettleOnce.Do(func() {
+			pa.Answering = true
+			if pa.OnDismiss != nil {
+				pa.OnDismiss()
+			}
+		})
+		if pa.RespCh != nil {
+			select {
+			case pa.RespCh <- agent.DecisionDeny:
+			default:
+			}
+		}
+		if pa.HumanRespCh != nil {
+			select {
+			case pa.HumanRespCh <- workflow.HumanResponse{Declined: true}:
+			default:
+			}
+		}
+		if a.Overlays.CollapsedApprovalID == pa.Req.ID {
+			a.Overlays.CollapsedApprovalID = ""
+		}
 	}
 	a.Overlays.Approvals = kept
 }

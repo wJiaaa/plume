@@ -375,3 +375,24 @@ func FormatSubagentResult(t TaskRecord) string {
 	b.WriteString(body + "\n</subagent_result>")
 	return b.String()
 }
+
+// TaskAgentSlot 返回目标任务在同父会话同角色任务中的稳定创建序号（0 表示首个，保持角色默认形象）。
+func TaskAgentSlot(tasks []TaskRecord, taskID, agent string) int {
+	var cur *TaskRecord
+	for i := range tasks {
+		if tasks[i].ID == taskID {
+			cur = &tasks[i]
+			break
+		}
+	}
+	if cur == nil || agent == "" {
+		return 0
+	}
+	slot := 0
+	for _, t := range tasks {
+		if t.Agent == agent && (t.CreatedAt < cur.CreatedAt || (t.CreatedAt == cur.CreatedAt && t.ID < cur.ID)) {
+			slot++
+		}
+	}
+	return slot
+}

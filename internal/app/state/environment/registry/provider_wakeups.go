@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -51,7 +52,7 @@ func (wakeupsProvider) Attention(ctx ProviderContext) string {
 	return ctx.labels().WakeupsAttention(checkIns, prompts, loops)
 }
 
-func (wakeupsProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+func (wakeupsProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:        SectionWakeups,
@@ -66,8 +67,8 @@ func (wakeupsProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext
 		return snap
 	}
 	snap.HasContent = true
-	snap.Render = func(c *ui.Context, p theme.Palette) {
-		renderWakeupsSection(c, p, ctx)
+	snap.Render = func(p theme.Palette) {
+		renderWakeupsSection(p, ctx)
 	}
 	return snap
 }
@@ -93,43 +94,62 @@ func WakeupProgressAndUrgent(w wakeups.Entry, now time.Time) (progress *float32,
 	return &ratio, urgent
 }
 
-func renderWakeupsSection(c *ui.Context, p theme.Palette, ctx ProviderContext) {
+func renderWakeupsSection(p theme.Palette, ctx ProviderContext) {
+	c := ui.Current()
 	lbl := ctx.labels()
 	ic := ctx.icons()
-	now := ctx.now(c)
-	// 有活跃倒计时项时按整秒请求下次刷新，驱动进度线与最后 60s 紧迫色跃迁。
-	if len(ctx.Wakeups) > 0 && c != nil {
-		c.After(time.Second)
-	}
-
-	ui.Column(c.Key("env-wakeups-list")).FillWidth().Gap(theme.Space2).Children(func() {
-		for _, raw := range ctx.Wakeups {
-			w := raw
-			progress, urgent := WakeupProgressAndUrgent(w, now)
-			rowIcon := ic.Wakeup
-			if w.Kind == wakeups.KindCronRecur || w.Recurring {
-				rowIcon = ic.Loop
-			}
-			var onCancel func()
-			if ctx.OnCancelWakeup != nil {
-				sid := ctx.Host.SessionID
-				wid := w.ID
-				onCancel = func() { ctx.OnCancelWakeup(sid, wid) }
-			}
-			busy := ctx.Runtime != nil && ctx.Runtime.BusyWakeupID == w.ID
-			table.EnvironmentRow(c, p, table.EnvironmentRowSpec{
-				Key:            "env-wakeup-" + w.ID,
-				Icon:           rowIcon,
-				Title:          wakeupTitle(w),
-				Detail:         wakeupDetail(w, now, lbl),
-				Progress:       progress,
-				Urgent:         urgent,
-				Tip:            wakeupTooltip(w, now, lbl),
-				ActionLabel:    lbl.CancelAction,
-				ActionDisabled: busy,
-				OnAction:       onCancel,
+	tick := ui.NewSignal(uint64(0))
+	// 有活跃倒计时项且未注入固定测试时钟时，按整秒驱动进度线与最后 60s 紧迫色跃迁。
+	if len(ctx.Wakeups) > 0 && ctx.Now.IsZero() {
+		var cancel func()
+		var schedule func()
+		schedule = func() {
+			cancel = c.After(time.Second, func() {
+				cancel = nil
+				tick.Set(tick.Peek() + 1)
+				schedule()
 			})
 		}
+		schedule()
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+				cancel = nil
+			}
+		})
+	}
+
+	ui.Column().Key("env-wakeups-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+		ui.DynamicOn(tick.Get, func(uint64) {
+			now := ctx.now()
+			for _, raw := range ctx.Wakeups {
+				w := raw
+				progress, urgent := WakeupProgressAndUrgent(w, now)
+				rowIcon := ic.Wakeup
+				if w.Kind == wakeups.KindCronRecur || w.Recurring {
+					rowIcon = ic.Loop
+				}
+				var onCancel func()
+				if ctx.OnCancelWakeup != nil {
+					sid := ctx.Host.SessionID
+					wid := w.ID
+					onCancel = func() { ctx.OnCancelWakeup(sid, wid) }
+				}
+				busy := ctx.Runtime != nil && ctx.Runtime.BusyWakeupID == w.ID
+				table.EnvironmentRow(p, table.EnvironmentRowSpec{
+					Key:            "env-wakeup-" + w.ID,
+					Icon:           rowIcon,
+					Title:          wakeupTitle(w),
+					Detail:         wakeupDetail(w, now, lbl),
+					Progress:       progress,
+					Urgent:         urgent,
+					Tip:            wakeupTooltip(w, now, lbl),
+					ActionLabel:    lbl.CancelAction,
+					ActionDisabled: busy,
+					OnAction:       onCancel,
+				})
+			}
+		})
 	})
 }
 

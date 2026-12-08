@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -25,7 +26,7 @@ type sshTab struct {
 	Fingerprint  string
 	Live         *domain.LiveSession
 	Term         *terminal.Terminal
-	Handle       ui.Handle
+	TermEl       ui.Element
 	Disconnected bool
 	ExitCode     int
 	InitErr      string
@@ -34,8 +35,8 @@ type sshTab struct {
 	// 终端换肤缓存：按 (DarkMix, Shell, Ink) 增量调 term.SetTheme(th, th)
 	termDarkMix    float32
 	termDarkMixSet bool
-	termBg         ui.Color
-	termFg         ui.Color
+	termBg         s.Color
+	termFg         s.Color
 	termFontFamily string
 	termFontSize   float32
 }
@@ -89,6 +90,7 @@ func (p *Plugin) connectHostAsync(hostID string, pal theme.Palette) {
 						Fingerprint: unk.Fingerprint,
 						Pal:         pal,
 					}
+					p.notifyModals()
 				})
 				return
 			}
@@ -152,6 +154,10 @@ func (p *Plugin) attachLiveSessionTab(ls *domain.LiveSession, initTheme *termina
 					}
 					p.forgetMetricsSession(sid)
 					p.syncMetricsTarget()
+					p.notifyTabs()
+					p.notifyHosts()
+					p.notifyApprovals()
+					p.notifyMetrics()
 				})
 			},
 		})
@@ -168,6 +174,9 @@ func (p *Plugin) attachLiveSessionTab(ls *domain.LiveSession, initTheme *termina
 	if p.sftpOpen {
 		p.openSFTPForActiveTab()
 	}
+	p.notifyTabs()
+	p.notifyHosts()
+	p.notifyMetrics()
 }
 
 func (p *Plugin) closeTab(sessionID string) {
@@ -207,6 +216,10 @@ func (p *Plugin) closeTab(sessionID string) {
 		}
 	}
 	p.syncMetricsTarget()
+	p.notifyTabs()
+	p.notifyHosts()
+	p.notifyApprovals()
+	p.notifyMetrics()
 }
 
 func (p *Plugin) forgetMetricsSession(sessionID string) {
@@ -299,16 +312,19 @@ func (p *Plugin) isWindowFocusedOnUI() bool {
 	return true
 }
 
-func (p *Plugin) syncMetricsActive() {
+func (p *Plugin) syncMetricsActive() bool {
 	onPage := p.app == nil || p.app.Overlays.ActivePluginRailPage == domain.RailPageID
 	focused := onPage && p.isWindowFocusedOnUI()
-	p.onSSHPage.Store(onPage)
-	p.windowFocused.Store(focused)
+	prevOn := p.onSSHPage.Swap(onPage)
+	prevFocus := p.windowFocused.Swap(focused)
 	poller := p.metricsPoller()
 	if poller == nil {
-		return
+		return prevOn != onPage || prevFocus != focused
 	}
-	poller.SetActive(p.enabled.Load() && onPage && focused)
+	nextActive := p.enabled.Load() && onPage && focused
+	wasActive := poller.IsActive()
+	poller.SetActive(nextActive)
+	return wasActive != nextActive || prevOn != onPage || prevFocus != focused
 }
 
 func (p *Plugin) onMetricsUpdate(sessionID string, snap domain.MetricsSnapshot) {
@@ -323,6 +339,7 @@ func (p *Plugin) onMetricsUpdate(sessionID string, snap domain.MetricsSnapshot) 
 				t.Metrics = snap
 			}
 		}
+		p.notifyMetrics()
 	})
 }
 

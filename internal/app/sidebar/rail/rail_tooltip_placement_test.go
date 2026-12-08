@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -14,11 +15,11 @@ import (
 
 func hoverAndFindTooltip(t *testing.T, tester *ui.Tester, targetLabel string) (btn, tip ui.AccessInfo) {
 	t.Helper()
-	btn, ok := tester.Access(targetLabel)
+	btn, ok := tester.AccessNamed(targetLabel)
 	if !ok {
 		t.Fatalf("未找到目标控件 %q", targetLabel)
 	}
-	tester.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tester.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	for range 8 {
 		tester.Advance(100 * time.Millisecond)
 		tester.Frame()
@@ -46,22 +47,23 @@ func TestSidebarAndTopToolbarTooltipPlacement(t *testing.T) {
 		a.Host.Upd.Version = "9.9.9"
 		h := &Host{
 			Sessions:           &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
-			ToggleCmdK:         func(*ui.Context) {},
+			ToggleCmdK:         func() {},
 			ToggleSidebarClean: func() {},
 			HasUpdateIndicator: func() bool { return true },
 		}
 		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.WindowBg)
-			ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-				BuildSidebar(a, h, c, p, 248, 1, topBarH)
+		tester := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+				BuildSidebar(a, h, p, 248, 1, topBarH)
 			})
-			BuildTopToolbarForPage(a, h, c, p, 86, topBarH, true, nil)
+			BuildTopToolbarForPage(a, h, p, 86, topBarH, true, nil)
 		}, 640, 520)
 		tester.SetDark(dark)
 		tester.SetLocale("zh-Hans")
+		t.Cleanup(func() { tester.SetLocale("") })
 		tester.Frame()
 
 		trafficLightsRect := ui.Rect{X: 0, Y: 0, W: 76, H: topBarH}
@@ -79,7 +81,7 @@ func TestSidebarAndTopToolbarTooltipPlacement(t *testing.T) {
 			if rectsOverlap(tip.Bounds, trafficLightsRect) {
 				t.Fatalf("dark=%v 顶部控件 %q 的 Tooltip 不得遮挡红绿灯区：traffic=%+v tip=%+v", dark, label, trafficLightsRect, tip.Bounds)
 			}
-			tester.Move(500, 400)
+			tester.MoveTo(ui.Point{X: 500, Y: 400})
 			tester.Advance(50 * time.Millisecond)
 			tester.Frame()
 		}
@@ -89,5 +91,6 @@ func TestSidebarAndTopToolbarTooltipPlacement(t *testing.T) {
 		if tipSet.Bounds.X < btnSet.Bounds.X+btnSet.Bounds.W {
 			t.Fatalf("dark=%v 左下角设置按钮 Tooltip 应位于右侧：btn=%+v tip=%+v", dark, btnSet.Bounds, tipSet.Bounds)
 		}
+		assertCleanRailSignals(t, tester)
 	}
 }

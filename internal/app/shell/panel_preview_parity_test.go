@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	panelframe "plume/internal/app/panel/frame"
@@ -94,7 +95,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 640
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	assetsDir := filepath.Join(root, "assets")
@@ -112,8 +113,9 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 
 	// 1. 深色主题打开 1600x900 透明图，验证顶栏面包屑、访达按钮、底栏控制条与真像素棋盘格。
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.notifyAll()
 	h.tester.SetDark(true)
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bannerPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, bannerPath)
 	h.applyUntil("大图预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.Bitmap != nil
@@ -183,13 +185,13 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	// 4. 在画布中心拖拽平移并用 CancelPress 验证拖拽态必被清理。
 	cx := h.app.Panels.PanelRect.X + h.app.Panels.PanelRect.W/2
 	cy := h.app.Panels.PanelRect.Y + h.app.Panels.PanelRect.H/2
-	h.tester.Move(cx, cy)
+	h.tester.MoveTo(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
-	if cur := h.tester.Cursor(); cur != ui.CursorGrab {
+	if cur := h.tester.Cursor(); cur != s.CursorGrab {
 		t.Fatalf("放大超过适应倍数时悬停画布光标应为 CursorGrab，got=%v", cur)
 	}
-	h.tester.Press(cx, cy)
-	h.tester.Move(cx+60, cy-40)
+	h.tester.Press(ui.Point{X: cx, Y: cy}, 0)
+	h.tester.MoveTo(ui.Point{X: cx + 60, Y: cy - 40})
 	h.tester.Frame()
 	if !st.ImgView.Dragging || math.Abs(float64(st.ImgView.OffsetX-60)) > 2 || math.Abs(float64(st.ImgView.OffsetY+40)) > 2 {
 		t.Fatalf("拖拽中偏移与状态不符：dragging=%v off=(%.1f,%.1f)", st.ImgView.Dragging, st.ImgView.OffsetX, st.ImgView.OffsetY)
@@ -202,8 +204,10 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 
 	// 5. 滚轮放大与「适应窗口」复位，以及 ReduceMotion 瞬切。
 	h.app.Prefs.ReduceMotion = "on"
+	h.notifyAll()
+	h.tester.Frame()
 	beforeScale := st.ImgView.Scale
-	h.tester.Wheel(cx, cy, 0, -160)
+	h.tester.Wheel(ui.Point{X: cx, Y: cy}, 0, -160, false, 0)
 	h.tester.Frame()
 	if st.ImgView.Scale <= beforeScale {
 		t.Fatalf("向上滚轮应放大：before=%v after=%v", beforeScale, st.ImgView.Scale)
@@ -217,7 +221,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	}
 
 	// 6. 32x32 小图只缩不放（初始 100%），放大至 ≥ 300% 按需解码独立 PixelatedBmp，不污染原平滑位图。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, iconPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, iconPath)
 	h.applyUntil("小图加载完成", func() bool {
 		cur := h.app.ActivePanelTab()
 		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewImage && cur.Preview.ImgW == 32
@@ -245,7 +249,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	if err := os.WriteFile(svgPath, []byte(svgBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, svgPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, svgPath)
 	h.applyUntil("SVG 预览加载完成", func() bool {
 		cur := h.app.ActivePanelTab()
 		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewImage && cur.Preview.ImgView.SVG != nil
@@ -254,6 +258,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	svgSt.ImgView.HasCustomScale = true
 	svgSt.ImgView.Scale = 12.0
 	svgSt.ImgView.Gliding = false
+	h.notifyAll()
 	h.settle()
 	svgImg := h.tester.Image()
 	midX := int(cx * scaleX)
@@ -288,8 +293,9 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-tree", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}}
 	h.app.CurrentID = "s-tree"
+	h.notifyAll()
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, fileA)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, fileA)
 	h.applyUntil("alpha.md 预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
@@ -336,7 +342,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	}
 
 	// 测试矮窗口（340px 高）渲染不崩溃且顶部搜索栏与列表项仍可见（验证 B1 无双滚动截断）。
-	h.tester.SetSize(900, 340)
+	h.tester.Resize(900, 340)
 	h.settle()
 	if !h.tester.HasText("beta.go") {
 		t.Fatalf("矮窗下下拉树仍应可见 beta.go，texts=%q", h.tester.Texts())
@@ -361,7 +367,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	}
 
 	// 再次打开并点选 beta.go 切换预览并自动关闭弹层。
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 	h.settle()
 	if err := h.tester.Click(m.MenuProjectFiles()); err != nil {
 		t.Fatalf("重新打开下拉树失败：%v", err)
@@ -387,7 +393,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	goPath := filepath.Join(root, "sample.go")
@@ -403,9 +409,10 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-rev", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}}
 	h.app.CurrentID = "s-rev"
+	h.notifyAll()
 
 	// 1. 跳行打开第 6 行：首帧应立即挂上 Accent 行高亮（alpha≈0.18）。
-	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, goPath, 6)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, goPath, 6)
 	h.applyUntil("代码预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.Ed != nil
@@ -445,7 +452,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	}
 
 	// 5. 越界行号应被安全清空不残留。
-	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, goPath, 9999)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, goPath, 9999)
 	h.tester.Frame()
 	if len(st.Ed.LineBackgrounds) != 0 || st.RevealLine != 0 {
 		t.Fatalf("越界行号不应保留高亮：bg=%+v revealLine=%d", st.Ed.LineBackgrounds, st.RevealLine)
@@ -453,7 +460,8 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 
 	// 6. 减弱动效模式下：停留 1400ms 后直接瞬清，不进入渐隐淡出。
 	h.app.Prefs.ReduceMotion = "on"
-	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, goPath, 10)
+	h.notifyAll()
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, goPath, 10)
 	h.tester.Frame()
 	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].First != 9 {
 		t.Fatalf("减弱动效模式下首帧应高亮第 10 行：got=%+v", st.Ed.LineBackgrounds)
@@ -470,7 +478,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	codePath := filepath.Join(root, "watchless.go")
@@ -489,9 +497,10 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h.app.Projects = []project.Project{{ID: "p-ref", Name: "demo", Path: root}}
 	h.app.Sessions = []session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}}
 	h.app.CurrentID = "s-ref"
+	h.notifyAll()
 
 	// 1. 打开代码文件并设定滚动位，验证磁盘未改动时不触发误刷新。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, codePath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, codePath)
 	h.applyUntil("代码预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.Ed != nil
@@ -528,7 +537,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	}
 
 	// 3. 图片预览在外部覆写后经工作区同步自动刷新出新尺寸。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, imgPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, imgPath)
 	h.applyUntil("64x64 图片预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.ImgW == 64
@@ -545,7 +554,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	})
 
 	// 4. 先前缺失进入 PreviewError 的文件后来落盘为 0 字节空文件时，也能在焦点回归时恢复预览。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, missingPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, missingPath)
 	h.applyUntil("缺失文件进入 PreviewError", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewError

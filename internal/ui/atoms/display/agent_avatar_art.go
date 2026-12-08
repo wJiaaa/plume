@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 const avatarEyeHex = "#141417"
@@ -54,8 +54,8 @@ func AvatarColorHex(color AvatarColor) string {
 }
 
 // AvatarColorUI 返回指定形象颜色对应的 MyGo ui.Color；未知色值回退为 blue。
-func AvatarColorUI(color AvatarColor) ui.Color {
-	return ui.Hex(AvatarColorHex(color))
+func AvatarColorUI(color AvatarColor) style.Color {
+	return style.Hex(AvatarColorHex(color))
 }
 
 var avatarShapeArtTable = buildAvatarShapeArtTable()

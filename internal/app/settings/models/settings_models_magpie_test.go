@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
@@ -21,6 +22,19 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanModelsSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	dataDir := t.TempDir()
@@ -52,10 +66,10 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildModelsPage(a, host, c, p, m)
-		BuildSettingsModelsOverlays(a, host, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildModelsPage(a, host, p, m)
+		BuildSettingsModelsOverlays(a, host, p)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -91,6 +105,7 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	a.Settings.SettingsModels.ModelModal.Name = "Model 2"
 	a.Settings.SettingsModels.ModelModal.ContextWindow = "256000"
 	a.Settings.SettingsModels.ModelModal.MaxOutputTokens = "16384"
+	a.Signals.Notify(kit.DomainSettings)
 	tester.Frame()
 	if err := tester.Click(m.CommonSave()); err != nil {
 		t.Fatalf("点击保存新模型失败：%v", err)
@@ -152,6 +167,7 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	if !strings.Contains(string(raw), `"keepUnknown": true`) {
 		t.Fatalf("多次双向编辑后必须无损保留未知字段：\n%s", raw)
 	}
+	assertCleanModelsSignals(t, tester)
 }
 
 func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
@@ -175,13 +191,13 @@ func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
 		p.Reduced = true
 		m := locales.In("en")
 
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			BuildSettingsModelsOverlays(a, nil, c, p)
-		}, winW, 900)
+		tester := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			BuildSettingsModelsOverlays(a, nil, p)
+		}, float32(winW), 900)
 		tester.SetLocale("en")
 		tester.Frame()
-		a.Settings.SettingsModels.ModelModal.BodyScroll.Y = 260
+		kit.EnsureScroll(&a.Settings.SettingsModels.ModelModal.BodyScroll).ScrollTo(0, 260)
 		tester.Frame()
 		tester.Frame()
 
@@ -199,5 +215,6 @@ func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
 				t.Fatalf("winW=%d 思考档位按钮 %q 越出弹窗边界：btn=%#v dlg=%#v", winW, label, btn.Bounds, dlg.Bounds)
 			}
 		}
+		assertCleanModelsSignals(t, tester)
 	}
 }

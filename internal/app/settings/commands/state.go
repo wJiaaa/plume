@@ -23,6 +23,7 @@ type BuiltinItem struct {
 }
 
 // State 维护设置页「命令」的查看范围、扫描结果、弹窗与删除防重状态。
+// 外部直接修改导出字段后应调用 Notify()，以同步内部 MyGo 1.0 信号并驱动界面增量更新。
 type State struct {
 	ShownProject  string // 持久记住上次查看的项目路径，空表示「个人」
 	Loaded        bool
@@ -33,23 +34,35 @@ type State struct {
 	Dir           string // 个人命令目录
 	ProjectDir    string // 当前查看项目的命令目录（个人视图为空）
 	ScopeMenuOpen bool
-	ScopeBtn      ui.Handle
+	ScopeBtn      ui.Element
 
 	Creating    bool
 	CreateName  string
 	CreateScope commands.Scope
 	CreateError string
 	CreateBusy  bool
-	CreateInput ui.Handle
+	CreateInput ui.Element
 	CreateFocus bool
 
 	DeleteTarget *commands.DiskCommand
 	PendingPaths map[string]bool
+
+	// 内部 MyGo 1.0 细粒度响应式信号（惰性初始化，外部无需显式构造）。
+	pageRev           *ui.Signal[uint64]
+	formRev           *ui.Signal[uint64]
+	scopeMenuSig      *ui.Signal[bool]
+	creatingSig       *ui.Signal[bool]
+	deleteOpenSig     *ui.Signal[bool]
+	deleteRev         *ui.Signal[uint64]
+	createNameSig     *ui.Signal[string]
+	createScopeSegSig *ui.Signal[int]
+	focusSeqSig       *ui.Signal[uint64]
 }
 
 // Host 注入宿主项目列表、内置命令列表与实际 IO/桌面动作回调。
 type Host struct {
 	Projects       []ProjectChoice
+	ProjectsFn     func() []ProjectChoice
 	Builtins       []BuiltinItem
 	DataDir        string
 	Reduced        bool
@@ -59,6 +72,94 @@ type Host struct {
 	OnCreate       func(name string, scope commands.Scope, cwd string)
 	OnRemove       func(cmd commands.DiskCommand, cwd string)
 	OnScopeChanged func(cwd string)
+}
+
+func (h Host) currentProjects() []ProjectChoice {
+	if h.ProjectsFn != nil {
+		return h.ProjectsFn()
+	}
+	return h.Projects
+}
+
+func (s *State) ensureSignals() {
+	if s == nil {
+		return
+	}
+	if s.pageRev == nil {
+		s.pageRev = ui.NewSignal(uint64(0))
+		s.formRev = ui.NewSignal(uint64(0))
+		s.scopeMenuSig = ui.NewSignal(s.ScopeMenuOpen)
+		s.creatingSig = ui.NewSignal(s.Creating)
+		s.deleteOpenSig = ui.NewSignal(s.DeleteTarget != nil)
+		s.deleteRev = ui.NewSignal(uint64(0))
+		s.createNameSig = ui.NewSignal(s.CreateName)
+		s.createScopeSegSig = ui.NewSignal(scopeToSegIndex(s.CreateScope))
+		s.focusSeqSig = ui.NewSignal(uint64(0))
+	}
+}
+
+func scopeToSegIndex(scope commands.Scope) int {
+	if scope == commands.ScopeWorkspace {
+		return 0
+	}
+	return 1
+}
+
+// Notify 将导出字段的最新变更同步到内部响应式信号并触发增量刷新。
+// 在测试或宿主回调中直接修改 State 导出字段后应调用此方法。
+func (s *State) Notify() {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	s.scopeMenuSig.Set(s.ScopeMenuOpen)
+	s.creatingSig.Set(s.Creating)
+	s.deleteOpenSig.Set(s.DeleteTarget != nil)
+	if s.DeleteTarget != nil {
+		s.deleteRev.Set(s.deleteRev.Peek() + 1)
+	}
+	if s.createNameSig.Peek() != s.CreateName {
+		s.createNameSig.Set(s.CreateName)
+	}
+	wantSeg := scopeToSegIndex(s.CreateScope)
+	if s.createScopeSegSig.Peek() != wantSeg {
+		s.createScopeSegSig.Set(wantSeg)
+	}
+	if s.CreateFocus && s.Creating && s.CreateInput.Valid() {
+		s.CreateFocus = false
+		s.focusSeqSig.Set(s.focusSeqSig.Peek() + 1)
+	}
+	s.formRev.Set(s.formRev.Peek() + 1)
+	s.pageRev.Set(s.pageRev.Peek() + 1)
+}
+
+func (s *State) notifyForm() {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	s.formRev.Set(s.formRev.Peek() + 1)
+}
+
+func (s *State) setScopeMenuOpen(open bool) {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	s.ScopeMenuOpen = open
+	s.scopeMenuSig.Set(open)
+}
+
+func (s *State) setDeleteTarget(target *commands.DiskCommand) {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	s.DeleteTarget = target
+	s.deleteOpenSig.Set(target != nil)
+	if target != nil {
+		s.deleteRev.Set(s.deleteRev.Peek() + 1)
+	}
 }
 
 // DeduplicateProjects 按目录路径合并项目选项：同一路径多个项目合并为一项，
@@ -140,6 +241,9 @@ func (s *State) CloseTransient() {
 		return
 	}
 	s.ScopeMenuOpen = false
+	if s.scopeMenuSig != nil {
+		s.scopeMenuSig.Set(false)
+	}
 }
 
 // ResetOverlays 关闭命令设置页全部子浮层与模态弹窗并清理表单瞬态字段，但保留 ShownProject 查看记忆。
@@ -154,6 +258,9 @@ func (s *State) ResetOverlays() {
 	s.CreateError = ""
 	s.CreateFocus = false
 	s.DeleteTarget = nil
+	if s.pageRev != nil {
+		s.Notify()
+	}
 }
 
 // OpenCreate 打开新建命令弹窗并重置表单输入、错误提示、忙碌态与聚焦标记。
@@ -171,6 +278,13 @@ func (s *State) OpenCreate(defaultScope commands.Scope) {
 	s.CreateError = ""
 	s.CreateBusy = false
 	s.CreateFocus = true
+	if s.pageRev != nil {
+		s.scopeMenuSig.Set(false)
+		s.createNameSig.Set("")
+		s.createScopeSegSig.Set(scopeToSegIndex(defaultScope))
+		s.formRev.Set(s.formRev.Peek() + 1)
+		s.creatingSig.Set(true)
+	}
 }
 
 // SetPending 更新指定命令文件路径的删除进行中标记，用于禁用对应删除按钮防重复触发。
@@ -183,9 +297,12 @@ func (s *State) SetPending(path string, pending bool) {
 			s.PendingPaths = make(map[string]bool)
 		}
 		s.PendingPaths[path] = true
-		return
+	} else {
+		delete(s.PendingPaths, path)
 	}
-	delete(s.PendingPaths, path)
+	if s.pageRev != nil {
+		s.pageRev.Set(s.pageRev.Peek() + 1)
+	}
 }
 
 // StateFor 在调用方持有的不透明槽位中懒初始化并返回强类型 *State，避免 state 内核反向依赖本包。

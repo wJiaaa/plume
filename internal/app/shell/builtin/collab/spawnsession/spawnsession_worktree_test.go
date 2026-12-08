@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -66,9 +67,9 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	p.Reduced = true
 
 	// 1. 非 Git 项目建议卡应隐藏工作树图标开关。
-	plainTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		pl.BuildToolCard(c, p, locales.In(c.Locale()), stateplugins.ToolCardReq{
+	plainTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		pl.BuildToolCard(p, locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
 			SessionID: "s-plain",
 			CallID:    "call-plain",
 			ToolName:  domain.ToolSpawnSession,
@@ -81,11 +82,12 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	if err := plainTester.Click("工作树"); err == nil {
 		t.Fatalf("非 Git 项目建议卡不应展示工作树图标开关，texts=%v", plainTester.Texts())
 	}
+	assertCleanReactive(t, plainTester)
 
 	// 2. Git 项目建议卡应展示纯图标工作树开关且可点击切换。
-	gitTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		pl.BuildToolCard(c, p, locales.In(c.Locale()), stateplugins.ToolCardReq{
+	gitTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		pl.BuildToolCard(p, locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
 			SessionID: "s-git",
 			CallID:    "call-git",
 			ToolName:  domain.ToolSpawnSession,
@@ -101,6 +103,7 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	if dr := pl.cardOpts["s-git:call-git"]; dr == nil || dr.useWorktree {
 		t.Fatalf("点击工作树图标开关后应从默认 true 切换为 false，got=%+v", dr)
 	}
+	assertCleanReactive(t, gitTester)
 
 	// 3. 验证 hostAdapter 复用新 Worktree 引擎并完成子目录相对路径映射。
 	adapter := &hostAdapter{p: pl}

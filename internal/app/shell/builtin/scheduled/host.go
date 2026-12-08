@@ -152,3 +152,105 @@ func (h schedHost) OnStateChanged() {
 		h.p.requestRepaint()
 	}
 }
+
+func (p *Plugin) lastSessionExists(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	if p.app == nil {
+		return true
+	}
+	if _, ok := p.app.FindSession(sid); ok {
+		return true
+	}
+	return p.app.Views != nil && p.app.Views[sid] != nil
+}
+
+// isSessionBusyOnUI 判断定时任务目标会话是否仍未闲置（用于不叠跑守卫）：
+// 纳入主会话自身在跑、该会话未结束的子智能体以及运行中的一次性后台命令（排除 monitor、dev server 与 schedule_wakeup）。
+func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
+	cleanID := strings.TrimSpace(sid)
+	if a == nil || cleanID == "" {
+		return false
+	}
+	if a.IsRunning(cleanID) {
+		return true
+	}
+	if a.RT.ChildTasks != nil {
+		if cnt, _ := a.RT.ChildTasks.PendingSummary(cleanID); cnt > 0 {
+			return true
+		}
+	}
+	if a.RT.Waiters != nil {
+		if cnt, _ := a.RT.Waiters.PendingSummary(cleanID); cnt > 0 {
+			return true
+		}
+	}
+	for _, s := range a.Sessions {
+		if s.ParentSessionID == cleanID && isSubagentSession(s.Owner, s.Kind) {
+			if a.IsRunning(s.ID) || p.isSessionTrackedRunning(s.ID) {
+				return true
+			}
+		}
+	}
+	if a.RT.BgJobs != nil {
+		for _, job := range a.RT.BgJobs.List(cleanID) {
+			if job.FinishedAt != nil {
+				continue
+			}
+			st := strings.ToLower(strings.TrimSpace(string(job.Status)))
+			if st != "running" && st != "stopping" {
+				continue
+			}
+			if job.Standing || strings.EqualFold(strings.TrimSpace(string(job.Kind)), "monitor") || len(job.Advertised) > 0 {
+				continue
+			}
+			if strings.Contains(strings.ToLower(job.Command), "schedule_wakeup") {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// sessionHasPendingApproval 报告目标会话（或其直属子智能体）当前是否存在待处理的审批或问答请求。
+func (p *Plugin) sessionHasPendingApproval(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if p == nil || p.app == nil || sid == "" {
+		return false
+	}
+	a := p.app
+	matches := func(target string) bool {
+		if target == "" {
+			return false
+		}
+		if p.shellHost.HasPendingApprovalForSession != nil && p.shellHost.HasPendingApprovalForSession(target) {
+			return true
+		}
+		for _, pa := range a.Overlays.Approvals {
+			if pa == nil {
+				continue
+			}
+			if pa.Req.SessionID == target || (pa.HumanReq != nil && pa.HumanReq.SessionID == target) {
+				return true
+			}
+		}
+		return false
+	}
+	if matches(sid) {
+		return true
+	}
+	for _, s := range a.Sessions {
+		if s.ParentSessionID == sid && isSubagentSession(s.Owner, s.Kind) && matches(s.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSubagentSession(owner, kind string) bool {
+	return strings.EqualFold(strings.TrimSpace(owner), "plume.subagents") ||
+		strings.EqualFold(strings.TrimSpace(kind), "subagent")
+}

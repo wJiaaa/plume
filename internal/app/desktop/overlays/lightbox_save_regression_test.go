@@ -15,12 +15,26 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 )
+
+func assertReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tt.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
 
 func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 	dir := t.TempDir()
@@ -57,13 +71,14 @@ func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			(&view{App: a}).buildImageLightbox(c, p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			(&view{App: a}).buildImageLightbox(p)
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	if err := tester.Click("复制图片"); err != nil {
 		t.Fatal(err)
@@ -72,6 +87,7 @@ func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 	for {
 		raw, err := os.ReadFile(saveDst)
 		if err == nil && len(raw) == len(pngBytes) {
+			assertReactiveClean(t, tester)
 			return
 		}
 		select {
@@ -170,11 +186,11 @@ func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
-		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
-			(&view{App: a}).buildImageLightbox(c, p)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			(&view{App: a}).buildImageLightbox(p)
 		})
 	}, 1000, 700)
 	tester.SetLocale("zh-Hans")

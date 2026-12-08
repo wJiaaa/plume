@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 )
@@ -43,9 +44,9 @@ type InlineChip struct {
 	CopyText  string
 	Style     ChipStyle
 	Icon      *ui.SVG
-	IconColor ui.Color
+	IconColor style.Color
 	// TextColor 可选：芯片正文与默认图标颜色；为空时按 Style 使用主题默认色。
-	TextColor ui.Color
+	TextColor style.Color
 	// MaxWidth 可选：单枚芯片最大宽度上限；<=0 时按 Style 采用默认值。
 	MaxWidth float32
 	// Active 为 true 时保持悬停态底色高亮（例如预览弹层正锚定在该芯片上）。
@@ -78,7 +79,7 @@ type ChipPlaceholderHit struct {
 type chipVisual struct {
 	chip         InlineChip
 	display      string
-	layout       *ui.TextLayout
+	drawText     func(p *ui.Painter, x, y float32, c style.Color)
 	fontSize     float32
 	textW        float32
 	textH        float32
@@ -225,94 +226,100 @@ func splitChipExtension(name string) (stem, ext string) {
 	return name[:dot], name[dot:]
 }
 
-// TruncateChipLabel 在 maxTextW 宽度上限内对标签做中间截断（优先保留扩展名），返回展示文本、布局与测量宽高。
-func TruncateChipLabel(label string, maxTextW float32, font ui.Font) (string, *ui.TextLayout, float32, float32) {
+// TruncateChipLabel 在 maxTextW 宽度上限内对标签做中间截断（优先保留扩展名），返回展示文本与测量宽高。
+func TruncateChipLabel(label string, maxTextW float32, st style.Attr) (string, float32, float32) {
+	disp, _, w, h, _ := shapeTruncatedChipLabel(label, maxTextW, st, false)
+	return disp, w, h
+}
+
+// TruncateChipLabelEnd 在 maxTextW 宽度上限内对正文摘要做尾部截断并追加省略号，供行内引文令牌使用。
+func TruncateChipLabelEnd(label string, maxTextW float32, st style.Attr) (string, float32, float32) {
+	disp, _, w, h, _ := shapeTruncatedChipLabel(label, maxTextW, st, true)
+	return disp, w, h
+}
+
+func shapeTruncatedChipLabel(label string, maxTextW float32, st style.Attr, tailOnly bool) (string, func(*ui.Painter, float32, float32, style.Color), float32, float32, float32) {
 	if label == "" {
 		label = " "
 	}
-	full := ui.ShapeText(label, font, 0)
-	fw, fh := full.Size()
-	if maxTextW <= 0 || fw <= maxTextW {
-		return label, full, fw, fh
+	full := ui.ShapeText(label, st, 0)
+	layoutResult := func(disp string) (string, func(*ui.Painter, float32, float32, style.Color), float32, float32, float32) {
+		l := ui.ShapeText(disp, st, 0)
+		var bl float32
+		if len(l.Lines) > 0 && l.Lines[0].Baseline > 0 {
+			bl = l.Lines[0].Baseline
+		}
+		return disp, func(p *ui.Painter, x, y float32, c style.Color) { p.Text(l, x, y, c) }, l.Width, l.Height, bl
 	}
-	stem, ext := splitChipExtension(label)
-	stemRunes := []rune(stem)
-	if len(stemRunes) <= 1 {
+
+	if maxTextW <= 0 || full.Width <= maxTextW {
+		var bl float32
+		if len(full.Lines) > 0 && full.Lines[0].Baseline > 0 {
+			bl = full.Lines[0].Baseline
+		}
+		return label, func(p *ui.Painter, x, y float32, c style.Color) { p.Text(full, x, y, c) }, full.Width, full.Height, bl
+	}
+
+	if tailOnly {
 		runes := []rune(label)
-		if len(runes) <= 2 {
-			return label, full, fw, fh
+		if len(runes) <= 1 {
+			return layoutResult(label)
 		}
 		lo, hi := 1, len(runes)-1
 		best := string(runes[:1]) + "…"
-		bestL := ui.ShapeText(best, font, 0)
 		for lo <= hi {
 			mid := (lo + hi) / 2
-			cand := string(runes[:mid]) + "…"
-			l := ui.ShapeText(cand, font, 0)
-			if w, _ := l.Size(); w <= maxTextW {
-				best, bestL = cand, l
+			cand := strings.TrimRight(string(runes[:mid]), " \t")
+			if cand == "" {
+				cand = string(runes[:mid])
+			}
+			cand += "…"
+			if ui.ShapeText(cand, st, 0).Width <= maxTextW {
+				best = cand
 				lo = mid + 1
 			} else {
 				hi = mid - 1
 			}
 		}
-		bw, bh := bestL.Size()
-		return best, bestL, bw, bh
+		return layoutResult(best)
+	}
+
+	stem, ext := splitChipExtension(label)
+	stemRunes := []rune(stem)
+	if len(stemRunes) <= 1 {
+		runes := []rune(label)
+		if len(runes) <= 2 {
+			return layoutResult(label)
+		}
+		lo, hi := 1, len(runes)-1
+		best := string(runes[:1]) + "…"
+		for lo <= hi {
+			mid := (lo + hi) / 2
+			cand := string(runes[:mid]) + "…"
+			if ui.ShapeText(cand, st, 0).Width <= maxTextW {
+				best = cand
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		return layoutResult(best)
 	}
 
 	// 对 stem 做二分保留前缀 + "…" + ext，保证扩展名始终完整可见。
 	lo, hi := 1, len(stemRunes)-1
 	best := string(stemRunes[:1]) + "…" + ext
-	bestL := ui.ShapeText(best, font, 0)
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		cand := string(stemRunes[:mid]) + "…" + ext
-		l := ui.ShapeText(cand, font, 0)
-		if w, _ := l.Size(); w <= maxTextW {
-			best, bestL = cand, l
+		if ui.ShapeText(cand, st, 0).Width <= maxTextW {
+			best = cand
 			lo = mid + 1
 		} else {
 			hi = mid - 1
 		}
 	}
-	bw, bh := bestL.Size()
-	return best, bestL, bw, bh
-}
-
-// TruncateChipLabelEnd 在 maxTextW 宽度上限内对正文摘要做尾部截断并追加省略号，供行内引文令牌使用。
-func TruncateChipLabelEnd(label string, maxTextW float32, font ui.Font) (string, *ui.TextLayout, float32, float32) {
-	if label == "" {
-		label = " "
-	}
-	full := ui.ShapeText(label, font, 0)
-	fw, fh := full.Size()
-	if maxTextW <= 0 || fw <= maxTextW {
-		return label, full, fw, fh
-	}
-	runes := []rune(label)
-	if len(runes) <= 1 {
-		return label, full, fw, fh
-	}
-	lo, hi := 1, len(runes)-1
-	best := string(runes[:1]) + "…"
-	bestL := ui.ShapeText(best, font, 0)
-	for lo <= hi {
-		mid := (lo + hi) / 2
-		cand := strings.TrimRight(string(runes[:mid]), " \t")
-		if cand == "" {
-			cand = string(runes[:mid])
-		}
-		cand += "…"
-		l := ui.ShapeText(cand, font, 0)
-		if w, _ := l.Size(); w <= maxTextW {
-			best, bestL = cand, l
-			lo = mid + 1
-		} else {
-			hi = mid - 1
-		}
-	}
-	bw, bh := bestL.Size()
-	return best, bestL, bw, bh
+	return layoutResult(best)
 }
 
 func chipMetaOf(a richtext.Attributes) (ChipMeta, bool) {

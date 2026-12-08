@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -53,11 +55,15 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 		t.Fatal("expected MatchToolCard true for dispatch_task")
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	reqSig := ui.NewSignal(&activeReq)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		p.Reduced = true
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			h.plugin.BuildToolCard(c, p, locales.In("zh-Hans"), activeReq)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			ui.DynamicOn(func() string { return reqSig.Get().CallID }, func(string) {
+				cur := *reqSig.Peek()
+				h.plugin.BuildToolCard(p, locales.In("zh-Hans"), cur)
+			})
 		})
 	}, 460, 520)
 	tester.SetLocale("zh-Hans")
@@ -79,7 +85,8 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	}
 
 	// 去向 3：先开新会话（验证无关兄弟会话 h.peer 不会出现在「接着做」中；验证模型 + 思考档位透传 + 运行态/失败态单行）。
-	activeReq = makeReq("c-new", "任务三：开新会话", "另起独立会话完成重构")
+	reqNew := makeReq("c-new", "任务三：开新会话", "另起独立会话完成重构")
+	reqSig.Set(&reqNew)
 	tester.Frame()
 	if tester.HasText("交给「" + h.peer.Title + "」接着做") {
 		t.Fatalf("非本侧边聊天打开的会话不应出现在接着做列表中，texts=%q", tester.Texts())
@@ -119,12 +126,14 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	}
 	// 运行中单行对齐 Electron FlowRow：扫光表达在跑，行尾不写「运行中」；失败态行尾标红「没跑完」并支持跳转。
 	h.app.Views[spawned.ID].Cancel = func() {}
+	h.app.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	if !tester.HasText("新会话") || !tester.HasText("任务三：开新会话") || tester.HasText("运行中") {
 		t.Fatalf("running spawned session row should use glide without redundant running text, texts=%q", tester.Texts())
 	}
 	h.app.Views[spawned.ID].Cancel = nil
 	h.app.Views[spawned.ID].Messages = append(h.app.Views[spawned.ID].Messages, &state.ChatMessage{Failed: "上游超时"})
+	h.app.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	if !tester.HasText("没跑完") {
 		t.Fatalf("failed spawned session row should display 没跑完, texts=%q", tester.Texts())
@@ -137,7 +146,8 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	}
 
 	// 去向 2：仅由本侧边聊天打开且未归档的 spawned 会话出现在「交给『X』接着做」；点击后向侧边聊天发消息触发 send_to_session（不绕过直发 PeerLetter）。
-	activeReq = makeReq("c-exist", "任务二：交给派生会话", "请同步检查派生分支的接口")
+	reqExist := makeReq("c-exist", "任务二：交给派生会话", "请同步检查派生分支的接口")
+	reqSig.Set(&reqExist)
 	tester.Frame()
 	if err := tester.Click("交给「" + spawned.Title + "」接着做"); err != nil {
 		t.Fatalf("click continue in spawned session row failed: %v", err)
@@ -162,14 +172,16 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 			h.app.Sessions[i].Archived = true
 		}
 	}
-	activeReq = makeReq("c-archived-check", "任务二B：检查归档过滤", "不应列出已归档会话")
+	reqArch := makeReq("c-archived-check", "任务二B：检查归档过滤", "不应列出已归档会话")
+	reqSig.Set(&reqArch)
 	tester.Frame()
 	if tester.HasText("交给「" + spawned.Title + "」接着做") {
 		t.Fatalf("已归档会话不应出现在接着做列表中，texts=%q", tester.Texts())
 	}
 
 	// 去向 4：在这里做。
-	activeReq = makeReq("c-here", "任务四：当前做", "直接在侧边聊天验证表达式")
+	reqHere := makeReq("c-here", "任务四：当前做", "直接在侧边聊天验证表达式")
+	reqSig.Set(&reqHere)
 	tester.Frame()
 	if err := tester.Click("在这里做"); err != nil {
 		t.Fatalf("click do here failed: %v", err)
@@ -181,6 +193,7 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	if len(h.sent) == 0 || h.sent[len(h.sent)-1].SessionID != sideID {
 		t.Fatalf("expected instruction sent back to sideID %s, got %+v", sideID, h.sent)
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
@@ -212,7 +225,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	if len(h.plugin.SelectionActions(stateplugins.SelectionActionReq{SessionID: firstTabSideID, SelectedText: "x", IsChild: true}, m)) != 0 {
 		t.Fatal("child transcript must not show Ask in Side Chat selection action")
 	}
-	selActs[0].OnClick(nil)
+	selActs[0].OnClick()
 	panelTab := h.app.ActivePanelTab()
 	cp := h.plugin.childPane.Lookup(sideChatPaneID(panelTab.Id))
 	if cp == nil || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Text != "func extractDelta()" {
@@ -224,7 +237,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 
 	// 收起面板后再次划选：新开第 2 个顶层侧边聊天标签并带引文。
 	h.app.Panels.PanelOpen = false
-	selActs[0].OnClick(nil)
+	selActs[0].OnClick()
 	if len(h.app.Panels.PanelTabs) != 2 {
 		t.Fatalf("hidden panel selection should open a second top-level side-chat tab, got %d", len(h.app.Panels.PanelTabs))
 	}
@@ -247,7 +260,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	if len(qActs) != 1 {
 		t.Fatalf("expected 1 queue action, got %+v", qActs)
 	}
-	qActs[0].OnClick(nil)
+	qActs[0].OnClick()
 	if len(h.app.Views[h.parent.ID].Queue) != 0 {
 		t.Fatalf("expected transferred queue item removed from main session")
 	}
@@ -258,12 +271,14 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 
 	// 4. SettingsContributor 仅渲染关标签确认开关与快捷键（默认模型已归入「设置 › 默认模型」），
 	// 且通过 SetDefaultModelID 写入的默认模型可正确落盘并在运行期生效。
-	dark := false
-	settingsTester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
-		p.Reduced = true
-		mEn := locales.In("en")
-		h.plugin.BuildSettingsBody(c, p, mEn)
+	darkSig := ui.NewSignal(false)
+	settingsTester := ui.NewTester(func() {
+		ui.DynamicOn(darkSig.Get, func(dark bool) {
+			p := theme.Compute(dark, s.RGB(59, 130, 246), 1.0)
+			p.Reduced = true
+			mEn := locales.In("en")
+			h.plugin.BuildSettingsBody(p, mEn)
+		})
 	}, 600, 320)
 	settingsTester.SetLocale("en")
 	settingsTester.Frame()
@@ -282,8 +297,10 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	if !strings.Contains(string(h.host.prefs.raw), `"defaultModelId":"gpt-5"`) {
 		t.Fatalf("expected defaultModelId=gpt-5 persisted, raw=%s", string(h.host.prefs.raw))
 	}
-	dark = true
+	darkSig.Set(true)
+	settingsTester.SetDark(true)
 	settingsTester.Frame()
+	assertCleanReactive(t, settingsTester)
 
 	// 5. Cmd+K 条目在新对话（无主会话）时隐藏，在已有主会话时显示；⌥⌘S 快捷键同理。
 	h.app.CurrentID = ""
@@ -297,9 +314,9 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 		t.Fatalf("expected 2 Cmd+K entries with active session, got %d", len(entries))
 	}
 	h.app.Panels.PanelOpen = false
-	shortcutTester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill()
-		h.plugin.HandleGlobalShortcut(c, h.parent.ID)
+	shortcutTester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		h.plugin.HandleGlobalShortcut(h.parent.ID)
 	}, 200, 100)
 	shortcutTester.Frame()
 	shortcutTester.Key(ui.Cmd|ui.Alt, ui.KeyS)
@@ -312,6 +329,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	if h.app.Panels.PanelOpen {
 		t.Fatal("pressing ⌥⌘S again while side-chat is active should close panel")
 	}
+	assertCleanReactive(t, shortcutTester)
 
 	h.plugin.OnSessionEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventSessionArchived,
@@ -326,7 +344,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	h := newSideChatHarness(t)
 	mZH := locales.In("zh-Hans")
-	tab, sideID, err := h.plugin.openNewSidePanelTab(nil, h.parent.ID, sideMessages{en: false})
+	tab, sideID, err := h.plugin.openNewSidePanelTab(h.parent.ID, sideMessages{en: false})
 	if err != nil || tab == nil || sideID == "" {
 		t.Fatalf("openNewSidePanelTab: %v", err)
 	}
@@ -342,10 +360,10 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "ct-wd", ParentID: h.parent.ID, ChildID: sideID, Title: "撤回任务", Instruction: "需要回填的文案", Status: delivery.ChildTaskQueued,
 	})
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		p.Reduced = true
-		h.plugin.BuildPanelBody(c, p, mZH, stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(p, mZH, stateplugins.PanelBodyReq{
 			TabID: tab.Id, Kind: sidechatdomain.PanelKind, SessionID: h.parent.ID, PanelW: 360, PanelH: 520, Shown: true,
 		})
 	}, 360, 520)
@@ -405,6 +423,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 		t.Fatalf("click remove failed: %v", err)
 	}
 	tester.Frame()
+	assertCleanReactive(t, tester)
 
 	// 3. 主会话截断（TruncateFrom）主动取消/移除主会话在途侧边聊天任务。
 	_, _ = h.store.AppendRecord(context.Background(), h.parent.ID, session.Record{

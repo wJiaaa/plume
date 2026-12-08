@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	panelgit "plume/internal/app/panel/git"
 	"plume/internal/app/state"
 	"plume/internal/core/workspace/gitutil"
@@ -86,7 +88,7 @@ func TestGitPanelElectronAlignedViewsAndInteractions(t *testing.T) {
 
 	// 1. 非仓库目录展示 Electron 风格空态（「初始化仓库」+「让 Agent 处理」），点击初始化后进入仓库视图。
 	plainDir := t.TempDir()
-	panelgit.OpenGitPanelFor(&h.app.App, &h.app.gitHost, nil, plainDir)
+	panelgit.OpenGitPanelFor(&h.app.App, &h.app.gitHost, plainDir)
 	h.applyUntil("非仓库空态检测完成", func() bool {
 		tab := h.app.FindPanelTabByKind(state.PanelGit)
 		return tab != nil && tab.Git != nil && !tab.Git.Loading
@@ -121,7 +123,7 @@ func TestGitPanelElectronAlignedViewsAndInteractions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	panelgit.OpenGitPanelFor(&h.app.App, &h.app.gitHost, nil, repo)
+	panelgit.OpenGitPanelFor(&h.app.App, &h.app.gitHost, repo)
 	h.applyUntil("仓库状态加载完成", func() bool {
 		tab := h.app.FindPanelTabByKind(state.PanelGit)
 		return tab != nil && tab.Git != nil && !tab.Git.Loading && tab.Git.Status.IsRepo && len(tab.Git.Status.Changes) == 2
@@ -192,8 +194,7 @@ func TestGitPanelElectronAlignedViewsAndInteractions(t *testing.T) {
 	}
 
 	// 切换深色主题验证全视图渲染与颜色插值无 panic。
-	h.tester.SetDark(true)
-	h.app.Prefs.Theme = "dark"
+	h.setDark(true)
 	h.settle()
 }
 
@@ -240,20 +241,19 @@ func TestGitDiffHeaderStableHeightAndStickyScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.tester.SetDark(true)
-	h.app.Prefs.Theme = "dark"
-	panelgit.OpenGitPanelFor(&h.app.App, &h.app.gitHost, nil, repo)
+	h.setDark(true)
+	panelgit.OpenGitPanelFor(&h.app.App, &h.app.gitHost, repo)
 	h.applyUntil("仓库状态加载完成", func() bool {
 		tab := h.app.FindPanelTabByKind(state.PanelGit)
 		return tab != nil && tab.Git != nil && !tab.Git.Loading && tab.Git.Status.IsRepo && len(tab.Git.Status.Changes) == 2
 	})
 	h.settle()
 
-	accAlphaBefore, ok := h.tester.Access("alpha.go")
+	accAlphaBefore, ok := h.tester.AccessNamed("alpha.go")
 	if !ok {
 		t.Fatalf("收起态未找到 alpha.go 按钮")
 	}
-	accBetaBefore, ok := h.tester.Access("beta.go")
+	accBetaBefore, ok := h.tester.AccessNamed("beta.go")
 	if !ok {
 		t.Fatalf("收起态未找到 beta.go 按钮")
 	}
@@ -275,7 +275,7 @@ func TestGitDiffHeaderStableHeightAndStickyScroll(t *testing.T) {
 	})
 	h.settle()
 
-	accAlphaOpen, ok := h.tester.Access("alpha.go")
+	accAlphaOpen, ok := h.tester.AccessNamed("alpha.go")
 	if !ok {
 		t.Fatalf("展开态未找到 alpha.go 按钮")
 	}
@@ -285,23 +285,26 @@ func TestGitDiffHeaderStableHeightAndStickyScroll(t *testing.T) {
 	if accAlphaOpen.Bounds.Y != accAlphaBefore.Bounds.Y {
 		t.Fatalf("未滚动时展开前后文件头 Y 不应跳动：收起=%.2f 展开=%.2f", accAlphaBefore.Bounds.Y, accAlphaOpen.Bounds.Y)
 	}
-	if gitTab.Git.ChangesScroll.MaxY <= 200 {
-		t.Fatalf("长文件展开后外层列表应可滚动，实际 MaxY=%.2f", gitTab.Git.ChangesScroll.MaxY)
+	if gitTab.Git.ChangesScroll == nil || gitTab.Git.ChangesScroll.MaxY() <= 200 {
+		var maxY float32
+		if gitTab.Git.ChangesScroll != nil {
+			maxY = gitTab.Git.ChangesScroll.MaxY()
+		}
+		t.Fatalf("长文件展开后外层列表应可滚动，实际 MaxY=%.2f", maxY)
 	}
 
 	// 向下滚动列表，校验展开的文件头贴顶保持在滚动视口顶部，而不是随内容滚出画面。
-	scrollX := accAlphaOpen.Bounds.X + 40
-	scrollY := accAlphaOpen.Bounds.Y + 80
-	h.tester.Scroll(scrollX, scrollY, 0, 240)
+	scrollPt := ui.Point{X: accAlphaOpen.Bounds.X + 40, Y: accAlphaOpen.Bounds.Y + 80}
+	h.tester.Scroll(scrollPt, 0, 240)
 	h.settle()
 
-	accAlphaSticky, ok := h.tester.Access("alpha.go")
+	accAlphaSticky, ok := h.tester.AccessNamed("alpha.go")
 	if !ok {
 		t.Fatalf("向下滚动后未找到贴顶的 alpha.go 按钮")
 	}
 	rToolbar, _ := h.tester.Find("2 个文件")
-	if gitTab.Git.ChangesScroll.Y < 100 {
-		t.Fatalf("滚轮事件未驱动改动列表滚动：scrollY=%.2f", gitTab.Git.ChangesScroll.Y)
+	if gitTab.Git.ChangesScroll.Y() < 100 {
+		t.Fatalf("滚轮事件未驱动改动列表滚动：scrollY=%.2f", gitTab.Git.ChangesScroll.Y())
 	}
 	// 贴顶后 alpha.go 应紧贴 DiffToolbar 下沿（滚动视口顶部），不随内容滚出画面。
 	if accAlphaSticky.Bounds.Y < rToolbar.Y {
@@ -322,10 +325,10 @@ func TestGitDiffHeaderStableHeightAndStickyScroll(t *testing.T) {
 		return e != nil && !e.Loading && e.DiffState != nil
 	})
 	h.settle()
-	h.tester.Scroll(scrollX, scrollY, 0, 2900)
+	h.tester.Scroll(scrollPt, 0, 2900)
 	h.settle()
 
-	accBetaSticky, ok := h.tester.Access("beta.go")
+	accBetaSticky, ok := h.tester.AccessNamed("beta.go")
 	if !ok {
 		t.Fatalf("滚到第二文件后未找到贴顶的 beta.go 按钮")
 	}

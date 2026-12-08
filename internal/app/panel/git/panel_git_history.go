@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -47,11 +48,15 @@ func (a *view) loadGitHistory(st *state.GitPanelState, force bool) {
 			if err != nil {
 				st.Commits = nil
 				st.CommitsRev++
+				a.Signals.Notify(kit.DomainPanel)
 				return
 			}
 			st.Commits = commits
 			st.CommitsRev++
-			a.host.NotifyPopoutWindows()
+			a.Signals.Notify(kit.DomainPanel)
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
 		})
 	}()
 }
@@ -65,6 +70,7 @@ func (a *view) toggleGitHistoryCommit(st *state.GitPanelState, sha string) {
 		st.ExpandedCommit = ""
 		st.CommitFiles = nil
 		st.CommitFilesLoading = false
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	st.ExpandedCommit = sha
@@ -72,6 +78,7 @@ func (a *view) toggleGitHistoryCommit(st *state.GitPanelState, sha string) {
 	st.CommitFilesLoading = true
 	st.CommitOpenFiles = map[string]bool{}
 	st.CommitFilesGen++
+	a.Signals.Notify(kit.DomainPanel)
 	gen := st.CommitFilesGen
 	root := st.Status.Root
 	update := a.RT.Dispatch
@@ -84,10 +91,14 @@ func (a *view) toggleGitHistoryCommit(st *state.GitPanelState, sha string) {
 			st.CommitFilesLoading = false
 			if err != nil {
 				st.CommitFiles = nil
+				a.Signals.Notify(kit.DomainPanel)
 				return
 			}
 			st.CommitFiles = files
-			a.host.NotifyPopoutWindows()
+			a.Signals.Notify(kit.DomainPanel)
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
 		})
 	}()
 }
@@ -97,6 +108,7 @@ func (a *view) toggleGitCommitFile(st *state.GitPanelState, sha string, ch gitut
 	key := "c:" + sha + ":" + ch.Path
 	if st.CommitOpenFiles[ch.Path] {
 		delete(st.CommitOpenFiles, ch.Path)
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	st.CommitOpenFiles[ch.Path] = true
@@ -104,38 +116,30 @@ func (a *view) toggleGitCommitFile(st *state.GitPanelState, sha string, ch gitut
 	a.loadGitDiffCacheEntry(st, key, ch.Path, func(ctx context.Context, root string) (gitutil.FileDiffDetail, error) {
 		return gitutil.CommitFileDiffDetail(ctx, root, sha, fileCopy)
 	})
+	a.Signals.Notify(kit.DomainPanel)
 }
 
-func (a *view) buildGitHistoryView(c *ui.Context, tab *state.PanelTab, st *state.GitPanelState, p theme.Palette) {
+func (a *view) buildGitHistoryView(tab *state.PanelTab, st *state.GitPanelState, p theme.Palette) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
 	if !st.HistoryLoaded && !st.HistoryLoading {
-		a.loadGitHistory(st, false)
+		c.Post(func() { a.loadGitHistory(st, false) })
 	}
 	if st.HistoryLoading && len(st.Commits) == 0 {
-		ui.Column(c).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
-			ui.Text(c, m.CommonLoading()).FontSize(12.5).TextColor(p.InkFaint)
+		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text(m.CommonLoading()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
 		})
 		return
 	}
 	if len(st.Commits) == 0 {
-		kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("git-hist-empty-%d", tab.Id),
-			Icon:      icons.GitCommit,
-			IconSize:  30,
-			IconColor: p.InkFaint,
-			Title:     m.GitHistoryNoCommits(),
-			Subtitle:  m.GitHistoryAfterCommit(),
-			SubColor:  p.InkMuted,
-			SubSize:   13,
-			Gap:       8,
+		kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+			Key: fmt.Sprintf("git-hist-empty-%d", tab.Id), Icon: icons.GitCommit, IconSize: 30, IconColor: p.InkFaint,
+			Title: m.GitHistoryNoCommits(), Subtitle: m.GitHistoryAfterCommit(), SubColor: p.InkMuted, SubSize: 13, Gap: 8,
 		})
 		return
 	}
 
-	headSHA := ""
-	if len(st.Commits) > 0 {
-		headSHA = st.Commits[0].SHA
-	}
+	headSHA := st.Commits[0].SHA
 	if st.CachedGraphRev != st.CommitsRev || st.CachedGraphCount != len(st.Commits) || st.CachedGraphHeadSHA != headSHA || len(st.CachedGraphRows) != len(st.Commits) {
 		st.CachedGraphRows = gitutil.BuildCommitGraph(st.Commits)
 		st.CachedGraphWidths = gitutil.CommitGraphWidths(st.CachedGraphRows, GitGraphLaneWidth)
@@ -147,44 +151,44 @@ func (a *view) buildGitHistoryView(c *ui.Context, tab *state.PanelTab, st *state
 	widths := st.CachedGraphWidths
 	now := c.Now()
 
-	host := ui.Box(c.Key(fmt.Sprintf("git-hist-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
-	canSplit := host.Bounds().W == 0 || host.Bounds().W >= gitSplitMinWidth
+	sc := kit.EnsureScroll(&st.HistoryScroll)
+	host := ui.Box().Key(fmt.Sprintf("git-hist-wrap-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	hostSize := host.Size()
 
 	host.Children(func() {
-		layout.NativeScroll(c, p, fmt.Sprintf("git-hist-scroll-%d", tab.Id), &st.HistoryScroll, layout.NativeScrollOptions{
-			Reduced:     a.ReduceMotion(c),
-			TopInset:    4,
-			BottomInset: 4,
+		layout.NativeScroll(p, fmt.Sprintf("git-hist-scroll-%d", tab.Id), sc, layout.NativeScrollOptions{
+			Reduced: a.ReduceMotion() || p.Reduced, TopInset: 4, BottomInset: 4,
 		}, func() {
-			ui.Column(c.Key(fmt.Sprintf("git-hist-list-%d", tab.Id))).FillWidth().Padding(4, 6, 10, 6).Children(func() {
-				for idx, row := range rows {
-					r := row
-					w := widths[idx]
-					expanded := st.ExpandedCommit == r.Commit.SHA
-					a.buildGitCommitRow(c, tab.Id, st, r, w, expanded, canSplit, now, p, m)
-				}
+			ui.DynamicOn(func() bool {
+				return a.gitCanSplitWidth(hostSize.Get().Width)
+			}, func(canSplit bool) {
+				ui.Column().Key(fmt.Sprintf("git-hist-list-%d", tab.Id)).Style(s.Width(s.Fill), s.Padding(4, 6, 10, 6)).Children(func() {
+					for idx, row := range rows {
+						r := row
+						w := widths[idx]
+						expanded := st.ExpandedCommit == r.Commit.SHA
+						a.buildGitCommitRow(tab.Id, st, r, w, expanded, canSplit, now, p, m)
+					}
+				})
 			})
-		}).Fill()
-		buildGitScrollFades(c, fmt.Sprintf("git-hist-fade-%d", tab.Id), &st.HistoryScroll, host.Bounds().H, p.Shell, len(st.CommitOpenFiles) == 0)
+		}).Style(s.Width(s.Fill), s.Height(s.Fill))
+		buildGitScrollFades(fmt.Sprintf("git-hist-fade-%d", tab.Id), sc, hostSize, p.Shell, len(st.CommitOpenFiles) == 0)
 	})
 }
 
-func (a *view) buildGitCommitRow(c *ui.Context, tabID int, st *state.GitPanelState, row gitutil.GraphRow, graphW float32, expanded, canSplit bool, now time.Time, p theme.Palette, m locales.Messages) {
+func (a *view) buildGitCommitRow(tabID int, st *state.GitPanelState, row gitutil.GraphRow, graphW float32, expanded, canSplit bool, now time.Time, p theme.Palette, m locales.Messages) {
 	commit := row.Commit
-	ui.Column(c.Key(fmt.Sprintf("git-cm-wrap-%d-%s", tabID, commit.SHA))).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c).Width(graphW).Height(gitCommitRowHeight).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+	ui.Column().Key(fmt.Sprintf("git-cm-wrap-%d-%s", tabID, commit.SHA)).Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+			ui.Box().Style(s.Width(graphW), s.Height(gitCommitRowHeight), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) {
 				drawGitCommitGraphRow(painter, r, row, p)
 			})
 
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("git-cm-row-%d-%s", tabID, commit.SHA))).Grow(1).MinWidth(0).
-				Height(gitCommitRowHeight).Padding(0, 6).Radius(p.RBtn).Cursor(ui.CursorPointer).
-				Expanded(expanded).Label(commit.Subject)
-			bg := ui.Transparent
-			if btn.Hovered() {
-				bg = p.CardHover
-			}
-			p.Hover(btn.Background(bg))
+			btn := ui.ButtonBase().Key(fmt.Sprintf("git-cm-row-%d-%s", tabID, commit.SHA)).Style(
+				s.Grow(1), s.MinWidth(0), s.Height(gitCommitRowHeight), s.Padding(0, 6), s.Radius(p.RBtn),
+				s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
+				theme.HoverAttr(p.Animating),
+			).Expanded(expanded).Label(commit.Subject)
 
 			rel := formatGitRelativeTime(commit.Date, now, m)
 			meta := commit.Author
@@ -192,23 +196,25 @@ func (a *view) buildGitCommitRow(c *ui.Context, tabID int, st *state.GitPanelSta
 				meta = commit.Author + " · " + rel
 			}
 			btn.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, commit.Subject).FontSize(13).TextColor(p.Ink).SingleLine()
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-							ui.Text(c, commit.ShortSHA).Font("monospace").FontSize(11.5).TextColor(p.InkFaint).SingleLine().Shrink(0)
-							ui.Text(c, meta).FontSize(11.5).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(commit.Subject).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Text(commit.ShortSHA).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+							ui.Text(meta).Style(s.FontSize(11.5), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						})
 					})
 					if len(commit.Refs) > 0 {
 						refBg := p.Shell.MixOklab(p.Card, 0.70)
-						ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+						ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
 							limit := min(2, len(commit.Refs))
 							for i := range limit {
 								ref := commit.Refs[i]
-								ui.Box(c).MaxWidth(132).Padding(1, 5).Radius(p.RSM).
-									Background(refBg).Border(1, p.Line).Tooltip(ref).Children(func() {
-									ui.Text(c, ref).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
+								ui.Box().Style(
+									s.MaxWidth(132), s.Padding(1, 5), s.Radius(p.RSM),
+									s.Background(refBg), s.BorderWidth(1), s.BorderColor(p.Line),
+								).Tooltip(ref).Children(func() {
+									ui.Text(ref).Style(s.FontSize(11.5), s.TextColor(p.InkMuted), s.SingleLine(true))
 								})
 							}
 						})
@@ -219,34 +225,31 @@ func (a *view) buildGitCommitRow(c *ui.Context, tabID int, st *state.GitPanelSta
 		})
 
 		if expanded {
-			ui.Row(c.Key(fmt.Sprintf("git-cm-exp-%d-%s", tabID, commit.SHA))).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				ui.Box(c).Width(graphW).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+			ui.Row().Key(fmt.Sprintf("git-cm-exp-%d-%s", tabID, commit.SHA)).Style(s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+				ui.Box().Style(s.Width(graphW), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) {
 					drawGitCommitThroughGraph(painter, r, row, p)
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Margin(2, 4, 8, 6).Radius(p.RBtn).
-					Border(1, p.LineSoft).Clip().Children(func() {
+				ui.Column().Style(
+					s.Grow(1), s.MinWidth(0), s.Margin(2, 4, 8, 6), s.Radius(p.RBtn),
+					s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+				).Children(func() {
 					switch {
 					case st.CommitFilesLoading:
-						ui.Box(c).FillWidth().Padding(12).Center().Children(func() {
-							ui.Text(c, m.CommonLoading()).FontSize(12).TextColor(p.InkFaint)
+						ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text(m.CommonLoading()).Style(s.FontSize(12), s.TextColor(p.InkFaint))
 						})
 					case len(st.CommitFiles) == 0:
-						ui.Box(c).FillWidth().Padding(16, 12).Center().Children(func() {
-							ui.Text(c, m.GitHistoryNoFiles()).FontSize(12.5).TextColor(p.InkFaint)
+						ui.Box().Style(s.Width(s.Fill), s.Padding(16, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text(m.GitHistoryNoFiles()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
 						})
 					default:
 						for _, f := range st.CommitFiles {
 							fc := f
 							item := gitutil.DiffItem{
-								Key:     "c:" + commit.SHA + ":" + fc.Path,
-								Path:    fc.Path,
-								OldPath: fc.OldPath,
-								Status:  fc.Status,
-								Added:   fc.Added,
-								Removed: fc.Removed,
-								Binary:  fc.Binary,
+								Key: "c:" + commit.SHA + ":" + fc.Path, Path: fc.Path, OldPath: fc.OldPath,
+								Status: fc.Status, Added: fc.Added, Removed: fc.Removed, Binary: fc.Binary,
 							}
-							a.buildGitDiffFileItem(c, tabID, st, item, st.CommitOpenFiles[fc.Path], 10, true, canSplit, false, func() {
+							a.buildGitDiffFileItem(tabID, st, item, st.CommitOpenFiles[fc.Path], 10, true, canSplit, false, func() {
 								a.toggleGitCommitFile(st, commit.SHA, fc)
 							}, nil, p)
 						}
@@ -257,19 +260,19 @@ func (a *view) buildGitCommitRow(c *ui.Context, tabID int, st *state.GitPanelSta
 	})
 }
 
-func gitGraphLaneColor(index int, p theme.Palette) ui.Color {
-	cols := [6]ui.Color{p.Accent, p.Ok, p.Violet, p.Warning, p.Danger, p.InkMuted}
+func gitGraphLaneColor(index int, p theme.Palette) s.Color {
+	cols := [6]s.Color{p.Accent, p.Ok, p.Violet, p.Warning, p.Danger, p.InkMuted}
 	return cols[index%len(cols)]
 }
 
-func drawGitVerticalLine(painter *ui.Painter, x, y1, y2 float32, col ui.Color) {
+func drawGitVerticalLine(painter *ui.Painter, x, y1, y2 float32, col s.Color) {
 	if y2 <= y1 {
 		return
 	}
 	painter.Fill(ui.Rect{X: x - gitGraphStrokeW*0.5, Y: y1, W: gitGraphStrokeW, H: y2 - y1}, col, 0)
 }
 
-func drawGitGraphCurve(painter *ui.Painter, x1, y1, x2, y2 float32, col ui.Color) {
+func drawGitGraphCurve(painter *ui.Painter, x1, y1, x2, y2 float32, col s.Color) {
 	if x1 == x2 {
 		drawGitVerticalLine(painter, x1, y1, y2, col)
 		return
@@ -290,24 +293,20 @@ func drawGitCommitGraphRow(painter *ui.Painter, r ui.Rect, row gitutil.GraphRow,
 	midY := r.Y + r.H*0.5
 
 	for _, line := range row.Through {
-		x := laneX(line.Lane)
-		col := gitGraphLaneColor(line.Colour, p).Alpha(gitGraphOpacity)
-		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, col)
+		drawGitVerticalLine(painter, laneX(line.Lane), r.Y, r.Y+r.H, gitGraphLaneColor(line.Colour, p).Alpha(gitGraphOpacity))
 	}
 	nodeX := laneX(row.Lane)
 	nodeCol := gitGraphLaneColor(row.Colour, p)
 	drawGitVerticalLine(painter, nodeX, r.Y, midY, nodeCol.Alpha(gitGraphOpacity))
 
 	for _, mLine := range row.Merges {
-		col := gitGraphLaneColor(mLine.Colour, p).Alpha(gitGraphOpacity)
-		drawGitGraphCurve(painter, laneX(mLine.Lane), r.Y, nodeX, midY, col)
+		drawGitGraphCurve(painter, laneX(mLine.Lane), r.Y, nodeX, midY, gitGraphLaneColor(mLine.Colour, p).Alpha(gitGraphOpacity))
 	}
 	for _, oLine := range row.Out {
-		col := gitGraphLaneColor(oLine.Colour, p).Alpha(gitGraphOpacity)
-		drawGitGraphCurve(painter, nodeX, midY, laneX(oLine.Lane), r.Y+r.H, col)
+		drawGitGraphCurve(painter, nodeX, midY, laneX(oLine.Lane), r.Y+r.H, gitGraphLaneColor(oLine.Colour, p).Alpha(gitGraphOpacity))
 	}
 
-	// 合并提交画空心圆，普通提交画实心圆（painter.Stroke 为内描边，外扩半线宽以对齐原居中描边直径）。
+	// 合并提交画空心圆，普通提交画实心圆（painter.Border 为内描边，外扩半线宽以对齐原居中描边直径）。
 	const dotR float32 = 3.5
 	const outerR float32 = dotR + gitGraphStrokeW*0.5
 	dotRect := ui.Rect{X: nodeX - dotR, Y: midY - dotR, W: dotR * 2, H: dotR * 2}
@@ -317,11 +316,10 @@ func drawGitCommitGraphRow(painter *ui.Painter, r ui.Rect, row gitutil.GraphRow,
 		fillCol = p.Shell
 	}
 	painter.Fill(dotRect, fillCol, dotR)
-	painter.Stroke(strokeRect, nodeCol, outerR, gitGraphStrokeW)
+	painter.Border(strokeRect, nodeCol, gitGraphStrokeW, outerR)
 }
 
 func drawGitCommitThroughGraph(painter *ui.Painter, r ui.Rect, row gitutil.GraphRow, p theme.Palette) {
-	// 泳道数通常 <= 8，优先用栈数组去重，超 64 泳道极端仓库自动回退到 map。
 	var seen [64]bool
 	var colByLane [64]int
 	var overflow map[int]int
@@ -351,12 +349,10 @@ func drawGitCommitThroughGraph(painter *ui.Painter, r ui.Rect, row gitutil.Graph
 			continue
 		}
 		x := r.X + float32(lane)*GitGraphLaneWidth + GitGraphLaneWidth*0.5
-		col := gitGraphLaneColor(colByLane[lane], p).Alpha(gitGraphOpacity)
-		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, col)
+		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, gitGraphLaneColor(colByLane[lane], p).Alpha(gitGraphOpacity))
 	}
 	for lane, colour := range overflow {
 		x := r.X + float32(lane)*GitGraphLaneWidth + GitGraphLaneWidth*0.5
-		col := gitGraphLaneColor(colour, p).Alpha(gitGraphOpacity)
-		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, col)
+		drawGitVerticalLine(painter, x, r.Y, r.Y+r.H, gitGraphLaneColor(colour, p).Alpha(gitGraphOpacity))
 	}
 }

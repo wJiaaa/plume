@@ -50,7 +50,7 @@ func (t *Controller) SubmitComposer(raw string, later bool, setText func(string)
 	loading := view != nil && view.Loading
 	_, hasModel := a.ActiveModel()
 	draft, _ := t.Sessions.ActiveDraftStorage()
-	if loading || !hasModel || a.RT == nil || a.RT.Agent == nil || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
+	if loading || !hasModel || a.RT == nil || a.RT.Agent == nil || draft.HasLoadingAttachments() || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
 		return
 	}
 	t.SendFromComposerCore(raw, later, setText)
@@ -106,6 +106,9 @@ func (t *Controller) SendFromComposerCore(text string, later bool, setText func(
 		return
 	}
 	draft, _ := t.Sessions.ActiveDraftStorage()
+	if draft.HasLoadingAttachments() {
+		return
+	}
 	atts := make([]state.PendingAttachment, len(draft.Attachments))
 	copy(atts, draft.Attachments)
 	qs := make([]state.DraftQuote, len(draft.Quotes))

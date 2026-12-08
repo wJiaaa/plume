@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -46,8 +47,21 @@ type configurableTestPlugin struct {
 	testPlugin
 }
 
-func (p *configurableTestPlugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, _ locales.Messages) {
-	ui.Text(c.Key("stub-settings-body-"+p.manifest.ID), p.settingsText).FontSize(theme.FontCaption).TextColor(pal.Ink)
+func (p *configurableTestPlugin) BuildSettingsBody(pal theme.Palette, _ locales.Messages) {
+	ui.Text(p.settingsText).Key("stub-settings-body-"+p.manifest.ID).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+}
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现视图/绑定内写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
 }
 
 func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
@@ -141,7 +155,7 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 	pref := prefs.Preferences{}
 	st := StateFor(new(any))
 	m := locales.In("zh-Hans")
-	dark := false
+	dark := ui.NewSignal(false)
 	toggleCalls := 0
 	var openedDetails []string
 	closedDetails := 0
@@ -157,12 +171,12 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 			pref.SetPluginEnabled(pluginID, enabled)
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, c *ui.Context, p theme.Palette, msg locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string, p theme.Palette, msg locales.Messages) bool {
 			sc := reg.SettingsContributorFor(pluginID)
 			if sc == nil {
 				return false
 			}
-			sc.BuildSettingsBody(c, p, msg)
+			sc.BuildSettingsBody(p, msg)
 			return true
 		},
 		OnOpenDetail: func(pluginID string) {
@@ -173,10 +187,12 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#3B82F6"), 0)
-		ui.Scroll(c.Key("test-scroll")).Fill().Children(func() {
-			BuildPage(c, p, m, st, host)
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(dark.Get, func(isDark bool) {
+			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
+			ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildPage(p, m, st, host)
+			})
 		})
 	}, 760, 860)
 
@@ -315,12 +331,24 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		t.Fatalf("外部插件恢复启用失败: enabled=%v err=%q toggles=%v", extReadyEnabled, st.Error, extToggles)
 	}
 
-	// 5. 切换暗色主题多帧渲染无 panic。
-	dark = true
+	// 5. 外部通过 OpenDetail / CloseDetail / Notify 同步二级详情态与切暗色主题多帧渲染无 panic，且零响应式缺陷。
+	st.OpenDetail("plume.split-view")
+	tester.Frame()
+	if !tester.HasText("分屏默认比例配置表单") {
+		t.Fatalf("OpenDetail 应响应式切换至二级配置详情页，实际文本：%q", tester.Texts())
+	}
+	st.CloseDetail()
+	tester.Frame()
+	if tester.HasText("分屏默认比例配置表单") {
+		t.Fatal("CloseDetail 应响应式返回插件列表页")
+	}
+
+	dark.Set(true)
 	tester.Frame()
 	tester.Frame()
-	dark = false
+	dark.Set(false)
 	tester.Frame()
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
@@ -384,16 +412,16 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 			toggledVal = enabled
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, c *ui.Context, pal theme.Palette, _ locales.Messages) bool {
-			ui.Text(c.Key("ext-settings-body-"+pluginID), "外部插件内联设置表单").FontSize(theme.FontCaption).TextColor(pal.Ink)
+		BuildSettingsBody: func(pluginID string, pal theme.Palette, _ locales.Messages) bool {
+			ui.Text("外部插件内联设置表单").Key("ext-settings-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
 			return true
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#3B82F6"), 0)
-		ui.Scroll(c.Key("ext-diag-scroll")).Fill().Children(func() {
-			BuildPage(c, p, m, st, host)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
+		ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(p, m, st, host)
 		})
 	}, 780, 960)
 
@@ -452,6 +480,7 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 	if toggledID != "vendor.dep-missing" || !toggledVal {
 		t.Fatalf("期望触发 vendor.dep-missing enabled=true，实际 id=%q enabled=%v", toggledID, toggledVal)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
@@ -461,9 +490,9 @@ func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
 		Reduced: true,
 		Catalog: func(locales.Messages) []stateplugins.PluginOverview { return nil },
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(true, ui.Hex("#3B82F6"), 0)
-		BuildPage(c, p, m, st, host)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(true, s.Hex("#3B82F6"), 0)
+		BuildPage(p, m, st, host)
 	}, 720, 600)
 
 	tester.Frame()
@@ -477,4 +506,5 @@ func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
 			t.Fatalf("英文空态插件页缺少 %q，实际文本：%q", want, tester.Texts())
 		}
 	}
+	assertNoReactiveIssues(t, tester)
 }

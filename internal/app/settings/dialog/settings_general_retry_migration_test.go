@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
@@ -64,7 +65,7 @@ func TestBatch2RetryLegacyMigrationAndSettingsRender(t *testing.T) {
 	}
 
 	// 滚动常规页使永久授权行进入可见视口，再验证单条撤销后名单清空。
-	h.app.Settings.SettingsScroll.Y = 360
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 360)
 	h.settle()
 	if err := h.tester.Click("撤销"); err != nil {
 		t.Fatalf("点击永久授权撤销失败：%v", err)
@@ -73,4 +74,5 @@ func TestBatch2RetryLegacyMigrationAndSettingsRender(t *testing.T) {
 	if len(h.app.RT.AlwaysAllow.List()) != 0 {
 		t.Fatalf("撤销后永久授权列表应为空，实际=%+v", h.app.RT.AlwaysAllow.List())
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }

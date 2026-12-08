@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/ui/tokens/theme"
@@ -81,7 +81,7 @@ func lspMetaFor(lang corelsp.Language) lspDisplayMeta {
 	}
 }
 
-func lspLangColor(lang corelsp.Language, p theme.Palette) ui.Color {
+func lspLangColor(lang corelsp.Language, p theme.Palette) style.Color {
 	switch lang {
 	case corelsp.LangTypeScript:
 		return theme.FileExtColor(".ts", p)
@@ -148,7 +148,7 @@ func indexLanguageLabel(lang string) string {
 	}
 }
 
-func indexLanguageColor(lang string, p theme.Palette) ui.Color {
+func indexLanguageColor(lang string, p theme.Palette) style.Color {
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "go":
 		return theme.FileExtColor(".go", p)

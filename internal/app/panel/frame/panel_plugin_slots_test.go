@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -29,7 +30,7 @@ func (p *stubStagePlugin) Deactivate(context.Context) error        { return nil 
 func (p *stubStagePlugin) IsStageActive() bool                     { return p.active }
 func (p *stubStagePlugin) ActiveSessionID() string                 { return "" }
 func (p *stubStagePlugin) VisibleSessionIDs() []string             { return nil }
-func (p *stubStagePlugin) BuildStageBody(*ui.Context, theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubStagePlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return p.active
 }
 
@@ -89,61 +90,48 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 		t.Fatal("预期成功打开副分屏")
 	}
 
-	var legacyText, secText, panelText string
-	var panelInputHandle ui.Handle
-	var focusPanel, closeNow, forceCloseLast bool
-	var legacyFocused, secFocused bool
+	legacySig := ui.NewSignal("")
+	secSig := ui.NewSignal("")
+	panelSig := ui.NewSignal("")
+	splitSig := ui.NewSignal(true)
+	var panelInputHandle ui.Element
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.TextInputBase(c.Key("legacy-in"), &legacyText).Bind(&a.Composer.InputHandle)
-			if a.Composer.Panes.IsSplit() {
-				ui.TextInputBase(c.Key("sec-in"), &secText).Bind(&sec.Composer.InputHandle)
-			}
-			ui.Box(c.Key("panel-box")).Bind(&a.Panels.PanelHandle).Children(func() {
-				ui.TextInputBase(c.Key("panel-in"), &panelText).Bind(&panelInputHandle)
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.TextInputBase(legacySig).Key("legacy-in").Ref(&a.Composer.InputHandle)
+			ui.Show(splitSig, func() {
+				ui.TextInputBase(secSig).Key("sec-in").Ref(&sec.Composer.InputHandle)
 			})
-			if focusPanel {
-				focusPanel = false
-				panelInputHandle.Focus(c)
-			}
-			if closeNow {
-				closeNow = false
-				(&view{App: a, host: h}).closePanel(c)
-			}
-			if forceCloseLast {
-				forceCloseLast = false
-				ForceClosePanelTab(a, h, c, 2)
-			}
-			legacyFocused = a.Composer.InputHandle.Focused(c)
-			secFocused = sec.Composer.InputHandle.Focused(c)
+			ui.Box().Key("panel-box").Ref(&a.Panels.PanelHandle).Children(func() {
+				ui.TextInputBase(panelSig).Key("panel-in").Ref(&panelInputHandle)
+			})
 		})
 	}, 640, 480)
 
 	// 1. 双分屏激活且副屏为焦点时，从面板内关闭面板应将焦点归还副屏输入框而非全局 a.InputHandle。
 	tester.Frame()
-	focusPanel = true
+	panelInputHandle.Focus()
 	tester.Frame()
+	(&view{App: a, host: h}).closePanel()
 	tester.Frame()
-	closeNow = true
-	tester.Frame()
-	tester.Frame()
-	if !secFocused || legacyFocused {
-		t.Fatalf("双分屏关闭面板应回焦当前激活窗格输入框：secFocused=%v legacyFocused=%v", secFocused, legacyFocused)
+	if !isElementFocused(sec.Composer.InputHandle) || isElementFocused(a.Composer.InputHandle) {
+		t.Fatalf("双分屏关闭面板应回焦当前激活窗格输入框：secFocused=%v legacyFocused=%v",
+			isElementFocused(sec.Composer.InputHandle), isElementFocused(a.Composer.InputHandle))
 	}
 
 	// 2. 收起为单屏后，关闭最后一个面板标签应回焦单屏全局 a.InputHandle。
 	a.Composer.Panes.ClosePane(sec.ID)
+	splitSig.Set(false)
 	a.Panels.PanelOpen = true
 	a.Panels.PanelTabs = []*state.PanelTab{{Id: 2, Kind: state.PanelStart}}
 	a.Panels.ActivePanelTabID = 2
-	focusPanel = true
 	tester.Frame()
+	panelInputHandle.Focus()
 	tester.Frame()
-	forceCloseLast = true
+	ForceClosePanelTab(a, h, 2)
 	tester.Frame()
-	tester.Frame()
-	if !legacyFocused {
+	if !isElementFocused(a.Composer.InputHandle) {
 		t.Fatal("单屏关闭最后一个面板标签应回焦 a.InputHandle")
 	}
+	assertNoReactiveIssues(t, tester)
 }

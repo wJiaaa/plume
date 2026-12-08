@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -24,11 +25,11 @@ func TestReferencesEmptyHiddenButInMenuCatalog(t *testing.T) {
 	}
 
 	var sections []SectionSnapshot
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		sections = BuildSections(c, p, m, st, host)
-		ui.Box(c.Key("stage")).Fill().Children(func() {
-			BuildCard(c, p, m, st, host, 800, sections)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		sections = BuildSections(p, m, st, host)
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildCard(p, m, st, host, 800, sections)
 		})
 	}, 800, 560)
 	tester.Frame()
@@ -91,7 +92,7 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 	p.Reduced = true
 
 	st := &State{}
-	prefs := Prefs{Open: true}
+	prefsSig := ui.NewSignalFunc(Prefs{Open: true}, nil)
 	bmp := makeTestBitmap(color.RGBA{R: 60, G: 140, B: 240, A: 255})
 
 	files := make([]ReferenceFile, 0, 12)
@@ -128,8 +129,9 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 		Reduced:   true,
 		RefFiles:  files,
 		RefImages: images,
+		PrefsFunc: prefsSig.Get,
 		OnSavePrefs: func(next Prefs) {
-			prefs = next
+			prefsSig.Set(next)
 		},
 		OnOpenFile: func(path string) {
 			openedFile = path
@@ -139,12 +141,11 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.Prefs = prefs
-		c.Root().Background(p.Shell)
-		sections := BuildSections(c, p, m, st, host)
-		ui.Box(c.Key("stage")).Fill().Children(func() {
-			BuildCard(c, p, m, st, host, 800, sections)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		sections := BuildSections(p, m, st, host)
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildCard(p, m, st, host, 800, sections)
 		})
 	}, 800, 720)
 	tester.Frame()
@@ -207,8 +208,8 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 		t.Fatalf("点击折叠引用分节失败: %v", err)
 	}
 	tester.Frame()
-	if !prefs.IsCollapsed(SectionReferences) {
-		t.Fatalf("点击标题应将 references 加入 Collapsed: %+v", prefs)
+	if !prefsSig.Peek().IsCollapsed(SectionReferences) {
+		t.Fatalf("点击标题应将 references 加入 Collapsed: %+v", prefsSig.Peek())
 	}
 	if tester.HasText("doc-01.txt") {
 		t.Fatalf("折叠后不应继续渲染文件芯片")

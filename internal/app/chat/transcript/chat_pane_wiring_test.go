@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
@@ -25,6 +26,19 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked signal reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites detected: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects detected: %v", got)
+	}
+}
 
 func newWiringTestApp() *state.App {
 	a := &state.App{
@@ -61,16 +75,15 @@ func (f *fakeChatSlotsPlugin) Manifest() stateplugins.BuiltinManifest {
 func (f *fakeChatSlotsPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (f *fakeChatSlotsPlugin) Deactivate(context.Context) error        { return nil }
 
-func (f *fakeChatSlotsPlugin) BuildComposerAbove(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.ComposerAboveReq) {
+func (f *fakeChatSlotsPlugin) BuildComposerAbove(p theme.Palette, _ locales.Messages, req stateplugins.ComposerAboveReq) {
 	f.composerCalls = append(f.composerCalls, req)
 	label := "插件条-" + req.PaneID + "-" + req.SessionID
-	btn := ui.ButtonBase(c.Key("plug-above-"+req.PaneID)).Height(24).Padding(0, 8).Radius(p.RSM).
-		Background(p.Card).Label(label)
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(p.Ink)
-	})
-	btn.OnClick(func() {
+	ui.ButtonBase().Key("plug-above-"+req.PaneID).Style(
+		s.Height(24), s.Padding(0, 8), s.Radius(p.RSM), s.Background(p.Card),
+	).Label(label).OnClick(func() {
 		f.composerClicks = append(f.composerClicks, req.PaneID+":"+req.SessionID)
+	}).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(p.Ink))
 	})
 }
 
@@ -80,7 +93,7 @@ func (f *fakeChatSlotsPlugin) SelectionActions(req stateplugins.SelectionActionR
 		Key:   "side-ask",
 		Label: "侧边追问-" + req.PaneID,
 		Icon:  icons.MessageSquare,
-		OnClick: func(*ui.Context) {
+		OnClick: func() {
 			f.selClicks = append(f.selClicks, req.PaneID+":"+req.SessionID+":"+req.SelectedText)
 		},
 	}}
@@ -91,7 +104,7 @@ func (f *fakeChatSlotsPlugin) QueueActions(req stateplugins.QueueActionReq, _ lo
 	return []stateplugins.QueueActionItem{{
 		Key:   "fork-side",
 		Label: "侧边打开-" + req.PaneID,
-		OnClick: func(*ui.Context) {
+		OnClick: func() {
 			f.queueClicks = append(f.queueClicks, req.PaneID+":"+req.SessionID+":"+req.ItemID)
 		},
 	}}
@@ -185,11 +198,11 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 		},
 	}
 
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			BuildChatPaneFor(a, host, c, p, left)
-			BuildChatPaneFor(a, host, c, p, right)
+	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildChatPaneFor(a, host, p, left)
+			BuildChatPaneFor(a, host, p, right)
 		})
 	}, 1400, 820)
 	tester.Frame()
@@ -216,8 +229,9 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	if a.Composer.Md.Theme != nil || a.Composer.BubbleMD.Theme != nil || a.Composer.ThinkingMD.Theme != nil {
 		t.Fatalf("双屏渲染不应写入全局 a.Md/a.BubbleMD/a.ThinkingMD")
 	}
-	if !strings.Contains(left.Composer.Md.ResolveScope, "/tmp/proj-left") || !strings.Contains(right.Composer.Md.ResolveScope, "/tmp/proj-right") {
-		t.Fatalf("左右窗格 Markdown 槽位应绑定各自 CWD，left=%q right=%q", left.Composer.Md.ResolveScope, right.Composer.Md.ResolveScope)
+	if left.Composer.Md.ResolveScope == nil || right.Composer.Md.ResolveScope == nil ||
+		!strings.Contains(left.Composer.Md.ResolveScope(), "/tmp/proj-left") || !strings.Contains(right.Composer.Md.ResolveScope(), "/tmp/proj-right") {
+		t.Fatalf("左右窗格 Markdown 槽位应绑定各自 CWD")
 	}
 
 	// 激活左屏时按数字键 1 再按 Enter：只允许消费 ask-left，绝不串台吞掉 ask-right。
@@ -228,12 +242,14 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	}
 	// 切换激活到右屏后再按 1+Enter：此时消费 ask-right。
 	a.Composer.Panes.SetActive(right.ID)
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout)
 	tester.Frame()
 	tester.Key(0, ui.Key1)
 	tester.Key(0, ui.KeyEnter)
 	if len(resolved) != 2 || resolved[1] != "ask-right:右方案A" {
 		t.Fatalf("激活右屏按 1+Enter 应提交 ask-right，got=%v", resolved)
 	}
+	assertCleanReactive(t, tester)
 }
 
 // TestChildPaneModeStripsChromeAndMargins 验证 ModeChild 跳过欢迎大卡、工作区条与 Plan 按钮，
@@ -243,7 +259,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	workspaceBarCalls := 0
 	childHost := &Host{
 		Composer: &composer.Host{
-			BuildComposerWorkspaceBar: func(*ui.Context, theme.Palette) {
+			BuildComposerWorkspaceBar: func(theme.Palette) {
 				workspaceBarCalls++
 			},
 		},
@@ -253,13 +269,11 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	child.SessionID = "sess-child"
 	child.StageW = 1280
 
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-	var composerCardRect ui.Rect
+	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	// 1. 空会话态：不渲染欢迎大卡片，且不调用工作区条。
 	a.Views["sess-child"] = &state.SessionView{Id: "sess-child"}
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, childHost, c, p, child)
-		composerCardRect = child.Composer.ComposerHandle.Bounds(c)
+	tester := ui.NewTester(func() {
+		BuildChatPaneFor(a, childHost, p, child)
 	}, 1280, 760)
 	tester.Frame()
 	if workspaceBarCalls != 0 {
@@ -281,8 +295,10 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 		{Id: 5, Seq: 4, Mine: true, Text: "第三问", Done: true},
 		{Id: 6, Seq: 5, Mine: false, Text: "第三答", Done: true},
 	}
+	a.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	tester.Frame()
+	composerCardRect := child.Composer.ComposerHandle.Bounds()
 
 	if workspaceBarCalls != 0 {
 		t.Fatalf("ModeChild 对话态同样不应调用工作区条，calls=%d", workspaceBarCalls)
@@ -313,6 +329,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	if math.Abs(float64(760-(composerCardRect.Y+composerCardRect.H)-19)) > 1 {
 		t.Fatalf("ModeChild 输入框底边距应为 19px（与主对话底边齐平），实际 rect=%+v", composerCardRect)
 	}
+	assertCleanReactive(t, tester)
 }
 
 // TestChildPaneElectronMarginsNarrowAndWide 验证侧边聊天等 ModeChild 窗格在窄面板（<520px）与中宽面板（>=520px）下的消息流和输入框边距均对齐 Electron。
@@ -359,15 +376,14 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			child := pane.NewChatPane("sidechat-panel-1", pane.ModeChild)
 			child.SessionID = "sess-side"
 			child.StageW = tc.width
-			p := theme.Compute(true, ui.RGB(59, 130, 246), 1.0)
+			p := theme.Compute(true, s.RGB(59, 130, 246), 1.0)
 
-			var compRect ui.Rect
-			tester := ui.NewTester(func(c *ui.Context) {
-				BuildChatPaneFor(a, nil, c, p, child)
-				compRect = child.Composer.ComposerHandle.Bounds(c)
-			}, int(tc.width), int(tc.height))
+			tester := ui.NewTester(func() {
+				BuildChatPaneFor(a, nil, p, child)
+			}, tc.width, tc.height)
 			tester.Frame()
 			tester.Frame()
+			compRect := child.Composer.ComposerHandle.Bounds()
 
 			replyRect, ok := tester.Find("侧边回复第二段")
 			if !ok {
@@ -400,6 +416,7 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			if math.Abs(float64(tc.height-(compRect.Y+compRect.H)-19)) > 1 {
 				t.Fatalf("输入框底边距应为 19px，实际 rect=%+v", compRect)
 			}
+			assertCleanReactive(t, tester)
 		})
 	}
 }
@@ -439,15 +456,16 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	a.Composer.Panes.ActiveID = left.ID
 	a.CurrentID = "sess-a"
 
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	// 1. Plugins == nil 时零报错、无插件文案。
-	nilTester := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, nil, c, p, left)
+	nilTester := ui.NewTester(func() {
+		BuildChatPaneFor(a, nil, p, left)
 	}, 800, 680)
 	nilTester.Frame()
 	if nilTester.HasText("插件条-") || nilTester.HasText("侧边打开-") {
 		t.Fatalf("Plugins==nil 不应渲染任何插件 UI，画面=%q", nilTester.Texts())
 	}
+	assertCleanReactive(t, nilTester)
 
 	// 2. 注册插件后，双屏同时渲染 ComposerAbove 与 QueueActions 并各自触发精准回调。
 	reg := stateplugins.NewRegistry()
@@ -457,10 +475,10 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	}
 	a.RT = &state.Runtime{Plugins: reg}
 
-	dualTester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			BuildChatPaneFor(a, nil, c, p, left)
-			BuildChatPaneFor(a, nil, c, p, right)
+	dualTester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildChatPaneFor(a, nil, p, left)
+			BuildChatPaneFor(a, nil, p, right)
 		})
 	}, 1400, 820)
 	dualTester.Frame()
@@ -493,6 +511,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	if len(plug.queueClicks) != 1 || plug.queueClicks[0] != "left:sess-a:q-1" {
 		t.Fatalf("QueueActions 回调应携带左屏队列项身份，got=%v", plug.queueClicks)
 	}
+	assertCleanReactive(t, dualTester)
 
 	// 3. 验证 SelectionActions 扩展槽渲染与点击回调。
 	sv := a.Views["sess-a"]
@@ -502,13 +521,17 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	sv.SelQuote.AnchorTopDocY = 80
 	sv.SelQuote.AnchorSpanH = 24
 	left.PaneRect = ui.Rect{X: 0, Y: 0, W: 640, H: 480}
-	selTester := ui.NewTester(func(c *ui.Context) {
+	selTester := ui.NewTester(func() {
+		c := ui.Current()
 		c.Root().ObserveInput(func(ev ui.InputEvent) {
 			ObserveSelectionQuoteRootInput(a, ev)
 		})
-		host := ui.Box(c.Key("sel-host")).Fill().Focusable().AutoFocus()
+		host := ui.Box().Key("sel-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
-		newView(a, nil).buildSelectionQuotePopoverFor(c, sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now(), p)
+		ui.Dynamic(func() {
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			newView(a, nil).buildSelectionQuotePopoverFor(sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now(), p)
+		})
 	}, 640, 480)
 	selTester.Frame()
 	selTester.Frame()
@@ -521,6 +544,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	if len(plug.selClicks) != 1 || plug.selClicks[0] != "left:sess-a:划选正文" {
 		t.Fatalf("SelectionActions 回调内容不匹配，got=%v", plug.selClicks)
 	}
+	assertCleanReactive(t, selTester)
 
 	// 4. 验证 MentionItems 扩展槽在 @ 补全列表中的接入。
 	items := composer.BuildAutocompleteItems(a, nil, locales.In(""), state.ComposerTrigger{

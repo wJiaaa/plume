@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode/utf16"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -101,6 +102,22 @@ func ParseAvatar(raw string) (Avatar, bool) {
 // FormatAvatar 将 Avatar 序列化为 "shape-color" 形式。
 func FormatAvatar(a Avatar) string {
 	return string(a.Shape) + "-" + string(a.Color)
+}
+
+// DistinctAvatarVariant 为同角色多实例任务分配不撞色的派生形象：
+// slot <= 0 保持角色默认形象，slot > 0 保留角色家族形状并按与色盘长度互质的步长错开颜料色。
+func DistinctAvatarVariant(base Avatar, slot int) Avatar {
+	if slot <= 0 || len(AvatarColors) == 0 {
+		return base
+	}
+	baseIdx := 0
+	for i, c := range AvatarColors {
+		if c == base.Color {
+			baseIdx = i
+			break
+		}
+	}
+	return Avatar{Shape: base.Shape, Color: AvatarColors[(baseIdx+slot*3)%len(AvatarColors)]}
 }
 
 // avatarNameHash 使用与 Electron 完全一致的 UTF-16 FNV-1a 32 位哈希。
@@ -301,7 +318,7 @@ func AgentAvatarSVG(avatar Avatar, mood AvatarMood) *ui.SVG {
 }
 
 // AgentAvatar 渲染指定尺寸与表情的子智能体形象；waiting 与 stopped 分别按 Electron motion.css 淡化透明度（0.50 / 0.75）。
-func AgentAvatar(c *ui.Context, avatar Avatar, size float32, mood AvatarMood) ui.Element {
+func AgentAvatar(avatar Avatar, size float32, mood AvatarMood) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
@@ -312,12 +329,12 @@ func AgentAvatar(c *ui.Context, avatar Avatar, size float32, mood AvatarMood) ui
 	case size <= 26:
 		tier = 1
 	}
-	el := ui.Image(c, agentAvatarSVGTier(avatar, mood, tier)).Size(size, size).Fit(ui.Contain).Shrink(0)
+	attrs := []style.Attr{style.Width(size), style.Height(size), style.NoShrink(true)}
 	switch mood {
 	case AvatarMoodWaiting:
-		el.Opacity(0.50)
+		attrs = append(attrs, style.Opacity(0.50))
 	case AvatarMoodStopped:
-		el.Opacity(0.75)
+		attrs = append(attrs, style.Opacity(0.75))
 	}
-	return el
+	return ui.Image(agentAvatarSVGTier(avatar, mood, tier)).Fit(ui.Contain).Style(attrs...)
 }

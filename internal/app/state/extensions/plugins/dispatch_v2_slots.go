@@ -6,8 +6,6 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -119,10 +117,10 @@ func (r *Registry) HasConversationCards(sessionID string) bool {
 }
 
 // BuildConversationCards 依次渲染全部已启用贡献者提供的对话流富卡片，任一渲染成功返回 true。
-func (r *Registry) BuildConversationCards(c *ui.Context, p theme.Palette, req ConversationCardReq) bool {
+func (r *Registry) BuildConversationCards(p theme.Palette, req ConversationCardReq) bool {
 	rendered := false
 	for _, cc := range r.ConversationCardContributors() {
-		if cc.BuildConversationCards(c, p, req) {
+		if cc.BuildConversationCards(p, req) {
 			rendered = true
 		}
 	}
@@ -135,10 +133,10 @@ func (r *Registry) ComposerSlotContributors() []ComposerSlotContributor {
 }
 
 // BuildComposerItems 依次渲染输入框工具区中的扩展项，任一有内容输出返回 true。
-func (r *Registry) BuildComposerItems(c *ui.Context, p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildComposerItems(p theme.Palette, sessionID string) bool {
 	rendered := false
 	for _, cs := range r.ComposerSlotContributors() {
-		if cs.BuildComposerItems(c, p, sessionID) {
+		if cs.BuildComposerItems(p, sessionID) {
 			rendered = true
 		}
 	}
@@ -156,10 +154,10 @@ func (r *Registry) HasComposerHint(sessionID string) bool {
 }
 
 // BuildComposerHint 依次渲染输入框提示区中的扩展提示，任一有内容输出返回 true。
-func (r *Registry) BuildComposerHint(c *ui.Context, p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildComposerHint(p theme.Palette, sessionID string) bool {
 	rendered := false
 	for _, cs := range r.ComposerSlotContributors() {
-		if cs.BuildComposerHint(c, p, sessionID) {
+		if cs.BuildComposerHint(p, sessionID) {
 			rendered = true
 		}
 	}
@@ -182,10 +180,10 @@ func (r *Registry) HasTurnFooter(sessionID string) bool {
 }
 
 // BuildTurnFooter 依次渲染助手回复页脚扩展槽，任一有内容输出返回 true。
-func (r *Registry) BuildTurnFooter(c *ui.Context, p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildTurnFooter(p theme.Palette, sessionID string) bool {
 	rendered := false
 	for _, ts := range r.TurnSlotContributors() {
-		if ts.BuildTurnFooter(c, p, sessionID) {
+		if ts.BuildTurnFooter(p, sessionID) {
 			rendered = true
 		}
 	}
@@ -193,10 +191,10 @@ func (r *Registry) BuildTurnFooter(c *ui.Context, p theme.Palette, sessionID str
 }
 
 // BuildReplyActions 依次渲染助手回复操作条扩展槽，任一有内容输出返回 true。
-func (r *Registry) BuildReplyActions(c *ui.Context, p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildReplyActions(p theme.Palette, sessionID string) bool {
 	rendered := false
 	for _, ts := range r.TurnSlotContributors() {
-		if ts.BuildReplyActions(c, p, sessionID) {
+		if ts.BuildReplyActions(p, sessionID) {
 			rendered = true
 		}
 	}

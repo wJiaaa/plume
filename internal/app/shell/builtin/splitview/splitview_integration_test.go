@@ -4,6 +4,7 @@ package splitview
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	deskwin "plume/internal/app/desktop/windows"
@@ -19,7 +20,7 @@ func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 	h := newSplitTestHarness(t)
 	h.app.Overlays.LastWinW = 1200
 	m := locales.In("zh-Hans")
-	pal := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	// 1. 侧栏菜单注入「打开方式 › 分屏」；标题栏菜单省略。
 	items := h.plugin.SessionMenuItems(stateplugins.SidebarSessionReq{SessionID: "s2", InTitleBar: false}, m)
@@ -31,7 +32,7 @@ func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 	}
 
 	// 2. 点击注入的菜单项触发分屏，验证侧栏仅双高亮、不叠加「左/右」角标。
-	items[0].OnClick(nil)
+	items[0].OnClick()
 	if !h.plugin.IsStageActive() || h.app.CurrentID != "s2" {
 		t.Fatalf("clicking menu item should open split on s2, active=%v cur=%q", h.plugin.IsStageActive(), h.app.CurrentID)
 	}
@@ -50,7 +51,7 @@ func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 
 	// 3. 不拦截 Cmd+Click / Alt+Click 修饰键点击，也不注册 CommandContributor / SettingsContributor。
 	for _, mod := range []ui.Modifiers{0, ui.Cmd, ui.Alt} {
-		if h.plugin.InterceptSessionClick(nil, "s3", mod) {
+		if h.plugin.InterceptSessionClick("s3", mod) {
 			t.Fatalf("aligned with Electron: must not intercept sidebar click with mods=%v", mod)
 		}
 	}
@@ -67,17 +68,27 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	h.app.Overlays.LastWinW = 1200
 
 	// 1. 打开分屏（s1 左非焦点、s2 右焦点），通过窗口顶行关闭按钮关闭左屏，保留右屏 s2 且光标回到输入框。
-	h.plugin.OpenSplit(nil, "s2")
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	h.plugin.OpenSplit("s2")
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		ui.Column(c.Key("test-shell")).Fill().Children(func() {
-			ui.Row(c.Key("test-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().Children(func() {
-				h.plugin.BuildStageTopRow(c, p, 1200, 600, 10, 10, nil)
+		ui.Column().Key("test-shell").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Key("test-top").Style(s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill)).Children(func() {
+				ui.Show(func() bool {
+					h.plugin.ensureRev().Get()
+					return h.plugin.IsStageActive()
+				}, func() {
+					h.plugin.BuildStageTopRow(p, 1200, 600, 10, 10, nil)
+				})
 			})
-			ui.Row(c.Key("test-body")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-				h.plugin.BuildStageBody(c, p, 1200, 600, func(req stateplugins.PaneRenderReq) {
-					ui.Box(c.Key("close-pane-" + req.PaneID)).Fill()
+			ui.Row().Key("test-body").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+				ui.Show(func() bool {
+					h.plugin.ensureRev().Get()
+					return h.plugin.IsStageActive()
+				}, func() {
+					h.plugin.BuildStageBody(p, 1200, 600, func(req stateplugins.PaneRenderReq) {
+						ui.Box().Key("close-pane-"+req.PaneID).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
 				})
 			})
 		})
@@ -86,7 +97,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	tester.Frame()
 
 	// 点击左屏顶行关闭按钮（X 在左屏右端，靠近 x=576, y=20）。
-	tester.ClickAt(576, 20)
+	tester.ClickAt(ui.Point{X: 576, Y: 20})
 	tester.Frame()
 	if h.plugin.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "s2" {
 		t.Fatalf("closing unfocused left pane must keep s2 single-pane: active=%v split=%v cur=%q",
@@ -98,9 +109,9 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 
 	// 2. 重开分屏（s2 左非焦点、s1 右焦点），点击右屏顶行关闭按钮关闭焦点屏，扶正左屏 s2。
 	h.app.Composer.ComposerDraftState.PendingFocus = false
-	h.plugin.OpenSplit(nil, "s1")
+	h.plugin.OpenSplit("s1")
 	tester.Frame()
-	tester.ClickAt(1176, 20)
+	tester.ClickAt(ui.Point{X: 1176, Y: 20})
 	tester.Frame()
 	if h.plugin.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "s2" {
 		t.Fatalf("closing focused right pane must promote s2: active=%v split=%v cur=%q",
@@ -111,7 +122,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	}
 
 	// 3. 删除/归档非焦点屏：自动收起分屏；删除/归档焦点屏：焦点屏置空保留另一屏。
-	h.plugin.OpenSplit(nil, "s1") // s2 left unfocused, s1 right focused
+	h.plugin.OpenSplit("s1") // s2 left unfocused, s1 right focused
 	h.reg.PublishEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventSessionArchived,
 		SessionID: "s2",
@@ -122,7 +133,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 			h.plugin.IsStageActive(), h.app.Composer.Panes.IsSplit(), h.app.CurrentID)
 	}
 
-	h.plugin.OpenSplit(nil, "s3") // s1 left unfocused, s3 right focused
+	h.plugin.OpenSplit("s3") // s1 left unfocused, s3 right focused
 	h.reg.PublishEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventSessionDeleted,
 		SessionID: "s3",
@@ -134,9 +145,9 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	}
 
 	// 4. 模拟宿主 openSession 直接切焦到另一屏（发 EventPaneFocusChanged）：控制器同步切焦且不双开同会话。
-	h.plugin.CloseScreen(nil, "s1")
+	h.plugin.CloseScreen("s1")
 	h.app.CurrentID = "s1"
-	h.plugin.OpenSplit(nil, "s2") // s1 left unfocused, s2 right focused
+	h.plugin.OpenSplit("s2") // s1 left unfocused, s2 right focused
 	h.app.CurrentID = "s1"
 	h.app.Composer.Panes.SetActive(pane.PrimaryID)
 	h.reg.PublishEvent(stateplugins.SessionEvent{
@@ -160,7 +171,8 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 		t.Fatal("hot disable must unregister extra visibility check for s2")
 	}
 	tester.Frame()
-	if h.plugin.BuildStageBody(nil, theme.Palette{}, 1200, 640, nil) {
+	if h.plugin.BuildStageBody(theme.Palette{}, 1200, 640, nil) {
 		t.Fatal("disabled plugin BuildStageBody must return false")
 	}
+	assertCleanSignals(t, tester)
 }

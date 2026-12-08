@@ -11,26 +11,21 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 )
 
-// panel_files.go 实现右侧面板的「项目文件」文件树与「文件预览」标签页：
-// - 文件树：使用 MyGo 原生 ui.TreeBase 键盘导航与 mygo.WatchFiles 实时目录监听，目录读取和搜索全部在后台线程完成。
-// - 文件预览：代码/文本直接交给 MyGo editor.View（只读高亮 + 行号 + ⌘F 查找），Markdown 支持渲染/源码切换，
-//   图片用 ui.Image 展示，PDF 在 macOS 上用系统 sips 预览首页并提供默认应用直开。
-
-// openFilesPanel 打开或聚焦当前工作区的「项目文件」标签页。
-func (a *view) openFilesPanel(c *ui.Context) {
+func (a *view) openFilesPanel() {
 	cwd := a.CurrentSessionCWD()
 	var extra []string
 	if proj := a.CurrentProject(); proj != nil {
 		extra = proj.ExtraFolders()
 	}
-	a.openFilesPanelFor(c, cwd, extra)
+	a.openFilesPanelFor(cwd, extra)
 }
 
-func (a *view) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
+func (a *view) openFilesPanelFor(cwd string, extra []string) {
 	a.ClosePanelAddMenu()
 	a.Panels.PanelOpen = true
 	if existing := a.FindPanelTabByKind(state.PanelFiles); existing != nil {
@@ -40,10 +35,10 @@ func (a *view) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
 			existing.Files = &state.FilesPanelState{}
 		}
 		a.rebindFilesPanel(existing.Files, cwd, extra, false)
-		a.host.SyncCurrentSessionPanelPersistence()
-		if c != nil {
-			c.Invalidate()
+		if a.host.SyncCurrentSessionPanelPersistence != nil {
+			a.host.SyncCurrentSessionPanelPersistence()
 		}
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	a.Panels.NextPanelTabID++
@@ -55,10 +50,10 @@ func (a *view) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
 	}
 	a.InsertPanelTab(tab)
 	a.rebindFilesPanel(st, cwd, extra, true)
-	a.host.SyncCurrentSessionPanelPersistence()
-	if c != nil {
-		c.Invalidate()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) rebindFilesPanel(st *state.FilesPanelState, cwd string, extra []string, force bool) {
@@ -115,19 +110,23 @@ func (a *view) rebindFilesPanel(st *state.FilesPanelState, cwd string, extra []s
 	if strings.TrimSpace(st.Query) != "" {
 		a.runFilesSearch(st)
 	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) startFilesWatchers(st *state.FilesPanelState) {
 	st.StopWatchers()
 	roots := st.AllRoots()
-	if len(roots) == 0 {
+	if len(roots) == 0 || a.RT == nil {
+		return
+	}
+	update := a.RT.DispatchFn()
+	if update == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	st.WatchCancel = cancel
 	st.WatchGen++
 	gen := st.WatchGen
-	update := a.RT.Dispatch
 
 	for _, root := range roots {
 		rootDir := root
@@ -148,7 +147,7 @@ func (a *view) startFilesWatchers(st *state.FilesPanelState) {
 							return
 						}
 						a.refreshFilesPanel(st)
-						if a.Workspace.GitStatusPath != "" {
+						if a.Workspace.GitStatusPath != "" && a.host.RefreshGitStatusFor != nil {
 							a.host.RefreshGitStatusFor(a.Workspace.GitStatusPath, true)
 						}
 					})
@@ -182,8 +181,7 @@ func shouldIgnoreWatchPath(rel string) bool {
 		return true
 	}
 	slash := filepath.ToSlash(rel)
-	parts := strings.Split(slash, "/")
-	for _, seg := range parts {
+	for _, seg := range strings.Split(slash, "/") {
 		switch seg {
 		case ".git", "node_modules", ".DS_Store", "__pycache__":
 			return true
@@ -216,10 +214,11 @@ func (a *view) refreshFilesPanel(st *state.FilesPanelState) {
 	if strings.TrimSpace(st.Query) != "" {
 		a.runFilesSearch(st)
 	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNode, openPaths map[string]bool) {
-	if st == nil || node == nil || !node.IsDir {
+	if st == nil || node == nil || !node.IsDir || a.RT == nil {
 		return
 	}
 	update := a.RT.DispatchFn()
@@ -246,13 +245,12 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 						isDir = true
 					}
 				}
-				child := &state.FileTreeNode{
+				kids = append(kids, &state.FileTreeNode{
 					Name:  name,
 					Path:  full,
 					IsDir: isDir,
 					Open:  openPaths != nil && openPaths[full],
-				}
-				kids = append(kids, child)
+				})
 			}
 			sort.Slice(kids, func(i, j int) bool {
 				if kids[i].IsDir != kids[j].IsDir {
@@ -269,6 +267,7 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 			node.Loaded = true
 			if err != nil {
 				node.LoadErr = err.Error()
+				a.Signals.Notify(kit.DomainPanel)
 				return
 			}
 			// 合并当前已存在子目录的最新折叠态，防止用户在异步刷新期间手动折叠的目录回弹展开。
@@ -293,6 +292,7 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 					}
 				}
 			}
+			a.Signals.Notify(kit.DomainPanel)
 			if a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -334,13 +334,16 @@ func (a *view) allowedFilesRoots(st *state.FilesPanelState) []string {
 
 // lineageScratchDirs 计算当前会话及其同脉会话（父子/分叉/派生连通分量）对应的 scratch 目录列表。
 func (a *view) lineageScratchDirs() []string {
+	if a.RT == nil || a.RT.ScratchMgr == nil {
+		return nil
+	}
 	mgr := a.RT.ScratchMgr
 	sid := strings.TrimSpace(a.CurrentID)
-	if mgr == nil || sid == "" {
+	if sid == "" {
 		return nil
 	}
 	live := a.Sessions
-	if a.RT != nil && a.RT.Store != nil {
+	if a.RT.Store != nil {
 		if listed, err := a.RT.Store.List(context.Background()); err == nil && len(listed) > 0 {
 			live = listed
 		}
@@ -357,35 +360,27 @@ func (a *view) lineageScratchDirs() []string {
 		if u == "" || v == "" || u == v || !alive[u] || !alive[v] {
 			return
 		}
-		adj[u] = append(adj[u], v)
-		adj[v] = append(adj[v], u)
+		adj[u], adj[v] = append(adj[u], v), append(adj[v], u)
 	}
 	if alive[sid] {
 		for _, s := range live {
-			id := strings.TrimSpace(s.ID)
-			if id == "" {
-				continue
+			if id := strings.TrimSpace(s.ID); id != "" {
+				addEdge(id, s.ParentSessionID)
+				addEdge(id, s.ParentID())
+				addEdge(id, s.ForkedFrom)
+				addEdge(id, s.SpawnedFrom)
+				addEdge(id, s.SpawnOriginID())
 			}
-			addEdge(id, s.ParentSessionID)
-			addEdge(id, s.ParentID())
-			addEdge(id, s.ForkedFrom)
-			addEdge(id, s.SpawnedFrom)
-			addEdge(id, s.SpawnOriginID())
 		}
 	}
 	visited := map[string]bool{sid: true}
-	queue := []string{sid}
 	ids := []string{sid}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, next := range adj[cur] {
-			if visited[next] {
-				continue
+	for head := 0; head < len(ids); head++ {
+		for _, next := range adj[ids[head]] {
+			if !visited[next] {
+				visited[next] = true
+				ids = append(ids, next)
 			}
-			visited[next] = true
-			queue = append(queue, next)
-			ids = append(ids, next)
 		}
 	}
 	dirs := make([]string, 0, len(ids))

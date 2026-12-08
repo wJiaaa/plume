@@ -6,7 +6,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -173,35 +173,35 @@ type InlineSpec struct {
 }
 
 // ResolveInlineColors 按当前明暗混合度与行内代码模式计算最终底色与字色。
-func ResolveInlineColors(p theme.Palette, fallbackCodeBg ui.Color, lightSpec, darkSpec Spec, inline InlineSpec) (bg, fg ui.Color) {
+func ResolveInlineColors(p theme.Palette, fallbackCodeBg style.Color, lightSpec, darkSpec Spec, inline InlineSpec) (bg, fg style.Color) {
 	switch inline.Mode {
 	case InlineModeSyntax:
 		lBaseBg, dBaseBg := fallbackCodeBg, fallbackCodeBg
 		lBaseFg, dBaseFg := p.Ink, p.Ink
 		if !lightSpec.Inherit {
-			lBaseBg = ui.Hex(lightSpec.Background)
-			lBaseFg = ui.Hex(lightSpec.Foreground)
+			lBaseBg = style.Hex(lightSpec.Background)
+			lBaseFg = style.Hex(lightSpec.Foreground)
 		}
 		if !darkSpec.Inherit {
-			dBaseBg = ui.Hex(darkSpec.Background)
-			dBaseFg = ui.Hex(darkSpec.Foreground)
+			dBaseBg = style.Hex(darkSpec.Background)
+			dBaseFg = style.Hex(darkSpec.Foreground)
 		}
 		lBg := lBaseBg.Mix(lBaseFg, 0.08)
 		dBg := dBaseBg.Mix(dBaseFg, 0.08)
 		return MixColor(lBg, dBg, p.DarkMix), MixColor(lBaseFg, dBaseFg, p.DarkMix)
 	case InlineModeCustom:
-		lBg := ui.Hex(inline.LightBg)
-		lFg := ui.Hex(inline.LightFg)
-		dBg := ui.Hex(inline.DarkBg)
-		dFg := ui.Hex(inline.DarkFg)
+		lBg := style.Hex(inline.LightBg)
+		lFg := style.Hex(inline.LightFg)
+		dBg := style.Hex(inline.DarkBg)
+		dFg := style.Hex(inline.DarkFg)
 		return MixColor(lBg, dBg, p.DarkMix), MixColor(lFg, dFg, p.DarkMix)
 	default:
 		bg = p.InlineCodeBg
-		if bg.A == 0 {
+		if !bg.IsSet() || bg.A == 0 {
 			bg = p.Ink.Alpha(theme.Lerp(0.075, 0.10, p.DarkMix))
 		}
 		fg = p.InlineCodeFg
-		if fg.A == 0 {
+		if !fg.IsSet() || fg.A == 0 {
 			fg = p.Ink
 		}
 		return bg, fg

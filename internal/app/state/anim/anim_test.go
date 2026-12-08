@@ -3,6 +3,11 @@ package anim
 import (
 	"testing"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestStreamPaceMonotonicAndArrivalWindow(t *testing.T) {
@@ -17,5 +22,135 @@ func TestStreamPaceMonotonicAndArrivalWindow(t *testing.T) {
 	arr = AppendTextArrival(arr, t0.Add(10*time.Second), 20)
 	if len(arr) != 1 || arr[0].chars != 20 {
 		t.Fatalf("过期流式到达记录应被裁剪：got=%+v", arr)
+	}
+}
+
+func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	openSig := ui.NewSignal(false)
+	keySig := ui.NewSignal("first")
+	textSig := ui.NewSignal("Streaming phrase for glide and swap")
+	countSig := ui.NewSignal(float32(10))
+	arrSig := ui.NewSignalFunc([]TextArrival{{at: time.Unix(1_000_000, 0), chars: 12}}, nil)
+	var held ui.Reader[string]
+	var counted ui.Reader[float32]
+	var fresh *FreshMountTracker
+	var wasFreshOnMount bool
+
+	tt := ui.NewTester(func() {
+		fresh = NewFreshMountTracker()
+		wasFreshOnMount = fresh.IsFresh()
+		arrive := NewUserBubbleArriveTracker()
+		held = PlumeHeldKey(keySig, 650*time.Millisecond, false)
+		counted = PlumeCountUp(countSig, 240*time.Millisecond, false, false)
+		ui.Column().Style(s.Width(320), s.Gap(4)).Children(func() {
+			row := ui.Row().Style(s.Gap(6), s.Align(s.Center))
+			ApplyUserBubbleArrive(arrive, row, 1, time.Now(), false, false)
+			row.Children(func() {
+				DrawActionSpinner(14, p.Accent, false)
+				DrawStatusSpinner(14, p.InkMuted, false)
+				DrawPlumeBreathe(12, p.Accent, p.Violet, false)
+				DrawThinkingOrbForMood(16, "breathing", p, false)
+				DrawStreamTrace(arrSig, p.Accent, false)
+				RotatingChevron(openSig, 12, p.Ink, 0, false)
+				ToolChevron("tool-chev", openSig, openSig, p.InkMuted, false)
+				RotatingChevronReveal(openSig, openSig, 12, p.Ink, false)
+				RotatingDropdownChevron(openSig, 12, p.Ink, false)
+			})
+			PlumeGlideText(textSig, 13, p.InkFaint, p.Ink, false)
+			PlumeScrollText("scroll-txt", textSig, 13, s.Regular, p.Ink, openSig, false)
+			PlumeScrollText("scroll-static", "Static marquee string without reactive source", 13, s.Regular, p.Ink, openSig, false)
+			PlumeSwapText("swap-txt", keySig, textSig, 13, p.InkFaint, p.Ink, false, false)
+			PlumeReadout(p, "readout-1", openSig, true, PlumeReadoutSeparator(p), false, func() {
+				ui.Text("42 tokens")
+			})
+		})
+	}, 400, 300)
+
+	if !wasFreshOnMount {
+		t.Fatalf("挂载体内 FreshMountTracker 应为 true")
+	}
+	tt.Advance(32 * time.Millisecond)
+	if fresh.IsFresh() {
+		t.Fatalf("首帧过后 FreshMountTracker 应切换为 false")
+	}
+	openSig.Set(true)
+	keySig.Set("second")
+	textSig.Set("Updated long streaming phrase for testing marquee and swap width")
+	countSig.Set(100)
+	tt.Advance(200 * time.Millisecond)
+	if got := held.Peek(); got != "first" {
+		t.Fatalf("未满 hold 窗口前 PlumeHeldKey 应保持旧值，got=%q", got)
+	}
+	tt.Advance(600 * time.Millisecond)
+	if got := held.Peek(); got != "second" {
+		t.Fatalf("超过 hold 窗口后 PlumeHeldKey 应切换到新值，got=%q", got)
+	}
+	if got := counted.Peek(); got < 99 {
+		t.Fatalf("超过动画时长后 PlumeCountUp 应收敛至 100，got=%.2f", got)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tt.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestUI10ScrollTextClearResetsImmediatelyOnHoverExit(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	revealSig := ui.NewSignal(false)
+	longTitle := "虚构主题可研报告撰写完整版验证退悬停当帧恢复宽度"
+
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(180), s.Height(32), s.Align(s.Center), s.Background(p.Shell)).Children(func() {
+			PlumeScrollTextWithClear("ui10-exit-reset", longTitle, 14, s.Regular, p.Ink, revealSig, revealSig, 78, false)
+		})
+	}, 200, 40)
+	tt.Frame()
+
+	countInk := func(x0, x1 int) int {
+		img := tt.Image()
+		bgR, bgG, bgB, _ := img.At(195, 2).RGBA()
+		n := 0
+		for y := 8; y < 26; y++ {
+			for x := x0; x < x1; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				dr := int(r>>8) - int(bgR>>8)
+				dg := int(g>>8) - int(bgG>>8)
+				db := int(b>>8) - int(bgB>>8)
+				if dr < 0 {
+					dr = -dr
+				}
+				if dg < 0 {
+					dg = -dg
+				}
+				if db < 0 {
+					db = -db
+				}
+				if dr+dg+db > 60 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	// 1. 悬停进入并推进动画完毕：右侧清空区 [110..165] 应已清空让位给悬停按钮
+	revealSig.Set(true)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if ink := countInk(112, 165); ink != 0 {
+		t.Fatalf("悬停让位态右侧清空区应无残字，got=%d", ink)
+	}
+
+	// 2. 退出悬停当帧（0ms 延迟）：右侧 [112..148] 必须立即恢复完整标题文字，严禁出现空洞滞后
+	revealSig.Set(false)
+	tt.Frame()
+	if ink := countInk(112, 148); ink < 20 {
+		t.Fatalf("UI-10 退出悬停当帧右侧标题必须立即恢复完整宽度，实测仅检测到 %d 个墨迹像素", ink)
 	}
 }

@@ -4,12 +4,13 @@ package markdown
 import (
 	"fmt"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -20,7 +21,7 @@ import (
 )
 
 // plumeEditorTheme 返回与 Plume 色板和所选浅/深代码主题一致的 MyGo editor.Theme，供文件预览、Git Diff 与审批卡共用。
-func (a *view) plumeEditorTheme(p theme.Palette, bg ui.Color) *editor.Theme {
+func (a *view) plumeEditorTheme(p theme.Palette, bg s.Color) *editor.Theme {
 	ct := codetheme.SyntaxColors(p, bg, a.Prefs.CodeLightThemeID(), a.Prefs.CodeDarkThemeID())
 	fg := ct.Text
 	ct.LineNumber = fg.Alpha(0.45)
@@ -72,24 +73,57 @@ func codeBlockHasRunnableShell(b *markdown.CodeBlockView) bool {
 
 // buildCodeBlock 渲染一体化全宽圆角代码块（流式与完成态始终保持全宽零横向跳变）；
 // 右上角提供固定宽度槽位、零遮罩零重影的复制按钮（点击对勾弹性弹出、1800ms 自动复原）与可执行 Shell 的终端运行按钮。
-func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
-	if a.tryBuildChoicesBlock(c, b, p, msgID, sessionID, paneID) {
+func (a *view) buildCodeBlock(b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
+	if a.tryBuildChoicesBlock(b, p, msgID, sessionID, paneID) {
 		return
 	}
-	if a.tryBuildPluginCodeBlock(c, b, p, msgID, sessionID, paneID) {
+	if a.mountPluginOrPlainCodeBlock(b, p, msgID, sessionID, paneID) {
 		return
 	}
-	m := locales.In(c.Locale())
+	a.renderPlainCodeBlock(b, p, msgID, sessionID, paneID)
+}
+
+func (a *view) mountPluginOrPlainCodeBlock(b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
+	if b == nil || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return false
+	}
+	hasContributor := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		if b.Open() {
+			return false
+		}
+		code := strings.TrimSuffix(b.Code(), "\n")
+		req := a.buildPluginCodeBlockReq(b, msgID, sessionID, paneID, code)
+		return a.RT.Plugins.FindCodeBlockContributor(req) != nil
+	})
+	ui.Show(hasContributor, func() {
+		code := ui.Untrack(b.Code)
+		if !a.renderPluginCodeBlock(b, p, msgID, sessionID, paneID, strings.TrimSuffix(code, "\n")) {
+			a.renderPlainCodeBlock(b, p, msgID, sessionID, paneID)
+		}
+	}, func() {
+		a.renderPlainCodeBlock(b, p, msgID, sessionID, paneID)
+	})
+	return true
+}
+
+func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
+	c := ui.Current()
+	locale := ""
+	if c != nil {
+		locale = c.Locale()
+	}
+	m := locales.In(locale)
 	th := a.replyMarkdownTheme(p)
 	cs := a.Prefs.CodeStyle()
 	codeSize := cs.FontSize
 	letterSpacing := cs.LetterSpacingEm
-	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
+	srcLine := b.SourceLine()
+	copyKey := fmt.Sprintf("%d:%d", msgID, srcLine)
 	if paneID != "" {
-		copyKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Index)
+		copyKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, srcLine)
 	}
-	runnable := codeBlockHasRunnableShell(b)
-	reduced := a.ReduceMotion(c)
+	reduced := a.ReduceMotion() || p.Reduced
 
 	codeInk := p.Ink
 	if th.CodeColors != nil && th.CodeColors.Text.A > 0 {
@@ -97,138 +131,159 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 	}
 	const codeCollapseThreshold = 22
 	const codePreviewLines = 16
-	lineCount := b.LineCount()
-	canFold := !b.Open && lineCount > codeCollapseThreshold
 
-	box := ui.Column(c.Key("mdcode-"+copyKey)).FillWidth().Margin(4, 0).
-		Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip()
-	expanded := ui.Local(box, "mdcode-expanded", func() bool { return false })
+	expanded := ui.NewSignal(false)
+	canFold := ui.NewMemo(func() bool {
+		return !b.Open() && b.LineCount() > codeCollapseThreshold
+	})
+	runnable := ui.NewMemo(func() bool {
+		return codeBlockHasRunnableShell(b)
+	})
+	previewH := float32(codePreviewLines)*codeSize*th.CodeLineHeight + 18
 
+	box := ui.Column().Key("mdcode-"+copyKey).Style(
+		s.Width(s.Fill), s.Margin(4, 0),
+		s.Background(th.CodeBlockBackground),
+		s.BorderWidth(1), s.BorderColor(th.CodeBlockBorder),
+		s.Radius(th.CodeBlockRadius), s.Overflow(s.Clip),
+	)
 	box.Children(func() {
-		ui.Row(c).FillWidth().Height(36).Padding(0, 8, 0, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Height(36), s.Padding(0, 8, 0, 14),
+			s.Gap(6), s.Align(s.Center),
+		).Children(func() {
 			langLabel := strings.ToLower(strings.TrimSpace(b.Language))
 			if langLabel != "" {
-				ui.Text(c, langLabel).Font("monospace").FontSize(12).TextColor(codeInk.Alpha(0.55)).SingleLine().Unselectable().Shrink(1).MinWidth(0)
+				ui.Text(langLabel).Style(
+					s.Font("monospace"), s.FontSize(12), s.TextColor(codeInk.Alpha(0.55)),
+					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				).Unselectable()
 			}
-			ui.Spacer(c)
-			if runnable {
-				runBtn := ui.ButtonBase(c.Key("code-run-"+copyKey)).Size(26, 26).Radius(p.RSM).Center().
-					Cursor(ui.CursorPointer).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal())
-				runBg := ui.Transparent
-				runFg := codeInk.Alpha(0.76)
-				if runBtn.Pressed() {
-					runBg = codeInk.Alpha(0.12)
-					runFg = codeInk
-				} else if runBtn.Hovered() {
-					runBg = codeInk.Alpha(0.07)
-					runFg = codeInk
-				}
-				p.Hover(runBtn.Background(runBg))
-				theme.ApplyPressMotion(runBtn, runBtn.Pressed(), reduced)
+			ui.Spacer()
+			ui.Show(runnable, func() {
+				runBtn := ui.ButtonBase().Key("code-run-"+copyKey).Group().Style(
+					s.Width(26), s.Height(26), s.Radius(p.RSM),
+					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent), s.TextColor(codeInk.Alpha(0.76)),
+					s.Hover(s.Background(codeInk.Alpha(0.07)), s.TextColor(codeInk)),
+					s.Pressed(s.Background(codeInk.Alpha(0.12)), s.TextColor(codeInk)),
+					theme.HoverAttr(p.Animating),
+				).Label(m.MdRunInTerminal()).Tooltip(m.MdRunInTerminal())
+				theme.ApplyPressMotion(runBtn, reduced)
 				runBtn.Children(func() {
-					kit.AnimatedIcon(c, "code-run-ico-"+copyKey, icons.Play, 12, runFg, runBtn.Hovered(), reduced)
+					kit.AnimatedIconGroup("code-run-ico-"+copyKey, icons.Play, 12, s.Color{}, reduced)
 				})
-				if runBtn.Clicked() {
-					a.host.RunCommandInTerminal(c, b.Code())
-				}
-			}
+				runBtn.OnClick(func() {
+					if a.host.RunCommandInTerminal != nil {
+						a.host.RunCommandInTerminal(ui.Untrack(b.Code))
+					}
+				})
+			})
 
-			copyCode := b.Code()
-			if !b.Open {
-				copyCode = strings.TrimSuffix(copyCode, "\n")
-			}
-			kit.CopyPillButton(c, p, kit.CopyPillSpec{
+			kit.CopyPillButton(p, kit.CopyPillSpec{
 				Key:        "code-copy-" + copyKey,
 				Label:      m.MdCopyCode(),
 				Tooltip:    m.MdCopyCode(),
 				CopyText:   m.CommonCopy(),
 				CopiedText: m.CommonCopied(),
-				Text:       copyCode,
-				Height:     26,
-				FontSize:   12,
-				IconSize:   13.5,
-				Radius:     p.RSM,
-				Ink:        codeInk,
+				TextFunc: func() string {
+					code := ui.Untrack(b.Code)
+					if !ui.Untrack(b.Open) {
+						code = strings.TrimSuffix(code, "\n")
+					}
+					return code
+				},
+				Height:   26,
+				FontSize: 12,
+				IconSize: 13.5,
+				Radius:   p.RSM,
+				Ink:      codeInk,
 			})
 		})
-		ui.Box(c).FillWidth().Height(1).Background(th.CodeBlockBorder.Alpha(0.68))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(th.CodeBlockBorder.Alpha(0.68)))
 
-		bodyWrap := ui.Column(c).FillWidth().Padding(8, 2, 10, 2).FontSize(codeSize)
-		if canFold && !*expanded {
-			previewH := float32(codePreviewLines)*codeSize*th.CodeLineHeight + 18
-			bodyWrap.MaxHeight(previewH).ClipY()
-		}
+		bodyWrap := ui.Column().Style(
+			s.Width(s.Fill), s.Padding(8, 2, 10, 2), s.FontSize(codeSize),
+			s.Dynamic(func() s.Attr {
+				if canFold.Get() && !expanded.Get() {
+					return s.Of(s.MaxHeight(previewH), s.Overflow(s.Clip))
+				}
+				return s.Attr{}
+			}),
+		)
 		bodyWrap.Children(func() {
-			bodyEl := b.BodyWithFontSize(c, codeSize)
+			bodyEl := b.BodyWithFontSize(codeSize)
 			if letterSpacing != 0 {
-				bodyEl.LetterSpacing(letterSpacing)
+				bodyEl.Style(s.LetterSpacing(letterSpacing))
 			}
 		})
-		if canFold {
-			ui.Box(c).FillWidth().Height(1).Background(th.CodeBlockBorder.Alpha(0.68))
-			en := strings.HasPrefix(strings.ToLower(c.Locale()), "en")
-			toggleLabel := fmt.Sprintf("展开全部（共 %d 行）", lineCount)
-			if en {
-				toggleLabel = fmt.Sprintf("Show all (%d lines)", lineCount)
-			}
-			if *expanded {
-				toggleLabel = "收起"
+
+		ui.Show(canFold, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(th.CodeBlockBorder.Alpha(0.68)))
+			en := strings.HasPrefix(strings.ToLower(locale), "en")
+			toggleText := func() string {
+				if expanded.Get() {
+					if en {
+						return "Collapse"
+					}
+					return "收起"
+				}
+				n := b.LineCount()
 				if en {
-					toggleLabel = "Collapse"
+					return fmt.Sprintf("Show all (%d lines)", n)
 				}
+				return fmt.Sprintf("展开全部（共 %d 行）", n)
 			}
-			btn := ui.ButtonBase(c.Key("mdcode-toggle-"+copyKey)).FillWidth().Height(28).Padding(0, 10).Gap(4).
-				Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Expanded(*expanded)
-			bg, fg := ui.Transparent, p.InkMuted
-			if btn.Hovered() {
-				bg, fg = p.CardHover, p.Ink
-			}
-			p.Hover(btn.Background(bg)).Children(func() {
-				ui.Text(c, toggleLabel).FontSize(11.5).TextColor(fg).SingleLine()
-				deg := float32(0)
-				if *expanded {
-					deg = 180
-				}
-				ic := ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(fg).Shrink(0)
-				theme.AnimatePoseOrInstant(ic, ui.Pose{Rotate: deg}, ui.Animation{
-					Duration: 120 * time.Millisecond,
-					Ease:     theme.EasePlumeOut,
-				}, reduced)
+			btn := ui.ButtonBase().Key("mdcode-toggle-"+copyKey).Style(
+				s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(4),
+				s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				s.Background(s.Transparent), s.TextColor(p.InkMuted),
+				s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+				theme.HoverAttr(p.Animating),
+			).Label(toggleText).Expanded(expanded)
+			btn.Children(func() {
+				ui.Text(toggleText).Style(s.FontSize(11.5), s.SingleLine(true))
+				anim.RotatingDropdownChevron(expanded, 12, p.InkMuted, reduced)
 			})
-			btn.OnClick(func() { *expanded = !*expanded })
-		}
+			btn.OnClick(func() { expanded.Set(!expanded.Peek()) })
+		})
 	})
 }
 
-func (a *view) tryBuildPluginCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
-	if b == nil || b.Open || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Plugins == nil {
-		return false
-	}
-	blockID := fmt.Sprintf("%d:%d", msgID, b.Index)
+func (a *view) buildPluginCodeBlockReq(b *markdown.CodeBlockView, msgID int, sessionID, paneID, code string) stateplugins.CodeBlockReq {
+	srcLine := b.SourceLine()
+	blockID := fmt.Sprintf("%d:%d", msgID, srcLine)
 	if paneID != "" {
-		blockID = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Index)
+		blockID = fmt.Sprintf("%s:%d:%d", paneID, msgID, srcLine)
 	}
-	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, c, nil)
-	req := stateplugins.CodeBlockReq{
+	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, nil)
+	return stateplugins.CodeBlockReq{
 		SessionID:     sessionID,
 		BlockID:       blockID,
 		Language:      strings.TrimSpace(b.Language),
-		Code:          strings.TrimSuffix(b.Code(), "\n"),
+		Code:          code,
 		Popout:        popout,
 		WindowID:      windowID,
 		NewWebView:    newWV,
 		BuildFallback: func() {},
 	}
+}
+
+func (a *view) renderPluginCodeBlock(b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID, code string) bool {
+	if b == nil || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return false
+	}
+	req := a.buildPluginCodeBlockReq(b, msgID, sessionID, paneID, code)
 	cb := a.RT.Plugins.FindCodeBlockContributor(req)
 	if cb == nil {
 		return false
 	}
 	rendered := false
-	ui.Column(c.Key("plugin-codeblock-"+blockID)).FillWidth().Margin(3, 0).Children(func() {
-		rendered = cb.BuildCodeBlock(c, p, req)
+	ui.Column().Key("plugin-codeblock-"+req.BlockID).Style(s.Width(s.Fill), s.Margin(3, 0)).Children(func() {
+		rendered = cb.BuildCodeBlock(p, req)
 	})
 	if rendered && a.host.OnPluginCodeBlockRendered != nil {
-		a.host.OnPluginCodeBlockRendered(paneID, blockID)
+		a.host.OnPluginCodeBlockRendered(paneID, req.BlockID)
 	}
 	return rendered
 }

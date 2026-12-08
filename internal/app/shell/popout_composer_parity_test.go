@@ -87,7 +87,7 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	}
 
 	m := locales.In("zh-Hans")
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -113,7 +113,7 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	}
 
 	// 2. 460px 最小窗口宽度下自动分级退让，发送按钮必须完整留在输入框卡片内不溢出。
-	narrow := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 460, 640)
+	narrow := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 460, 640)
 	narrow.SetPreferences(ui.Preferences{ReduceMotion: true})
 	narrow.Frame()
 	sendEl, ok := narrow.Find(m.CommonSend())
@@ -151,7 +151,7 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
 	h.applyUntil("加载 sB", func() bool { return h.app.Views[sB.ID] != nil && !h.app.Views[sB.ID].Loading })
 	sw := h.app.Panels.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 	h.tester.Frame()
@@ -210,7 +210,7 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	h.app.ClearAnchorPane()
 
 	// 3. 独立窗通过命令切换 Plan 模式仅作用于 sB，不开启 sA。
-	turnhost.TogglePlanModeFor(&h.app.App, nil, sB.ID)
+	turnhost.TogglePlanModeFor(&h.app.App, sB.ID)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sB.ID] || h.app.AgentRuntime.Workflow.PlanModeBySess[sA.ID] {
 		t.Fatalf("独立窗 Plan 模式应按会话隔离：sB=%v sA=%v",
@@ -218,7 +218,7 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	}
 
 	// 4. 独立窗输入 / 触发自动补全弹层，仅出现在独立窗而不串入主窗。
-	if err := swTester.Click(m.ChatComposerLabel()); err != nil {
+	if err := swTester.Focus(m.ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v", err)
 	}
 	swTester.Frame()
@@ -254,7 +254,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
 	h.applyUntil("加载 sB", func() bool { return h.app.Views[sB.ID] != nil && !h.app.Views[sB.ID].Loading })
 	sw := h.app.Panels.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -280,6 +280,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 			ExpiresAt: time.Now().Add(time.Minute),
 		},
 	}
+	h.notifyAll()
 	swTester.Frame()
 	if strings.Contains(strings.Join(swTester.Texts(), "\n"), "主窗命令") {
 		t.Fatalf("独立窗不应展示无关会话审批横幅，texts=%v", swTester.Texts())
@@ -289,6 +290,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(time.Minute),
 	})
+	h.notifyAll()
 	swTester.Frame()
 	if !swTester.HasText("独立窗执行命令") {
 		t.Fatalf("独立窗应展示归属本会话的审批卡，texts=%v", swTester.Texts())
@@ -299,6 +301,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	h.app.SetAnchorPane(sw.Pane)
 	h.app.Overlays.FullAccessConfirm = true
 	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
+	h.notifyAll()
 	swTester.Frame()
 	h.tester.Frame()
 	m := locales.In("zh-Hans")

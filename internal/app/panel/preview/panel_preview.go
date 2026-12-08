@@ -5,16 +5,17 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
 )
 
 const (
@@ -22,12 +23,17 @@ const (
 )
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
-func (a *view) openFilePreview(c *ui.Context, filePath string) {
-	a.openFilePreviewAtLine(c, filePath, 0)
+func tryPreviewUI() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func (a *view) openFilePreview(filePath string) {
+	a.openFilePreviewAtLine(filePath, 0)
 }
 
 // openFilePreviewAtLine 打开或复用文件预览标签页，并在 line > 0 时选中并滚动到目标行。
-func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
+func (a *view) openFilePreviewAtLine(filePath string, line int) {
 	if strings.TrimSpace(filePath) == "" {
 		return
 	}
@@ -67,8 +73,8 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 				if line > 0 && st.Ed != nil && st.TextSlice != state.PreviewSliceTail {
 					jumpEditorToLine(st.Ed, st.Text, line)
 					st.TargetLine = 0
-					if c != nil {
-						st.RevealAt = c.Now()
+					if cur := tryPreviewUI(); cur != nil {
+						st.RevealAt = cur.Now()
 					}
 					a.refreshPreviewIfChangedAt(st, line)
 				} else if line > 0 && st.TextSlice == state.PreviewSliceTail {
@@ -78,41 +84,30 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 					a.refreshPreviewIfChanged(st)
 				}
 			}
-			if !wasOpen || prevActiveID != tab.Id || len(a.Panels.PanelTabs) != prevTabCount || st.ShowSource != prevShowSource {
+			if (!wasOpen || prevActiveID != tab.Id || len(a.Panels.PanelTabs) != prevTabCount || st.ShowSource != prevShowSource) &&
+				a.host.SyncCurrentSessionPanelPersistence != nil {
 				a.host.SyncCurrentSessionPanelPersistence()
 			}
-			if c != nil {
-				c.Invalidate()
-			}
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 			return
 		}
 	}
 	rel := a.previewRelPath(clean)
 	a.Panels.NextPanelTabID++
 	st := &state.PreviewPanelState{
-		Path:       clean,
-		RelPath:    rel,
-		Mode:       state.PreviewLoading,
-		Wrap:       true,
-		TargetLine: line,
-		RevealLine: line,
-		ShowSource: line > 0,
+		Path: clean, RelPath: rel, Mode: state.PreviewLoading, Wrap: true,
+		TargetLine: line, RevealLine: line, ShowSource: line > 0,
 	}
-	tab := &state.PanelTab{
-		Id:      a.Panels.NextPanelTabID,
-		Kind:    state.PanelPreview,
-		Preview: st,
-	}
-	a.InsertPanelTab(tab)
+	a.InsertPanelTab(&state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelPreview, Preview: st})
 	a.loadFilePreview(st)
-	a.host.SyncCurrentSessionPanelPersistence()
-	if c != nil {
-		c.Invalidate()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
-func (a *view) focusPreviewPanel(c *ui.Context) {
+func (a *view) focusPreviewPanel() {
 	a.ClosePanelAddMenu()
 	for i := len(a.Panels.PanelTabs) - 1; i >= 0; i-- {
 		if a.Panels.PanelTabs[i].Kind == state.PanelPreview {
@@ -120,13 +115,13 @@ func (a *view) focusPreviewPanel(c *ui.Context) {
 			a.DropActiveStartTab()
 			a.Panels.PanelOpen = true
 			a.Panels.ActivePanelTabID = target.Id
-			if c != nil {
-				c.Invalidate()
-			}
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 			return
 		}
 	}
-	a.host.OpenFilesPanel(c)
+	if a.host.OpenFilesPanel != nil {
+		a.host.OpenFilesPanel()
+	}
 }
 
 type previewLoadOpts struct {
@@ -141,7 +136,7 @@ func capturePreviewScroll(st *state.PreviewPanelState) {
 	if st.Ed != nil && (st.Mode == state.PreviewCode || (st.Mode == state.PreviewMarkdown && st.ShowSource)) {
 		st.PendingScrollY = float32(st.Ed.ScrollY())
 	} else if st.Mode == state.PreviewMarkdown {
-		st.PendingScrollY = st.ScrollState.Y
+		st.PendingScrollY = kit.ScrollY(st.ScrollState)
 	}
 }
 
@@ -156,6 +151,7 @@ func clearPreviewPayload(st *state.PreviewPanelState) {
 	st.ImgW, st.ImgH, st.ImgScaled = 0, 0, false
 	st.FallbackReason = state.PreviewFallbackBinary
 	st.TextTruncated, st.TextShownBytes = false, 0
+	st.MdPrepared = nil
 	st.Md.ClearImages()
 }
 
@@ -197,15 +193,20 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 		st.Mode = state.PreviewError
 		st.ErrText = err.Error()
 		st.ContentGen++
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
+	a.Signals.Notify(kit.DomainPanel)
 	update := func(fn func()) {
 		if !a.RT.HasDispatch() {
 			return
 		}
 		a.RT.Dispatch(func() {
 			fn()
-			a.host.NotifyPopoutWindows()
+			a.Signals.Notify(kit.DomainPanel)
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
 		})
 	}
 	commit := func(onStale, apply func()) {
@@ -361,19 +362,19 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 		}
 
 		buf := buildPreviewEditorBuffer(filePath, res.Text)
-		// 超过 4 MiB 的 Markdown 即便点击了「加载完整文件」，仍保持源码模式，避免 UI 线程全量富文本排版卡死。
 		isMD := !res.Truncated && res.ActualSize <= state.MaxPreviewFileBytes && (ext == ".md" || ext == ".markdown" || ext == ".mdx")
+		var preparedMD *markdown.PreparedDocument
+		if isMD {
+			preparedMD = preparePreviewMarkdown(res.Text)
+		}
 
 		commit(nil, func() {
-			st.SizeBytes = res.ActualSize
-			st.ModTime = modTime
-			st.Text = res.Text
-			st.TextTruncated = res.Truncated
-			st.TextSlice = res.Slice
-			st.TextShownBytes = res.ShownBytes
+			st.SizeBytes, st.ModTime, st.Text = res.ActualSize, modTime, res.Text
+			st.TextTruncated, st.TextSlice, st.TextShownBytes = res.Truncated, res.Slice, res.ShownBytes
 			if res.Truncated {
 				st.TextForceFull = false
 			}
+			st.MdPrepared = preparedMD
 			st.Ed = &editor.State{
 				Buffer:          buf,
 				ReadOnly:        true,
@@ -386,7 +387,7 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 				st.PendingScrollY = 0
 			} else if st.PendingScrollY > 0 {
 				st.Ed.SetScrollY(float64(st.PendingScrollY))
-				st.ScrollState.Y = st.PendingScrollY
+				kit.EnsureScroll(&st.ScrollState).ScrollTo(0, st.PendingScrollY)
 				st.PendingScrollY = 0
 			}
 			if isMD {

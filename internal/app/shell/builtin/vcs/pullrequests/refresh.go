@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
@@ -195,8 +196,10 @@ func buildPREditorDiffState(f forge.DiffFile) *editor.DiffState {
 		Indicators:   editor.DiffBars,
 		ContextLines: 3,
 	}
-	added, deleted := ds.Stats()
-	ds.FitContent = added+deleted <= 800
+	ds.FitContent = ui.Untrack(func() bool {
+		added, deleted := ds.Stats()
+		return added+deleted <= 800
+	})
 	return ds
 }
 

@@ -91,7 +91,8 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 			},
 		},
 	})
-	h.tester.SetSize(1280, 760)
+	h.notifyAll()
+	h.tester.Resize(1280, 760)
 	h.settle()
 
 	shotRect, ok := h.tester.Find("截屏 (⌥ A)")
@@ -110,7 +111,8 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	h.app.SidebarOpen = true
 	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 340
-	h.tester.SetSize(960, 760)
+	h.notifyAll()
+	h.tester.Resize(960, 760)
 	h.settle()
 	inputRect, ok := h.tester.Find("消息")
 	if !ok {
@@ -125,9 +127,10 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	}
 
 	// 3. 打开设置弹窗：验证外部插件动态注册进「智能体与能力」分组并能渲染其原生设置页；停用后自动消失。
-	h.tester.SetSize(1280, 760)
+	h.tester.Resize(1280, 760)
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SettingsSectionID("ext-settings:com.plumeai.screenshot")
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("截屏") || !h.tester.HasText("启用屏幕截图") {
 		t.Fatalf("动态设置页未渲染外部插件配置，texts=%q", h.tester.Texts())
@@ -135,6 +138,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	enabled = false
 	extAdapter.InvalidateCatalogCache()
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.notifyAll()
 	h.settle()
 	if h.tester.HasText("启用屏幕截图") {
 		t.Fatalf("切离且停用外部插件后不应再显示其配置")

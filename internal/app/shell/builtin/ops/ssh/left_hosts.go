@@ -7,13 +7,16 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -38,197 +41,240 @@ func (p *Plugin) HasRailPageSidebar(pageID string) bool {
 }
 
 // BuildRailPageSidebar 在宿主左侧主侧栏主体区（顶部导航胶囊栏下方、底部系统栏上方）渲染同风格加密主机库。
-func (p *Plugin) BuildRailPageSidebar(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.PageSidebarReq) {
-	if c == nil || !p.enabled.Load() || req.PageID != domain.RailPageID {
+func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req stateplugins.PageSidebarReq) {
+	if !p.enabled.Load() || req.PageID != domain.RailPageID {
 		return
 	}
+	p.ensureUISignals()
+	p.ui.mounted.Store(true)
+
 	kp := req.KeyPrefix
-	reduced := req.ReducedMotion || (p.app != nil && p.app.ReduceMotion(c))
-	scroll := &p.hostsScroll
+	reduced := req.ReducedMotion || pal.Reduced || p.reduceMotion()
+	scroll := kit.EnsureScroll(&p.hostsScroll)
 	if kp != "" {
-		scroll = &p.drawerScroll
+		scroll = kit.EnsureScroll(&p.drawerScroll)
 	}
 
 	// 1. 顶部固定区：padTop=0 使「新建主机」胶囊与默认侧栏「新对话」保持 0px 垂直像素对齐，左右 10px 同轴。
-	ui.Column(c.Key(kp+"ssh-sidebar-top")).FillWidth().Shrink(0).Padding(0, 10, 4, 10).Gap(6).Children(func() {
-		p.buildNewHostCapsule(c, pal, m, kp, reduced)
-		p.buildSidebarSearchBox(c, pal, m, kp)
-		p.buildSidebarOpsBar(c, pal, m, kp, reduced)
+	ui.Column().Key(kp+"ssh-sidebar-top").Style(
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 10, 4, 10), s.Gap(6),
+	).Children(func() {
+		p.buildNewHostCapsule(pal, m, kp, reduced)
+		p.buildSidebarSearchBox(pal, m, kp)
+		p.buildSidebarOpsBar(pal, m, kp, reduced)
 	})
 
 	// 2. 中部可滚动加密主机列表（复用主侧栏同款吸顶毛玻璃底板、可折叠分组与悬停操作浮现动效）。
-	var scrollTopY float32
+	scrollTopYSig := ui.NewSignal[float32](0)
+	vibrancy := ui.Current().Vibrancy()
+	isVibrant := func() bool {
+		if kp != "" {
+			return req.VibrantOuter
+		}
+		return vibrancy.Get()
+	}
 	applyStickyBg := func(el ui.Element) {
-		if !req.VibrantOuter {
-			el.Background(req.StickyBg)
-			return
-		}
-		pinned := false
-		if scroll != nil && scroll.Y > 1 {
-			if r := el.Bounds(); r.H > 0 && r.Y <= scrollTopY+14 {
-				pinned = true
+		alpha := anim.AnimateToOrJump(func() float32 {
+			if !isVibrant() {
+				return 0
 			}
-		}
-		target := float32(0)
-		if pinned {
-			target = 1
-		}
-		alpha := anim.AnimateToOrJump(el, "ssh-sticky-pin-bg", target, anim.HoverFadeAnimation(), reduced)
-		if alpha > 0.005 {
-			el.Radius(pal.RBtn).Background(pal.WindowBg.Alpha(theme.Lerp(0.84, 0.86, pal.DarkMix) * alpha))
-		}
+			if scroll != nil && scroll.Y() > 1 {
+				if r := el.Bounds(); r.H > 0 && r.Y <= scrollTopYSig.Get()+14 {
+					return 1
+				}
+			}
+			return 0
+		}, anim.HoverFadeAnimation(), func() bool { return reduced })
+		el.Style(s.Dynamic(func() s.Attr {
+			if !isVibrant() {
+				return s.Background(req.StickyBg)
+			}
+			av := alpha.Get()
+			if av <= 0.005 {
+				return s.Attr{}
+			}
+			return s.Of(s.Radius(pal.RBtn), s.Background(pal.WindowBg.Alpha(theme.Lerp(0.84, 0.86, pal.DarkMix)*av)))
+		}))
 	}
 
-	anim.NativeScroll(c, pal, kp+"ssh-hosts-scroll", scroll, anim.NativeScrollOptions{
-		Reduced:         reduced,
-		TopInset:        4,
-		BottomInset:     4,
-		OnScrollElement: func(sc ui.Element) { scrollTopY = sc.Bounds().Y },
+	anim.NativeScroll(pal, kp+"ssh-hosts-scroll", scroll, anim.NativeScrollOptions{
+		Reduced:     reduced,
+		TopInset:    4,
+		BottomInset: 4,
+		OnScrollElement: func(sc ui.Element) {
+			ui.Watch(sc.Size().Get, func(sz, _ ui.Size) {
+				if sz.Height > 0 {
+					scrollTopYSig.Set(sc.Bounds().Y)
+				}
+			})
+		},
 	}, func() {
-		ui.Column(c.Key(kp+"ssh-hosts-list")).FillWidth().Padding(6, 10, 8, 10).Children(func() {
-			p.buildHostSections(c, pal, m, kp, applyStickyBg, reduced)
+		ui.Column().Key(kp+"ssh-hosts-list").Style(s.Width(s.Fill), s.Padding(6, 10, 8, 10)).Children(func() {
+			ui.Dynamic(func() {
+				_ = p.watchHosts()
+				if p.app != nil {
+					_ = p.app.Signals.Watch(kit.DomainSidebar)
+					_ = p.app.Signals.Watch(kit.DomainPlugins)
+				}
+				query := p.ui.hostSearch.Get()
+				p.buildHostSections(pal, m, kp, query, applyStickyBg, reduced)
+			})
 		})
 	})
 }
 
-func (p *Plugin) buildNewHostCapsule(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
-	row := ui.ButtonBase(c.Key(kp+"ssh-add-host-btn")).FillWidth().Height(32).Padding(0, 10).Radius(pal.RBtn).
-		Cursor(ui.CursorPointer).Label(m.SshHostsAdd())
-	bg := pal.Ink.Alpha(theme.Lerp(0.045, 0.06, pal.DarkMix))
-	if row.Pressed() {
-		bg = pal.Elevated
-	} else if row.Hovered() {
-		bg = pal.Ink.Alpha(theme.Lerp(0.08, 0.11, pal.DarkMix))
-	}
-	pal.Hover(row.Background(bg).TextColor(pal.Ink))
-	theme.ApplyPressMotion(row, row.Pressed(), reduced)
+func (p *Plugin) buildNewHostCapsule(pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	baseBg := pal.Ink.Alpha(theme.Lerp(0.045, 0.06, pal.DarkMix))
+	hoverBg := pal.Ink.Alpha(theme.Lerp(0.08, 0.11, pal.DarkMix))
+	row := ui.ButtonBase().Key(kp+"ssh-add-host-btn").Group().Style(
+		s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Radius(pal.RBtn),
+		s.Cursor(s.CursorPointer), s.Background(baseBg), s.TextColor(pal.Ink),
+		s.Hover(s.Background(hoverBg)),
+		s.Pressed(s.Background(pal.Elevated)),
+		theme.PressMotionStateAttr(reduced),
+		theme.HoverWithAttr(motion.ButtonTransitionSpec(), pal.Animating),
+	).Label(m.SshHostsAdd())
 	row.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			kit.AnimatedIcon(c, kp+"ssh-add-host-plus", icons.Plus, 15, pal.Ink, row.Hovered(), reduced)
-			ui.Text(c, m.SshHostsAdd()).FontSize(13.5).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			kit.AnimatedIconGroup(kp+"ssh-add-host-plus", icons.Plus, 15, pal.Ink, reduced)
+			ui.Text(m.SshHostsAdd()).Style(
+				s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true),
+			)
 		})
 	})
 	row.OnClick(func() {
 		p.openNewHostModal("")
-		c.Invalidate()
 	})
 }
 
-func (p *Plugin) buildSidebarSearchBox(c *ui.Context, pal theme.Palette, m locales.Messages, kp string) {
-	box := ui.Row(c.Key(kp+"ssh-host-search-box")).FillWidth().Height(30).Padding(0, 8).Gap(6).
-		Radius(pal.RBtn).AlignItems(ui.Center)
-	focused := p.hostSearchH.Focused(c)
-	bg := pal.Ink.Alpha(theme.Lerp(0.035, 0.08, pal.DarkMix))
-	if focused {
-		bg = pal.Ink.Alpha(theme.Lerp(0.06, 0.12, pal.DarkMix))
-		box.Border(1, pal.Accent.Alpha(theme.Lerp(0.45, 0.55, pal.DarkMix)))
-	} else if box.Hovered() {
-		bg = pal.Ink.Alpha(theme.Lerp(0.05, 0.105, pal.DarkMix))
-	}
-	pal.Hover(box.Background(bg))
+func (p *Plugin) buildSidebarSearchBox(pal theme.Palette, m locales.Messages, kp string) {
+	baseBg := pal.Ink.Alpha(theme.Lerp(0.035, 0.08, pal.DarkMix))
+	hoverBg := pal.Ink.Alpha(theme.Lerp(0.05, 0.105, pal.DarkMix))
+	focusBg := pal.Ink.Alpha(theme.Lerp(0.06, 0.12, pal.DarkMix))
+	focusBorder := pal.Accent.Alpha(theme.Lerp(0.45, 0.55, pal.DarkMix))
+
+	box := ui.Row().Key(kp+"ssh-host-search-box").Style(
+		s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Gap(6),
+		s.Radius(pal.RBtn), s.Align(s.Center), s.Background(baseBg),
+		s.BorderWidth(1), s.BorderColor(s.Transparent),
+		s.Hover(s.Background(hoverBg)),
+		s.FocusWithin(s.Background(focusBg), s.BorderColor(focusBorder)),
+		theme.HoverAttr(pal.Animating),
+	)
 	box.Children(func() {
-		ui.Icon(c, icons.Search).Size(13.5, 13.5).TextColor(pal.InkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key(kp+"ssh-host-search-in"), &p.hostSearch).
-			Label(m.SshHostsSearchPlaceholder()).Placeholder(m.SshHostsSearchPlaceholder()).PlaceholderColor(pal.InkFaint).
-			FontSize(12.5).TextColor(pal.Ink).Grow(1).MinWidth(0).
+		ui.Icon(icons.Search).Style(s.Width(13.5), s.Height(13.5), s.TextColor(pal.InkFaint), s.NoShrink(true))
+		ti := ui.TextInputBase(p.ui.hostSearch).
+			Placeholder(m.SshHostsSearchPlaceholder()).
+			OnChange(func() {
+				p.hostSearch = p.ui.hostSearch.Peek()
+			}).
+			OnTextKey(func(k ui.TextKey) bool {
+				if k.Mods == 0 && k.Key == ui.KeyEscape && p.ui.hostSearch.Peek() != "" {
+					k.SetText("")
+					p.setHostSearch("")
+					return true
+				}
+				return false
+			})
+		in := ti.Key(kp+"ssh-host-search-in").
+			Label(m.SshHostsSearchPlaceholder()).
+			Style(
+				s.PlaceholderColor(pal.InkFaint), s.FontSize(12.5), s.TextColor(pal.Ink),
+				s.Grow(1), s.MinWidth(0),
+			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if kp == "" {
-			in.Bind(&p.hostSearchH)
+			in.Ref(&p.hostSearchEl)
 		}
-		if in.Shortcut(0, ui.KeyEscape) && p.hostSearch != "" {
-			p.hostSearch = ""
-			c.Invalidate()
-		}
-		if p.hostSearch != "" {
-			kit.SidebarSmallIconButton(c, kp+"ssh-host-search-clr", m.CommonCancel(), m.CommonCancel(), icons.Close, false, pal, func() {
-				p.hostSearch = ""
-				c.Invalidate()
+		ui.Show(func() bool { return p.ui.hostSearch.Get() != "" }, func() {
+			kit.SidebarSmallIconButton(kp+"ssh-host-search-clr", m.CommonCancel(), m.CommonCancel(), icons.Close, false, pal, func() {
+				p.setHostSearch("")
 			}, nil)
-		}
+		})
 	})
 }
 
-func (p *Plugin) buildSidebarOpsBar(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
-	ui.Row(c.Key(kp + "ssh-left-actions")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-		p.buildSidebarOpsButton(c, pal, kp+"ssh-batch-open-btn", m.SshHostsBatch(), icons.Terminal, reduced, func() {
+func (p *Plugin) buildSidebarOpsBar(pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	ui.Row().Key(kp+"ssh-left-actions").Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
+		p.buildSidebarOpsButton(pal, kp+"ssh-batch-open-btn", m.SshHostsBatch(), icons.Terminal, reduced, func() {
 			p.openBatchModal()
-			c.Invalidate()
 		})
-		p.buildSidebarOpsButton(c, pal, kp+"ssh-import-xlsx-btn", m.SshHostsImport(), icons.FileSpreadsheet, reduced, func() {
-			p.openImportDialog(c, m)
+		p.buildSidebarOpsButton(pal, kp+"ssh-import-xlsx-btn", m.SshHostsImport(), icons.FileSpreadsheet, reduced, func() {
+			p.openImportDialog(m)
 		})
-		expBtn := ui.ButtonBase(c.Key(kp+"ssh-export-tpl-btn")).Size(28, 28).Radius(pal.RBtn).Center().Shrink(0).
-			Cursor(ui.CursorPointer).Label(m.SshHostsExportTemplate())
-		theme.AttachTooltip(c, expBtn, m.SshHostsExportTemplate(), theme.TooltipBottom)
-		bg, fg := ui.Transparent, pal.Icon
-		if expBtn.Pressed() {
-			bg, fg = pal.Elevated, pal.Ink
-		} else if expBtn.Hovered() {
-			bg, fg = pal.CardHover, pal.Ink
-		}
-		pal.Hover(expBtn.Background(bg))
-		theme.ApplyPressMotion(expBtn, expBtn.Pressed(), reduced)
-		expBtn.Children(func() {
-			kit.AnimatedIcon(c, kp+"ssh-export-tpl-ic", icons.Download, 14, fg, expBtn.Hovered(), reduced)
-		})
-		expBtn.OnClick(func() {
-			p.exportTemplateToDownloads(m)
+		action.IconButton(pal, action.IconSpec{
+			Key:              kp + "ssh-export-tpl-btn",
+			Icon:             icons.Download,
+			Label:            m.SshHostsExportTemplate(),
+			Tooltip:          m.SshHostsExportTemplate(),
+			TooltipPlacement: theme.TooltipBottom,
+			Size:             28,
+			IconSize:         14,
+			Radius:           pal.RBtn,
+			ShrinkZero:       true,
+			OnClick: func() {
+				p.exportTemplateToDownloads(m)
+			},
 		})
 	})
 }
 
-func (p *Plugin) buildSidebarOpsButton(c *ui.Context, pal theme.Palette, key, label string, icon *ui.SVG, reduced bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(pal.RBtn).
-		Cursor(ui.CursorPointer).Label(label)
-	theme.AttachTooltip(c, btn, label, theme.TooltipBottom)
-	bg, fg := pal.Ink.Alpha(theme.Lerp(0.025, 0.065, pal.DarkMix)), pal.InkMuted
-	if btn.Pressed() {
-		bg, fg = pal.Elevated, pal.Ink
-	} else if btn.Hovered() {
-		bg, fg = pal.CardHover, pal.Ink
-	}
-	pal.Hover(btn.Background(bg).TextColor(fg))
-	theme.ApplyPressMotion(btn, btn.Pressed(), reduced)
+func (p *Plugin) buildSidebarOpsButton(pal theme.Palette, key, label string, icon *ui.SVG, reduced bool, onClick func()) {
+	baseBg := pal.Ink.Alpha(theme.Lerp(0.025, 0.065, pal.DarkMix))
+	btn := ui.ButtonBase().Key(key).Group().Style(
+		s.Grow(1), s.MinWidth(0), s.Height(28), s.Padding(0, 6), s.Radius(pal.RBtn),
+		s.Cursor(s.CursorPointer), s.Background(baseBg), s.TextColor(pal.InkMuted),
+		s.Hover(s.Background(pal.CardHover), s.TextColor(pal.Ink)),
+		s.Pressed(s.Background(pal.Elevated), s.TextColor(pal.Ink)),
+		theme.PressMotionStateAttr(reduced),
+		theme.HoverWithAttr(motion.ButtonTransitionSpec(), pal.Animating),
+	).Label(label)
+	theme.AttachTooltip(btn, label, theme.TooltipBottom)
 	btn.Children(func() {
-		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			kit.AnimatedIcon(c, key+"-ic", icon, 13.5, fg, btn.Hovered(), reduced)
-			ui.Text(c, label).FontSize(12).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine().MinWidth(0)
+		var inheritFg s.Color
+		ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			kit.AnimatedIconGroup(key+"-ic", icon, 13.5, inheritFg, reduced)
+			ui.Text(label).Style(s.FontSize(12), s.FontWeight(theme.WeightRegular), s.SingleLine(true), s.MinWidth(0))
 		})
 	})
-	btn.OnClick(onClick)
+	if onClick != nil {
+		btn.OnClick(onClick)
+	}
 }
 
-func (p *Plugin) buildHostSections(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, applyStickyBg func(ui.Element), reduced bool) {
+func (p *Plugin) buildHostSections(pal theme.Palette, m locales.Messages, kp, query string, applyStickyBg func(ui.Element), reduced bool) {
 	st := p.Store()
 	var hosts []domain.PublicHost
 	if st != nil {
-		hosts = st.ListPublic("", p.hostSearch)
+		hosts = st.ListPublic("", query)
 	}
 	if len(hosts) == 0 {
 		msg := m.SshHostsEmpty()
-		if strings.TrimSpace(p.hostSearch) != "" {
+		if strings.TrimSpace(query) != "" {
 			msg = "未找到匹配的主机"
 		}
-		ui.Column(c.Key(kp+"ssh-sidebar-empty")).FillWidth().Padding(24, 8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, msg).FontSize(13).LineHeight(1.625).TextColor(pal.InkFaint)
+		ui.Column().Key(kp+"ssh-sidebar-empty").Style(
+			s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center),
+		).Children(func() {
+			ui.Text(msg).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(pal.InkFaint))
 		})
 		return
 	}
 
-	sections := p.groupHostsForSidebar(hosts, m)
+	sections := p.groupHostsForSidebar(hosts, query, m)
 	for i, sec := range sections {
 		cur := sec
-		wrap := ui.Column(c.Key(kp + "ssh-sec-wrap-" + cur.Key)).FillWidth()
+		wrapAttrs := []s.Attr{s.Width(s.Fill)}
 		if i > 0 {
-			wrap.Padding(14, 0, 0, 0)
+			wrapAttrs = append(wrapAttrs, s.Padding(14, 0, 0, 0))
 		}
-		wrap.Children(func() {
+		ui.Column().Key(kp + "ssh-sec-wrap-" + cur.Key).Style(wrapAttrs...).Children(func() {
 			open := !cur.Collapsible || !p.isHostSectionCollapsed(cur.Key)
-			p.buildHostSectionHeader(c, pal, m, kp, cur, open, applyStickyBg, reduced)
-			anim.PlumeCollapse(c, kp+"ssh-col-"+cur.Key, open, reduced, func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
+			p.buildHostSectionHeader(pal, m, kp, cur, open, applyStickyBg, reduced)
+			anim.PlumeCollapse(kp+"ssh-col-"+cur.Key, open, reduced, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					for _, item := range cur.Hosts {
-						p.buildSidebarHostRow(c, pal, m, kp, item, reduced)
+						p.buildSidebarHostRow(pal, m, kp, item, reduced)
 					}
 				})
 			})
@@ -237,7 +283,6 @@ func (p *Plugin) buildHostSections(c *ui.Context, pal theme.Palette, m locales.M
 }
 
 func (p *Plugin) buildHostSectionHeader(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	kp string,
@@ -247,64 +292,82 @@ func (p *Plugin) buildHostSectionHeader(
 	reduced bool,
 ) {
 	key := kp + "ssh-sec-" + sec.Key
-	wrap := ui.Box(c.Key("box-" + key)).FillWidth().Sticky().Top(0).ZIndex(20)
+	wrap := ui.Box().Key("box-"+key).Style(
+		s.Width(s.Fill), s.Position(s.Sticky), s.Top(0), s.ZIndex(20),
+	)
 	if applyStickyBg != nil {
 		applyStickyBg(wrap)
 	}
-	hovered := wrap.Hovered()
-	fg := pal.InkFaint
-	if hovered {
-		fg = pal.InkMuted
+	hoveredSig := ui.NewSignal(false)
+	wrap.OnHover(func(in bool) { hoveredSig.Set(in) })
+	fgColor := func() s.Color {
+		if hoveredSig.Get() {
+			return pal.InkMuted
+		}
+		return pal.InkFaint
 	}
 	liveCount := p.connectedCountIn(sec.Hosts)
 	canAdd := sec.Key != sshSecSearch
 
 	wrap.Children(func() {
 		renderContent := func() {
-			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, sec.Title).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().MinWidth(0)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Text(sec.Title).Style(
+					s.FontSize(13), s.FontWeight(theme.WeightMedium),
+					s.TextColor(fgColor), s.SingleLine(true), s.MinWidth(0),
+				)
 				if sec.Collapsible {
-					anim.RotatingChevronReveal(c, open, hovered, 12, fg, reduced)
+					anim.RotatingChevronReveal(open, hoveredSig, 12, pal.InkMuted, reduced)
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				if !open || liveCount > 0 {
-					summaryAlpha := float32(1)
-					if canAdd && hovered {
-						summaryAlpha = 0
-					}
-					summaryBox := ui.Row(c.Key(key + "-summary")).Gap(4).AlignItems(ui.Center)
-					alpha := anim.AnimateToOrJump(summaryBox, "alpha", summaryAlpha, anim.HoverFadeAnimation(), reduced)
-					summaryBox.Opacity(alpha).Children(func() {
+					alpha := anim.AnimateToOrJump(func() float32 {
+						if canAdd && hoveredSig.Get() {
+							return 0
+						}
+						return 1
+					}, anim.HoverFadeAnimation(), func() bool { return reduced })
+					ui.Row().Key(key+"-summary").Style(
+						s.Gap(4), s.Align(s.Center), ui.LiveOpacity(alpha),
+					).Children(func() {
 						if liveCount > 0 {
-							ui.Box(c).Size(6, 6).Radius(3).Background(pal.Ok).Shrink(0)
-							ui.Text(c, fmt.Sprintf("%d/%d", liveCount, len(sec.Hosts))).FontSize(11.5).TextColor(fg).SingleLine()
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(pal.Ok), s.NoShrink(true))
+							ui.Text(fmt.Sprintf("%d/%d", liveCount, len(sec.Hosts))).Style(
+								s.FontSize(11.5), s.TextColor(fgColor), s.SingleLine(true),
+							)
 						} else {
-							ui.Text(c, strconv.Itoa(len(sec.Hosts))).FontSize(11.5).TextColor(fg).SingleLine()
+							ui.Text(strconv.Itoa(len(sec.Hosts))).Style(
+								s.FontSize(11.5), s.TextColor(fgColor), s.SingleLine(true),
+							)
 						}
 					})
 				}
 			})
 		}
 		if sec.Collapsible {
-			hdr := ui.ButtonBase(c.Key(key)).FillWidth().Height(28).Padding(0, 8).Radius(pal.RBtn).
-				Cursor(ui.CursorPointer).Label(sec.Title)
+			hdr := ui.ButtonBase().Key(key).Style(
+				s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(pal.RBtn), s.Cursor(s.CursorPointer),
+			).Label(sec.Title)
 			hdr.Children(renderContent)
 			hdr.OnClick(func() {
 				p.toggleHostSectionCollapsed(sec.Key)
-				c.Invalidate()
+				p.notifyHosts()
 			})
 		} else {
-			ui.Row(c.Key(key)).FillWidth().Height(28).Padding(0, 8).AlignItems(ui.Center).Children(renderContent)
+			ui.Row().Key(key).Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Align(s.Center)).Children(renderContent)
 		}
-		if canAdd && hovered {
-			pal.Motion(
-				ui.Row(c.Key(key+"-actions")).Absolute().Right(6).Bottom(0).Height(28).AlignItems(ui.Center).Gap(2),
-				anim.HoverRevealTransition(),
-			).Children(func() {
-				kit.SidebarSmallIconButton(c, key+"-add", m.SshHostsAdd(), m.SshHostsAdd(), icons.Plus, false, pal, func() {
-					p.openNewHostModal(sec.GroupToAdd)
-					c.Invalidate()
-				}, nil)
+		if canAdd {
+			ui.Show(hoveredSig, func() {
+				pal.Motion(
+					ui.Row().Key(key+"-actions").Style(
+						s.Position(s.Absolute), s.Right(6), s.Bottom(0), s.Height(28), s.Align(s.Center), s.Gap(2),
+					),
+					anim.HoverRevealTransition(),
+				).Children(func() {
+					kit.SidebarSmallIconButton(key+"-add", m.SshHostsAdd(), m.SshHostsAdd(), icons.Plus, false, pal, func() {
+						p.openNewHostModal(sec.GroupToAdd)
+					}, nil)
+				})
 			})
 		}
 	})

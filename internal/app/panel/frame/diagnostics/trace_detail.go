@@ -2,9 +2,9 @@
 package diagnostics
 
 import (
-	"encoding/json"
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -16,142 +16,186 @@ import (
 )
 
 func buildTraceDetailDrawer(
-	c *ui.Context,
 	p theme.Palette,
 	st *statediag.TracePanelState,
 	host TraceHost,
-	entry corediag.Entry,
-	all []corediag.Entry,
-	prevEnt, nextEnt *corediag.Entry,
-	narrow bool,
-	panelW float32,
+	bridge *traceBridge,
+	allEntries func() []corediag.Entry,
+	filteredEntries func() []corediag.Entry,
+	narrowMemo *ui.Memo[bool],
+	panelWFn func() float32,
 	lbl Labels,
 	ic Icons,
 ) {
-	// 若选中了模型请求条目且尚无缓存，按需拉取完整脱敏请求体（绝不进入列表搜索和导出）。
-	if entry.RequestID != "" && entry.Input == "" && st.LoadedRequestID != entry.RequestID && host.OnReadRequest != nil {
-		st.LoadedRequestID = entry.RequestID
-		payload, err := host.OnReadRequest(host.SessionID, entry.RequestID)
-		if err != nil {
-			st.LoadedRequestErr = err.Error()
-			st.LoadedRequestJSON = ""
-		} else if payload != nil {
-			raw, merr := json.MarshalIndent(payload, "", "  ")
-			if merr != nil {
-				st.LoadedRequestErr = merr.Error()
-				st.LoadedRequestJSON = ""
-			} else {
-				st.LoadedRequestErr = ""
-				st.LoadedRequestJSON = string(raw)
-			}
-		} else {
-			st.LoadedRequestErr = ""
-			st.LoadedRequestJSON = ""
+	lookupSelected := func() (corediag.Entry, bool) {
+		selID := bridge.selectedID.Get()
+		if selID == "" {
+			return corediag.Entry{}, false
 		}
-	}
-
-	drawerW := statediag.ClampDetailWidth(st.DetailWidth)
-	if !narrow && panelW > 0 {
-		maxAvail := panelW - 320
-		if maxAvail >= statediag.DetailMinWidth && drawerW > maxAvail {
-			drawerW = maxAvail
-		}
+		return findEntryByID(allEntries(), selID)
 	}
 
 	// 宽面板下左侧渲染 8px 可拖拽分栏缝（同步支持键盘左右方向键微调宽度 360–720px）。
-	if !narrow {
-		buildTraceDetailResizer(c, p, st, lbl)
-	}
+	ui.Show(func() bool { return !narrowMemo.Get() }, func() {
+		buildTraceDetailResizer(p, st, bridge, lbl)
+	})
 
-	drawer := ui.Column(c.Key("diag-trace-detail")).FillHeight().MinHeight(0).MinWidth(0).Label(lbl.Details)
-	if narrow {
-		drawer.Grow(1)
-	} else {
-		drawer.Width(drawerW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.LineSoft)
-	}
+	drawer := ui.Column().Key("diag-trace-detail").Style(
+		s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0),
+		s.Dynamic(func() s.Attr {
+			if narrowMemo.Get() {
+				return s.Grow(1)
+			}
+			drawerW := statediag.ClampDetailWidth(bridge.detailWidth.Get())
+			if panelW := panelWFn(); panelW > 0 {
+				maxAvail := panelW - 320
+				if maxAvail >= statediag.DetailMinWidth && drawerW > maxAvail {
+					drawerW = maxAvail
+				}
+			}
+			return s.Of(
+				s.Width(drawerW), s.NoShrink(true),
+				s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.LineSoft),
+			)
+		}),
+	).Label(lbl.Details)
 
 	drawer.Children(func() {
-		buildTraceDetailHead(c, p, st, entry, prevEnt, nextEnt, lbl, ic)
-		buildTraceDetailTabs(c, p, st, host.Reduced || p.Reduced, lbl)
+		buildTraceDetailHead(p, st, bridge, lookupSelected, filteredEntries, lbl, ic)
+		buildTraceDetailTabs(p, st, bridge, host.Reduced || p.Reduced, lbl)
 
-		layout.NativeScroll(c, p, "diag-trace-detail-scroll", &st.DetailScroll, layout.NativeScrollOptions{
+		layout.NativeScroll(p, "diag-trace-detail-scroll", st.DetailScrollState(), layout.NativeScrollOptions{
 			Reduced:     host.Reduced || p.Reduced,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
-			ui.Column(c.Key("diag-trace-detail-body")).FillWidth().Padding(theme.Space12).Gap(theme.Space10).Children(func() {
-				switch st.DetailTab {
-				case statediag.TraceTabInfo:
-					buildDetailInfoTab(c, p, entry, host, lbl, ic)
-				case statediag.TraceTabRaw:
-					buildDetailRawTab(c, p, entry, host, lbl, ic)
-				default:
-					buildDetailContentTab(c, p, st, entry, all, host, lbl, ic)
-				}
+			ui.Column().Key("diag-trace-detail-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space10)).Children(func() {
+				ui.Dynamic(func() {
+					_ = bridge.rev.Get()
+					tab := statediag.TraceDetailTab(bridge.detailTab.Get())
+					entry, ok := lookupSelected()
+					if !ok {
+						return
+					}
+					switch tab {
+					case statediag.TraceTabInfo:
+						buildDetailInfoTab(p, entry, host, lbl, ic)
+					case statediag.TraceTabRaw:
+						buildDetailRawTab(p, entry, host, lbl, ic)
+					default:
+						buildDetailContentTab(p, st, bridge, entry, allEntries(), host, lbl, ic)
+					}
+				})
 			})
 		})
 	})
 }
 
-func buildTraceDetailResizer(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, lbl Labels) {
-	sep := ui.ButtonBase(c.Key("diag-trace-resizer")).Width(8).FillHeight().Shrink(0).
-		Cursor(ui.CursorResizeColumn).Role(ui.RoleSeparator).Label(lbl.ResizeDetail).
-		Bind(&st.DetailResizeFocus).FocusBind(&st.FocusField, "trace-resizer")
+func buildTraceDetailResizer(p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {
+	var dragStartWinX float32
 
-	dx, _, held := sep.Dragged()
-	if held {
-		if !st.DetailResizing {
+	sep := ui.ButtonBase().Key("diag-trace-resizer").Group().Style(
+		s.Width(8), s.Height(s.Fill), s.NoShrink(true),
+		s.Cursor(s.CursorResizeColumn), s.Background(s.Transparent),
+		theme.HoverAttr(p.Animating),
+	).Role(ui.RoleSeparator).Label(lbl.ResizeDetail).
+		Ref(&st.DetailResizeFocus).
+		FocusBind(bridge.focusField, "trace-resizer")
+
+	sep.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
 			st.DetailResizing = true
 			st.DetailDragStartW = statediag.ClampDetailWidth(st.DetailWidth)
 			st.DetailDragAccumX = 0
+			dragStartWinX = ev.Window.X
+			bridge.detailResizing.Set(true)
+		case ui.PointerMove:
+			if !st.DetailResizing {
+				return
+			}
+			delta := ev.Window.X - dragStartWinX
+			st.DetailDragAccumX = delta
+			// 抽屉在右侧，向左拖动（delta < 0）加宽，向右拖动（delta > 0）收窄。
+			next := st.SetDetailWidth(st.DetailDragStartW - delta)
+			bridge.detailWidth.Set(next)
+		case ui.PointerRelease, ui.PointerCancel:
+			if st.DetailResizing {
+				st.DetailResizing = false
+				st.DetailDragAccumX = 0
+				bridge.detailResizing.Set(false)
+			}
 		}
-		if dx != 0 {
-			st.DetailDragAccumX += dx
-			// 抽屉在右侧，向左拖动（accum < 0）加宽，向右拖动（accum > 0）收窄。
-			st.SetDetailWidth(st.DetailDragStartW - st.DetailDragAccumX)
-		}
-	} else if st.DetailResizing {
-		st.DetailResizing = false
-		st.DetailDragAccumX = 0
-	}
-	if sep.PressCanceled() {
-		st.DetailResizing = false
-		st.DetailDragAccumX = 0
-	}
-	if sep.Clicked() {
+	})
+
+	sep.OnClick(func() {
 		st.FocusField = "trace-resizer"
-	}
+		bridge.focusField.Set("trace-resizer")
+	})
 
 	// 键盘左右方向键微调宽度：左键加宽 +20px，右键收窄 -20px，限位 360–720px。
 	sep.OnShortcut(0, ui.KeyLeft, func() {
-		st.StepDetailWidth(statediag.DetailStepWidth)
+		next := st.StepDetailWidth(statediag.DetailStepWidth)
+		bridge.detailWidth.Set(next)
 	})
 	sep.OnShortcut(0, ui.KeyRight, func() {
-		st.StepDetailWidth(-statediag.DetailStepWidth)
+		next := st.StepDetailWidth(-statediag.DetailStepWidth)
+		bridge.detailWidth.Set(next)
 	})
 
-	lineCol := ui.Transparent
-	if st.DetailResizing || sep.Hovered() || st.DetailResizeFocus.Focused(c) {
-		lineCol = p.Accent.Alpha(0.45)
-	}
-	p.Hover(sep.Background(ui.Transparent))
 	sep.Children(func() {
-		ui.Box(c).Width(2).FillHeight().Background(lineCol).IgnoreInput(true)
+		ui.Box().Style(
+			s.Width(2), s.Height(s.Fill), s.Background(s.Transparent),
+			s.GroupHover(s.Background(p.Accent.Alpha(0.45))),
+			s.When(func() bool {
+				return bridge.detailResizing.Get() || sep.Focused()
+			}, s.Background(p.Accent.Alpha(0.45))),
+			theme.HoverAttr(p.Animating),
+		).IgnoreInput(true)
 	})
 }
 
 func buildTraceDetailHead(
-	c *ui.Context,
 	p theme.Palette,
 	st *statediag.TracePanelState,
-	entry corediag.Entry,
-	prevEnt, nextEnt *corediag.Entry,
+	bridge *traceBridge,
+	lookupSelected func() (corediag.Entry, bool),
+	filteredEntries func() []corediag.Entry,
 	lbl Labels,
 	ic Icons,
 ) {
-	ui.Row(c.Key("diag-trace-detail-head")).FillWidth().Height(36).Shrink(0).
-		Padding(0, theme.Space8).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-		action.IconButton(c, p, action.IconSpec{
+	neighbors := func() (prevEnt, nextEnt *corediag.Entry) {
+		selID := bridge.selectedID.Get()
+		if selID == "" {
+			return nil, nil
+		}
+		filtered := filteredEntries()
+		for i := range filtered {
+			if filtered[i].ID == selID {
+				if i > 0 {
+					v := filtered[i-1]
+					prevEnt = &v
+				}
+				if i+1 < len(filtered) {
+					v := filtered[i+1]
+					nextEnt = &v
+				}
+				return prevEnt, nextEnt
+			}
+		}
+		return nil, nil
+	}
+	hasPrev := ui.NewMemo(func() bool { prev, _ := neighbors(); return prev != nil })
+	hasNext := ui.NewMemo(func() bool { _, next := neighbors(); return next != nil })
+
+	ui.Row().Key("diag-trace-detail-head").Style(
+		s.Width(s.Fill), s.Height(36), s.NoShrink(true),
+		s.Padding(0, theme.Space8), s.Gap(theme.Space6), s.Align(s.Center),
+	).Children(func() {
+		action.IconButton(p, action.IconSpec{
 			Key:      "diag-trace-detail-close",
 			Icon:     ic.Back,
 			Label:    lbl.CloseDetail,
@@ -159,60 +203,110 @@ func buildTraceDetailHead(
 			Size:     theme.HeightSM,
 			IconSize: 14,
 			Radius:   p.RSM,
-			OnClick:  st.ClearSelection,
+			OnClick:  bridge.clearSelection,
 		})
-		ui.Text(c, fmt.Sprintf("#%d · %s", entry.Seq, lbl.SourceText(entry.Source))).
-			FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).
-			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		action.IconButton(c, p, action.IconSpec{
-			Key:      "diag-trace-detail-prev",
-			Icon:     ic.Prev,
-			Label:    lbl.Previous,
-			Tooltip:  lbl.Previous,
-			Size:     theme.HeightSM,
-			IconSize: 14,
-			Radius:   p.RSM,
-			Disabled: prevEnt == nil,
-			OnClick: func() {
-				if prevEnt != nil {
-					st.SelectEntry(*prevEnt)
-				}
-			},
+		ui.Text(func() string {
+			entry, ok := lookupSelected()
+			if !ok {
+				return ""
+			}
+			return fmt.Sprintf("#%d · %s", entry.Seq, lbl.SourceText(entry.Source))
+		}).Style(
+			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted),
+			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+		)
+
+		ui.Show(hasPrev, func() {
+			action.IconButton(p, action.IconSpec{
+				Key:      "diag-trace-detail-prev",
+				Icon:     ic.Prev,
+				Label:    lbl.Previous,
+				Tooltip:  lbl.Previous,
+				Size:     theme.HeightSM,
+				IconSize: 14,
+				Radius:   p.RSM,
+				OnClick: func() {
+					filtered := st.FilterEntries(bridge.entriesFn())
+					if target := neighborEntry(filtered, bridge.selectedID.Peek(), -1); target != nil {
+						bridge.selectEntry(*target)
+					}
+				},
+			})
+		}, func() {
+			action.IconButton(p, action.IconSpec{
+				Key:      "diag-trace-detail-prev",
+				Icon:     ic.Prev,
+				Label:    lbl.Previous,
+				Tooltip:  lbl.Previous,
+				Size:     theme.HeightSM,
+				IconSize: 14,
+				Radius:   p.RSM,
+				Disabled: true,
+			})
 		})
-		action.IconButton(c, p, action.IconSpec{
-			Key:      "diag-trace-detail-next",
-			Icon:     ic.Next,
-			Label:    lbl.Next,
-			Tooltip:  lbl.Next,
-			Size:     theme.HeightSM,
-			IconSize: 14,
-			Radius:   p.RSM,
-			Disabled: nextEnt == nil,
-			OnClick: func() {
-				if nextEnt != nil {
-					st.SelectEntry(*nextEnt)
-				}
-			},
+
+		ui.Show(hasNext, func() {
+			action.IconButton(p, action.IconSpec{
+				Key:      "diag-trace-detail-next",
+				Icon:     ic.Next,
+				Label:    lbl.Next,
+				Tooltip:  lbl.Next,
+				Size:     theme.HeightSM,
+				IconSize: 14,
+				Radius:   p.RSM,
+				OnClick: func() {
+					filtered := st.FilterEntries(bridge.entriesFn())
+					if target := neighborEntry(filtered, bridge.selectedID.Peek(), 1); target != nil {
+						bridge.selectEntry(*target)
+					}
+				},
+			})
+		}, func() {
+			action.IconButton(p, action.IconSpec{
+				Key:      "diag-trace-detail-next",
+				Icon:     ic.Next,
+				Label:    lbl.Next,
+				Tooltip:  lbl.Next,
+				Size:     theme.HeightSM,
+				IconSize: 14,
+				Radius:   p.RSM,
+				Disabled: true,
+			})
 		})
 	})
 }
 
-func buildTraceDetailTabs(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, reduced bool, lbl Labels) {
-	ui.Row(c.Key("diag-trace-detail-tabs")).FillWidth().Shrink(0).
-		Padding(0, theme.Space8, theme.Space6, theme.Space8).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		tab := int(st.DetailTab)
-		if form.Segmented(c, p, "diag-trace-detail-seg", &tab, []string{lbl.TabContent, lbl.TabInfo, lbl.TabRaw}, true, reduced) {
-			st.DetailTab = statediag.TraceDetailTab(tab)
-			st.DetailScroll.Y = 0
+func neighborEntry(filtered []corediag.Entry, selID string, step int) *corediag.Entry {
+	for i := range filtered {
+		if filtered[i].ID == selID {
+			idx := i + step
+			if idx >= 0 && idx < len(filtered) {
+				v := filtered[idx]
+				return &v
+			}
+			return nil
 		}
+	}
+	return nil
+}
+
+func buildTraceDetailTabs(p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, reduced bool, lbl Labels) {
+	ui.Row().Key("diag-trace-detail-tabs").Style(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Padding(0, theme.Space8, theme.Space6, theme.Space8),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+	).Children(func() {
+		form.Segmented(p, "diag-trace-detail-seg", bridge.detailTab, []string{lbl.TabContent, lbl.TabInfo, lbl.TabRaw}, true, reduced, func(tab int) {
+			st.DetailTab = statediag.TraceDetailTab(tab)
+			st.DetailScrollState().ScrollTo(0, 0)
+		})
 	})
 }
 
 func buildDetailContentTab(
-	c *ui.Context,
 	p theme.Palette,
 	st *statediag.TracePanelState,
+	bridge *traceBridge,
 	entry corediag.Entry,
 	all []corediag.Entry,
 	host TraceHost,
@@ -220,7 +314,7 @@ func buildDetailContentTab(
 	ic Icons,
 ) {
 	if entry.Summary != "" {
-		ui.Text(c, entry.Summary).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+		ui.Text(entry.Summary).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 	}
 
 	inputText := entry.Input
@@ -228,33 +322,32 @@ func buildDetailContentTab(
 		inputText = st.LoadedRequestJSON
 	}
 	if st.LoadedRequestErr != "" && entry.RequestID != "" {
-		ui.Text(c, st.LoadedRequestErr).FontSize(theme.FontCaption).TextColor(p.Danger)
+		ui.Text(st.LoadedRequestErr).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
 	}
-	buildDetailCodeBlock(c, p, "input", lbl.Input, inputText, host, lbl, ic)
-	buildDetailCodeBlock(c, p, "output", lbl.Output, entry.Output, host, lbl, ic)
-	buildDetailCodeBlock(c, p, "detail", lbl.Details, entry.Detail, host, lbl, ic)
-	buildHookLayersSection(c, p, entry.Hooks, lbl)
+	buildDetailCodeBlock(p, "input", lbl.Input, inputText, host, lbl, ic)
+	buildDetailCodeBlock(p, "output", lbl.Output, entry.Output, host, lbl, ic)
+	buildDetailCodeBlock(p, "detail", lbl.Details, entry.Detail, host, lbl, ic)
+	buildHookLayersSection(p, entry.Hooks, lbl)
 
 	related := statediag.RelatedEntries(all, entry)
 	if len(related) > 0 {
-		ui.Column(c.Key("diag-detail-related")).FillWidth().Gap(theme.Space4).Children(func() {
-			ui.Text(c, lbl.Related).FontSize(theme.FontCaption).TextColor(p.InkFaint)
+		ui.Column().Key("diag-detail-related").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+			ui.Text(lbl.Related).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
 			for _, raw := range related {
 				other := raw
-				btn := ui.ButtonBase(c.Key("diag-rel-"+other.ID)).FillWidth().Height(theme.HeightMD).
-					Padding(0, theme.Space8).Radius(p.RSM).Cursor(ui.CursorPointer).
-					Label(fmt.Sprintf("#%d · %s", other.Seq, lbl.SourceText(other.Source)))
-				bg := ui.Transparent
-				if btn.Hovered() {
-					bg = p.CardHover
-				}
-				p.Hover(btn.Background(bg))
-				btn.OnClick(func() { st.SelectEntry(other) })
+				btn := ui.ButtonBase().Key("diag-rel-"+other.ID).Style(
+					s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
+					s.Radius(p.RSM), s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
+					theme.HoverAttr(p.Animating),
+				).Label(fmt.Sprintf("#%d · %s", other.Seq, lbl.SourceText(other.Source))).
+					OnClick(func() { bridge.selectEntry(other) })
 				btn.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-						ui.Text(c, fmt.Sprintf("#%d · %s", other.Seq, lbl.SourceText(other.Source))).
-							FontSize(theme.FontSmall).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-						ui.Icon(c, ic.LinkJump).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+						ui.Text(fmt.Sprintf("#%d · %s", other.Seq, lbl.SourceText(other.Source))).Style(
+							s.FontSize(theme.FontSmall), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						)
+						ui.Icon(ic.LinkJump).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
 					})
 				})
 			}

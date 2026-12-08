@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -112,12 +113,12 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 
 	cleared := false
 	sent := false
-	draft := "请改成异步"
+	draft := ui.NewSignal("请改成异步")
 	saved := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ImageDiff(c, p, ImageDiffSpec{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ImageDiff(p, ImageDiffSpec{
 				Key:          "img-side",
 				Mode:         ImageDiffSideBySide,
 				OldBmp:       bmpA,
@@ -131,21 +132,21 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 				BeforeLabel:  "改动前",
 				AfterLabel:   "改动后",
 			})
-			ImageDiff(c, p, ImageDiffSpec{
+			ImageDiff(p, ImageDiffSpec{
 				Key:                "img-bin",
 				Mode:               ImageDiffSideBySide,
 				BinaryFallbackText: "二进制文件 (2.0 KB)",
 			})
-			CommentComposer(c, p, CommentComposerSpec{
+			CommentComposer(p, CommentComposerSpec{
 				Key:         "cc-1",
 				RangeLabel:  "L10-12",
-				Draft:       &draft,
+				Draft:       draft,
 				Placeholder: "写评论",
 				CancelLabel: "取消",
 				SaveLabel:   "保存评论",
 				OnSave:      func() { saved = true },
 			})
-			CommentsBar(c, p, CommentsBarSpec{
+			CommentsBar(p, CommentsBarSpec{
 				Key:        "cbar",
 				Count:      2,
 				CountLabel: "2 条评论",
@@ -179,4 +180,5 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 	if !cleared {
 		t.Fatal("expected OnClear invoked")
 	}
+	assertNoReactiveIssues(t, tt)
 }

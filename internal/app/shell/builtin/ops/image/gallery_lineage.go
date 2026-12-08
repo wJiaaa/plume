@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -29,26 +30,28 @@ const (
 )
 
 func (p *Plugin) buildGalleryLineageSection(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
 	idx domain.GalleryIndex,
 ) {
 	family := domain.FamilyOf(entry.Record.MediaPath, idx.Nodes)
-	ui.Column(c.Key("gallery-lineage-sec")).FillWidth().Children(func() {
-		ui.Row(c.Key("gallery-lineage-head")).AlignItems(ui.Baseline).Gap(8).Margin(0, 0, 8, 0).Children(func() {
-			ui.Text(c, m.GalleryDetailLineage()).FontSize(theme.FontSmall).
-				FontWeight(theme.WeightMedium).TextColor(pal.InkMuted)
-			ui.Text(c, m.GalleryStepsCount(len(family))).FontSize(theme.FontCaption).
-				TextColor(pal.InkFaint).FontFeatures("tnum")
+	ui.Column().Key("gallery-lineage-sec").Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Key("gallery-lineage-head").Style(
+			s.Align(s.Baseline), s.Gap(8), s.Margin(0, 0, 8, 0),
+		).Children(func() {
+			ui.Text(m.GalleryDetailLineage()).Style(
+				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkMuted),
+			)
+			ui.Text(m.GalleryStepsCount(len(family))).Style(
+				s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.FontFeatures("tnum"),
+			)
 		})
-		p.buildGalleryLineage(c, pal, m, entry.Record.MediaPath, family, idx)
+		p.buildGalleryLineage(pal, m, entry.Record.MediaPath, family, idx)
 	})
 }
 
 func (p *Plugin) buildGalleryLineage(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	currentMedia string,
@@ -64,20 +67,24 @@ func (p *Plugin) buildGalleryLineage(
 		column = lineageFirst + 3 + float32(tree.Lanes-1)*lineageLane
 	}
 
-	ui.Box(c.Key("gallery-lineage-list")).FillWidth().Height(float32(len(tree.Order)) * lineageRowH).Children(func() {
-		ui.Column(c.Key("gallery-lineage-rows")).FillWidth().Children(func() {
+	ui.Box().Key("gallery-lineage-list").Style(
+		s.Width(s.Fill), s.Height(float32(len(tree.Order))*lineageRowH),
+	).Children(func() {
+		ui.Column().Key("gallery-lineage-rows").Style(s.Width(s.Fill)).Children(func() {
 			for _, node := range tree.Order {
 				entry, ok := idx.ByMedia[node.ID]
 				if !ok {
 					continue
 				}
-				p.buildGalleryLineageRow(c, pal, m, node, entry, node.ID == currentMedia, column)
+				p.buildGalleryLineageRow(pal, m, node, entry, node.ID == currentMedia, column)
 			}
 		})
 
 		if len(tree.Links) > 0 {
 			links := append([]domain.TreeLink(nil), tree.Links...)
-			ui.Box(c.Key("gallery-lineage-links")).Absolute().Fill().IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+			ui.Box().Key("gallery-lineage-links").Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
 				drawLineageLinks(painter, r, pal, column, links)
 			})
 		}
@@ -85,7 +92,6 @@ func (p *Plugin) buildGalleryLineage(
 }
 
 func (p *Plugin) buildGalleryLineageRow(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	node domain.FamilyNode,
@@ -96,49 +102,63 @@ func (p *Plugin) buildGalleryLineageRow(
 	words := lineageStepWords(m, entry)
 	meta := lineageStepMeta(m, node, entry)
 
-	ui.Box(c.Key("glin-row-"+node.ID)).FillWidth().Height(lineageRowH).
-		Padding(0, 0, 0, column-lineageInset).Children(func() {
-		btn := ui.ButtonBase(c.Key("glin-step-"+node.ID)).Fill().
-			Padding(0, 12, 0, lineageInset).Radius(pal.RBtn).
-			Cursor(ui.CursorPointer).Label(words).Tooltip(words)
-
-		bg := ui.Transparent
-		if active {
-			bg = pal.CardHover
-		} else if btn.Hovered() {
-			bg = pal.CardHover.Alpha(0.60)
+	ui.Box().Key("glin-row-"+node.ID).Style(
+		s.Width(s.Fill), s.Height(lineageRowH), s.Padding(0, 0, 0, column-lineageInset),
+	).Children(func() {
+		btnAttrs := []s.Attr{
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Padding(0, 12, 0, lineageInset), s.Radius(pal.RBtn),
+			s.Cursor(s.CursorPointer), theme.HoverAttr(pal.Animating),
 		}
-		pal.Hover(btn.Background(bg))
+		if active {
+			btnAttrs = append(btnAttrs, s.Background(pal.CardHover))
+		} else {
+			btnAttrs = append(btnAttrs,
+				s.Background(s.Transparent),
+				s.Hover(s.Background(pal.CardHover.Alpha(0.60))),
+			)
+		}
+		btn := ui.ButtonBase().Key("glin-step-" + node.ID).Label(words).Tooltip(words).Style(btnAttrs...)
 
 		btn.Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Gap(12).Children(func() {
-				thumb := ui.Box(c.Key("glin-thumb-"+node.ID)).Size(lineageThumb, lineageThumb).Shrink(0)
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				thumb := ui.Box().Key("glin-thumb-"+node.ID).Style(
+					s.Width(lineageThumb), s.Height(lineageThumb), s.NoShrink(true),
+				)
 				if active {
 					// 在 44×44 缩略图外侧隔 2px 画 1.5px 强调色外框，不偏移列几何坐标。
 					thumb.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 						out := ui.Rect{X: r.X - 2.75, Y: r.Y - 2.75, W: r.W + 5.5, H: r.H + 5.5}
-						painter.Stroke(out, pal.Accent, pal.RBtn+2.75, 1.5)
+						painter.Border(out, pal.Accent, 1.5, pal.RBtn+2.75)
 					})
 				}
 				thumb.Children(func() {
-					ui.Box(c).Absolute().Fill().Radius(pal.RBtn).Background(pal.Card).Clip().Children(func() {
+					ui.Box().Style(
+						s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+						s.Radius(pal.RBtn), s.Background(pal.Card), s.Overflow(s.Clip),
+					).Children(func() {
 						if bmp, _ := p.thumbBitmapState(node.ID, lineageThumbPx); bmp != nil {
-							ui.Image(c, bmp).Absolute().Fill().Fit(ui.Cover)
+							ui.Image(bmp).Fit(ui.Cover).Style(
+								s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+							)
 						} else {
-							ui.Box(c).Absolute().Fill().Center().Children(func() {
-								ui.Icon(c, icons.Images).Size(16, 16).TextColor(pal.InkFaint)
+							ui.Box().Style(
+								s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+								s.Align(s.Center), s.Justify(s.Center),
+							).Children(func() {
+								ui.Icon(icons.Images).Style(s.Width(16), s.Height(16), s.TextColor(pal.InkFaint))
 							})
 						}
 					})
 				})
 
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					wordCol := pal.Ink
 					if entry.IsGiven() {
 						wordCol = pal.InkMuted
 					}
-					ui.Text(c, words).FontSize(theme.FontControl).TextColor(wordCol).SingleLine()
-					ui.Text(c, meta).FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine()
+					ui.Text(words).Style(s.FontSize(theme.FontControl), s.TextColor(wordCol), s.SingleLine(true))
+					ui.Text(meta).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true))
 				})
 			})
 		})

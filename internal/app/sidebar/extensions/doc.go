@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/hooks"
@@ -278,7 +279,7 @@ func scopeLabelSkill(scope skills.SkillScope, origin skills.SkillOrigin) string 
 	}
 }
 
-func serverStateColor(p theme.Palette, state mcp.ServerState) ui.Color {
+func serverStateColor(p theme.Palette, state mcp.ServerState) s.Color {
 	switch state {
 	case mcp.StateConnected:
 		return p.Ok

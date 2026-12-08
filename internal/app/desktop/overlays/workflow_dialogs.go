@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -18,12 +19,33 @@ import (
 )
 
 // buildRevertWithFilesDialog 渲染「撤回消息 / 编辑重发」时的文件变更预演与双按钮确认弹窗。
-func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
+func (a *view) buildRevertWithFilesDialog(p theme.Palette) {
+	type revertKey struct {
+		open, checking, submitting, isEdit, allSafe, unrecorded bool
+		files, warns                                            int
+	}
+	ui.DynamicOn(func() revertKey {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		st := a.AgentRuntime.Workflow.RevertModal
+		if st == nil {
+			return revertKey{}
+		}
+		allSafe := !st.Checking && len(st.Plan.Files) > 0 && st.Plan.AllSafe()
+		return revertKey{true, st.Checking, st.Submitting, st.IsEditResend, allSafe, st.Plan.Unrecorded, len(st.Plan.Files), len(st.Plan.Warnings)}
+	}, func(rk revertKey) {
+		if !rk.open || a.AgentRuntime.Workflow.RevertModal == nil {
+			return
+		}
+		a.renderRevertWithFilesDialog(p)
+	})
+}
+
+func (a *view) renderRevertWithFilesDialog(p theme.Palette) {
 	st := a.AgentRuntime.Workflow.RevertModal
 	if st == nil {
 		return
 	}
-	m := locales.In(c.Locale())
+	m := locales.In(ui.Current().Locale())
 	title := m.RevertFilesTitle()
 	onlyChatLabel := m.RevertOnlyChatButton()
 	withFilesLabel := m.RevertWithFilesButton()
@@ -59,10 +81,11 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 			if !st.Submitting {
 				a.AgentRuntime.Workflow.RevertModal = nil
 				a.ClearConfirmTarget()
+				a.Signals.Notify(kit.DomainOverlays)
 			}
 		},
 		Body: func() {
-			buildRevertPlanBody(c, st.Checking, st.Plan, p, m)
+			buildRevertPlanBody(st.Checking, st.Plan, p, m)
 		},
 	}
 
@@ -74,7 +97,8 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.OnAlternate = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.host.ExecuteRevertWithFiles(c, false)
+				a.Signals.Notify(kit.DomainOverlays)
+				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
 		spec.ConfirmKey = "revert-files-with-disk"
@@ -84,7 +108,8 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.OnConfirm = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.host.ExecuteRevertWithFiles(c, true)
+				a.Signals.Notify(kit.DomainOverlays)
+				a.host.ExecuteRevertWithFiles(true)
 			}
 		}
 	} else {
@@ -95,74 +120,86 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.OnConfirm = func() {
 			if !st.Checking && !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.host.ExecuteRevertWithFiles(c, false)
+				a.Signals.Notify(kit.DomainOverlays)
+				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
 	}
 
-	kit.ConfirmDialog(c, p, spec)
+	kit.ConfirmDialog(p, spec)
 }
 
-func buildRevertPlanBody(c *ui.Context, checking bool, plan filechanges.RevertPlan, p theme.Palette, m locales.Messages) {
+func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, p theme.Palette, m locales.Messages) {
 	if checking {
 		return
 	}
 	if len(plan.Files) > 0 {
-		layout.NativeScroll(c, p, "revert-files-list", nil, layout.NativeScrollOptions{
+		layout.NativeScroll(p, "revert-files-list", nil, layout.NativeScrollOptions{
 			MaxHeight:   200,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
-			ui.Column(c).FillWidth().Padding(4, 0).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0)).Children(func() {
 				for idx, f := range plan.Files {
-					buildRevertPlanFileRow(c, idx, f, p)
+					buildRevertPlanFileRow(idx, f, p)
 				}
 			})
-		}).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft)
+		}).Style(s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft))
 	}
 	if plan.Unrecorded || len(plan.Warnings) > 0 {
 		msg := m.RevertFilesUnrecordedHint()
 		if len(plan.Warnings) > 0 {
 			msg = strings.Join(plan.Warnings, "；")
 		}
-		ui.Row(c).FillWidth().Padding(8, 10).Gap(6).AlignItems(ui.Center).
-			Radius(p.RBtn).Background(p.Warning.Alpha(0.10)).Border(1, p.Warning.Alpha(0.30)).Children(func() {
-			ui.Icon(c, icons.TriangleAlert).Size(13, 13).TextColor(p.Warning).Shrink(0)
-			ui.Text(c, msg).FontSize(12).TextColor(p.InkMuted).Grow(1).MinWidth(0)
+		ui.Row().Style(
+			s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Align(s.Center),
+			s.Radius(p.RBtn), s.Background(p.Warning.Alpha(0.10)),
+			s.BorderWidth(1), s.BorderColor(p.Warning.Alpha(0.30)),
+		).Children(func() {
+			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(p.Warning), s.NoShrink(true))
+			ui.Text(msg).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
 		})
 	}
 }
 
-func buildRevertPlanFileRow(c *ui.Context, idx int, f filechanges.RevertFile, p theme.Palette) {
+func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, p theme.Palette) {
 	slash := filepath.ToSlash(f.DisplayPath)
 	dir, name := "", slash
 	if cut := strings.LastIndex(slash, "/"); cut >= 0 {
 		dir, name = slash[:cut], slash[cut+1:]
 	}
-	ui.Column(c.Key(fmt.Sprintf("revert-file-row-%d", idx))).FillWidth().Padding(5, 10).Gap(2).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, name).FontSize(12.5).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(0)
+	ui.Column().Key(fmt.Sprintf("revert-file-row-%d", idx)).Style(
+		s.Width(s.Fill), s.Padding(5, 10), s.Gap(2),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(name).Style(
+				s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink),
+				s.SingleLine(true), s.NoShrink(true),
+			)
 			if dir != "" {
-				ui.Text(c, dir).FontSize(11.5).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(dir).Style(
+					s.FontSize(11.5), s.TextColor(p.InkFaint),
+					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
 			} else {
-				ui.Spacer(c).MinWidth(4)
+				ui.Spacer().Style(s.MinWidth(4))
 			}
-			diffstream.StatRow(c, p, f.Added, f.Removed, false)
+			diffstream.StatRow(p, f.Added, f.Removed, false)
 		})
 		if f.Problem != filechanges.ProblemNone && f.Reason != "" {
-			ui.Text(c, f.Reason).FontSize(11.5).TextColor(p.Danger).LineHeight(1.35)
+			ui.Text(f.Reason).Style(s.FontSize(11.5), s.TextColor(p.Danger), s.LineHeight(1.35))
 		}
 	})
 }
 
 // buildDeliveryUndoConfirmDialog 渲染交付卡单文件或整轮原子撤销的二次确认弹窗。
-func (a *view) buildDeliveryUndoConfirmDialog(c *ui.Context, p theme.Palette) {
+func (a *view) buildDeliveryUndoConfirmDialog(p theme.Palette) {
 	req := a.AgentRuntime.Workflow.UndoConfirm
 	if req == nil {
 		return
 	}
-	m := locales.In(c.Locale())
-	kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
+	m := locales.In(ui.Current().Locale())
+	kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
 		BackdropKey:  "delivery-undo-backdrop",
 		DialogKey:    "delivery-undo-dialog",
 		Width:        420,
@@ -180,11 +217,13 @@ func (a *view) buildDeliveryUndoConfirmDialog(c *ui.Context, p theme.Palette) {
 		OnCancel: func() {
 			a.AgentRuntime.Workflow.UndoConfirm = nil
 			a.ClearConfirmTarget()
+			a.Signals.Notify(kit.DomainOverlays)
 		},
 		OnConfirm: func() {
 			a.ClearConfirmTarget()
+			a.Signals.Notify(kit.DomainOverlays)
 			if a.host.ExecuteDeliveryUndo != nil {
-				a.host.ExecuteDeliveryUndo(c)
+				a.host.ExecuteDeliveryUndo()
 			}
 		},
 	})

@@ -4,6 +4,7 @@ package pullrequests
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -18,85 +19,86 @@ import (
 )
 
 // BuildSettingsBody 渲染「设置 › 代码托管」页面主体。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
 	svc := p.Service()
 	if svc == nil {
 		return
 	}
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
-	accounts := svc.Store().List()
-	vaultUnreadable := svc.Store().VaultUnreadable()
+	p.ensureSignals()
 
-	settingsErr := p.settingsErr
+	ui.Column().Key("pr-settings-body").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
+		ui.DynamicOn(p.settingsRev.Get, func(uint64) {
+			p.inBuild = true
+			defer func() { p.inBuild = false }()
 
-	ui.Column(c.Key("pr-settings-body")).FillWidth().Gap(theme.Space16).Children(func() {
-		if vaultUnreadable {
-			feedback.Banner(c, pal, feedback.BannerSpec{
-				Key:   "pr-settings-vault-warn",
-				Tone:  feedback.BannerWarning,
-				Icon:  icons.ShieldAlert,
-				Title: m.PrSettingsVaultWarning(),
-			})
-		}
-		if settingsErr != "" {
-			feedback.Banner(c, pal, feedback.BannerSpec{
-				Key:   "pr-settings-err",
-				Tone:  feedback.BannerDanger,
-				Icon:  icons.CircleAlert,
-				Title: settingsErr,
-			})
-		}
+			reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+			accounts := svc.Store().List()
+			vaultUnreadable := svc.Store().VaultUnreadable()
+			settingsErr := p.settingsErr
 
-		// 顶部操作栏：添加账号按钮 + 前往拉取请求页
-		ui.Row(c.Key("pr-settings-top-actions")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			action.Button(c, pal, action.ButtonSpec{
-				Key:   "pr-settings-add-btn",
-				Label: m.PrSettingsAddAccount(),
-				Icon:  icons.Plus,
-				Tone:  action.TonePrimary,
-				Size:  action.SizeMD,
-				OnClick: func() {
-					p.openAccountEditor(nil)
-					c.Invalidate()
-				},
-			})
-			if len(accounts) > 0 {
-				action.Button(c, pal, action.ButtonSpec{
-					Key:   "pr-settings-open-page-btn",
-					Label: m.PrCmdOpenTitle(),
-					Icon:  icons.GitPullRequestArrow,
-					Tone:  action.ToneOutline,
+			if vaultUnreadable {
+				feedback.Banner(pal, feedback.BannerSpec{
+					Key:   "pr-settings-vault-warn",
+					Tone:  feedback.BannerWarning,
+					Icon:  icons.ShieldAlert,
+					Title: m.PrSettingsVaultWarning(),
+				})
+			}
+			if settingsErr != "" {
+				feedback.Banner(pal, feedback.BannerSpec{
+					Key:   "pr-settings-err",
+					Tone:  feedback.BannerDanger,
+					Icon:  icons.CircleAlert,
+					Title: settingsErr,
+				})
+			}
+
+			// 顶部操作栏：添加账号按钮 + 前往拉取请求页
+			ui.Row().Key("pr-settings-top-actions").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+				action.Button(pal, action.ButtonSpec{
+					Key:   "pr-settings-add-btn",
+					Label: m.PrSettingsAddAccount(),
+					Icon:  icons.Plus,
+					Tone:  action.TonePrimary,
 					Size:  action.SizeMD,
 					OnClick: func() {
-						p.OpenPullRequestsPage(c, "")
+						p.openAccountEditor(nil)
 					},
 				})
-			}
-			ui.Spacer(c)
-		})
-
-		if len(accounts) == 0 {
-			display.Card(c, pal, display.CardSpec{Key: "pr-settings-empty-card"}, func() {
-				ui.Box(c).FillWidth().Padding(theme.Space20).Center().Children(func() {
-					ui.Text(c, m.PrSettingsNoAccounts()).FontSize(theme.FontCaption).
-						LineHeight(1.5).TextColor(pal.InkMuted)
-				})
+				if len(accounts) > 0 {
+					action.Button(pal, action.ButtonSpec{
+						Key:   "pr-settings-open-page-btn",
+						Label: m.PrCmdOpenTitle(),
+						Icon:  icons.GitPullRequestArrow,
+						Tone:  action.ToneOutline,
+						Size:  action.SizeMD,
+						OnClick: func() {
+							p.OpenPullRequestsPage("")
+						},
+					})
+				}
+				ui.Spacer()
 			})
-			return
-		}
 
-		ui.Column(c.Key("pr-settings-acct-list")).FillWidth().Gap(theme.Space10).Children(func() {
-			for _, acct := range accounts {
-				p.buildAccountCard(c, pal, m, acct, reduced)
+			if len(accounts) == 0 {
+				display.Card(pal, display.CardSpec{Key: "pr-settings-empty-card"}, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text(m.PrSettingsNoAccounts()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(pal.InkMuted))
+					})
+				})
+				return
 			}
+
+			ui.Column().Key("pr-settings-acct-list").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+				for _, acct := range accounts {
+					p.buildAccountCard(pal, m, acct, reduced)
+				}
+			})
 		})
 	})
 }
 
-func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Messages, acct domain.AccountView, reduced bool) {
+func (p *Plugin) buildAccountCard(pal theme.Palette, m locales.Messages, acct domain.AccountView, reduced bool) {
 	a := acct
 	meta := forge.MetaFor(a.Platform)
 	tokText := m.PrSettingsTokenSaved()
@@ -106,19 +108,20 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 		tokTone = display.BadgeWarning
 	}
 
-	display.Card(c, pal, display.CardSpec{Key: "pr-acct-card-" + a.ID}, func() {
-		ui.Row(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
-			buildInitialAvatar(c, pal, a.Username, 32)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-					ui.Text(c, a.DisplayTitle()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-						TextColor(pal.Ink).SingleLine()
-					display.Badge(c, pal, display.BadgeSpec{
+	display.Card(pal, display.CardSpec{Key: "pr-acct-card-" + a.ID}, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+			buildInitialAvatar(pal, a.Username, 32)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+					ui.Text(a.DisplayTitle()).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true),
+					)
+					display.Badge(pal, display.BadgeSpec{
 						Key:  "pr-acct-plat-" + a.ID,
 						Text: meta.DisplayName,
 						Tone: display.BadgeNeutral,
 					})
-					display.Badge(c, pal, display.BadgeSpec{
+					display.Badge(pal, display.BadgeSpec{
 						Key:  "pr-acct-tok-" + a.ID,
 						Text: tokText,
 						Tone: tokTone,
@@ -129,11 +132,11 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 				if a.Username != "" {
 					sub = fmt.Sprintf("@%s · %s", a.Username, a.BaseURL)
 				}
-				ui.Text(c, sub).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
+				ui.Text(sub).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
 			})
 
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				form.Switch(c, pal, "pr-acct-sw-"+a.ID, a.DisplayTitle(), a.Enabled, reduced, func(next bool) {
+			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				form.Switch(pal, "pr-acct-sw-"+a.ID, a.DisplayTitle(), ui.NewSignal(a.Enabled), reduced, func(next bool) {
 					svc := p.Service()
 					if svc == nil {
 						return
@@ -144,9 +147,9 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 						p.settingsErr = ""
 						p.triggerRefreshAsync(false)
 					}
-					c.Invalidate()
+					p.bumpSettings()
 				})
-				action.IconButton(c, pal, action.IconSpec{
+				action.IconButton(pal, action.IconSpec{
 					Key:        "pr-acct-edit-" + a.ID,
 					Icon:       icons.Pencil,
 					Label:      m.PrSettingsEditAccount(),
@@ -158,10 +161,9 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 					OnClick: func() {
 						cp := a
 						p.openAccountEditor(&cp)
-						c.Invalidate()
 					},
 				})
-				action.IconButton(c, pal, action.IconSpec{
+				action.IconButton(pal, action.IconSpec{
 					Key:        "pr-acct-del-" + a.ID,
 					Icon:       icons.Trash2,
 					Label:      m.PrSettingsDeleteBtn(),
@@ -174,7 +176,7 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 					OnClick: func() {
 						cp := a
 						p.deleteTarget = &cp
-						c.Invalidate()
+						p.bumpSettings()
 					},
 				})
 			})

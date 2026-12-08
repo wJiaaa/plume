@@ -65,7 +65,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 	h.settle()
 
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦主输入框失败: %v", err)
 	}
 	h.tester.Frame()
@@ -125,6 +125,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 		t.Fatal("左键点击已发气泡内的工作区文件芯片应打开右侧预览面板")
 	}
 	h.app.Panels.PanelOpen = false
+	h.notifyAll()
 	h.settle()
 
 	if err := h.tester.Click("图片 1"); err != nil {
@@ -135,12 +136,13 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 		t.Fatalf("左键点击已发气泡内图片芯片应打开灯箱第 0 张，got=%+v", h.app.Overlays.Lightbox)
 	}
 	h.app.Overlays.Lightbox = nil
+	h.notifyAll()
 	h.settle()
 
 	// 3. 右键已发芯片弹出只读附件菜单：含打开/复制路径，绝不含剪切/移除。
 	m := locales.In("zh-Hans")
 	folderRect, _ := h.tester.Find("文件")
-	h.tester.RightClickAt(folderRect.X+folderRect.W/2, folderRect.Y+folderRect.H/2)
+	h.tester.RightClickAt(ui.Point{X: folderRect.X + folderRect.W/2, Y: folderRect.Y + folderRect.H/2})
 	h.tester.Frame()
 	menuJoined := strings.Join(h.tester.Menu(), "|")
 	if !strings.Contains(menuJoined, m.ChatAttachmentMenuOpen()) || !strings.Contains(menuJoined, m.SettingsModelsCopyPath()) {
@@ -169,7 +171,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	}
 
 	// 5. 空输入框按 ↑ 翻阅历史，不应把 [Attached folder: ...] 拉回输入框。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("聚焦输入框失败: %v", err)
 	}
 	h.tester.Frame()
@@ -221,7 +223,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	if !ok {
 		t.Fatalf("未找到带内联芯片对象的用户气泡文本节点，画面=%q", h.tester.Texts())
 	}
-	h.tester.ClickAt(bubbleRect.X+bubbleRect.W-4, bubbleRect.Y+bubbleRect.H/2)
+	h.tester.ClickAt(ui.Point{X: bubbleRect.X + bubbleRect.W - 4, Y: bubbleRect.Y + bubbleRect.H/2})
 	h.tester.Frame()
 	h.tester.Command("selectAll")
 	h.tester.Command("copy")
@@ -230,7 +232,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 		t.Fatalf("划词复制应还原【文件】且不含 U+FFFC，got=%q", selCopied)
 	}
 	// 清掉选区高亮，确保后续像素检查测量的是常态气泡与芯片底色。
-	_ = h.tester.Click("消息")
+	_ = h.tester.Focus("消息")
 	h.settle()
 
 	// 8. 明暗双主题真渲染像素校验：用户气泡中的芯片区域具备明显非气泡底色像素（胶囊底+图标+文字）。
@@ -322,7 +324,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	if sw == nil {
 		t.Fatal("独立会话窗口未创建")
 	}
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.Frame()
 	swJoined := strings.Join(swTester.Texts(), "\n")
 	if strings.Contains(swJoined, "// 附件：") || strings.Contains(swJoined, "[Attached ") {

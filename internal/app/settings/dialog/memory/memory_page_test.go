@@ -11,12 +11,26 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corememory "plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现视图/绑定内写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testing.T) {
 	dataDir := t.TempDir()
@@ -71,12 +85,14 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	inputFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildMemoryPage(c, p, st, host)
-		BuildMemoryOverlays(c, p, st, host)
-		inputFocused = st.NewUserHandle.Focused(c)
+	isInputFocused := func() bool {
+		return st.NewUserHandle.Valid() && ui.Untrack(st.NewUserHandle.Focused)
+	}
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildMemoryPage(p, st, host)
+		BuildMemoryOverlays(p, st, host)
 	}, 920, 1080)
 
 	tester.Frame()
@@ -131,14 +147,15 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 
 	// 3. 验证新增用户记忆输入框 FocusBind 按 Esc 真失焦。
 	st.FocusField = "new-user-memory"
+	st.Notify()
 	tester.Frame()
-	if !inputFocused {
+	if !isInputFocused() {
 		t.Fatal("设置 FocusField 后用户记忆输入框应获焦")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if st.FocusField != "" || inputFocused {
-		t.Fatalf("用户记忆输入框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, inputFocused)
+	if st.FocusField != "" || isInputFocused() {
+		t.Fatalf("用户记忆输入框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, isInputFocused())
 	}
 
 	// 4. 点击 learned.md 行打开只读查看弹窗，验证展示内容并关闭。
@@ -222,6 +239,7 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 	if usersAfter, err := store.ListUserEntries(); err != nil || len(usersAfter) != 0 {
 		t.Fatalf("确认清空后用户记忆应为空：err=%v len=%d", err, len(usersAfter))
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T) {
@@ -256,9 +274,10 @@ func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T)
 
 	p := theme.Compute(true, theme.AccentEmerald, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildCommandDiagnosticsSection(c, p, CommandDiagnosticsHost{
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildCommandDiagnosticsSection(p, CommandDiagnosticsHost{
 			Manager:      mgr,
 			WorkspaceDir: ws,
 		})
@@ -277,6 +296,7 @@ func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T)
 			t.Fatalf("命令诊断片段缺少预期项 %q，texts=%v", expect, tester.Texts())
 		}
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T) {
@@ -289,17 +309,18 @@ func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T)
 		ClaudeHome: claudeHome,
 	}
 
-	curWS := wsA
+	wsSig := ui.NewSignal(wsA)
 	scanCount := 0
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildCommandDiagnosticsSection(c, p, CommandDiagnosticsHost{
-			Manager:      mgr,
-			WorkspaceDir: curWS,
-			CacheTTL:     2 * time.Second,
-			OnScan:       func() { scanCount++ },
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildCommandDiagnosticsSection(p, CommandDiagnosticsHost{
+			Manager:          mgr,
+			WorkspaceDirFunc: wsSig.Get,
+			CacheTTL:         2 * time.Second,
+			OnScan:           func() { scanCount++ },
 		})
 	}, 900, 1080)
 
@@ -330,11 +351,12 @@ func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T)
 	}
 
 	// 4. 切换工作区目录时缓存键变更，立即重扫。
-	curWS = wsB
+	wsSig.Set(wsB)
 	tester.Frame()
 	if scanCount != 4 {
 		t.Fatalf("切换工作区目录后应立即重扫，got=%d", scanCount)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestMemoryPageOmitsSummarizeModelSelectorAndPreservesSavedModel(t *testing.T) {
@@ -353,10 +375,11 @@ func TestMemoryPageOmitsSummarizeModelSelectorAndPreservesSavedModel(t *testing.
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildMemoryPage(c, p, st, host)
-		BuildMemoryOverlays(c, p, st, host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildMemoryPage(p, st, host)
+		BuildMemoryOverlays(p, st, host)
 	}, 920, 960)
 	tester.Frame()
 
@@ -375,6 +398,7 @@ func TestMemoryPageOmitsSummarizeModelSelectorAndPreservesSavedModel(t *testing.
 	if err != nil || saved.SummarizeModel != "anthropic/claude-haiku-4-5" || saved.AutoSummarizeEnabled {
 		t.Fatalf("切换记忆开关应保留 SummarizeModel：err=%v saved=%+v", err, saved)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
@@ -409,14 +433,15 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 24, 28).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-				BuildMemoryPage(c, p, st, host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+				BuildMemoryPage(p, st, host)
 			})
 		})
-		BuildMemoryOverlays(c, p, st, host)
+		BuildMemoryOverlays(p, st, host)
 	}, 800, 1080)
 	tester.Frame()
 
@@ -457,7 +482,7 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 	savePNG("memory_dark_closed.png")
 
 	// 打开项目切换浮层，展示带路径副标题的项目选项。
-	tester.ClickAt(wsBounds.X+wsBounds.W/2, wsBounds.Y+wsBounds.H/2)
+	tester.ClickAt(ui.Point{X: wsBounds.X + wsBounds.W/2, Y: wsBounds.Y + wsBounds.H/2})
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
@@ -476,20 +501,23 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 	if !strings.Contains(st.Project.LearnedRaw, "GOWORK=off") {
 		t.Fatalf("切换到 Plume 后应加载 Plume 的 learned.md，got=%q", st.Project.LearnedRaw)
 	}
+	assertNoReactiveIssues(t, tester)
 
 	// 浅色主题独立渲染核验。
 	lightP := theme.Compute(false, theme.AccentBlue, 0.5)
 	lightP.Reduced = true
-	lightTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(lightP.Shell)
-		ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 24, 28).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).MaxWidth(720).Children(func() {
-				BuildMemoryPage(c, lightP, st, host)
+	lightTester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(lightP.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+				BuildMemoryPage(lightP, st, host)
 			})
 		})
-		BuildMemoryOverlays(c, lightP, st, host)
+		BuildMemoryOverlays(lightP, st, host)
 	}, 800, 1080)
 	lightTester.Frame()
+	assertNoReactiveIssues(t, lightTester)
 	if previewDir != "" {
 		f, err := os.Create(filepath.Join(previewDir, "memory_light_switched.png"))
 		if err != nil {

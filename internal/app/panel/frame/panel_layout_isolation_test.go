@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -148,22 +149,26 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	// 2. 真渲染上下排：对话在上、面板在下、带 4px 间距、面板带标签行与纵向拖拽分隔热区。
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	var chatRect, panelRect ui.Rect
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Width(640).Height(680).Children(func() {
-			BuildSingleStackedLayout(a, h, c, p, 680, 1, false, func() {
-				box := ui.Box(c.Key("test-chat-body")).Fill().Children(func() {
-					ui.Text(c, "CHAT-TOP-BODY").FontSize(14).TextColor(p.Ink)
+	var chatBox ui.Element
+	localeReady := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Show(localeReady, func() {
+			ui.Row().Style(s.Width(640), s.Height(680)).Children(func() {
+				BuildSingleStackedLayout(a, h, p, 680, 1, false, func() {
+					chatBox = ui.Box().Key("test-chat-body").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+						ui.Text("CHAT-TOP-BODY").Style(s.FontSize(14), s.TextColor(p.Ink))
+					})
 				})
-				chatRect = box.Bounds()
 			})
 		})
-		panelRect = a.Panels.PanelRect
 	}, 660, 700)
 	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
 	tester.Frame()
 	tester.Frame()
 
+	chatRect := chatBox.Bounds()
+	panelRect := a.Panels.PanelRect
 	if !tester.HasText("CHAT-TOP-BODY") {
 		t.Fatal("上下排上半部应渲染对话区内容")
 	}
@@ -181,6 +186,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	if gap < 3 || gap > 5 {
 		t.Fatalf("对话与面板之间纵向间距应为 4px，实际=%v", gap)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
@@ -208,42 +214,50 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	// 1. 对话子树不被重挂载（AnimateFrom 不重播、聚焦输入框不丢焦）；
 	// 2. 面板在底部以中间高度平滑收起，落位后清空 PanelRect 与 PanelLastBodyW。
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	stacked := false
-	progress := float32(0)
+	stackedSig := ui.NewSignal(false)
+	progressSig := ui.NewSignal[float32](0)
 	a.Panels.PanelOpen = false
 	a.Panels.PanelLastBodyW = 360
-	var inputH ui.Handle
-	var inputFocused bool
-	var draft string
-	var chipRect ui.Rect
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Width(640).Height(680).Children(func() {
-			BuildMainStageLayout(a, h, c, p, 680, progress, 0, stacked, false, func() {
-				ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-					chip := ui.Box(c.Key("welcome-chip")).Size(80, 28).Background(p.Accent)
-					chipRect = chip.Bounds()
-					anim.AnimateFrom(c, chip, ui.Pose{Y: -12, Fade: 1}, ui.Pose{}, ui.Animation{
-						Duration: 300 * time.Millisecond,
-						Ease:     anim.EasePlumeOut,
+	var inputH ui.Element
+	var chipEl ui.Element
+	draftSig := ui.NewSignal("")
+	localeReady := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Show(localeReady, func() {
+			ui.Row().Style(s.Width(640), s.Height(680)).Children(func() {
+				BuildMainStageLayout(a, h, p, MainStageLayout{
+					StageH:        func() float32 { return 680 },
+					PanelProgress: progressSig.Get,
+					MaxProgress:   func() float32 { return 0 },
+					Stacked:       stackedSig.Get,
+					Compact:       func() bool { return false },
+				}, func() {
+					ui.Column().Key("chat-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+						chipEl = ui.Box().Key("welcome-chip").Style(s.Width(80), s.Height(28), s.Background(p.Accent))
+						anim.AnimateFrom(chipEl, s.Transform{Y: -12}, s.Transform{}, 0, 1, ui.Animation{
+							Duration: 300 * time.Millisecond,
+							Ease:     anim.EasePlumeOut,
+						})
+						ui.TextInputBase(draftSig).Key("chat-input").Ref(&inputH).Style(s.Height(32))
 					})
-					ui.TextInput(c.Key("chat-input"), &draft).Height(32).Bind(&inputH)
 				})
 			})
 		})
-		inputFocused = inputH.Focused(c)
 	}, 660, 700)
 	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
 	tester.Frame()
-	tester.ClickAt(40, 44)
+	tester.ClickAt(ui.Point{X: 40, Y: 44})
 	for range 25 {
 		tester.Advance(20 * time.Millisecond)
 		tester.Frame()
 	}
-	if !inputFocused {
+	if !isElementFocused(inputH) {
 		t.Fatal("前置条件失败：点击后输入框应已获得焦点")
 	}
 	chipPixelDiff := func() int {
 		img := tester.Image()
+		chipRect := chipEl.Bounds()
 		cx, cy := int(chipRect.X+chipRect.W/2), int(chipRect.Y+chipRect.H/2)
 		cr, cg, cb, _ := img.At(cx, cy).RGBA()
 		dr := int(cr>>8) - int(p.Shell.R)
@@ -261,15 +275,16 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 		return max(dr, max(dg, db))
 	}
 	if d := chipPixelDiff(); d < 40 {
-		t.Fatalf("前置条件失败：入场完成后 welcome-chip 应完全显色，色差=%d rect=%+v", d, chipRect)
+		t.Fatalf("前置条件失败：入场完成后 welcome-chip 应完全显色，色差=%d rect=%+v", d, chipEl.Bounds())
 	}
 
 	// 切到窄窗堆叠并打开面板：首帧 welcome-chip 不得闪回透明、输入框不丢焦、PanelLastBodyW 归零。
-	stacked = true
+	stackedSig.Set(true)
 	a.Panels.PanelOpen = true
-	progress = 1
+	progressSig.Set(1)
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	tester.Frame()
-	if !inputFocused {
+	if !isElementFocused(inputH) {
 		t.Fatal("切换至上下排并打开面板后输入框不应丢失焦点")
 	}
 	if d := chipPixelDiff(); d < 40 {
@@ -286,10 +301,11 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 
 	// 关闭动画中段（PanelOpen=false, progress=0.5）：仍在底部渲染且高度约减半，输入框焦点保持。
 	a.Panels.PanelOpen = false
-	progress = 0.5
+	progressSig.Set(0.5)
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	tester.Frame()
 	tester.Frame()
-	if !inputFocused {
+	if !isElementFocused(inputH) {
 		t.Fatal("关闭底部面板途中输入框不应丢失焦点")
 	}
 	if a.Panels.PanelRect.H <= 10 || a.Panels.PanelRect.H >= openH-20 {
@@ -297,14 +313,16 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	}
 
 	// 关闭落位（progress=0）：清空 PanelRect，首帧不重挂载。
-	progress = 0
+	progressSig.Set(0)
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	tester.Frame()
 	if a.Panels.PanelRect.H != 0 || a.Panels.PanelRect.W != 0 {
 		t.Fatalf("关闭落位后应清空 PanelRect，实际=%+v", a.Panels.PanelRect)
 	}
-	if !inputFocused || chipPixelDiff() < 40 {
-		t.Fatalf("关闭落位后对话区不应重挂载：focused=%v chipDiff=%d", inputFocused, chipPixelDiff())
+	if !isElementFocused(inputH) || chipPixelDiff() < 40 {
+		t.Fatalf("关闭落位后对话区不应重挂载：focused=%v chipDiff=%d", isElementFocused(inputH), chipPixelDiff())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
@@ -382,17 +400,21 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		}
 		h := &Host{
 			SyncCurrentSessionPanelPersistence: func() {},
-			PopoutPanelTab:                     func(*ui.Context, int) {},
+			PopoutPanelTab:                     func(int) {},
 		}
 		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
-		tester := ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Fill().Background(p.Shell).Children(func() {
-				BuildPanel(a, h, c, p, 360, 1, 0, true, false, 10)
+		localeReady := ui.NewSignal(false)
+		tester := ui.NewTester(func() {
+			ui.Show(localeReady, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+					BuildPanel(a, h, p, 360, 1, 0, true, false, 10)
+				})
 			})
 		}, 360, 620)
 		tester.SetLocale("zh-Hans")
+		localeReady.Set(true)
 		tester.Frame()
 		tester.Frame()
 
@@ -445,7 +467,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		}
 		sx, sy := int(browserRect.X+browserRect.W/2), int(browserRect.Y+browserRect.H/2)
 		br, bg, bb, _ := img.At(sx, sy).RGBA()
-		tester.Move(browserRect.X+browserRect.W/2, browserRect.Y+browserRect.H/2)
+		tester.MoveTo(ui.Point{X: browserRect.X + browserRect.W/2, Y: browserRect.Y + browserRect.H/2})
 		tester.Frame()
 		tester.Advance(220 * time.Millisecond)
 		tester.Frame()
@@ -478,5 +500,6 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelTabKind("browser") {
 			t.Fatalf("dark=%v 点击开始页「浏览器」后应打开 browser 面板，实际=%+v", dark, cur)
 		}
+		assertNoReactiveIssues(t, tester)
 	}
 }

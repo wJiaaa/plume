@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -37,8 +38,8 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Subtitle: sideChatShortcutLabel(),
 			Keywords: []string{"side", "side chat", "btw", "侧边", "侧边聊天", "旁路"},
 			Icon:     icons.MessagesSquare,
-			Run: func(c *ui.Context) {
-				p.ToggleSideChatPanel(c, sessionID)
+			Run: func() {
+				p.ToggleSideChatPanel(sessionID)
 			},
 		},
 		{
@@ -47,9 +48,9 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Title:    tr.CmdNewTabTitle(),
 			Keywords: []string{"side", "side chat", "new tab", "侧边聊天", "新建标签"},
 			Icon:     icons.Plus,
-			Run: func(c *ui.Context) {
-				if tab, _, err := p.openNewSidePanelTab(c, sessionID, tr); err == nil && c != nil && tab != nil {
-					p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
+			Run: func() {
+				if tab, _, err := p.openNewSidePanelTab(sessionID, tr); err == nil && tab != nil {
+					p.childPane.FocusComposer(sideChatPaneID(tab.Id))
 				}
 			},
 		},
@@ -70,19 +71,27 @@ func (p *Plugin) SlashCommands(m locales.Messages) []commands.Entry {
 	}}
 }
 
-// HandleGlobalShortcut 响应 ⌥⌘S 快捷键开关侧边聊天面板（新对话无会话且未开已有标签时不响应）。
-func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
-	if !p.enabled.Load() || c == nil {
+// HandleGlobalShortcut 挂载声明式 ⌥⌘S 全局快捷键开关侧边聊天面板（新对话无会话且未开已有标签时不响应）。
+func (p *Plugin) HandleGlobalShortcut(activeSessionID string) bool {
+	if !p.enabled.Load() || currentUIContext() == nil {
 		return false
 	}
-	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyS) {
-		kind := state.PanelTabKind(sidechatdomain.PanelKind)
-		if p.resolveTopParentID(activeSessionID) == "" && (p.app == nil || p.app.FindPanelTabByKind(kind) == nil) {
-			return false
+	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyS, func() {
+		if !p.enabled.Load() {
+			return
 		}
-		p.ToggleSideChatPanel(c, activeSessionID)
-		return true
-	}
+		sid := strings.TrimSpace(activeSessionID)
+		if p.app != nil {
+			if cur := strings.TrimSpace(p.app.ActiveSessionID()); cur != "" {
+				sid = cur
+			}
+		}
+		kind := state.PanelTabKind(sidechatdomain.PanelKind)
+		if p.resolveTopParentID(sid) == "" && (p.app == nil || p.app.FindPanelTabByKind(kind) == nil) {
+			return
+		}
+		p.ToggleSideChatPanel(sid)
+	})
 	return false
 }
 
@@ -98,10 +107,10 @@ func (p *Plugin) ExecuteSlashCommand(sessionID, name, args string) bool {
 	tr := msgFromLocale(locales.Messages{})
 	question := strings.TrimSpace(args)
 	if question == "" {
-		_, _, _ = p.activateSidePanelTab(nil, pid, true, true, tr)
+		_, _, _ = p.activateSidePanelTab(pid, true, true, tr)
 		return true
 	}
-	_, sideID, err := p.openNewSidePanelTab(nil, pid, tr)
+	_, sideID, err := p.openNewSidePanelTab(pid, tr)
 	if err != nil || sideID == "" {
 		return true
 	}
@@ -122,14 +131,14 @@ func (p *Plugin) SelectionActions(req stateplugins.SelectionActionReq, m locales
 		Label:   tr.SelectionAskLabel(),
 		Tooltip: tr.SelectionAskLabel(),
 		Icon:    icons.MessagesSquare,
-		OnClick: func(c *ui.Context) {
-			p.AskSelectionInSideChat(c, req.SessionID, req.SelectedText, req.FromLabel)
+		OnClick: func() {
+			p.AskSelectionInSideChat(req.SessionID, req.SelectedText, req.FromLabel)
 		},
 	}}
 }
 
 // AskSelectionInSideChat 将主转录划选文字作为引用签填入侧边聊天（复用当前可见标签，否则新开标签）并聚焦输入。
-func (p *Plugin) AskSelectionInSideChat(c *ui.Context, sessionID, selectedText, fromLabel string) {
+func (p *Plugin) AskSelectionInSideChat(sessionID, selectedText, fromLabel string) {
 	pid := p.resolveTopParentID(sessionID)
 	quoteText := strings.TrimSpace(selectedText)
 	if !p.enabled.Load() || pid == "" || quoteText == "" {
@@ -143,8 +152,8 @@ func (p *Plugin) AskSelectionInSideChat(c *ui.Context, sessionID, selectedText, 
 	}
 
 	reuse := p.isSideChatPanelShowing()
-	tr := msgFor(c, locales.Messages{})
-	tab, sideID, err := p.activateSidePanelTab(c, pid, true, reuse, tr)
+	tr := msgFor(locales.Messages{})
+	tab, sideID, err := p.activateSidePanelTab(pid, true, reuse, tr)
 	if err != nil || sideID == "" || tab == nil {
 		return
 	}
@@ -159,9 +168,10 @@ func (p *Plugin) AskSelectionInSideChat(c *ui.Context, sessionID, selectedText, 
 			From:          fromLabel,
 			PendingInsert: true,
 		})
-		if c != nil {
-			cp.Composer.InputHandle.Focus(c)
+		if cp.Composer.InputHandle != (ui.Element{}) {
+			cp.Composer.InputHandle.Focus()
 		}
+		p.notifyDomains(kit.DomainPanel, kit.DomainComposer)
 	}
 }
 
@@ -177,14 +187,14 @@ func (p *Plugin) QueueActions(req stateplugins.QueueActionReq, m locales.Message
 		Key:   "open-in-side-chat",
 		Label: tr.QueueOpenLabel(),
 		Icon:  icons.MessagesSquare,
-		OnClick: func(c *ui.Context) {
-			p.TransferQueueItemToSideChat(c, req.SessionID, req.ItemID)
+		OnClick: func() {
+			p.TransferQueueItemToSideChat(req.SessionID, req.ItemID)
 		},
 	}}
 }
 
 // TransferQueueItemToSideChat 将主会话排队条的消息正文及全部附件转移到最早打开的侧边聊天标签（无则新建）。
-func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, itemID string) bool {
+func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) bool {
 	if !p.enabled.Load() || p.app == nil {
 		return false
 	}
@@ -224,8 +234,8 @@ func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, ite
 		return false
 	}
 
-	tr := msgFor(c, locales.Messages{})
-	tab, targetSideID, err := p.activateSidePanelTab(c, pid, false, true, tr)
+	tr := msgFor(locales.Messages{})
+	tab, targetSideID, err := p.activateSidePanelTab(pid, false, true, tr)
 	if err != nil || targetSideID == "" {
 		return false
 	}
@@ -236,9 +246,10 @@ func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, ite
 		text = picked.Text
 	}
 	p.sendToSessionView(targetSideID, text, atts, nil)
-	if c != nil && tab != nil {
-		p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
+	if tab != nil {
+		p.childPane.FocusComposer(sideChatPaneID(tab.Id))
 	}
+	p.notifyDomains(kit.DomainPanel, kit.DomainChat)
 	return true
 }
 
@@ -283,22 +294,25 @@ func queueItemToPendingAttachments(item session.QueueItem) []state.PendingAttach
 // --- SettingsContributor ---
 
 // BuildSettingsBody 在「设置 › 插件 › 侧边聊天」中渲染关标签确认开关与快捷入口说明。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	tr := msgFor(c, m)
-	confirmClose := p.prefs.confirmCloseEnabled()
-	reduced := p.app != nil && p.app.ReduceMotion(c)
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+	tr := msgFor(m)
+	confirmSig := ui.NewSignal(p.prefs.confirmCloseEnabled())
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
 
-	ui.Column(c.Key("sidechat-settings")).FillWidth().Gap(theme.Space12).Children(func() {
+	ui.Column().Key("sidechat-settings").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		// 1. 关闭标签前确认开关。
-		ui.Row(c.Key("sidechat-settings-confirm-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-				ui.Text(c, tr.SettingsConfirmCloseLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-				ui.Text(c, tr.SettingsConfirmCloseHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
+		ui.Row().Key("sidechat-settings-confirm-row").Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10),
+		).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
+				ui.Text(tr.SettingsConfirmCloseLabel()).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+				)
+				ui.Text(tr.SettingsConfirmCloseHint()).Style(
+					s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint),
+				)
 			})
-			form.Switch(c, pal, "sidechat-settings-confirm-sw", tr.SettingsConfirmCloseLabel(), confirmClose, reduced, func(on bool) {
+			form.Switch(pal, "sidechat-settings-confirm-sw", tr.SettingsConfirmCloseLabel(), confirmSig, reduced, func(on bool) {
 				v := on
 				p.prefs.ConfirmCloseTab = &v
 				p.savePrefs()
@@ -306,21 +320,30 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 		})
 
 		// 2. 快捷键提示。
-		ui.Row(c.Key("sidechat-settings-shortcuts")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Wrap().
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Text(c, tr.SettingsShortcutsLabel()).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkMuted)
-			buildKeycapHint(c, pal, tr.SettingsShortcutPanel(), sideChatShortcutLabel())
-			buildKeycapHint(c, pal, tr.SettingsShortcutBtw(), "/btw")
+		ui.Row().Key("sidechat-settings-shortcuts").Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Text(tr.SettingsShortcutsLabel()).Style(
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkMuted),
+			)
+			buildKeycapHint(pal, tr.SettingsShortcutPanel(), sideChatShortcutLabel())
+			buildKeycapHint(pal, tr.SettingsShortcutBtw(), "/btw")
 		})
 	})
 }
 
-func buildKeycapHint(c *ui.Context, pal theme.Palette, label, keys string) {
-	ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
-		ui.Box(c).Height(theme.HeightXS).Padding(0, theme.Space6).Radius(pal.RXS).
-			Background(pal.Card).Border(1, pal.LineSoft).Center().Shrink(0).Children(func() {
-			ui.Text(c, keys).Font("monospace").FontSize(theme.FontMicro).TextColor(pal.Ink).SingleLine()
+func buildKeycapHint(pal theme.Palette, label, keys string) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
+		ui.Box().Style(
+			s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Radius(pal.RXS),
+			s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		).Children(func() {
+			ui.Text(keys).Style(
+				s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(pal.Ink), s.SingleLine(true),
+			)
 		})
 	})
 }

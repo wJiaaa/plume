@@ -4,6 +4,7 @@ package filelink
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -41,7 +42,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	}
 	h := &Host{
 		PreviewRelPath: func(p string) string { return p },
-		OpenFilePreviewAtLine: func(_ *ui.Context, p string, line int) {
+		OpenFilePreviewAtLine: func(p string, line int) {
 			openedPath = p
 			openedLine = line
 		},
@@ -49,10 +50,10 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		state.BindWindowPopout(c, sw)
-		ui.Box(c).Fill().Children(func() {
-			BuildFileCandidatesPopover(a, h, c, p)
+	tester := ui.NewTester(func() {
+		a.BindWindowPopout(sw)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildFileCandidatesPopover(a, h, p)
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
@@ -61,6 +62,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	if err := tester.Click("/tmp/repo/b/main.go"); err != nil {
 		t.Fatalf("点击文件候选项失败：%v", err)
 	}
+	tester.Frame()
 	if openedPath != "/tmp/repo/b/main.go" || openedLine != 42 {
 		t.Fatalf("点击候选项应打开目标文件并定位行号：path=%q line=%d", openedPath, openedLine)
 	}
@@ -69,5 +71,14 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	}
 	if focusedMain != 1 || dispatched == 0 {
 		t.Fatalf("独立会话窗点击候选预览项后必须通知并聚焦主窗口：focusedMain=%d dispatched=%d", focusedMain, dispatched)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
 	}
 }

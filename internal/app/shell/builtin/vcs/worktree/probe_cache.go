@@ -97,6 +97,7 @@ func (p *Plugin) setRecordSnapshot(sessionID string, rec wt.SessionRecord, probe
 		}
 		next[sid] = snap
 	})
+	p.requestRepaint()
 }
 
 func (p *Plugin) removeSnapshot(sessionID string) {
@@ -132,6 +133,7 @@ func (p *Plugin) removeSnapshot(sessionID string) {
 			p.composer.failSessionID = ""
 			p.composer.failSlotKey = ""
 		}
+		p.notifyAllUI()
 	})
 }
 

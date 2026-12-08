@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -76,11 +77,13 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 		MediaThumbBitmapState: func(path string, _ int) (*ui.Bitmap, bool) { return bmps[path], false },
 		MediaBitmapState:      func(path string) (*ui.Bitmap, bool) { return bmps[path], false },
 	})
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, 1040, 720)
+	var testerNow time.Time
+	tester := ui.NewTester(func() {
+		testerNow = ui.Current().Now()
+		plg.BuildRailPage(pal, m, galleryRailPageID, 1040, 720)
 	}, 1040, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -94,7 +97,7 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 	}
 
 	// 2. 注入今天（16:9 宽图 + 1:2 竖图组成 2 步家族）与昨天（1:1 方图）。
-	now := tester.Now().In(time.Local)
+	now := testerNow.In(time.Local)
 	todayTime := time.Date(now.Year(), now.Month(), now.Day(), 14, 20, 0, 0, time.Local)
 	yestTime := todayTime.AddDate(0, 0, -1)
 	if err := plg.Store().Add(
@@ -114,6 +117,7 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 	); err != nil {
 		t.Fatalf("add records: %v", err)
 	}
+	plg.notifyUI()
 	tester.Frame()
 
 	if !tester.HasText(m.GalleryToday()) || !tester.HasText(m.GalleryYesterday()) {
@@ -147,10 +151,10 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 	sameYearDay := time.Date(2026, time.October, 13, 10, 0, 0, 0, time.Local)
 	prevYearDay := time.Date(2025, time.October, 13, 10, 0, 0, 0, time.Local)
 	refNow := time.Date(2026, time.December, 6, 12, 0, 0, 0, time.Local)
-	if got := formatGalleryDayHeading(nil, m, sameYearDay, refNow); got != "10月13日 周二" {
+	if got := formatGalleryDayHeading("", m, sameYearDay, refNow); got != "10月13日 周二" {
 		t.Fatalf("same-year zh heading got %q", got)
 	}
-	if got := formatGalleryDayHeading(nil, m, prevYearDay, refNow); got != "2025年10月13日" {
+	if got := formatGalleryDayHeading("", m, prevYearDay, refNow); got != "2025年10月13日" {
 		t.Fatalf("prev-year zh heading got %q", got)
 	}
 
@@ -167,7 +171,7 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 		t.Fatal("expected non-matching tile filtered out")
 	}
 
-	plg.searchQuery = "根本不存在的关键词"
+	plg.setSearchQuery("根本不存在的关键词")
 	tester.Frame()
 	if !tester.HasText(m.GalleryNoMatch()) || tester.HasText(m.GalleryEmptyTitle()) {
 		t.Fatalf("expected no-match state distinct from empty state, texts=%v", tester.Texts())
@@ -184,6 +188,7 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 	if _, ok := tester.Find("蓝天白帆"); !ok {
 		t.Fatal("expected all tiles restored after clearing search")
 	}
+	assertCleanImageSignals(t, tester)
 }
 
 func TestGalleryDetailOverlayKeyboardNavigationAndSessionDelete(t *testing.T) {
@@ -224,10 +229,10 @@ func TestGalleryDetailOverlayKeyboardNavigationAndSessionDelete(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, 1100, 720)
+	tester := ui.NewTester(func() {
+		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -319,6 +324,7 @@ func TestGalleryDetailOverlayKeyboardNavigationAndSessionDelete(t *testing.T) {
 	if plg.HasRailPageOverlay() || plg.openMedia != "" {
 		t.Fatalf("expected detail auto-closed when session deleted, media=%q", plg.openMedia)
 	}
+	assertCleanImageSignals(t, tester)
 }
 
 func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
@@ -337,12 +343,14 @@ func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
 	}
 	plg.openGalleryMedia("pic.png")
 
-	dark := false
-	winW, winH := 1100, 720
+	darkSig := ui.NewSignal(false)
+	winW, winH := float32(1100), float32(720)
 	m := locales.In("zh-Hans")
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.RGB(59, 130, 246), 0.6)
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, float32(winW), float32(winH))
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0.6)
+			plg.BuildRailPage(pal, m, galleryRailPageID, winW, winH)
+		})
 	}, winW, winH)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -353,9 +361,9 @@ func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
 		t.Fatal("expected panel resizer visible in wide layout")
 	}
 	sx, sy := splitter.X+splitter.W/2, splitter.Y+splitter.H/2
-	tester.Press(sx, sy)
-	tester.Move(sx-60, sy)
-	tester.Release(sx-60, sy)
+	tester.Press(ui.Point{X: sx, Y: sy}, 0)
+	tester.MoveTo(ui.Point{X: sx - 60, Y: sy})
+	tester.Release(ui.Point{X: sx - 60, Y: sy})
 	tester.Frame()
 	if plg.panelWidth < 390 || plg.panelWidth > 410 {
 		t.Fatalf("expected panelWidth resized near 400, got %.1f", plg.panelWidth)
@@ -370,8 +378,7 @@ func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
 		t.Fatal("expected panel resizer after resize")
 	}
 	rx, ry := splitter.X+splitter.W/2, splitter.Y+splitter.H/2
-	tester.ClickAt(rx, ry)
-	tester.ClickAt(rx, ry)
+	tester.ClickCount(ui.Point{X: rx, Y: ry}, 2)
 	tester.Frame()
 	if plg.panelWidth != galleryPanelDefaultW || plg.Store().PanelWidth() != galleryPanelDefaultW {
 		t.Fatalf("expected double-click reset to %.0f, got state=%.1f store=%.1f",
@@ -380,8 +387,8 @@ func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
 
 	// 切换窄屏 (620×720) 与暗黑模式真渲染不 panic，且隐藏水平拖把。
 	winW, winH = 620, 720
-	dark = true
-	tester.SetSize(winW, winH)
+	darkSig.Set(true)
+	tester.Resize(winW, winH)
 	tester.Frame()
 	if _, found := tester.Find(m.GalleryResizePanel()); found {
 		t.Fatal("expected panel resizer hidden in narrow layout")
@@ -389,6 +396,7 @@ func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
 	if !tester.HasText("mountain sunrise") {
 		t.Fatalf("expected detail content visible in narrow layout, texts=%v", tester.Texts())
 	}
+	assertCleanImageSignals(t, tester)
 }
 
 func TestGalleryLineageTreeBranchesAndNodeSwitch(t *testing.T) {
@@ -426,10 +434,10 @@ func TestGalleryLineageTreeBranchesAndNodeSwitch(t *testing.T) {
 	}
 
 	plg.openGalleryMedia("d3.png")
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, 1100, 720)
+	tester := ui.NewTester(func() {
+		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -455,6 +463,7 @@ func TestGalleryLineageTreeBranchesAndNodeSwitch(t *testing.T) {
 	if _, hasParams := tester.Find(m.GalleryDetailParams()); hasParams {
 		t.Fatalf("expected params section hidden for given image, texts=%v", tester.Texts())
 	}
+	assertCleanImageSignals(t, tester)
 }
 
 func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T) {
@@ -505,10 +514,10 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 	}
 	plg.openGalleryMedia("orig.png")
 
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, 1100, 720)
+	tester := ui.NewTester(func() {
+		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -567,6 +576,7 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 	}); err != nil {
 		t.Fatalf("add edited: %v", err)
 	}
+	plg.notifyUI()
 	tester.Frame()
 	if plg.openMedia != "edited.png" {
 		t.Fatalf("expected awaitEdit auto-switch to edited.png, got %q", plg.openMedia)
@@ -576,7 +586,7 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 	sentText = ""
 	app.Drafts["s1"] = state.SessionDraft{Text: "用户正在写的草稿"}
 	writeTestMediaPNG(t, dir, "edited.png", 128, 128, color.NRGBA{R: 50, G: 200, B: 120, A: 255})
-	plg.editDraft = "再加一点暖光"
+	plg.setEditDraft("再加一点暖光")
 	tester.Frame()
 	if err := tester.Click(m.GalleryEditSend()); err != nil {
 		t.Fatalf("click send with existing draft: %v", err)
@@ -598,4 +608,5 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 	if stoppedSID != "s1" {
 		t.Fatalf("expected StopSession(s1), got %q", stoppedSID)
 	}
+	assertCleanImageSignals(t, tester)
 }

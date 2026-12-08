@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -77,13 +78,16 @@ func TestPreviewCardPosterCenteredAndWidthTracksContainerOnPanelClose(t *testing
 	p.HostManager().StorePoster(snap.ID, portraitPoster)
 
 	// 1. 先移入右侧面板并在窄对话列（480px）下渲染一帧。
-	p.openInRightPanel(nil, snap)
+	p.openInRightPanel(snap)
 	curW := float32(480)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("chat-col")).Width(curW).Children(func() {
-			p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
-				PaneID: "main", SessionID: "sess-p1", CallID: "call-close", ToolName: domain.ToolName,
-				Details: detailsRaw, Done: true, Width: curW,
+	curWSig := ui.NewSignal(curW)
+	tester := ui.NewTester(func() {
+		ui.Column().Key("chat-col").Style(s.Width(func() s.Length { return s.Px(curWSig.Get()) })).Children(func() {
+			ui.DynamicOn(curWSig.Get, func(w float32) {
+				p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+					PaneID: "main", SessionID: "sess-p1", CallID: "call-close", ToolName: domain.ToolName,
+					Details: detailsRaw, Done: true, Width: w,
+				})
 			})
 		})
 	}, 900, 600)
@@ -94,6 +98,7 @@ func TestPreviewCardPosterCenteredAndWidthTracksContainerOnPanelClose(t *testing
 	//    且在面板收起动画途中（仅推进 40ms，小于 140ms 防抖窗口）对话列扩宽至 760px。
 	p.CleanupPanelTab(1, domain.PanelKind)
 	curW = 760
+	curWSig.Set(curW)
 	tester.Advance(40 * time.Millisecond)
 	tester.Frame()
 
@@ -138,10 +143,11 @@ func TestPreviewCardPosterCenteredAndWidthTracksContainerOnPanelClose(t *testing
 	if math.Abs(posterCenterX-wantCenterX) > 4 {
 		t.Errorf("静帧图应水平居中于卡片（期望中心 x≈%.1f），实际蓝区 [%d..%d]（中心 x=%.1f）", wantCenterX, minBlueX, maxBlueX, posterCenterX)
 	}
-	// 在静帧区中线（y=37+150=187），激活胶囊应覆于正中（覆盖浅蓝静帧），右边缘 80px 内不得出现被挤过去的胶囊边框/文本。
+	// 在静帧区中线（y=37+150=187），静帧画布中央应清晰露出浅蓝静帧图（无居中遮罩挡画面），
+	// 且右侧中线空白区 80px 内不得出现被横向推挤过去的胶囊边框/文本（轻量激活胶囊叠于右下角卡片内）。
 	centerMidPx := img.RGBAAt(int(curW)/2, 187)
-	if isPosterBlue(centerMidPx) {
-		t.Errorf("激活胶囊未叠加居中于静帧中央：卡片中心 (%.0f,187) 仍露出浅蓝静帧 %+v", curW/2, centerMidPx)
+	if !isPosterBlue(centerMidPx) {
+		t.Errorf("有静帧海报时画布中心应清晰露出静帧图（胶囊位于右下角）：卡片中心 (%.0f,187) got %+v", curW/2, centerMidPx)
 	}
 	bgRef := img.RGBAAt(20, 187)
 	rightEdgeDiff := 0
@@ -160,6 +166,7 @@ func TestPreviewCardPosterCenteredAndWidthTracksContainerOnPanelClose(t *testing
 	// 3. 反向缩窄对话列（如重新打开右侧面板，760px -> 460px，同样在 40ms 内）：
 	//    外层卡片绝不能保持旧的 760px 导致右侧溢出。
 	curW = 460
+	curWSig.Set(curW)
 	tester.Advance(40 * time.Millisecond)
 	tester.Frame()
 	narrowMoveRect, ok := tester.Find(mZH.PreviewWebMoveToPanel())

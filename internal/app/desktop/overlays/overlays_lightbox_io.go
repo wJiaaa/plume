@@ -1,36 +1,56 @@
-// overlays_lightbox_io.go 负责全屏图片灯箱的原图安全读取、异步图片源缓存、剪贴板写入与原子另存为。
+// overlays_lightbox_io.go 负责全屏图片灯箱的剪贴板/另存为/标注导出操作，以及工具条、缩放条、翻页控件与退场飞行层。
 package overlays
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"os"
+	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
+	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) readMediaImageBytes(relOrAbs string) ([]byte, error) {
-	if relOrAbs == "" {
-		return nil, os.ErrNotExist
+func currentUIContextSafe() (c *ui.Context) { defer func() { _ = recover() }(); return ui.Current() }
+func currentLocaleSafe() string {
+	if c := currentUIContextSafe(); c != nil {
+		return c.Locale()
 	}
-	if filepath.IsAbs(relOrAbs) {
-		if raw, err := os.ReadFile(relOrAbs); err == nil {
-			return raw, nil
-		}
-	}
-	return os.ReadFile(filepath.Join(media.MediaDir(a.App), filepath.Base(relOrAbs)))
+	return ""
+}
+
+func (a *view) readLightboxImageBytes(img state.LightboxImage) ([]byte, error) {
+	return media.ReadLightboxImageBytes(a.App, img)
+}
+
+func (a *view) resolveLightboxSource(cur state.LightboxImage) (ui.ImageSource, bool) {
+	return media.ResolveLightboxSource(a.App, cur)
+}
+
+func (a *view) markdownImageSourceState(root, path string) (ui.ImageSource, bool) {
+	return media.MarkdownImageSourceState(a.App, root, path)
+}
+
+func (a *view) inlineImageSourceState(data string) (ui.ImageSource, bool) {
+	return media.InlineImageSourceState(a.App, data)
+}
+
+func (a *view) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
+	return media.InlineImageBitmapState(a.App, data)
 }
 
 func (a *view) writeImageToClipboard(raw []byte) error {
@@ -44,214 +64,101 @@ func (a *view) saveLightboxImageWithBytes(cur state.LightboxImage, raw []byte) {
 	if a.Host.SaveFileDialog == nil {
 		return
 	}
-	saveDlg, update := a.Host.SaveFileDialog, a.RT.Dispatch
-	defName := cur.Title
+	saveDlg, update, defName := a.Host.SaveFileDialog, a.RT.Dispatch, cur.Title
 	if defName == "" {
 		defName = "image.png"
 	}
 	go func() {
-		dst, err := saveDlg(mygo.SaveDialogOptions{
-			Title:       locales.LightboxSaveDialogTitle(),
-			DefaultPath: defName,
-		})
+		dst, err := saveDlg(mygo.SaveDialogOptions{Title: locales.LightboxSaveDialogTitle(), DefaultPath: defName})
 		if err != nil || strings.TrimSpace(dst) == "" {
 			return
 		}
 		if wErr := media.WriteFileAtomic(dst, raw, 0o644); wErr != nil {
-			update(func() {
-				a.PushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"})
-			})
+			update(func() { a.PushToast(ui.Toast{Title: locales.LightboxSaveFailedToast(wErr.Error()), Type: "error"}) })
 			return
 		}
-		update(func() {
-			a.PushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))})
-		})
+		update(func() { a.PushToast(ui.Toast{Title: locales.LightboxSavedToast(filepath.Base(dst))}) })
 	}()
 }
 
-type panelPopoutBinding struct{ paneID string }
-type panelPopoutCtxKey struct{}
-
-// BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到窗口根元素，供弹出预览面板内的图片灯箱识别所属独立窗。
-func BindPanelPopoutPaneID(c *ui.Context, paneID string) {
-	if c != nil {
-		ui.Local(c.Root(), panelPopoutCtxKey{}, func() panelPopoutBinding { return panelPopoutBinding{} }).paneID = paneID
+func (a *view) copyLightboxImage(cur state.LightboxImage, m locales.Messages) bool {
+	raw, err := a.readLightboxImageBytes(cur)
+	if err != nil {
+		a.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
+		return false
 	}
+	if err := a.writeImageToClipboard(raw); err != nil {
+		if a.Host.SaveFileDialog != nil {
+			a.PushToast(ui.Toast{Title: m.LightboxCopyFallbackSaveToast()})
+			a.saveLightboxImageWithBytes(cur, raw)
+			return false
+		}
+		a.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
+		return false
+	}
+	return true
 }
 
-// WindowOverlayPaneID 返回当前渲染窗口的独立窗格 ID（同时支持独立会话窗与独立面板窗），主窗口返回空串。
-func WindowOverlayPaneID(c *ui.Context) string {
-	if id := state.WindowPopoutPaneID(c); id != "" {
-		return id
+func (a *view) openLightboxAnnotate(cur state.LightboxImage, m locales.Messages, openAnnotate func(string, bool, string)) {
+	src := cur.Path
+	if src == "" && cur.Data != "" {
+		src = "data:image/png;base64," + cur.Data
+	} else if cur.Root != "" {
+		rel, err := filepath.Rel(cur.Root, cur.Path)
+		if err != nil {
+			a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+			return
+		}
+		validated, err := markdown.FileImagePath(cur.Root, rel)
+		if err != nil {
+			a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+			return
+		}
+		src = validated
 	}
-	if c == nil {
-		return ""
-	}
-	return ui.Local(c.Root(), panelPopoutCtxKey{}, func() panelPopoutBinding { return panelPopoutBinding{} }).paneID
-}
-
-// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
-func BuildPanelWindowLightbox(a *state.App, h *Host, c *ui.Context, p theme.Palette, paneID string) {
-	ui.Overlay(c, func() {})
-	if a == nil || paneID == "" {
+	host := a.host.orEmpty()
+	if cur.OnAttach != nil && host.Annotate != nil {
+		deskannotate.OpenWithCallback(a.App, host.Annotate, src, a.ActiveSessionID(), cur.OnAttach)
 		return
 	}
-	(&view{App: a, host: h.orEmpty()}).buildImageLightboxForPane(c, p, paneID)
+	openAnnotate(src, cur.FromBubble, a.ActiveSessionID())
 }
 
-// lightboxMotionState 在窗口根节点追踪全屏灯箱的 FLIP 打开/关闭飞行状态，保证关闭后仍能流畅飞回缩略图。
-type lightboxMotionState struct {
-	wasOpen    bool
-	openedPtr  *state.ImageLightboxState
-	track      anim.ImageFlightTrack
-	slide      anim.ImageSlideTrack
-	lastImage  state.LightboxImage
-	lastSource ui.ImageSource
-	lastRest   ui.Rect
-	lastScale  float32
-	lastOffX   float32
-	lastOffY   float32
-	origin     anim.ImageFlightRect
-	originIdx  int
-	sourcePath string
+func (a *view) saveLightboxImage(cur state.LightboxImage, m locales.Messages) {
+	if a.Host.SaveFileDialog == nil {
+		return
+	}
+	raw, err := a.readLightboxImageBytes(cur)
+	if err != nil {
+		a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
+		return
+	}
+	a.saveLightboxImageWithBytes(cur, raw)
 }
 
-func (a *view) resolveLightboxSource(cur state.LightboxImage) (source ui.ImageSource, loading bool) {
-	if cur.Path == "" && cur.Data != "" {
-		source, loading = a.inlineImageSourceState(cur.Data)
-	} else if cur.Root != "" || filepath.IsAbs(cur.Path) {
-		source, loading = a.markdownImageSourceState(cur.Root, cur.Path)
-	} else {
-		var bmp *ui.Bitmap
-		bmp, loading = media.MediaBitmapState(a.App, cur.Path)
-		if bmp == nil {
-			if thumb, _ := media.MediaThumbBitmapState(a.App, cur.Path, state.MediaThumbLargeMax); thumb != nil {
-				bmp = thumb
-			}
-		}
-		source = bmp
+func (a *view) openSingleMarkdownImageLightbox(root, path, title string) {
+	if strings.TrimSpace(path) == "" {
+		return
 	}
-	if source == nil && !loading && cur.Path != "" && cur.Data != "" {
-		source, loading = a.inlineImageSourceState(cur.Data)
-	}
-	return source, loading
+	a.OpenImageLightboxFor(WindowOverlayPaneID(a.App), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
-func (a *view) syncLightboxMotion(c *ui.Context, p theme.Palette, paneID string) (st *lightboxMotionState, lb *state.ImageLightboxState, open, reduced bool) {
-	lb = a.Overlays.Lightbox
-	open = lb != nil && len(lb.Images) > 0 && ((paneID == "" && !a.IsPopoutPaneID(lb.PaneID)) || (paneID != "" && lb.PaneID == paneID))
-	st = ui.Local(c.Root(), "lightbox-motion", func() lightboxMotionState { return lightboxMotionState{} })
-	if !open && !st.wasOpen && st.track.Phase == anim.ImageFlightIdle {
-		anim.SetLightboxOwnedSource(c, "")
-		return st, nil, false, p.Reduced
-	}
-	reduced = p.Reduced || a.ReduceMotion(c)
-	if open {
-		if lb.Index < 0 || lb.Index >= len(lb.Images) {
-			lb.Index = 0
-		}
-		if lb.Scale <= 0 {
-			lb.Scale = 1
-		}
-		cur := lb.Images[lb.Index]
-		if !st.wasOpen || st.openedPtr != lb {
-			st.wasOpen = true
-			st.openedPtr = lb
-			st.originIdx = lb.Index
-			st.lastRest = ui.Rect{}
-			st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
-			st.sourcePath = cur.Path
-			st.slide.Reset()
-			st.track.StartOpen(c.Now(), st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackEnterDuration, reduced)
-		} else if lb.Index != st.originIdx {
-			st.originIdx = lb.Index
-			st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
-			st.sourcePath = cur.Path
-			st.track.Settle()
-		}
-	} else if st.wasOpen {
-		st.wasOpen = false
-		st.openedPtr = nil
-		st.slide.Reset()
-		var start anim.ImageFlightRect
-		if st.track.Phase == anim.ImageFlightOpening {
-			if curBox, _, _, ok := st.track.SampleVisual(c.Now()); ok && curBox.Valid() {
-				start = curBox
-			}
-		}
-		if !start.Valid() && st.lastRest.W > 0 && st.lastRest.H > 0 {
-			start = anim.TransformedImageRect(st.lastRest, p.RCard, st.lastScale, st.lastOffX, st.lastOffY)
-		}
-		st.track.StartClose(c.Now(), start, st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackExitDuration, reduced)
-	}
-	if reduced {
-		st.slide.Reset()
-		if open {
-			st.track.Phase = anim.ImageFlightSettled
-			st.track.StartPending = false
-			st.track.Duration = 0
-		} else {
-			st.track.Reset()
-		}
-	} else {
-		st.track.SyncBuild(c)
-		st.slide.SyncBuild(c)
-	}
-	if !open && st.track.Phase != anim.ImageFlightClosing {
-		st.lastSource = nil
-		st.sourcePath = ""
-		anim.SetLightboxOwnedSource(c, "")
-		return st, nil, false, reduced
-	}
-	if st.origin.Valid() && st.sourcePath != "" {
-		anim.SetLightboxOwnedSource(c, st.sourcePath)
-	} else {
-		anim.SetLightboxOwnedSource(c, "")
-	}
-	return st, lb, open, reduced
+func (a *view) openContentImagesLightbox(imgs []llm.Content, index int) {
+	a.openContentImagesLightboxFor(WindowOverlayPaneID(a.App), imgs, index)
 }
 
-func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error) {
-	if image.Path == "" && image.Data != "" {
-		return base64.StdEncoding.DecodeString(image.Data)
-	}
-	var (
-		raw []byte
-		err error
-	)
-	if image.Root != "" || filepath.IsAbs(image.Path) {
-		validated, ok := media.ResolveMarkdownLocalImagePath(a.App, image.Root, image.Path)
-		if !ok {
-			err = os.ErrPermission
-		} else {
-			raw, err = os.ReadFile(validated)
-		}
-	} else {
-		raw, err = a.readMediaImageBytes(image.Path)
-	}
-	if err != nil && image.Data != "" {
-		return base64.StdEncoding.DecodeString(image.Data)
-	}
-	return raw, err
-}
-
-// openContentImagesLightbox 从一组去重后的会话/工具图片块构造灯箱列表并定位到 index，按窗口上下文自动归属独立窗。
-func (a *view) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, index int) {
-	a.openContentImagesLightboxFor(c, WindowOverlayPaneID(c), imgs, index)
-}
-
-func (a *view) openContentImagesLightboxFor(c *ui.Context, paneID string, imgs []llm.Content, index int) {
+func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, index int) {
 	if len(imgs) == 0 {
 		return
 	}
 	fallback := locales.ChatImageAttachmentFallback()
-	if c != nil {
-		fallback = locales.In(c.Locale()).ChatImageAttachmentFallback()
+	if loc := currentLocaleSafe(); loc != "" {
+		fallback = locales.In(loc).ChatImageAttachmentFallback()
 	}
 	lbImages := make([]state.LightboxImage, 0, len(imgs))
 	for _, img := range imgs {
-		p, d := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
-		title := strings.TrimSpace(img.Name)
+		p, d, title := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data), strings.TrimSpace(img.Name)
 		if title == "" {
 			if p != "" {
 				title = filepath.Base(p)
@@ -263,134 +170,217 @@ func (a *view) openContentImagesLightboxFor(c *ui.Context, paneID string, imgs [
 	}
 	if paneID != "" {
 		a.OpenImageLightboxFor(paneID, lbImages, index)
+	} else {
+		a.OpenImageLightbox(lbImages, index)
+	}
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()) {
+	p, m := ctrl.p, ctrl.m
+	chromeTr := anim.LightboxChromeTransition(ctrl.isReduced())
+	glassIconBtn := func(key string, ic *ui.SVG, label, tip string, tipSide theme.TooltipPlacement, onClick func()) {
+		btn := ui.ButtonBase().Key(key).Style(lbIconBtnAttr).Group().Label(label)
+		p.Hover(btn)
+		theme.AttachTooltip(btn, tip, tipSide)
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite, ctrl.isReduced()) })
+		btn.OnClick(onClick)
+	}
+
+	// 顶栏：仅右上角毛玻璃工具条（不渲染左上角文件名）。
+	topBar := ui.Row().Key("lightbox-topbar").Style(s.Position(s.Absolute), s.Top(16), s.Right(20), s.Align(s.Center)).PassThrough(true)
+	p.Motion(topBar, chromeTr).Children(func() {
+		ui.Row().Key("lightbox-toolbar").Style(
+			s.Padding(4), s.Gap(2), s.Radius(19), s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center),
+		).Children(func() {
+			host := a.host.orEmpty()
+			openAnnotate := host.OpenLightboxAnnotate
+			if openAnnotate == nil && host.Annotate != nil {
+				openAnnotate = func(srcPath string, fromBubble bool, sessionID string) {
+					deskannotate.Open(a.App, host.Annotate, srcPath, fromBubble, sessionID)
+				}
+			}
+			if openAnnotate != nil {
+				glassIconBtn("lightbox-annotate", icons.Pencil, m.AnnotateButton(), m.AnnotateButtonTooltip(), theme.TooltipBottom, func() {
+					a.openLightboxAnnotate(ctrl.imageAt(ctrl.idxSig.Peek()), m, openAnnotate)
+				})
+			}
+			cpBtn := ui.ButtonBase().Key("lightbox-copy").Style(lbIconBtnAttr).Group().Label(m.LightboxCopyLabel())
+			p.Hover(cpBtn)
+			theme.AttachTooltip(cpBtn, m.LightboxCopyTooltip(), theme.TooltipBottom)
+			cpBtn.Children(func() {
+				ui.Dynamic(func() {
+					if ctrl.copiedSig.Get() {
+						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(p.Ok))
+						return
+					}
+					kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite, ctrl.isReduced())
+				})
+			})
+			cpBtn.OnClick(func() {
+				if a.copyLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), m) {
+					ctrl.markCopied()
+				}
+			})
+			glassIconBtn("lightbox-save", icons.Download, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), theme.TooltipBottom, func() {
+				a.saveLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), m)
+			})
+			glassIconBtn("lightbox-close", icons.Close, m.LightboxCloseLabel(), m.SettingsCloseTooltip(), theme.TooltipBottom, a.CloseImageLightbox)
+		})
+	})
+
+	// 左下角毛玻璃缩放条（- / 真实缩放% / + / 适应）。
+	zoomBar := ui.Row().Key("lightbox-zoombar").Style(
+		s.Position(s.Absolute), s.Left(20), s.Bottom(20), s.Padding(4, 6), s.Gap(2), s.Radius(19),
+		s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center),
+	)
+	p.Motion(zoomBar, chromeTr).Children(func() {
+		glassIconBtn("lightbox-zoom-out", icons.ZoomOut, m.LightboxZoomOutLabel(), m.LightboxZoomOutTooltip(), theme.TooltipTop, zoomOut)
+		pctBtn := ui.ButtonBase().Key("lightbox-zoom-pct").Style(
+			s.Height(28), s.Padding(0, 8), s.Radius(14), s.Align(s.Center), s.Justify(s.Center),
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.14))),
+		).Label(m.LightboxZoomResetLabel())
+		p.Hover(pctBtn)
+		theme.AttachTooltip(pctBtn, m.LightboxZoomResetTooltip(), theme.TooltipTop)
+		pctBtn.Children(func() {
+			ui.Text(func() string {
+				return fmt.Sprintf("%d%%", max(1, int(math.Round(float64(ctrl.fitScaleSig.Get()*ctrl.scaleSig.Get())*100))))
+			}).Style(s.FontSize(12), s.TextColor(lbWhite), s.FontFeatures("tnum"), s.SingleLine(true))
+		})
+		pctBtn.OnClick(ctrl.resetTransform)
+		glassIconBtn("lightbox-zoom-in", icons.ZoomIn, m.LightboxZoomInLabel(), m.LightboxZoomInTooltip(), theme.TooltipTop, zoomIn)
+		ui.Show(ctrl.transformedSig.Get, func() {
+			glassIconBtn("lightbox-zoom-fit", icons.Maximize2, m.LightboxZoomFitLabel(), m.LightboxZoomFitTooltip(), theme.TooltipTop, ctrl.resetTransform)
+		})
+	})
+
+	ui.Show(func() bool { lb := ctrl.curLB(); return lb != nil && len(lb.Images) > 1 }, func() {
+		a.buildLightboxPager(ctrl, chromeTr)
+	})
+}
+
+func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeTr motion.Spec) {
+	p, m := ctrl.p, ctrl.m
+	pagerWrap := ui.Row().Key("lightbox-pager-wrap").Style(
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(22), s.Justify(s.Center),
+	).PassThrough(true)
+	p.Motion(pagerWrap, chromeTr).Children(func() {
+		ui.Row().Key("lightbox-pager").Style(
+			s.Height(30), s.Padding(0, 12), s.Radius(15), s.Background(lbGlassBg),
+			s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center), s.Justify(s.Center),
+		).Children(func() {
+			ui.Text(func() string {
+				total := 1
+				if lb := ctrl.curLB(); lb != nil && len(lb.Images) > 0 {
+					total = len(lb.Images)
+				}
+				return fmt.Sprintf("%d / %d", ctrl.idxSig.Get()+1, total)
+			}).Style(s.FontSize(12.5), s.TextColor(s.RGBA(255, 255, 255, 0.88)), s.FontFeatures("tnum"), s.SingleLine(true))
+		})
+	})
+	navTopFn := func() s.Length { return s.Px(max(float32(60), (ctrl.winSize.Get().Height-36)/2)) }
+	buildNavBtn := func(key string, sideAttr s.Attr, ic *ui.SVG, label string, delta int) {
+		btn := ui.ButtonBase().Key(key).Style(
+			s.Position(s.Absolute), sideAttr, s.Top(navTopFn), s.Width(36), s.Height(36), s.Radius(18),
+			s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder),
+			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.24))),
+		).Group().Label(label)
+		p.Motion(btn, chromeTr)
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite, ctrl.isReduced()) })
+		btn.OnClick(func() { ctrl.stepIndex(delta) })
+	}
+	buildNavBtn("lightbox-prev", s.Left(20), icons.ChevronLeft, m.LightboxPrev(), -1)
+	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, m.LightboxNext(), 1)
+}
+
+func (a *view) buildLightboxClosingLayer(c *ui.Context, st *lightboxMotionState, scheduleFlight func()) {
+	ui.Overlay(func() {
+		ui.Box().Key("lightbox-closing").Style(lbFullAbs).IgnoreInput(true).AccessHidden(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+			now := painter.Now()
+			alpha, bgMoving := st.track.BackdropAlpha(now, anim.LightboxFlightDuration)
+			curBox, imgAlpha, imgMoving, ok := st.track.SampleVisual(now)
+			if bgMoving || imgMoving {
+				painter.AnimationFrame()
+			} else {
+				c.Post(scheduleFlight)
+			}
+			if alpha > 0.001 {
+				painter.Fill(r, s.RGBA(0, 0, 0, 0.72*alpha), 0)
+			}
+			if ok && st.lastSource != nil {
+				anim.PaintFlightImage(painter, st.lastSource, curBox, imgAlpha)
+			}
+		})
+	})
+}
+
+func (ctrl *lightboxModalCtrl) imageAt(i int) state.LightboxImage {
+	if lb := ctrl.curLB(); lb != nil && len(lb.Images) > 0 {
+		if i >= 0 && i < len(lb.Images) {
+			return lb.Images[i]
+		}
+		return lb.Images[0]
+	}
+	return ctrl.st.lastImage
+}
+
+func (ctrl *lightboxModalCtrl) syncPose(instant bool) {
+	lb := ui.Untrack(ctrl.curLB)
+	if lb == nil {
 		return
 	}
-	a.OpenImageLightbox(lbImages, index)
+	inst := instant || ctrl.isReduced()
+	anim.JumpOrAnimate(ctrl.animX, lb.OffsetX, lbPoseAnimSpec, inst)
+	anim.JumpOrAnimate(ctrl.animY, lb.OffsetY, lbPoseAnimSpec, inst)
+	anim.JumpOrAnimate(ctrl.animScale, lb.Scale, lbPoseAnimSpec, inst)
+	ctrl.st.lastScale, ctrl.st.lastOffX, ctrl.st.lastOffY = lb.Scale, lb.OffsetX, lb.OffsetY
+	ctrl.scaleSig.Set(lb.Scale)
+	ctrl.transformedSig.Set(lb.Scale != 1 || lb.OffsetX != 0 || lb.OffsetY != 0)
 }
 
-func (a *view) markdownImageSourceState(root, path string) (source ui.ImageSource, loading bool) {
-	clean, ok := media.ResolveMarkdownLocalImagePath(a.App, root, path)
-	if !ok {
-		return nil, false
+func (ctrl *lightboxModalCtrl) resetTransform() {
+	if lb := ui.Untrack(ctrl.curLB); lb != nil {
+		lb.Scale, lb.OffsetX, lb.OffsetY = 1, 0, 0
+		ctrl.syncPose(false)
 	}
-	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = make(map[string]*state.MarkdownImageEntry)
-	}
-	entry := a.Composer.MarkdownImages.Entries[clean]
-	if entry == nil {
-		entry = &state.MarkdownImageEntry{}
-		a.Composer.MarkdownImages.Entries[clean] = entry
-	}
-	if entry.Source != nil || entry.Failed {
-		return entry.Source, false
-	}
-	if entry.Loading {
-		return nil, true
-	}
-	if !a.RT.HasDispatch() {
-		raw, err := os.ReadFile(clean)
-		if err == nil {
-			entry.Source, err = ui.DecodeImage(raw)
-		}
-		if entry.Source == nil {
-			entry.Failed = true
-		}
-		return entry.Source, false
-	}
-	entry.Loading = true
-	update := a.RT.Dispatch
-	go func() {
-		raw, err := os.ReadFile(clean)
-		var source ui.ImageSource
-		if err == nil {
-			source, err = ui.DecodeImage(raw)
-		}
-		update(func() {
-			entry.Loading = false
-			entry.Source = source
-			entry.Failed = source == nil || err != nil
-		})
-	}()
-	return nil, true
 }
 
-// inlineImageSourceState 支持工具结果等纯 base64 内联图片（兼顾位图与 SVG）在灯箱中展示。
-func (a *view) inlineImageSourceState(data string) (ui.ImageSource, bool) {
-	if data == "" {
-		return nil, false
+func (ctrl *lightboxModalCtrl) setScale(next float32) {
+	lb := ui.Untrack(ctrl.curLB)
+	if lb == nil {
+		return
 	}
-	if !isInlineSVGBase64(data) {
-		return a.inlineImageBitmapState(data)
+	if ctrl.st.slide.Active {
+		ctrl.st.slide.Reset()
+		ctrl.slidingSig.Set(false)
 	}
-	key := "inline-svg:" + data
-	if len(data) > 256 {
-		sum := sha256.Sum256([]byte(data))
-		key = "inline-svg:" + hex.EncodeToString(sum[:16])
+	lb.Scale = min(float32(5), max(float32(0.25), next))
+	if lb.Scale <= 1.01 {
+		lb.OffsetX, lb.OffsetY = 0, 0
 	}
-	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = map[string]*state.MarkdownImageEntry{}
-	}
-	if entry := a.Composer.MarkdownImages.Entries[key]; entry != nil {
-		return entry.Source, false
-	}
-	var src ui.ImageSource
-	if raw, err := base64.StdEncoding.DecodeString(data); err == nil {
-		src, _ = ui.ParseSVG(raw)
-	}
-	entry := &state.MarkdownImageEntry{Source: src, Failed: src == nil}
-	a.Composer.MarkdownImages.Entries[key] = entry
-	return entry.Source, false
+	ctrl.syncPose(false)
 }
 
-func isInlineSVGBase64(data string) bool {
-	prefix := strings.TrimSpace(data)
-	if len(prefix) > 344 {
-		prefix = prefix[:344]
+func (ctrl *lightboxModalCtrl) stepIndex(delta int) {
+	lb := ui.Untrack(ctrl.curLB)
+	if lb == nil || len(lb.Images) <= 1 {
+		return
 	}
-	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(prefix, "="))
-	if err != nil {
-		return false
+	ctrl.st.startSlideStep(ctrl.c, lb, delta, ctrl.winSize.Peek(), ctrl.p.RCard, ctrl.isReduced(), ctrl.v.resolveLightboxSource)
+	ctrl.flyingSig.Set(false)
+	ctrl.idxSig.Set(lb.Index)
+	ctrl.resetTransform()
+	ctrl.slidingSig.Set(ctrl.st.slide.Active)
+	if ctrl.st.slide.Active {
+		ctrl.scheduleSlide()
 	}
-	head := bytes.ToLower(bytes.TrimSpace(raw))
-	return bytes.HasPrefix(head, []byte("<svg")) || (bytes.HasPrefix(head, []byte("<?xml")) && bytes.Contains(head, []byte("<svg")))
 }
 
-// inlineImageBitmapState 以内容键查询或异步解码 base64 内联图片，复用 MediaBitmaps LRU 缓存且不阻塞渲染线程。
-func (a *view) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
-	if data == "" {
-		return nil, false
+func (ctrl *lightboxModalCtrl) markCopied() {
+	if lb := ui.Untrack(ctrl.curLB); lb != nil {
+		lb.CopiedUntil = ctrl.c.Now().Add(1500 * time.Millisecond)
 	}
-	key := "inline:" + data
-	if len(data) > 256 {
-		sum := sha256.Sum256([]byte(data))
-		key = "inline:" + hex.EncodeToString(sum[:16])
-	}
-	if cached, ok := a.Composer.MediaBitmaps.Get(key); ok {
-		return cached, false
-	}
-	if a.Composer.MediaBitmaps.Failed[key] {
-		return nil, false
-	}
-	decode := func(rawB64 string) (*ui.Bitmap, error) {
-		raw, err := base64.StdEncoding.DecodeString(rawB64)
-		if err != nil {
-			return nil, err
-		}
-		return ui.DecodeBitmap(raw)
-	}
-	if !a.RT.HasDispatch() {
-		bmp, err := decode(data)
-		media.FinishMediaBitmapLoad(a.App, key, bmp, err)
-		return bmp, false
-	}
-	a.Composer.MediaBitmaps.Init()
-	if !a.Composer.MediaBitmaps.Loading[key] {
-		a.Composer.MediaBitmaps.Loading[key] = true
-		update, payload := a.RT.Dispatch, data
-		go func() {
-			bmp, err := decode(payload)
-			update(func() { media.FinishMediaBitmapLoad(a.App, key, bmp, err) })
-		}()
-	}
-	return nil, true
+	ctrl.copiedSig.Set(true)
+	cancelTimer(&ctrl.cancelCopied)
+	ctrl.cancelCopied = ctrl.c.After(1500*time.Millisecond, func() { ctrl.cancelCopied = nil; ctrl.copiedSig.Set(false) })
 }

@@ -5,12 +5,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"plume/internal/app/state"
-	"plume/internal/core/commands"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 )
 
 func (a *view) ensureWorkspaceFilesLoaded() {
@@ -23,10 +26,10 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	if pc.isLegacy && a.host.CurrentScopeRoots != nil {
 		roots = a.host.CurrentScopeRoots()
 	} else {
-		if pc.cwd != "" {
-			roots = append(roots, pc.cwd)
+		if cwd := pc.cwd(); cwd != "" {
+			roots = append(roots, cwd)
 		}
-		if proj := a.ProjectForSession(pc.sid); proj != nil {
+		if proj := a.ProjectForSession(pc.sid()); proj != nil {
 			for _, extra := range proj.ExtraFolders() {
 				if extra != "" && !slices.Contains(roots, extra) {
 					roots = append(roots, extra)
@@ -37,40 +40,30 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	key := strings.Join(roots, "\x00")
 	if key == "" {
 		if ac.FileCacheKey != "" || ac.FileCacheLoading || len(ac.Files) > 0 {
-			ac.FileCacheKey = ""
-			ac.FileCacheLoading = false
+			ac.FileCacheKey, ac.FileCacheLoading, ac.Files, ac.CachedItemsValid = "", false, nil, false
 			ac.FileCacheGen++
-			ac.Files = nil
-			ac.CachedItemsValid = false
 		}
 		return
 	}
-	if ac.FileCacheKey == key && time.Since(ac.FileCacheAt) < acCacheTTL {
-		return
-	}
-	if ac.FileCacheLoading && ac.FileCacheKey == key {
+	if (ac.FileCacheKey == key && time.Since(ac.FileCacheAt) < acCacheTTL) || (ac.FileCacheLoading && ac.FileCacheKey == key) {
 		return
 	}
 	update := a.RT.DispatchFn()
 	if update == nil {
 		return
 	}
-	ac.FileCacheKey = key
-	ac.FileCacheLoading = true
+	ac.FileCacheKey, ac.FileCacheLoading = key, true
 	ac.FileCacheGen++
-	gen := ac.FileCacheGen
-	notify := a.host.NotifyPopoutWindows
+	gen, notify := ac.FileCacheGen, a.host.NotifyPopoutWindows
 	go func() {
 		entries := scanWorkspaceEntries(roots, acMaxFiles)
 		update(func() {
 			if ac.FileCacheGen != gen {
 				return
 			}
-			ac.FileCacheLoading = false
-			ac.FileCacheAt = time.Now()
-			ac.Files = entries
+			ac.FileCacheLoading, ac.FileCacheAt, ac.Files, ac.CachedItemsValid = false, time.Now(), entries, false
 			ac.FileCacheGen++
-			ac.CachedItemsValid = false
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if len(a.Panels.SessionWindows) > 0 && notify != nil {
 				notify()
 			}
@@ -143,42 +136,27 @@ func (a *view) refreshLocalExtensions(force bool) {
 }
 
 func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
-	ac := pc.ac
-	cwd := pc.cwd
+	ac, sid, cwd := pc.ac, pc.sid(), pc.cwd()
 	key := cwd + "\x00" + a.DataDir
-	if !force {
-		if ac.ExtCacheKey == key && time.Since(ac.ExtCacheAt) < acCacheTTL {
-			return
-		}
-		if ac.ExtCacheLoading && ac.ExtCacheKey == key {
-			return
-		}
+	if !force && ((ac.ExtCacheKey == key && time.Since(ac.ExtCacheAt) < acCacheTTL) || (ac.ExtCacheLoading && ac.ExtCacheKey == key)) {
+		return
 	}
 	update := a.RT.DispatchFn()
 	if update == nil {
 		return
 	}
-	ac.ExtCacheKey = key
-	ac.ExtCacheLoading = true
+	ac.ExtCacheKey, ac.ExtCacheLoading = key, true
 	ac.ExtCacheGen++
-	gen := ac.ExtCacheGen
-	dataDir := a.DataDir
-	sid := pc.sid
-	skillMgr := a.skillManager()
-	notify := a.host.NotifyPopoutWindows
+	gen, dataDir, skillMgr, notify := ac.ExtCacheGen, a.DataDir, a.skillManager(), a.host.NotifyPopoutWindows
 	go func() {
-		cmds := discoverLocalCommands(cwd, dataDir)
-		skills := discoverManagedSkills(skillMgr, cwd, dataDir)
+		cmds, skills := discoverLocalCommands(cwd, dataDir), discoverManagedSkills(skillMgr, cwd, dataDir)
 		update(func() {
 			if ac.ExtCacheGen != gen || a.SessionCWD(sid)+"\x00"+a.DataDir != key {
 				return
 			}
-			ac.ExtCacheLoading = false
-			ac.ExtCacheAt = time.Now()
-			ac.Commands = cmds
-			ac.Skills = skills
+			ac.ExtCacheLoading, ac.ExtCacheAt, ac.Commands, ac.Skills, ac.CachedItemsValid = false, time.Now(), cmds, skills, false
 			ac.ExtCacheGen++
-			ac.CachedItemsValid = false
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if len(a.Panels.SessionWindows) > 0 && notify != nil {
 				notify()
 			}
@@ -382,6 +360,23 @@ func acMatchScore(query, target string) (int, bool) {
 		}
 		return 0, false
 	}
+}
+
+// HasPluginDollarCommand 检查是否存在由外部插件注册的 `$name` 命令（用于提交时免模型放行）。
+func HasPluginDollarCommand(a *state.App, name string) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || strings.TrimSpace(name) == "" {
+		return false
+	}
+	for _, cc := range a.RT.Plugins.CommandContributors() {
+		if dc, ok := cc.(dollarCommandContributor); ok {
+			for _, e := range dc.DollarCommands(locales.Messages{}) {
+				if strings.EqualFold(e.Name, name) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ExecutePluginDollarCommand 查找并分发执行由外部插件注册的 `$name` 命令。

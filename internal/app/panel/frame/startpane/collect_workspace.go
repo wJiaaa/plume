@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
@@ -44,13 +42,13 @@ func collectArtifactsSection(cwd string, plug state.StartPanePluginSnapshot, art
 			Trailing:   trailing,
 			SearchText: art.Title,
 			Icon:       icons.LayoutGrid,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if cb.OpenPreviewArtifact != nil {
-					cb.OpenPreviewArtifact(ctx, snapSID, snapID)
+					cb.OpenPreviewArtifact(snapSID, snapID)
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(ctx, state.PanelTabKind("preview"))
+					cb.LaunchKind(state.PanelTabKind("preview"))
 				}
 			},
 		})
@@ -70,13 +68,13 @@ func collectArtifactsSection(cwd string, plug state.StartPanePluginSnapshot, art
 				Tooltip:    img.FullPath,
 				SearchText: img.Title + " " + img.FullPath,
 				Icon:       icons.FileImage,
-				OnClick: func(ctx *ui.Context) {
+				OnClick: func() {
 					if cb.OpenImagesLightbox != nil {
-						cb.OpenImagesLightbox(ctx, imgContents, i)
+						cb.OpenImagesLightbox(imgContents, i)
 						return
 					}
 					if cb.OpenFilePreview != nil {
-						cb.OpenFilePreview(ctx, img.FullPath)
+						cb.OpenFilePreview(img.FullPath)
 					}
 				},
 			})
@@ -113,14 +111,14 @@ func collectLinksSection(a *state.App, sid, cwd string, browserLinks []state.Sta
 			Tooltip:    target,
 			SearchText: title + " " + target,
 			Icon:       icons.Globe,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				shift := a != nil && a.Overlays.ShiftHeld
 				if cb.OpenURL != nil {
 					_ = cb.OpenURL(target, sid, shift)
 					return
 				}
 				if cb.OpenBrowserOmnibox != nil {
-					cb.OpenBrowserOmnibox(ctx, sid, cwd, target)
+					cb.OpenBrowserOmnibox(sid, cwd, target)
 				}
 			},
 		})
@@ -190,7 +188,7 @@ func collectModifiedFilesSection(a *state.App, sid, cwd string, editedPaths []st
 		addMod(ch.Path, tag, tone)
 	}
 
-	var onViewAll func(*ui.Context)
+	var onViewAll func()
 	if cb.CanOpenGitPanel && cb.OpenGitPanel != nil {
 		onViewAll = cb.OpenGitPanel
 	}
@@ -248,13 +246,13 @@ func collectUploadsSection(cwd string, images []llm.Content, files []string, cb 
 			Tooltip:    img.Path,
 			SearchText: title + " " + img.Path,
 			Icon:       icons.Image,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if cb.OpenImagesLightbox != nil {
-					cb.OpenImagesLightbox(ctx, images, i)
+					cb.OpenImagesLightbox(images, i)
 					return
 				}
 				if cb.OpenFilePreview != nil && strings.TrimSpace(img.Path) != "" {
-					cb.OpenFilePreview(ctx, img.Path)
+					cb.OpenFilePreview(img.Path)
 				}
 			},
 		})
@@ -297,9 +295,9 @@ func collectSkillsUsedSection(a *state.App, skillNames []string, cb CollectCallb
 			Tooltip:    meta.Description,
 			SearchText: name + " " + meta.Description + " " + skillPath,
 			Icon:       icons.FileText,
-			OnClick: func(ctx *ui.Context) {
+			OnClick: func() {
 				if skillPath != "" && cb.OpenFilePreview != nil {
-					cb.OpenFilePreview(ctx, skillPath)
+					cb.OpenFilePreview(skillPath)
 				}
 			},
 		})

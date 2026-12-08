@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
@@ -56,16 +57,18 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	}
 	msg := &state.ChatMessage{Id: 1, Done: false, ToolCalls: []*state.ToolCallEntry{pendingRead}}
 	v := &state.SessionView{Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0)
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(p.Shell).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, c, v, p)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
 		})
 	}, 720, 220)
 	// 等待入场淡入结束并落到扫光安静相位（Phase=0.25，全行稳定在 inkFaint）。
 	tt.Advance(400 * time.Millisecond)
-	delta := 0.25*anim.PlumeGlidePeriodMs - math.Mod(float64(tt.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+	delta := 0.25*anim.PlumeGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
 	if delta <= 0 {
 		delta += anim.PlumeGlidePeriodMs
 	}
@@ -113,6 +116,7 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	if minLuma > 165 {
 		t.Fatalf("pending 工具组标题被压暗（minLuma=%d，期望接近 inkFaint ~142 而非 50%% 透明 ~199）", minLuma)
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 // TestRunningRowContinuityAcrossStepsAndToolHold 对齐旧版 Electron：
@@ -122,17 +126,21 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	a := &state.App{}
 	m1 := &state.ChatMessage{Id: 10, Done: false}
 	v := &state.SessionView{Messages: []*state.ChatMessage{m1}, Cancel: func() {}}
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0)
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(p.Shell).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, c, v, p)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
 		})
 	}, 720, 220)
 
 	// 先持续思考 1.6s 攒稳实时速率，让 tok/s 出现。
 	for range 4 {
 		m1.Thinking += "分析代码结构与状态机迁移条件，准备读取目标文件。"
+		m1.SyncStream(true)
+		a.Signals.Notify(kit.DomainChat)
 		tt.Frame()
 		tt.Advance(450 * time.Millisecond)
 	}
@@ -151,9 +159,11 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 		Name:      "read",
 		Input:     readInput,
 		Pending:   false,
-		StartedAt: tt.Now(),
+		StartedAt: c.Now(),
 	}
 	m1.ToolCalls = []*state.ToolCallEntry{tc}
+	m1.SyncStream(true)
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 
 	const runningLabel = "正在查看 agent.go (250–319)"
@@ -175,10 +185,12 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 
 	// 工具完成并立即 OnStepStart 切到下一步 m2（新 m.id），验证跨步不重置 650ms 保持与 tok/s。
 	tc.Done = true
-	tc.FinishedAt = tt.Now()
+	tc.FinishedAt = c.Now()
 	m1.Done = true
+	m1.SyncStream(true)
 	m2 := &state.ChatMessage{Id: 11, Done: false}
 	v.Messages = append(v.Messages, m2)
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 
@@ -219,6 +231,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	if tt.HasText("tok/s") {
 		t.Fatalf("超过 2s TOOL_HOLD_MS 且未开口时 tok/s 应收起，画面上是 %q", tt.Texts())
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 // TestRunningParallelOrderAndReadLimitOnly 验证多工具并行固定种类顺序、startedAt 过滤与 read 仅传 limit。
@@ -315,15 +328,17 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	}
 	// 默认关闭 ShowThinking：本轮无顶层 ItemThinking 与 ItemReply，运行行仍必须排在工具胶囊下方。
 	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
-	p := kit.PlumePalette(true, ui.Hex("#339cff"), 0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(p.Shell).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, c, v, p)
+	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
 		})
 	}, 760, 260)
 	tt.SetLocale("zh-Hans")
 	for range 5 {
 		step2.Thinking += "继续分析渲染链路和状态机。"
+		step2.SyncStream(true)
+		a.Signals.Notify(kit.DomainChat)
 		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 	}

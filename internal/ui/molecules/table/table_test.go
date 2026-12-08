@@ -1,27 +1,42 @@
 package table
 
 import (
+	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 (Untracked): %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无效 Effect/Watch (StaticEffects): %v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("存在视图/绑定内非法信号写 (OwnedWrites): %v", ow)
+	}
+}
+
 func TestTableAndSectionComponents(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	clickedRow := -1
 	rows := [][2]string{{"plume-ui", "42"}, {"plugin-sdk", "18"}}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-			SectionBlock(c, p, "外观分组", func() {
-				SettingRow(c, p, "紧凑密度", "压缩列表行高", func() {
-					ui.Text(c, "开启").FontSize(12).TextColor(p.InkMuted)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+			SectionBlock(p, "外观分组", func() {
+				SettingRow(p, "紧凑密度", "压缩列表行高", func() {
+					ui.Text("开启").Style(s.FontSize(12), s.TextColor(p.InkMuted))
 				})
 			})
-			Table(c, p, TableSpec{
+			Table(p, TableSpec{
 				Key:      "demo-table",
 				Label:    "模块统计表",
 				RowCount: len(rows),
@@ -30,7 +45,7 @@ func TestTableAndSectionComponents(t *testing.T) {
 					{Title: "文件数", Width: 80, Align: AlignRight, Numeric: true},
 				},
 				RenderCell: func(row, col int) {
-					ui.Text(c, rows[row][col]).FontSize(13).TextColor(p.Ink).SingleLine()
+					ui.Text(rows[row][col]).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
 				},
 				OnRowClick: func(row int) { clickedRow = row },
 			})
@@ -49,19 +64,95 @@ func TestTableAndSectionComponents(t *testing.T) {
 	if clickedRow != 1 {
 		t.Fatalf("点击表格第二行应回调 row=1，实际 %d", clickedRow)
 	}
+	assertCleanReactive(t, tester)
+}
+
+func TestTableReactiveRowsAndHorizontalScrollThumb(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	rowsSig := ui.NewSignalFunc([][2]string{
+		{"alpha", "100"},
+		{"beta", "200"},
+	}, nil)
+	scrollSt := ui.NewScrollState()
+
+	var wrapEl ui.Element
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			wrapEl = Table(p, TableSpec{
+				Key:          "reactive-table",
+				Label:        "响应式宽表",
+				RowCountFunc: func() int { return len(rowsSig.Get()) },
+				EmptyText:    "暂无记录",
+				Compact:      true,
+				Reduced:      true,
+				Scroll:       scrollSt,
+				Columns: []TableColumn{
+					{Title: "名称", Width: 260},
+					{Title: "数值", Width: 260, Align: AlignRight, Numeric: true},
+				},
+				RenderCell: func(row, col int) {
+					cur := rowsSig.Peek()
+					if row < len(cur) {
+						ui.Text(cur[row][col]).Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true))
+					}
+				},
+			})
+		})
+	}, 320, 260)
+	tester.Frame()
+
+	if !tester.HasText("alpha") || !tester.HasText("beta") {
+		t.Fatalf("初始表格缺少数据行，实际=%q", tester.Texts())
+	}
+	if maxX := ui.Untrack(scrollSt.MaxX); maxX <= 10 {
+		t.Fatalf("宽表在 320px 视口下应存在横向溢出，实际 MaxX=%.1f", maxX)
+	}
+
+	// 悬停表格宿主后拖动底部横滚滑块，应推动 ScrollState.X 增长。
+	tblRect, ok := tester.Find("alpha")
+	if !ok {
+		t.Fatal("未找到首行单元格")
+	}
+	tester.MoveTo(ui.Point{X: tblRect.X + 10, Y: tblRect.Y + 4})
+	tester.Frame()
+
+	wrapRect := wrapEl.Bounds()
+	startPt := ui.Point{X: wrapRect.X + 20, Y: wrapRect.Y + wrapRect.H - 4}
+	endPt := ui.Point{X: startPt.X + 80, Y: startPt.Y}
+	tester.Press(startPt, 0)
+	tester.MoveTo(endPt)
+	tester.Release(endPt)
+	tester.Frame()
+	if gotX := ui.Untrack(scrollSt.X); gotX <= 10 {
+		t.Fatalf("拖拽 HorizontalScrollThumb 后 ScrollState.X 应正向滚动，实际 %.1f", gotX)
+	}
+
+	// 动态清空与重新填充行：验证 ui.Show 空态与 ui.For 增量更新。
+	rowsSig.Set(nil)
+	tester.Frame()
+	if !tester.HasText("暂无记录") || tester.HasText("alpha") {
+		t.Fatalf("清空数据后应切换至空态，实际=%q", tester.Texts())
+	}
+	rowsSig.Set([][2]string{{fmt.Sprintf("gamma-%d", 3), "300"}})
+	tester.Frame()
+	if !tester.HasText("gamma-3") || tester.HasText("暂无记录") {
+		t.Fatalf("重新填充数据后应展示新行，实际=%q", tester.Texts())
+	}
+	assertCleanReactive(t, tester)
 }
 
 func TestSettingRowWrapsOnNarrowWidthAndStaysSingleLineWide(t *testing.T) {
-	p := theme.Compute(true, ui.Hex("#339cff"), 0.5)
-	build := func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Padding(12).Children(func() {
-			SectionBlock(c, p, "清理旧会话", func() {
-				SettingRow(c, p, "按最后更新时间清理", "永久删除早于所选时间段的会话及其消息，操作不可撤销", func() {
-					ui.Row(c).Wrap().Gap(6).Children(func() {
+	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	build := func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			SectionBlock(p, "清理旧会话", func() {
+				SettingRow(p, "按最后更新时间清理", "永久删除早于所选时间段的会话及其消息，操作不可撤销", func() {
+					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 						for _, label := range []string{"清理 90 天前", "清理 30 天前", "清理 7 天前"} {
-							ui.ButtonBase(c).Height(28).Padding(0, 10).Label(label).Children(func() {
-								ui.Text(c, label).FontSize(12).TextColor(p.Ink).SingleLine()
+							ui.ButtonBase().Style(s.Height(28), s.Padding(0, 10)).Label(label).Children(func() {
+								ui.Text(label).Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true))
 							})
 						}
 					})
@@ -81,6 +172,7 @@ func TestSettingRowWrapsOnNarrowWidthAndStaysSingleLineWide(t *testing.T) {
 	if wideBtn.X < wideTitle.X+wideTitle.W-1 {
 		t.Fatalf("宽容器下按钮组应位于标题右侧同行：title=%+v btn=%+v", wideTitle, wideBtn)
 	}
+	assertCleanReactive(t, wide)
 
 	// 窄容器：左侧文案保留完整宽度（不被压成竖条），按钮组自动换到下一行且不出右边界。
 	narrow := ui.NewTester(build, 360, 360)
@@ -101,4 +193,5 @@ func TestSettingRowWrapsOnNarrowWidthAndStaysSingleLineWide(t *testing.T) {
 	if narrowBtn3.X+narrowBtn3.W > 360-12+1 {
 		t.Fatalf("窄容器下右侧按钮不得溢出卡片右边界：btn3=%+v", narrowBtn3)
 	}
+	assertCleanReactive(t, narrow)
 }

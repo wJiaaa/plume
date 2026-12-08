@@ -62,9 +62,9 @@ type PanelTabMeta struct {
 // 5. PanelTabContributor 向右侧工具面板贡献自定义标签页。
 type PanelTabContributor interface {
 	PanelSpecs(m locales.Messages) []PluginPanelSpec
-	BuildPanelBody(c *ui.Context, p theme.Palette, m locales.Messages, req PanelBodyReq)
+	BuildPanelBody(p theme.Palette, m locales.Messages, req PanelBodyReq)
 	CleanupPanelTab(tabID int, kind string)
-	PanelConsumesEscape(c *ui.Context, tabID int, kind string) bool
+	PanelConsumesEscape(tabID int, kind string) bool
 }
 
 // PanelTabMetaProvider 可由 PanelTabContributor 按需实现，按顶层标签页 ID 提供动态标题与未读圆点状态。
@@ -75,6 +75,6 @@ type PanelTabMetaProvider interface {
 // PanelTabCloseGuard 可由 PanelTabContributor 按需实现，拦截顶层面板标签页关闭（对齐 Electron PanelProps.onClose）。
 // InterceptClosePanelTab 返回 true 表示由插件接管（例如弹出关闭确认框并在确认后调用 confirmClose），返回 false 表示宿主立即关闭。
 type PanelTabCloseGuard interface {
-	InterceptClosePanelTab(c *ui.Context, tabID int, kind string, confirmClose func(c *ui.Context)) bool
-	BuildPanelTabOverlay(c *ui.Context, p theme.Palette, m locales.Messages)
+	InterceptClosePanelTab(tabID int, kind string, confirmClose func()) bool
+	BuildPanelTabOverlay(p theme.Palette, m locales.Messages)
 }

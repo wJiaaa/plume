@@ -17,7 +17,8 @@ const openTargetRevealID = "reveal"
 // BuildOpenInSection 构建「打开方式」分区快照：
 // 无论当前工作目录或目标列表是否为空，均保留分区元数据供右键「显示哪些内容」目录展示；
 // 当存在有效工作目录与打开目标时渲染分体行，左击立即打开目录，右击下拉箭头切换默认目标菜单。
-func BuildOpenInSection(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
+func BuildOpenInSection(p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
+	_ = p
 	snap := SectionSnapshot{
 		ID:    SectionOpenIn,
 		Place: PlaceHead,
@@ -35,8 +36,8 @@ func BuildOpenInSection(c *ui.Context, p theme.Palette, m locales.Messages, st *
 	targetID := cur.ID
 
 	snap.HasContent = true
-	snap.Render = func(c *ui.Context, p theme.Palette) {
-		table.EnvironmentSplitRow(c, p, table.EnvironmentSplitRowSpec{
+	snap.Render = func(p theme.Palette) {
+		table.EnvironmentSplitRow(p, table.EnvironmentSplitRowSpec{
 			Key:        "env-open-in",
 			Icon:       iconSVG,
 			IconBitmap: iconBmp,
@@ -44,8 +45,11 @@ func BuildOpenInSection(c *ui.Context, p theme.Palette, m locales.Messages, st *
 			Tip:        cwd,
 			AriaLabel:  m.EnvSectionOpenIn(),
 			MenuLabel:  m.EnvSectionOpenIn(),
-			Open:       st.OpenInMenu,
-			Anchor:     &st.OpenInAnchor,
+			OpenFunc: func() bool {
+				_ = st.Version()
+				return st.OpenInMenu
+			},
+			Anchor: &st.OpenInAnchor,
 			OnClick: func() {
 				if host.OnOpenProject != nil {
 					host.OnOpenProject(targetID, cwd)
@@ -55,6 +59,7 @@ func BuildOpenInSection(c *ui.Context, p theme.Palette, m locales.Messages, st *
 				wasOpen := st.OpenInMenu
 				st.CloseMenus()
 				st.OpenInMenu = !wasOpen
+				st.Touch()
 			},
 		})
 	}

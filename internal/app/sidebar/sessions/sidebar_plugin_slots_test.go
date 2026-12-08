@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -45,7 +46,7 @@ func (p *stubSidebarPlugin) ActiveSessionID() string {
 	return ""
 }
 func (p *stubSidebarPlugin) VisibleSessionIDs() []string { return append([]string(nil), p.stageVis...) }
-func (p *stubSidebarPlugin) BuildStageBody(*ui.Context, theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubSidebarPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
 func (p *stubSidebarPlugin) SessionBadges(stateplugins.SidebarSessionReq, theme.Palette, locales.Messages) []stateplugins.SidebarBadge {
@@ -59,7 +60,7 @@ func (p *stubSidebarPlugin) SessionMenuItems(req stateplugins.SidebarSessionReq,
 			Placement: stateplugins.SidebarMenuMain,
 			Icon:      icons.Sparkles,
 			Title:     "插件主菜单动作",
-			OnClick:   func(*ui.Context) { p.mainHit++ },
+			OnClick:   func() { p.mainHit++ },
 		},
 	}
 	if !req.InTitleBar {
@@ -68,12 +69,12 @@ func (p *stubSidebarPlugin) SessionMenuItems(req stateplugins.SidebarSessionReq,
 			Placement: stateplugins.SidebarMenuOpenIn,
 			Icon:      icons.Box,
 			Title:     "分屏",
-			OnClick:   func(*ui.Context) { p.openInHit++ },
+			OnClick:   func() { p.openInHit++ },
 		})
 	}
 	return items
 }
-func (p *stubSidebarPlugin) InterceptSessionClick(*ui.Context, string, ui.Modifiers) bool {
+func (p *stubSidebarPlugin) InterceptSessionClick(string, ui.Modifiers) bool {
 	return false
 }
 func (p *stubSidebarPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
@@ -146,18 +147,20 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			ui.Box(c.Key("title-anchor")).Size(28, 28).Bind(&a.ChatTitleMenuHandle)
-			ui.Box(c.Key("row-anchor")).Size(28, 28).Bind(&a.SessionMenuAnchorHandle)
-			BuildSessionMenu(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Key("title-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.ChatTitleMenuHandle)
+			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.SessionMenuAnchorHandle)
+			BuildSessionMenu(a, h, p)
 		})
 	}, 960, 640)
 	tester.SetLocale("zh-Hans")
+	tester.Frame()
 
 	// 1. 侧栏上下文菜单（InTitleBar == false）：主菜单与「打开方式」子菜单均注入插件项。
 	OpenSessionMenuAtAnchor(a, "s1", "row-1")
 	a.SessionList.Menu.OpenInSubmenu = true
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if len(stub.menuReqs) == 0 || stub.menuReqs[len(stub.menuReqs)-1].InTitleBar {
 		t.Fatalf("侧栏菜单应传 InTitleBar=false，实际 %+v", stub.menuReqs)
@@ -177,6 +180,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 	stub.menuReqs = nil
 	OpenSessionMenuBelowAnchor(a, "s1")
 	a.SessionList.Menu.OpenInSubmenu = true
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if len(stub.menuReqs) == 0 || !stub.menuReqs[len(stub.menuReqs)-1].InTitleBar {
 		t.Fatalf("标题栏菜单应传 InTitleBar=true，实际 %+v", stub.menuReqs)
@@ -184,6 +188,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 	if tester.HasText("分屏") {
 		t.Fatalf("标题栏菜单中应根据 InTitleBar=true 隐藏分屏项，实际文本：%q", tester.Texts())
 	}
+	assertCleanSessionSignals(t, tester)
 }
 
 func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {

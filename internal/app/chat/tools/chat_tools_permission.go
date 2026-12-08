@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -21,7 +22,6 @@ import (
 func permissionModeLabel(mode agent.PermissionMode) string {
 	return PermissionModeLabelFor(locales.In(i18n.Locale()), mode)
 }
-
 func PermissionModeLabelFor(m locales.Messages, mode agent.PermissionMode) string {
 	switch agent.NormalizePermissionMode(mode) {
 	case agent.PermissionAsk:
@@ -32,11 +32,9 @@ func PermissionModeLabelFor(m locales.Messages, mode agent.PermissionMode) strin
 		return m.SettingsPermissionAuto()
 	}
 }
-
 func permissionModeDesc(mode agent.PermissionMode) string {
 	return permissionModeDescFor(locales.In(i18n.Locale()), mode)
 }
-
 func permissionModeDescFor(m locales.Messages, mode agent.PermissionMode) string {
 	switch agent.NormalizePermissionMode(mode) {
 	case agent.PermissionAsk:
@@ -47,7 +45,6 @@ func permissionModeDescFor(m locales.Messages, mode agent.PermissionMode) string
 		return m.PermAutoDetail()
 	}
 }
-
 func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
 	switch agent.NormalizePermissionMode(mode) {
 	case agent.PermissionAsk:
@@ -60,64 +57,89 @@ func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
 }
 
 // buildPermissionTriggerFor 为指定 ChatPane 渲染按会话工作区生效的权限切换触发器（对齐 PermissionChip）。
-func (a *view) buildPermissionTriggerFor(c *ui.Context, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
-	m := locales.In(c.Locale())
-	sid := paneSessionID(a.App, cp)
-	eff, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(sid))
-	label := PermissionModeLabelFor(m, eff)
-	tip := label
-	icon := icons.Shield
-	if eff == agent.PermissionFull {
-		icon = icons.ShieldAlert
+func (a *view) buildPermissionTriggerFor(p theme.Palette, iconOnly bool, cp *state.ChatPane) {
+	m := locales.In(ui.Current().Locale())
+	reduced, hoveredSig := a.ReduceMotion() || p.Reduced, ui.NewSignal(false)
+	type permSnap struct {
+		eff                 agent.PermissionMode
+		tightened, menuOpen bool
 	}
-	if tightened {
-		icon = icons.FolderLock
-		tip = m.PermRestrictedTooltip(label)
-	}
-	btn := ui.ButtonBase(paneKey(cp, c, "composer-perm-btn")).Radius(p.RBtn).
-		Cursor(ui.CursorPointer).
-		Label(m.PermTriggerLabel(label)).Tooltip(tip)
-	if cp != nil {
-		btn.Bind(&cp.PermBtnHandle)
-	}
-	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		btn.Bind(&a.Overlays.PermBtnHandle)
+	snapMemo := ui.NewMemo(func() permSnap {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainChat)
+		eff, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(paneSessionID(a.App, cp)))
+		menuOpen := a.Overlays.PermMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+		return permSnap{eff: eff, tightened: tightened, menuOpen: menuOpen}
+	})
+
+	attrs := []s.Attr{
+		s.Radius(p.RBtn), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating),
+		s.Dynamic(func() s.Attr {
+			sn := snapMemo.Get()
+			if sn.menuOpen || hoveredSig.Get() {
+				if sn.eff == agent.PermissionFull {
+					return s.Background(p.Danger.Alpha(0.10))
+				}
+				return s.Background(p.CardHover)
+			}
+			return s.Background(s.Transparent)
+		}),
 	}
 	if iconOnly {
-		btn.Size(28, 28).Center()
+		attrs = append(attrs, s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center))
 	} else {
-		btn.Height(28).Padding(0, 7).Gap(4).AlignItems(ui.Center)
+		attrs = append(attrs, s.Height(28), s.Padding(0, 7), s.Gap(4), s.Align(s.Center))
 	}
-	p.Hover(btn)
-	menuOpenHere := a.Overlays.PermMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
-	iconFg := p.Icon
-	fg := p.InkMuted
-	if menuOpenHere || btn.Hovered() {
-		iconFg, fg = p.Ink, p.Ink
-	}
-	if eff == agent.PermissionFull {
-		iconFg, fg = p.Danger, p.Danger
-		if menuOpenHere || btn.Hovered() {
-			btn.Background(p.Danger.Alpha(0.10))
-		}
-	} else if menuOpenHere || btn.Hovered() {
-		btn.Background(p.CardHover)
-	}
-	reduced := a.ReduceMotion(c)
-	activeHover := menuOpenHere || btn.Hovered()
-	btn.Children(func() {
-		kit.AnimatedIcon(c, paneScopedKey(cp, "composer-perm-ico"), icon, 14, iconFg, activeHover, reduced)
-		if !iconOnly {
-			ui.Text(c, label).FontSize(theme.FontControl).TextColor(fg).SingleLine()
-			chevronCol := p.IconMuted
-			if eff == agent.PermissionFull {
-				chevronCol = p.Danger
+
+	btn := ui.ButtonBase().Key(paneScopedKey(cp, "composer-perm-btn")).Style(attrs...).
+		Label(func() string { return m.PermTriggerLabel(PermissionModeLabelFor(m, snapMemo.Get().eff)) }).
+		Tooltip(func() string {
+			sn := snapMemo.Get()
+			lbl := PermissionModeLabelFor(m, sn.eff)
+			if sn.tightened {
+				return m.PermRestrictedTooltip(lbl)
 			}
-			kit.AnimatedIcon(c, paneScopedKey(cp, "composer-perm-chev"), icons.ChevronDown, 12, chevronCol, activeHover, reduced)
-		}
+			return lbl
+		}).OnHover(hoveredSig.Set)
+	if cp != nil {
+		cp.PermBtnHandle = btn
+	}
+	if cp == nil || a.IsLegacyPrimaryPane(cp) {
+		a.Overlays.PermBtnHandle = btn
+	}
+
+	activeHover := ui.NewMemo(func() bool { return snapMemo.Get().menuOpen || hoveredSig.Get() })
+	btn.Children(func() {
+		ui.Dynamic(func() {
+			sn := snapMemo.Get()
+			icon := icons.Shield
+			if sn.eff == agent.PermissionFull {
+				icon = icons.ShieldAlert
+			}
+			if sn.tightened {
+				icon = icons.FolderLock
+			}
+			iconFg, fg := p.Icon, p.InkMuted
+			if activeHover.Get() {
+				iconFg, fg = p.Ink, p.Ink
+			}
+			if sn.eff == agent.PermissionFull {
+				iconFg, fg = p.Danger, p.Danger
+			}
+			kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, iconFg, activeHover, reduced)
+			if !iconOnly {
+				ui.Text(PermissionModeLabelFor(m, sn.eff)).Style(s.FontSize(theme.FontControl), s.TextColor(fg), s.SingleLine(true))
+				chevronCol := p.IconMuted
+				if sn.eff == agent.PermissionFull {
+					chevronCol = p.Danger
+				}
+				kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-chev"), icons.ChevronDown, 12, chevronCol, activeHover, reduced)
+			}
+		})
 	})
 	btn.OnClick(func() {
-		open := !menuOpenHere
+		open := !snapMemo.Peek().menuOpen
 		a.CloseTransientPopovers()
 		a.Overlays.PermMenuOpen = open
 		if open {
@@ -125,138 +147,117 @@ func (a *view) buildPermissionTriggerFor(c *ui.Context, p theme.Palette, iconOnl
 		} else {
 			a.ClearAnchorPane()
 		}
+		a.Signals.Notify(kit.DomainOverlays)
 	})
 }
 
 // buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单，按来源窗格锚定列宽与按钮句柄。
-func (a *view) buildPermissionMenu(c *ui.Context, p theme.Palette) {
-	if !a.Overlays.PermMenuOpen {
-		return
-	}
-	m := locales.In(c.Locale())
-	sid := state.AnchorSessionID(a.App)
-	eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
-	globalMode := a.Prefs.ResolvedPermissionMode()
-	opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
-	rowRadius := kit.PopoverRowRadius(p)
-	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.PermBtnHandle }, a.Overlays.PermBtnHandle)
-	anchorPaneID := a.Overlays.AnchorPaneID
+func (a *view) buildPermissionMenu(p theme.Palette) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.PermMenuOpen
+	}, func() {
+		m := locales.In(ui.Current().Locale())
+		sid := state.AnchorSessionID(a.App)
+		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
+		globalMode := a.Prefs.ResolvedPermissionMode()
+		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle }, a.Overlays.PermBtnHandle)
+		anchorPaneID := a.Overlays.AnchorPaneID
 
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          "permission-menu",
-		AnchorHandle: anchorBtn,
-		ColumnHandle: state.AnchorPaneHandle(a.App),
-		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignEnd,
-		Width:        kit.PopoverWidthWide,
-		Role:         ui.RoleMenu,
-		Label:        m.PermMenuLabel(),
-		OnClose: func() {
-			a.Overlays.PermMenuOpen = false
-			a.ClearAnchorPane()
-		},
-		Body: func(_ ui.Element) {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				kit.PopoverMenuSectionLabel(c, "", m.PermSectionTitle(), 4, p)
-				if tightened {
-					ui.Row(c).FillWidth().Padding(6, 10).Gap(6).Radius(rowRadius).Background(p.Card).AlignItems(ui.Start).Children(func() {
-						ui.Icon(c, icons.FolderLock).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
-						ui.Text(c, m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))).
-							FontSize(12).LineHeight(1.4).TextColor(p.InkMuted).Grow(1).MinWidth(0)
-					})
-				}
-				for _, opt := range opts {
-					mode := opt
-					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-						Key:               "perm-opt-" + string(mode),
-						Icon:              permissionMenuIcon(mode),
-						IconSize:          14,
-						IconSlotWidth:     -1,
-						Title:             PermissionModeLabelFor(m, mode),
-						Subtitle:          permissionModeDescFor(m, mode),
-						MultilineSubtitle: true,
-						TitleSize:         13.5,
-						Selected:          mode == globalMode,
-						Danger:            mode == agent.PermissionFull,
-						OnClick: func() {
-							a.Overlays.PermMenuOpen = false
-							a.ClearAnchorPane()
-							if mode == agent.PermissionFull {
-								a.SetConfirmTarget(anchorPaneID, sid)
-							}
-							a.requestPermissionModeChange(mode)
-						},
-					})
-				}
-				if len(warnings) > 0 {
-					ui.Column(c).FillWidth().Padding(6, 10, 4, 10).Gap(2).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-						ui.Text(c, warnings[0]).FontSize(11.5).TextColor(p.Warning)
-					})
-				}
-			})
-		},
+		kit.Popover(p, kit.PopoverSpec{
+			Key: "permission-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
+			Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide,
+			Role: ui.RoleMenu, Label: m.PermMenuLabel(),
+			OnClose: func() {
+				a.Overlays.PermMenuOpen = false
+				a.ClearAnchorPane()
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			Body: func(_ ui.Element) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					kit.PopoverMenuSectionLabel("", m.PermSectionTitle(), 4, p)
+					if tightened {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Radius(kit.PopoverRowRadius(p)), s.Background(p.Card), s.Align(s.Start)).Children(func() {
+							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(p.InkMuted), s.NoShrink(true))
+							ui.Text(m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
+						})
+					}
+					for _, opt := range opts {
+						mode := opt
+						kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+							Key: "perm-opt-" + string(mode), Icon: permissionMenuIcon(mode), IconSize: 14, IconSlotWidth: -1,
+							Title: PermissionModeLabelFor(m, mode), Subtitle: permissionModeDescFor(m, mode), MultilineSubtitle: true,
+							TitleSize: 13.5, Selected: mode == globalMode, Danger: mode == agent.PermissionFull,
+							OnClick: func() {
+								a.Overlays.PermMenuOpen = false
+								a.ClearAnchorPane()
+								if mode == agent.PermissionFull {
+									a.SetConfirmTarget(anchorPaneID, sid)
+								}
+								a.requestPermissionModeChange(mode)
+								a.Signals.Notify(kit.DomainOverlays)
+							},
+						})
+					}
+					if len(warnings) > 0 {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10, 4, 10), s.Gap(2), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft)).Children(func() {
+							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(p.Warning))
+						})
+					}
+				})
+			},
+		})
 	})
 }
 
 // buildFullAccessConfirmDialog 对齐旧 Plume PermissionPicker.tsx 的「开启完全访问？」确认框（480px、bg-card 三项说明）。
-func (a *view) buildFullAccessConfirmDialog(c *ui.Context, p theme.Palette) {
-	if !a.Overlays.FullAccessConfirm {
-		return
-	}
-	m := locales.In(c.Locale())
-	kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
-		BackdropKey: "fullaccess-backdrop",
-		DialogKey:   "fullaccess-dialog",
-		Width:       480,
-		MinWidth:    320,
-		EstHeight:   340,
-		Icon:        icons.TriangleAlert,
-		IconSize:    17,
-		IconColor:   p.Danger,
-		Title:       m.PermFullConfirmTitle(),
-		TitleSize:   15,
-		Detail:      m.PermFullConfirmDetail(),
-		DetailSize:  13.5,
-		Body: func() {
-			scopeRow := func(ic *ui.SVG, icCol ui.Color, title, detail string) {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
-						ui.Icon(c, ic).Size(20, 20).TextColor(icCol)
+func (a *view) buildFullAccessConfirmDialog(p theme.Palette) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.FullAccessConfirm
+	}, func() {
+		m := locales.In(ui.Current().Locale())
+		kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+			BackdropKey: "fullaccess-backdrop", DialogKey: "fullaccess-dialog",
+			Width: 480, MinWidth: 320, EstHeight: 340, Icon: icons.TriangleAlert, IconSize: 17, IconColor: p.Danger,
+			Title: m.PermFullConfirmTitle(), TitleSize: 15, Detail: m.PermFullConfirmDetail(), DetailSize: 13.5,
+			Body: func() {
+				scopeRow := func(ic *ui.SVG, icCol s.Color, title, detail string) {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
+						ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() { ui.Icon(ic).Style(s.Width(20), s.Height(20), s.TextColor(icCol)) })
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(p.Ink))
+							ui.Text(detail).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(p.InkFaint))
+						})
 					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
-						ui.Text(c, detail).FontSize(12).LineHeight(1.45).TextColor(p.InkFaint)
-					})
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 16), s.Radius(p.RCard), s.Background(p.Card)).Children(func() {
+					scopeRow(icons.Folder, p.Accent, m.PermFullScopeFilesTitle(), m.PermFullScopeFilesDetail())
+					scopeRow(icons.Terminal, p.InkMuted, m.PermFullScopeTerminalTitle(), m.PermFullScopeTerminalDetail())
+					scopeRow(icons.Globe, p.Accent, m.PermFullScopeNetworkTitle(), m.PermFullScopeNetworkDetail())
 				})
-			}
-			ui.Column(c).FillWidth().Gap(12).Padding(14, 16).Radius(p.RCard).Background(p.Card).Children(func() {
-				scopeRow(icons.Folder, p.Accent, m.PermFullScopeFilesTitle(), m.PermFullScopeFilesDetail())
-				scopeRow(icons.Terminal, p.InkMuted, m.PermFullScopeTerminalTitle(), m.PermFullScopeTerminalDetail())
-				scopeRow(icons.Globe, p.Accent, m.PermFullScopeNetworkTitle(), m.PermFullScopeNetworkDetail())
-			})
-			ui.Text(c, m.PermFullConfirmWarning()).FontSize(12).LineHeight(1.45).TextColor(p.InkFaint)
-		},
-		CancelKey:    "fullaccess-cancel",
-		ConfirmKey:   "fullaccess-ok",
-		ConfirmLabel: m.PermFullConfirmButton(),
-		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel: func() {
-			a.Overlays.FullAccessConfirm = false
-			a.ClearConfirmTarget()
-		},
-		OnConfirm: a.confirmEnableFullAccess,
+				ui.Text(m.PermFullConfirmWarning()).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(p.InkFaint))
+			},
+			CancelKey: "fullaccess-cancel", ConfirmKey: "fullaccess-ok",
+			ConfirmLabel: m.PermFullConfirmButton(), ConfirmTone: kit.DialogToneDanger,
+			OnCancel: func() {
+				a.Overlays.FullAccessConfirm = false
+				a.ClearConfirmTarget()
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: a.confirmEnableFullAccess,
+		})
 	})
 }
 
 func permissionModeRank(mode agent.PermissionMode) int {
-	switch agent.NormalizePermissionMode(mode) {
-	case agent.PermissionFull:
+	if m := agent.NormalizePermissionMode(mode); m == agent.PermissionFull {
 		return 2
-	case agent.PermissionAuto:
+	} else if m == agent.PermissionAuto {
 		return 1
-	default:
-		return 0
 	}
+	return 0
 }
 
 func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
@@ -271,6 +272,7 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 	}
 	if mode == agent.PermissionFull {
 		a.Overlays.FullAccessConfirm = true
+		a.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	a.Prefs.PermissionMode = string(mode)
@@ -278,6 +280,7 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 	if cwd := a.CurrentSessionCWD(); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) confirmEnableFullAccess() {
@@ -288,6 +291,7 @@ func (a *view) confirmEnableFullAccess() {
 	a.Overlays.FullAccessConfirm = false
 	a.ClearConfirmTarget()
 	if a.IsStewardActiveNow() {
+		a.Signals.Notify(kit.DomainOverlays)
 		a.PushToast(ui.Toast{Title: "远程代管期间禁止启用完全访问权限", Type: "warning"})
 		return
 	}
@@ -296,6 +300,7 @@ func (a *view) confirmEnableFullAccess() {
 	if cwd := a.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	a.PushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
 }
 
@@ -340,7 +345,7 @@ func formatAskActionLabel(raw string) string {
 }
 
 // buildAskActionURLRow 在 ask_user 卡片中渲染受控 https:// 外部链接条（展示可信域名 + 次级打开按钮），非法链接一律不渲染。
-func buildAskActionURLRow(c *ui.Context, cp *state.ChatPane, a *view, pa *state.PendingApproval, p theme.Palette) {
+func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval, p theme.Palette) {
 	if pa == nil || pa.AskPayload == nil {
 		return
 	}
@@ -349,25 +354,19 @@ func buildAskActionURLRow(c *ui.Context, cp *state.ChatPane, a *view, pa *state.
 	if !ok {
 		return
 	}
-	reqID := pa.Req.ID
-	label := formatAskActionLabel(pa.AskPayload.ActionLabel)
-	ui.Row(paneKey(cp, c, "ask-action-row-"+reqID)).FillWidth().Margin(10, 0, 0, 0).
-		Padding(8, 12).Gap(10).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).
-		AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Globe).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, displayHost).FontSize(12.5).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+	reqID, label := pa.Req.ID, formatAskActionLabel(pa.AskPayload.ActionLabel)
+	ui.Row().Key(paneScopedKey(cp, "ask-action-row-"+reqID)).Style(
+		s.Width(s.Fill), s.Margin(10, 0, 0, 0), s.Padding(8, 12), s.Gap(10),
+		s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+	).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Icon(icons.Globe).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
+			ui.Text(displayHost).Style(s.FontSize(12.5), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
-		kit.ActionButton(c, p, kit.ActionButtonSpec{
-			Key:        paneScopedKey(cp, "ask-action-btn-"+reqID),
-			Label:      label,
-			Tooltip:    displayHost,
-			Icon:       icons.ExternalLink,
-			IconSize:   13,
-			Tone:       kit.ActionToneSecondary,
-			Size:       kit.ActionSizeMD,
-			FontWeight: 500,
-			Disabled:   pa.Answering,
+		kit.ActionButton(p, kit.ActionButtonSpec{
+			Key: paneScopedKey(cp, "ask-action-btn-"+reqID), Label: label, Tooltip: displayHost,
+			Icon: icons.ExternalLink, IconSize: 13, Tone: kit.ActionToneSecondary, Size: kit.ActionSizeMD,
+			FontWeight: 500, Disabled: pa.Answering,
 			OnClick: func() {
 				if a == nil || a.App == nil {
 					return

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -28,24 +29,24 @@ func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 func (*Plugin) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool { return false }
 
 // BuildDeliveryRow 无操作（MatchDeliveryRow 恒为 false）。
-func (*Plugin) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
+func (*Plugin) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
 }
 
 // BuildToolCard 根据工具名分发渲染 SpawnCard 或 HandOffCard。
-func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	if c == nil || !p.enabled.Load() {
+func (p *Plugin) BuildToolCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
+	if !p.enabled.Load() {
 		return
 	}
-	txt := stringsFor(c, m)
+	txt := stringsFor(m)
 	switch req.ToolName {
 	case domain.ToolSpawnSession:
-		p.buildSpawnCard(c, pal, m, txt, req)
+		p.buildSpawnCard(pal, m, txt, req)
 	case domain.ToolHandOffToSession:
-		p.buildHandOffCard(c, pal, txt, req)
+		p.buildHandOffCard(pal, txt, req)
 	}
 }
 
-func (p *Plugin) buildSpawnCard(c *ui.Context, pal theme.Palette, m locales.Messages, txt uiStrings, req stateplugins.ToolCardReq) {
+func (p *Plugin) buildSpawnCard(pal theme.Palette, m locales.Messages, txt uiStrings, req stateplugins.ToolCardReq) {
 	if req.Done && req.IsError {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
@@ -60,79 +61,86 @@ func (p *Plugin) buildSpawnCard(c *ui.Context, pal theme.Palette, m locales.Mess
 
 	if !req.Done || req.Pending {
 		title := domain.ExtractStreamedTitle(req.Input, req.Partial)
-		p.buildWritingSpawnRow(c, pal, txt, cardKey, title)
+		p.buildWritingSpawnRow(pal, txt, cardKey, title)
 		return
 	}
 
-	var curSum session.Summary
-	var allSums []session.Summary
-	if p.app != nil {
-		allSums = p.app.Sessions
-		if found, ok := p.app.FindSession(req.SessionID); ok {
-			curSum = found
+	revSig := p.mountUISignal()
+	ui.DynamicOn(revSig.Get, func(uint64) {
+		if !p.enabled.Load() {
+			return
+		}
+		var curSum session.Summary
+		var allSums []session.Summary
+		if p.app != nil {
+			allSums = p.app.Sessions
+			if found, ok := p.app.FindSession(req.SessionID); ok {
+				curSum = found
+			} else {
+				curSum.ID = req.SessionID
+			}
 		} else {
 			curSum.ID = req.SessionID
 		}
-	} else {
-		curSum.ID = req.SessionID
-	}
 
-	var rawPropID string
-	if len(req.Details) > 0 {
-		var det struct {
-			ProposalID string `json:"proposalId"`
-		}
-		if json.Unmarshal(req.Details, &det) == nil {
-			rawPropID = strings.TrimSpace(det.ProposalID)
-		}
-	}
-	withdrawn := p.collectWithdrawnIDs(req.SessionID, req.CallID, rawPropID)
-	prop := domain.ResolveProposalStateWithWithdrawn(curSum, req.CallID, req.Input, req.Details, allSums, withdrawn, p.svc.Dismissed(), p.svc.Now())
-	if prop.Status == domain.ProposalPending || prop.Status == domain.ProposalOfferAccepted {
-		if sid := p.svc.StartedSessionForProposal(prop.ToolCallID); sid != "" {
-			prop.StartedSessionID = sid
-			prop.Status = domain.ProposalStarted
-		} else if sid := p.svc.StartedSessionForProposal(prop.ID); sid != "" {
-			prop.StartedSessionID = sid
-			prop.Status = domain.ProposalStarted
-		}
-	}
-
-	title := strings.TrimSpace(prop.Title)
-	if title == "" {
-		title = txt.cardWritingPrefix
-	}
-
-	switch prop.Status {
-	case domain.ProposalStarted:
-		p.buildStartedFlowRow(c, pal, txt, cardKey, txt.cardStartedPrefix, title, prop.StartedSessionID)
-	case domain.ProposalOfferAccepted:
-		p.buildNotedFlowRow(c, pal, cardKey, txt.offerOfferedPrefix, title, txt.offerChoiceNew)
-	case domain.ProposalOfferDeclined:
-		p.buildNotedFlowRow(c, pal, cardKey, txt.offerOfferedPrefix, title, txt.offerChoiceHere)
-	case domain.ProposalInherited:
-		p.buildNotedFlowRow(c, pal, cardKey, txt.cardNotedPrefix, title, txt.cardInheritedNote)
-	case domain.ProposalWithdrawn:
-		p.buildNotedFlowRow(c, pal, cardKey, txt.cardNotedPrefix, title, txt.cardWithdrawnBadge)
-	case domain.ProposalDismissed:
-		p.buildNotedFlowRow(c, pal, cardKey, txt.cardNotedPrefix, title, txt.cardDismissedBadge)
-	case domain.ProposalExpired:
-		p.buildNotedFlowRow(c, pal, cardKey, txt.cardNotedPrefix, title, txt.cardExpiredBadge)
-	default:
-		if len(req.Details) == 0 && prop.Initiation != domain.InitiationOwnInitiative {
-			if req.BuildFallback != nil {
-				req.BuildFallback()
+		var rawPropID string
+		if len(req.Details) > 0 {
+			var det struct {
+				ProposalID string `json:"proposalId"`
 			}
-			return
+			if json.Unmarshal(req.Details, &det) == nil {
+				rawPropID = strings.TrimSpace(det.ProposalID)
+			}
 		}
-		p.buildPendingSpawnCard(c, pal, m, txt, cardKey, req.SessionID, prop)
-	}
+		withdrawn := p.collectWithdrawnIDs(req.SessionID, req.CallID, rawPropID)
+		prop := domain.ResolveProposalStateWithWithdrawn(curSum, req.CallID, req.Input, req.Details, allSums, withdrawn, p.svc.Dismissed(), p.svc.Now())
+		if prop.Status == domain.ProposalPending || prop.Status == domain.ProposalOfferAccepted {
+			if sid := p.svc.StartedSessionForProposal(prop.ToolCallID); sid != "" {
+				prop.StartedSessionID = sid
+				prop.Status = domain.ProposalStarted
+			} else if sid := p.svc.StartedSessionForProposal(prop.ID); sid != "" {
+				prop.StartedSessionID = sid
+				prop.Status = domain.ProposalStarted
+			}
+		}
+
+		title := strings.TrimSpace(prop.Title)
+		if title == "" {
+			title = txt.cardWritingPrefix
+		}
+
+		switch prop.Status {
+		case domain.ProposalStarted:
+			p.buildStartedFlowRow(pal, txt, cardKey, txt.cardStartedPrefix, title, prop.StartedSessionID)
+		case domain.ProposalOfferAccepted:
+			p.buildNotedFlowRow(pal, cardKey, txt.offerOfferedPrefix, title, txt.offerChoiceNew)
+		case domain.ProposalOfferDeclined:
+			p.buildNotedFlowRow(pal, cardKey, txt.offerOfferedPrefix, title, txt.offerChoiceHere)
+		case domain.ProposalInherited:
+			p.buildNotedFlowRow(pal, cardKey, txt.cardNotedPrefix, title, txt.cardInheritedNote)
+		case domain.ProposalWithdrawn:
+			p.buildNotedFlowRow(pal, cardKey, txt.cardNotedPrefix, title, txt.cardWithdrawnBadge)
+		case domain.ProposalDismissed:
+			p.buildNotedFlowRow(pal, cardKey, txt.cardNotedPrefix, title, txt.cardDismissedBadge)
+		case domain.ProposalExpired:
+			p.buildNotedFlowRow(pal, cardKey, txt.cardNotedPrefix, title, txt.cardExpiredBadge)
+		default:
+			if len(req.Details) == 0 && prop.Initiation != domain.InitiationOwnInitiative {
+				if req.BuildFallback != nil {
+					req.BuildFallback()
+				}
+				return
+			}
+			p.buildPendingSpawnCard(pal, m, txt, cardKey, req.SessionID, prop)
+		}
+	})
 }
 
 // buildPendingSpawnCard 对齐 Electron proposal.frame + plume-spawn-card：最大 420px 宽、30% 卡底、右上角收起 X 与底部单排动作。
-func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, m locales.Messages, txt uiStrings, cardKey, sessionID string, prop domain.Proposal) {
+func (p *Plugin) buildPendingSpawnCard(pal theme.Palette, m locales.Messages, txt uiStrings, cardKey, sessionID string, prop domain.Proposal) {
 	draft := p.ensureCardDraft(sessionID+":"+prop.ToolCallID, prop.UseWorktree)
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
+	draftRev := draft.ensureRev()
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
 	showWT := p.canShowWorktreeOption(sessionID)
 	if !showWT {
 		draft.useWorktree = false
@@ -144,115 +152,136 @@ func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, m local
 	}
 	desc := strings.TrimSpace(prop.Summary)
 
-	ui.Box(c.Key(cardKey)).FillWidth().MaxWidth(420).Radius(pal.RCard).
-		Background(pal.Card.Alpha(0.30)).Border(1, pal.Line).Padding(10, 12).Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
+	ui.Box().Key(cardKey).Style(
+		s.Width(s.Fill), s.MaxWidth(420), s.Radius(pal.RCard),
+		s.Background(pal.Card.Alpha(0.30)), s.BorderWidth(1), s.BorderColor(pal.Line),
+		s.Padding(10, 12),
+	).Children(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			// 1. 头部：SquarePen 图标 + 标题（右侧让出 24px 给右上角收起图标按钮）。
-			ui.Row(c).FillWidth().Padding(0, 24, 0, 0).AlignItems(ui.Start).Gap(6).Children(func() {
-				ui.Icon(c, icons.SquarePen).Size(14, 14).Margin(3, 0, 0, 0).TextColor(pal.InkMuted).Shrink(0)
-				ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-					TextColor(pal.Ink).Grow(1).MinWidth(0)
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 24, 0, 0), s.Align(s.Start), s.Gap(6)).Children(func() {
+				ui.Icon(icons.SquarePen).Style(s.Width(14), s.Height(14), s.Margin(3, 0, 0, 0), s.TextColor(pal.InkMuted), s.NoShrink(true))
+				ui.Text(title).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+					s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+				)
 			})
 
 			// 2. 说明文字（至多三行）。
 			if desc != "" {
-				ui.Text(c, desc).Margin(2, 0, 0, 0).FontSize(theme.FontCaption).LineHeight(1.45).
-					TextColor(pal.InkMuted).MaxLines(3)
+				ui.Text(desc).Style(
+					s.Margin(2, 0, 0, 0), s.FontSize(theme.FontCaption), s.LineHeight(1.45),
+					s.TextColor(pal.InkMuted), s.MaxLines(3),
+				)
 			}
 
 			// 3. 内联启动错误提示（绝不静默吞错）。
-			if draft.errText != "" {
-				ui.Text(c, draft.errText).Margin(4, 0, 0, 0).FontSize(theme.FontCaption).TextColor(pal.Danger)
-			}
+			ui.Show(func() bool {
+				_ = draftRev.Get()
+				return draft.errText != ""
+			}, func() {
+				ui.Text(func() string {
+					_ = draftRev.Get()
+					return draft.errText
+				}).Style(s.Margin(4, 0, 0, 0), s.FontSize(theme.FontCaption), s.TextColor(pal.Danger))
+			})
 
 			// 4. 底部单排动作：左为图标态 Worktree 开关，右为紧凑 ModelControls + 无图标「开始」主按钮。
-			ui.Row(c).FillWidth().Margin(8, 0, 0, 0).AlignItems(ui.Center).Gap(6).Wrap().Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
 				if showWT {
-					buildWorktreeIconToggle(c, pal, txt, cardKey+"-wt", draft.useWorktree, draft.starting, func(on bool) {
-						draft.useWorktree = on
-						c.Invalidate()
+					ui.DynamicOn(draftRev.Get, func(uint64) {
+						buildWorktreeIconToggle(pal, txt, cardKey+"-wt", draft.useWorktree, draft.starting, func(on bool) {
+							draft.useWorktree = on
+							draft.bump()
+						})
 					})
 				}
-				ui.Row(c).Grow(1).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Gap(4).Children(func() {
-					p.buildCompactModelControls(c, pal, m, txt, cardKey, draft, reduced, false)
-					startLabel := txt.cardStartBtn
-					if draft.starting {
-						startLabel = txt.cardStartingBtn
-					}
-					buildSpawnActionBtn(c, pal, spawnBtnSpec{
-						key:      cardKey + "-start",
-						label:    startLabel,
-						tooltip:  txt.cardStartTip,
-						height:   26,
-						fontSize: 13,
-						primary:  true,
-						disabled: draft.starting || !prop.CanStart(),
-						onClick: func() {
-							p.startProposalFromCard(sessionID, prop, draft)
-						},
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Children(func() {
+					p.buildCompactModelControls(pal, m, txt, cardKey, draft, reduced, false)
+					ui.DynamicOn(draftRev.Get, func(uint64) {
+						startLabel := txt.cardStartBtn
+						if draft.starting {
+							startLabel = txt.cardStartingBtn
+						}
+						buildSpawnActionBtn(pal, spawnBtnSpec{
+							key:      cardKey + "-start",
+							label:    startLabel,
+							tooltip:  txt.cardStartTip,
+							height:   26,
+							fontSize: 13,
+							primary:  true,
+							disabled: draft.starting || !prop.CanStart(),
+							onClick: func() {
+								p.startProposalFromCard(sessionID, prop, draft)
+							},
+						})
 					})
 				})
 			})
 		})
 
 		// 右上角绝对定位收起 X 按钮（对齐 Electron spawn-session.css top:10px right:8px）。
-		ui.Box(c).Absolute().Top(10).Right(8).Children(func() {
-			action.IconButton(c, pal, action.IconSpec{
-				Key:        cardKey + "-dismiss",
-				Icon:       icons.Close,
-				Label:      txt.cardDismissTip,
-				Tooltip:    txt.cardDismissTip,
-				Size:       20,
-				IconSize:   12,
-				Radius:     pal.RSM,
-				Disabled:   draft.starting,
-				ShrinkZero: true,
-				OnClick: func() {
-					p.svc.Dismissed().Add(prop.ID)
-					if prop.ToolCallID != "" && prop.ToolCallID != prop.ID {
-						p.svc.Dismissed().Add(prop.ToolCallID)
-					}
-					p.requestRepaint()
-				},
+		ui.Box().Style(s.Position(s.Absolute), s.Top(10), s.Right(8)).Children(func() {
+			ui.DynamicOn(draftRev.Get, func(uint64) {
+				action.IconButton(pal, action.IconSpec{
+					Key:        cardKey + "-dismiss",
+					Icon:       icons.Close,
+					Label:      txt.cardDismissTip,
+					Tooltip:    txt.cardDismissTip,
+					Size:       20,
+					IconSize:   12,
+					Radius:     pal.RSM,
+					Disabled:   draft.starting,
+					ShrinkZero: true,
+					OnClick: func() {
+						p.svc.Dismissed().Add(prop.ID)
+						if prop.ToolCallID != "" && prop.ToolCallID != prop.ID {
+							p.svc.Dismissed().Add(prop.ToolCallID)
+						}
+						p.requestRepaint()
+					},
+				})
 			})
 		})
 	})
 }
 
-func buildWorktreeIconToggle(c *ui.Context, pal theme.Palette, txt uiStrings, key string, on, disabled bool, onChange func(bool)) {
+func buildWorktreeIconToggle(pal theme.Palette, txt uiStrings, key string, on, disabled bool, onChange func(bool)) {
 	tip := txt.worktreeOffTip
-	fg := pal.InkFaint
-	bg := ui.Transparent
+	fg, hoverFg := pal.InkFaint, pal.Ink
+	bg, hoverBg := s.Transparent, pal.CardHover
 	if on {
 		tip = txt.worktreeOnTip
-		fg = pal.Accent
-		bg = pal.AccentDim
+		fg, hoverFg = pal.Accent, pal.Accent
+		bg, hoverBg = pal.AccentDim, pal.Accent.Alpha(0.15)
 	}
-	btn := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(pal.RBtn).Center().Shrink(0).
-		Label(txt.cardWorktreeLabel).Tooltip(tip).Disabled(disabled)
+	attrs := []s.Attr{
+		s.Width(26), s.Height(26), s.Radius(pal.RBtn),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Background(bg),
+	}
 	if !disabled {
-		btn.Cursor(ui.CursorPointer)
-		if btn.Pressed() {
-			bg = pal.Elevated
-		} else if btn.Hovered() || btn.Focused() {
-			if on {
-				bg = pal.Accent.Alpha(0.15)
-			} else {
-				bg = pal.CardHover
-				fg = pal.Ink
-			}
-		}
+		attrs = append(attrs,
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(hoverBg)),
+			s.Focused(s.Background(hoverBg)),
+			s.Pressed(s.Background(pal.Elevated)),
+		)
 	}
-	pal.Hover(btn.Background(bg))
-	btn.Children(func() {
-		ui.Icon(c, icons.GitFork).Size(16, 16).TextColor(fg)
+	btn := ui.ButtonBase().Key(key).Group().Style(attrs...).Label(txt.cardWorktreeLabel).Tooltip(tip).Disabled(disabled)
+	icAttrs := []s.Attr{s.Width(16), s.Height(16), s.TextColor(fg)}
+	if !disabled && !on {
+		icAttrs = append(icAttrs, s.GroupHover(s.TextColor(hoverFg)), s.GroupFocusWithin(s.TextColor(hoverFg)))
+	}
+	pal.Hover(btn).Children(func() {
+		ui.Icon(icons.GitFork).Style(icAttrs...)
 	})
 	if !disabled {
 		btn.OnClick(func() { onChange(!on) })
 	}
 }
 
-func (p *Plugin) buildHandOffCard(c *ui.Context, pal theme.Palette, txt uiStrings, req stateplugins.ToolCardReq) {
+func (p *Plugin) buildHandOffCard(pal theme.Palette, txt uiStrings, req stateplugins.ToolCardReq) {
 	if !req.Done || req.Pending || req.IsError {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
@@ -296,7 +325,7 @@ func (p *Plugin) buildHandOffCard(c *ui.Context, pal theme.Palette, txt uiString
 		panePfx = pid + "-"
 	}
 	cardKey := "handoff-card-" + panePfx + req.SessionID + "-" + req.CallID
-	p.buildStartedFlowRow(c, pal, txt, cardKey, txt.handOffTitle, det.Title, targetID)
+	p.buildStartedFlowRow(pal, txt, cardKey, txt.handOffTitle, det.Title, targetID)
 }
 
 func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Proposal, draft *cardDraftState) {
@@ -305,6 +334,7 @@ func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Propo
 	}
 	draft.starting = true
 	draft.errText = ""
+	draft.bump()
 	modelID, effort, useWT := draft.modelID, draft.thinkingEffort, draft.useWorktree && p.canShowWorktreeOption(originSessionID)
 
 	run := func(async bool) {
@@ -314,6 +344,7 @@ func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Propo
 			if err != nil {
 				draft.errText = err.Error()
 			}
+			draft.bump()
 		}
 		if async {
 			p.dispatchUI(apply)

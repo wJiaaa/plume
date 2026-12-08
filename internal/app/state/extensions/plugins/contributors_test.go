@@ -48,14 +48,14 @@ func (e *extFullStub) SessionBadges(_ SidebarSessionReq, _ theme.Palette, _ loca
 func (e *extFullStub) SessionMenuItems(_ SidebarSessionReq, _ locales.Messages) []SidebarMenuItem {
 	return []SidebarMenuItem{{Key: e.id, Placement: SidebarMenuMain, Title: e.id}}
 }
-func (e *extFullStub) InterceptSessionClick(_ *ui.Context, _ string, _ ui.Modifiers) bool {
+func (e *extFullStub) InterceptSessionClick(_ string, _ ui.Modifiers) bool {
 	return false
 }
 func (e *extFullStub) MatchToolCard(req ToolCardReq) bool { return req.ToolName == e.id }
-func (e *extFullStub) BuildToolCard(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ ToolCardReq) {
+func (e *extFullStub) BuildToolCard(_ theme.Palette, _ locales.Messages, _ ToolCardReq) {
 }
 func (e *extFullStub) MatchDeliveryRow(req DeliveryRowReq) bool { return req.DeliveryKind == e.id }
-func (e *extFullStub) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ DeliveryRowReq) {
+func (e *extFullStub) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ DeliveryRowReq) {
 }
 func (e *extFullStub) PanelSpecs(_ locales.Messages) []PluginPanelSpec {
 	if e.panelKind == "" {
@@ -63,20 +63,20 @@ func (e *extFullStub) PanelSpecs(_ locales.Messages) []PluginPanelSpec {
 	}
 	return []PluginPanelSpec{{Kind: e.panelKind, Title: e.id, Order: 1}}
 }
-func (e *extFullStub) BuildPanelBody(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ PanelBodyReq) {
+func (e *extFullStub) BuildPanelBody(_ theme.Palette, _ locales.Messages, _ PanelBodyReq) {
 }
 func (e *extFullStub) CleanupPanelTab(tabID int, kind string) {
 	e.cleanedTabs = append(e.cleanedTabs, kind)
 	_ = tabID
 }
-func (e *extFullStub) PanelConsumesEscape(_ *ui.Context, _ int, _ string) bool { return false }
+func (e *extFullStub) PanelConsumesEscape(_ int, _ string) bool { return false }
 func (e *extFullStub) CmdKEntries(_ string, _ locales.Messages) []PluginCmdKEntry {
 	return []PluginCmdKEntry{{ID: e.id, Title: e.id}}
 }
 func (e *extFullStub) SlashCommands(_ locales.Messages) []commands.Entry {
 	return []commands.Entry{{Name: e.slashName}}
 }
-func (e *extFullStub) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
+func (e *extFullStub) HandleGlobalShortcut(_ string) bool { return false }
 func (e *extFullStub) ExecuteSlashCommand(_, name, args string) bool {
 	if name != e.slashName {
 		return false
@@ -93,7 +93,7 @@ func (e *extFullStub) SelectionActions(_ SelectionActionReq, _ locales.Messages)
 func (e *extFullStub) QueueActions(_ QueueActionReq, _ locales.Messages) []QueueActionItem {
 	return []QueueActionItem{{Key: e.id, Label: e.id}}
 }
-func (e *extFullStub) BuildComposerAbove(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ ComposerAboveReq) {
+func (e *extFullStub) BuildComposerAbove(_ theme.Palette, _ locales.Messages, _ ComposerAboveReq) {
 }
 func (e *extFullStub) EnvironmentSections(_ EnvironmentSectionReq, _ locales.Messages) []environment.SectionSnapshot {
 	return []environment.SectionSnapshot{{ID: environment.SectionID(e.id), Place: environment.PlaceBackground}}
@@ -104,7 +104,7 @@ func (e *extFullStub) RailPages(_ locales.Messages) []RailPageSpec {
 	}
 	return []RailPageSpec{{ID: e.railPageID, Title: e.id, Order: 1}}
 }
-func (e *extFullStub) BuildRailPage(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
+func (e *extFullStub) BuildRailPage(_ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
 }
 func (e *extFullStub) NotificationItems(_ theme.Palette, _ locales.Messages) []NotificationItem {
 	return []NotificationItem{{ID: e.id, Title: e.id, Priority: 1}}
@@ -112,7 +112,7 @@ func (e *extFullStub) NotificationItems(_ theme.Palette, _ locales.Messages) []N
 func (e *extFullStub) HasPluginSettings(pluginID string) bool {
 	return e.settingsID != "" && pluginID == e.settingsID
 }
-func (e *extFullStub) BuildPluginSettingsBody(_ *ui.Context, _ theme.Palette, pluginID string) {
+func (e *extFullStub) BuildPluginSettingsBody(_ theme.Palette, pluginID string) {
 	e.renderedPlugin = append(e.renderedPlugin, pluginID)
 }
 
@@ -192,7 +192,7 @@ func TestExternalContributorsMergedDispatchAndSettingsAndCleanup(t *testing.T) {
 	if sc == nil {
 		t.Fatal("expected external SettingsContributorFor match")
 	}
-	sc.BuildSettingsBody(nil, theme.Palette{}, locales.Messages{})
+	sc.BuildSettingsBody(theme.Palette{}, locales.Messages{})
 	if !slices.Equal(ext.renderedPlugin, []string{"vendor.ext"}) {
 		t.Fatalf("expected BuildPluginSettingsBody called with vendor.ext, got %v", ext.renderedPlugin)
 	}

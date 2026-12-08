@@ -4,7 +4,9 @@ package action
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -44,13 +46,119 @@ type IconSpec struct {
 	HasExpanded      bool
 	Rotate90         bool
 	ShrinkZero       bool
-	Handle           *ui.Handle
+	Ref              *ui.Element // 可选元素引用捕获，取代 0.x 的 *ui.Handle
 	OnClick          func()
 	OnRightClick     func(ui.Element)
 }
 
+type iconButtonColors struct {
+	bg, hoverBg, pressBg s.Color
+	fg, hoverFg, pressFg s.Color
+}
+
+func resolveIconColors(p theme.Palette, spec IconSpec) iconButtonColors {
+	if spec.Disabled {
+		bg := s.Transparent
+		fg := p.Icon.Alpha(theme.IconDisabledAlpha)
+		switch spec.Tone {
+		case IconToneAccent:
+			fg = p.Accent.Alpha(theme.IconDisabledAlpha)
+		case IconToneSubtle:
+			bg = p.CardHover.Alpha(0.45)
+		}
+		return iconButtonColors{bg: bg, fg: fg}
+	}
+
+	baseBg := s.Transparent
+	baseFg := p.Icon
+	switch {
+	case spec.Tone == IconToneMuted:
+		baseFg = p.Icon
+	case spec.Tone == IconToneAccent:
+		baseFg = p.Accent
+	case spec.Tone == IconToneSubtle:
+		baseBg = p.CardHover
+		baseFg = p.Icon
+	case spec.Emphasis:
+		baseFg = p.Ink
+	}
+
+	switch spec.Tone {
+	case IconToneAccent:
+		if spec.Active {
+			baseBg = p.AccentDim
+		}
+		return iconButtonColors{
+			bg:      baseBg,
+			hoverBg: p.AccentDim,
+			pressBg: p.AccentDim,
+			fg:      p.Accent,
+			hoverFg: p.Accent,
+			pressFg: p.Accent,
+		}
+	case IconToneSubtle:
+		if spec.Active {
+			baseBg = p.Elevated
+			baseFg = p.Ink
+		}
+		return iconButtonColors{
+			bg:      baseBg,
+			hoverBg: p.Elevated,
+			pressBg: p.Elevated,
+			fg:      baseFg,
+			hoverFg: p.Ink,
+			pressFg: p.Ink,
+		}
+	case IconToneActiveAccent:
+		if spec.Active {
+			return iconButtonColors{
+				bg:      p.AccentDim,
+				hoverBg: p.AccentDim,
+				pressBg: p.AccentDim,
+				fg:      p.Accent,
+				hoverFg: p.Accent,
+				pressFg: p.Accent,
+			}
+		}
+		return iconButtonColors{
+			bg:      baseBg,
+			hoverBg: p.CardHover,
+			pressBg: p.Elevated,
+			fg:      baseFg,
+			hoverFg: p.Ink,
+			pressFg: p.Ink,
+		}
+	case IconToneDangerHover:
+		if spec.Active {
+			baseBg = p.CardHover
+			baseFg = p.Ink
+		}
+		return iconButtonColors{
+			bg:      baseBg,
+			hoverBg: p.Danger.Alpha(0.10),
+			pressBg: p.Danger.Alpha(0.16),
+			fg:      baseFg,
+			hoverFg: p.Danger,
+			pressFg: p.Danger,
+		}
+	default:
+		if spec.Active {
+			baseBg = p.CardHover
+			baseFg = p.Ink
+		}
+		return iconButtonColors{
+			bg:      baseBg,
+			hoverBg: p.CardHover,
+			pressBg: p.Elevated,
+			fg:      baseFg,
+			hoverFg: p.Ink,
+			pressFg: p.Ink,
+		}
+	}
+}
+
 // IconButton 渲染统一悬停、按压、禁用与无障碍提示的纯图标按钮。
-func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
+func IconButton(p theme.Palette, spec IconSpec) ui.Element {
 	size := spec.Size
 	if size <= 0 {
 		size = theme.HeightSM
@@ -79,13 +187,44 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 		}
 	}
 
-	btn := ui.ButtonBase(c.Key(spec.Key)).Size(size, size).Radius(radius).Center().
-		Label(spec.Label).Disabled(spec.Disabled)
+	col := resolveIconColors(p, spec)
+	attrs := make([]s.Attr, 0, 14)
+	attrs = append(attrs,
+		s.Width(size), s.Height(size),
+		s.Radius(radius),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Background(col.bg),
+		s.TextColor(col.fg),
+	)
 	if spec.ShrinkZero {
-		btn.Shrink(0)
+		attrs = append(attrs, s.NoShrink(true))
 	}
-	if !spec.disabled() {
-		btn.Cursor(ui.CursorPointer)
+	if !spec.Disabled {
+		attrs = append(attrs,
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(col.hoverBg), s.TextColor(col.hoverFg)),
+		)
+		// 非弹出菜单锚点按钮按压时施加全局统一 scale(0.94) 弹性回弹；带 HasExpanded 的锚点按钮保持静止防止浮层抖动。
+		if !spec.HasExpanded && !p.Reduced {
+			attrs = append(attrs,
+				s.Pressed(s.Background(col.pressBg), s.TextColor(col.pressFg), s.Scale(theme.PressScaleDown)),
+				theme.HoverWithAttr(motion.ButtonTransitionSpec(), p.Animating),
+			)
+		} else {
+			attrs = append(attrs,
+				s.Pressed(s.Background(col.pressBg), s.TextColor(col.pressFg)),
+				theme.HoverAttr(p.Animating),
+			)
+		}
+	} else {
+		attrs = append(attrs, theme.HoverAttr(p.Animating))
+	}
+
+	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Label(spec.Label).Disabled(spec.Disabled)
+	if spec.Disabled {
+		btn.DimDisabled(false)
+	} else {
+		btn.Group()
 	}
 	if !spec.NoTooltip {
 		tip := spec.Tooltip
@@ -97,99 +236,51 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 			if placement == theme.TooltipTop && spec.TooltipBelow {
 				placement = theme.TooltipBottom
 			}
-			theme.AttachTooltip(c, btn, tip, placement)
+			theme.AttachTooltip(btn, tip, placement)
 		}
 	}
 	if spec.HasExpanded {
 		btn.Expanded(spec.Expanded)
 	}
-	if spec.Handle != nil {
-		btn.Bind(spec.Handle)
+	if spec.Ref != nil {
+		btn.Ref(spec.Ref)
 	}
 
-	bg := ui.Transparent
-	fg := p.Icon
-	switch {
-	case spec.Tone == IconToneMuted:
-		fg = p.Icon
-	case spec.Tone == IconToneAccent:
-		fg = p.Accent
-	case spec.Tone == IconToneSubtle:
-		bg = p.CardHover
-		fg = p.Icon
-	case spec.Emphasis:
-		fg = p.Ink
-	}
-	switch {
-	case spec.Disabled:
-		if spec.Tone == IconToneAccent {
-			fg = p.Accent.Alpha(theme.IconDisabledAlpha)
-		} else {
-			fg = p.Icon.Alpha(theme.IconDisabledAlpha)
-			if spec.Tone == IconToneSubtle {
-				bg = p.CardHover.Alpha(0.45)
-			}
-		}
-	case spec.Tone == IconToneAccent && (spec.Active || btn.Pressed() || btn.Hovered()):
-		bg = p.AccentDim
-		fg = p.Accent
-	case spec.Tone == IconToneSubtle && (spec.Active || btn.Pressed() || btn.Hovered()):
-		bg = p.Elevated
-		fg = p.Ink
-	case spec.Tone == IconToneActiveAccent && spec.Active:
-		bg = p.AccentDim
-		fg = p.Accent
-	case spec.Tone == IconToneDangerHover && (btn.Pressed() || btn.Hovered()):
-		if btn.Pressed() {
-			bg = p.Danger.Alpha(0.16)
-		} else {
-			bg = p.Danger.Alpha(0.10)
-		}
-		fg = p.Danger
-	case btn.Pressed():
-		bg = p.Elevated
-		fg = p.Ink
-	case spec.Active || btn.Hovered():
-		bg = p.CardHover
-		fg = p.Ink
-	}
-
-	hovered := !spec.Disabled && btn.Hovered()
-	p.Hover(btn.Background(bg)).TextColor(fg)
-	// 非弹出菜单锚点按钮按压时施加全局统一 scale(0.94) 弹性回弹；带 HasExpanded 的锚点按钮保持静止防止浮层抖动。
-	if !spec.HasExpanded && !spec.Disabled {
-		theme.ApplyPressMotion(btn, btn.Pressed(), p.Reduced)
-	}
 	btn.Children(func() {
 		if !spec.StaticIcon && !spec.Rotate90 {
 			animKey := spec.Key
 			if animKey == "" {
 				animKey = spec.Label
 			}
-			AnimatedIcon(c, animKey+"-anim", spec.Icon, iconSize, fg, hovered, p.Reduced)
+			AnimatedIconGroup(animKey+"-anim", spec.Icon, iconSize, s.Color{}, p.Reduced || spec.Disabled)
 		} else {
-			ic := ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg)
+			icAttrs := []s.Attr{s.Width(iconSize), s.Height(iconSize)}
 			if spec.Rotate90 {
-				ic.Rotate(90)
+				icAttrs = append(icAttrs, s.Rotate(90))
 			}
+			ui.Icon(spec.Icon).Style(icAttrs...)
 		}
 		if spec.Badge > 0 {
 			badgeCol := p.Ink
 			if spec.Disabled {
 				badgeCol = p.InkFaint.Alpha(0.6)
 			}
-			ui.Text(c, strconv.Itoa(spec.Badge)).Absolute().Top(-2).Right(-3).
-				Font("monospace").FontSize(9).LineHeight(1).FontFeatures("tnum").
-				TextColor(badgeCol).IgnoreInput(true).SingleLine()
+			ui.Text(strconv.Itoa(spec.Badge)).Style(
+				s.Position(s.Absolute), s.Top(-2), s.Right(-3),
+				s.Font("monospace"), s.FontSize(9), s.LineHeight(1),
+				s.FontFeatures("tnum"), s.TextColor(badgeCol), s.SingleLine(true),
+			).IgnoreInput(true)
 		}
 	})
-	if !spec.Disabled && spec.OnRightClick != nil && btn.RightClicked() {
-		spec.OnRightClick(btn)
+	if !spec.Disabled && spec.OnRightClick != nil {
+		btn.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 1 {
+				spec.OnRightClick(btn)
+			}
+		})
 	}
 	if !spec.Disabled && spec.OnClick != nil {
 		btn.OnClick(spec.OnClick)
 	}
 	return btn
 }
-
-func (s IconSpec) disabled() bool { return s.Disabled }

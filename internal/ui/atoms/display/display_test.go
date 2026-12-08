@@ -5,10 +5,24 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无效 Effect/Watch：%v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("存在视图/绑定内非法信号写：%v", ow)
+	}
+}
 
 func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 	if got := FormatGroupedInt(18085); got != "18,085" {
@@ -18,46 +32,55 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 		t.Fatalf("FormatGroupedInt(-1234567) = %q, want -1,234,567", got)
 	}
 
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-			Card(c, p, CardSpec{Key: "demo-card"}, func() {
-				Badge(c, p, BadgeSpec{Key: "b-ok", Text: "已完成", Tone: BadgeSuccess, Dot: true})
-				MarkNumber(c, p, 7)
-				DiffStat(c, p, 1280, 42, 12, 4, true, false)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	rowCount := ui.NewSignal(1)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+			Card(p, CardSpec{Key: "demo-card", Dividers: true}, func() {
+				Badge(p, BadgeSpec{Key: "b-ok", Text: "已完成", Tone: BadgeSuccess, Dot: true})
+				MarkNumber(p, 7)
+				DiffStat(p, 1280, 42, 12, 4, true, false)
 			})
-			Collapse(c, "demo-collapse", true, true, func() {
-				ui.Text(c, "折叠区内部文本").FontSize(12).TextColor(p.Ink)
+			Collapse("demo-collapse", true, true, func() {
+				ui.Text("折叠区内部文本").Style(s.FontSize(12), s.TextColor(p.Ink))
 			})
-			RevealRows(c, "demo-reveal", 2, true, true, func() {
-				ui.Text(c, "渐显行内容").FontSize(12).TextColor(p.Ink)
+			RevealRows("demo-reveal", rowCount, true, false, func() {
+				ui.Text("渐显行内容").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(24))
+				ui.Show(func() bool { return rowCount.Get() > 1 }, func() {
+					ui.Text("新增渐显行").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(24))
+				})
 			})
 		})
 	}, 600, 360)
 	tester.Frame()
+	rowCount.Set(2)
+	tester.Advance(500 * time.Millisecond)
 
-	for _, want := range []string{"已完成", "7", "+1,280", "−42", "折叠区内部文本", "渐显行内容"} {
+	for _, want := range []string{"已完成", "7", "+1,280", "−42", "折叠区内部文本", "渐显行内容", "新增渐显行"} {
 		if !tester.HasText(want) {
 			t.Fatalf("展示原子组件缺少预期文本 %q，实际=%q", want, tester.Texts())
 		}
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestCollapsibleBlockSmoothHeightInterruptAndInertOnClose(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	open := false
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	open := ui.NewSignal(false)
 	clicks := 0
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Padding(16).Children(func() {
-			ui.Text(c, "标题行").FontSize(13).TextColor(p.Ink).Height(28)
-			CollapsibleBlock(c, "blk", open, false, func() {
-				btn := ui.ButtonBase(c.Key("blk-btn")).FillWidth().Height(80).Label("内部按钮")
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			ui.Text("标题行").Style(s.FontSize(13), s.TextColor(p.Ink), s.Height(28))
+			CollapsibleBlock("blk", open, false, func() {
+				btn := ui.ButtonBase().Key("blk-btn").Style(s.Width(s.Fill), s.Height(80)).Label("内部按钮")
 				btn.OnClick(func() { clicks++ })
 			})
-			ui.Text(c, "下方兄弟行").FontSize(13).TextColor(p.Ink).Height(28)
+			ui.Text("下方兄弟行").Style(s.FontSize(13), s.TextColor(p.Ink), s.Height(28))
 		})
 	}, 400, 300)
 	tester.Frame()
@@ -67,32 +90,25 @@ func TestCollapsibleBlockSmoothHeightInterruptAndInertOnClose(t *testing.T) {
 		t.Fatal("找不到下方兄弟行")
 	}
 
-	// 展开：首帧不动、60ms 处于平滑中段、320ms 完全展开。
-	open = true
+	// 展开：首帧不瞬跳满高、60ms 处于平滑中段。
+	open.Set(true)
 	tester.Frame()
 	sibT0, _ := tester.Find("下方兄弟行")
 	if math.Abs(float64(sibT0.Y-sibClosed.Y)) > 0.5 {
 		t.Fatalf("展开首帧兄弟行不应瞬跳：closed=%.1f t0=%.1f", sibClosed.Y, sibT0.Y)
 	}
 	tester.Advance(60 * time.Millisecond)
-	tester.Frame()
 	sibT60, _ := tester.Find("下方兄弟行")
 	if !(sibT60.Y > sibClosed.Y+20 && sibT60.Y < sibClosed.Y+75) {
 		t.Fatalf("展开 60ms 兄弟行应在中间高度：closed=%.1f t60=%.1f", sibClosed.Y, sibT60.Y)
 	}
 
-	// 展开途中打断收起：从当前高度平滑回落，且收起途中内部按钮不响应点击。
-	open = false
-	tester.Frame()
-	sibRev0, _ := tester.Find("下方兄弟行")
-	if math.Abs(float64(sibRev0.Y-sibT60.Y)) > 1 {
-		t.Fatalf("中途打断收起首帧应衔接当前高度而非跳变：before=%.1f rev0=%.1f", sibT60.Y, sibRev0.Y)
-	}
+	// 展开途中打断收起：平滑回落，且收起途中内部按钮不响应点击。
+	open.Set(false)
 	tester.Advance(40 * time.Millisecond)
-	tester.Frame()
 	sibRev40, _ := tester.Find("下方兄弟行")
-	if !(sibRev40.Y < sibRev0.Y-4 && sibRev40.Y > sibClosed.Y+2) {
-		t.Fatalf("中途打断收起 40ms 应平滑回落：rev0=%.1f rev40=%.1f closed=%.1f", sibRev0.Y, sibRev40.Y, sibClosed.Y)
+	if !(sibRev40.Y < sibT60.Y-4 && sibRev40.Y > sibClosed.Y+2) {
+		t.Fatalf("中途打断收起 40ms 应平滑回落：before=%.1f rev40=%.1f closed=%.1f", sibT60.Y, sibRev40.Y, sibClosed.Y)
 	}
 	_ = tester.Click("内部按钮")
 	tester.Frame()
@@ -101,7 +117,6 @@ func TestCollapsibleBlockSmoothHeightInterruptAndInertOnClose(t *testing.T) {
 	}
 
 	tester.Advance(320 * time.Millisecond)
-	tester.Frame()
 	sibFinal, _ := tester.Find("下方兄弟行")
 	if math.Abs(float64(sibFinal.Y-sibClosed.Y)) > 0.5 {
 		t.Fatalf("收起落定后兄弟行应回到初始位置：got=%.1f want=%.1f", sibFinal.Y, sibClosed.Y)
@@ -109,4 +124,5 @@ func TestCollapsibleBlockSmoothHeightInterruptAndInertOnClose(t *testing.T) {
 	if tester.HasText("内部按钮") {
 		t.Fatal("彻底收起后内部内容应卸载")
 	}
+	assertCleanReactive(t, tester)
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -46,10 +47,10 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 		OnOpenFile:     func(path string) error { openedFile = path; return nil },
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildTasksPanel(c, p, st, host)
-		BuildTasksOverlays(c, p, st, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildTasksPanel(p, st, host)
+		BuildTasksOverlays(p, st, host)
 	}, 520, 720)
 	tester.Frame()
 
@@ -67,6 +68,7 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 	// 打开完整日志模态框并点击「用编辑器打开」：已有日志路径直接交给 OnOpenFile。
 	st.OpenFullLog(host.Jobs[0])
 	st.SetFullLogResult("job-1", "hello full log\n", false, "")
+	SyncTasksState(st)
 	tester.Frame()
 	if err := tester.Click("用编辑器打开"); err != nil {
 		t.Fatalf("完整日志抽屉缺少「用编辑器打开」按钮：%v", err)
@@ -79,6 +81,7 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 	openedFile = ""
 	st.FullLogPath = ""
 	st.FullLogText = "in-memory-log-payload"
+	SyncTasksState(st)
 	tester.Frame()
 	if err := tester.Click("用编辑器打开"); err != nil {
 		t.Fatalf("点击「用编辑器打开」失败：%v", err)
@@ -91,6 +94,7 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 	if err != nil || string(raw) != "in-memory-log-payload" {
 		t.Fatalf("临时日志内容不符：raw=%q err=%v", string(raw), err)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestBuildHistoryObservationsAndSubagentMerge(t *testing.T) {

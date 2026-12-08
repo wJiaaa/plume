@@ -1,5 +1,5 @@
-// slot_meta.go 维护外部插件动态面板与侧栏槽位元数据（setBadge/setTitle/setUnread）
-// 以及分层模态弹窗遮挡态（设置页不受自身弹窗遮挡，仅受二级弹窗遮挡），全部经 CAS 快照无锁更新。
+// slot_meta.go 维护外部插件动态面板与侧栏槽位元数据（setBadge/setTitle/setUnread）、
+// 分层模态弹窗遮挡态（设置页不受自身弹窗遮挡，仅受二级弹窗遮挡）及无锁 1.0 响应式通知器。
 package pluginui
 
 import (
@@ -8,15 +8,92 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
-// SetModalOccluded 协同主窗模态弹窗状态（向后兼容单参入口）：打开时同时遮挡全部槽位，关闭后恢复。
-func (m *Manager) SetModalOccluded(occluded bool) {
-	m.SetOcclusionState(occluded, false, occluded)
+type uiWatcher struct {
+	id  uint64
+	ctx *ui.Context
+	fn  func()
 }
+
+// uiNotifier 提供零互斥锁的跨线程 UI 版本通知器：后台或主线程触发 Notify 时，
+// 通过订阅视图捕获的 *ui.Context.Post 切回主线程更新本地 Signal，严格遵守 MyGo 1.0 线程契约。
+type uiNotifier struct {
+	rev, seq atomic.Uint64
+	watchers atomic.Pointer[[]uiWatcher]
+}
+
+func (n *uiNotifier) Version() uint64 {
+	if n == nil {
+		return 0
+	}
+	return n.rev.Load()
+}
+
+func (n *uiNotifier) Watch(c *ui.Context, fn func()) func() {
+	if n == nil || c == nil || fn == nil {
+		return func() {}
+	}
+	id := n.seq.Add(1)
+	for {
+		cur := n.watchers.Load()
+		var next []uiWatcher
+		if cur != nil {
+			next = append(next, *cur...)
+		}
+		next = append(next, uiWatcher{id: id, ctx: c, fn: fn})
+		if n.watchers.CompareAndSwap(cur, &next) {
+			break
+		}
+	}
+	return func() {
+		for {
+			cur := n.watchers.Load()
+			if cur == nil || len(*cur) == 0 {
+				return
+			}
+			next, removed := make([]uiWatcher, 0, len(*cur)), false
+			for _, w := range *cur {
+				if w.id == id {
+					removed = true
+				} else {
+					next = append(next, w)
+				}
+			}
+			if !removed || n.watchers.CompareAndSwap(cur, &next) {
+				return
+			}
+		}
+	}
+}
+
+func (n *uiNotifier) Notify() {
+	if n == nil {
+		return
+	}
+	n.rev.Add(1)
+	if cur := n.watchers.Load(); cur != nil {
+		for _, w := range *cur {
+			if w.ctx != nil && w.fn != nil {
+				w.ctx.Post(w.fn)
+			}
+		}
+	}
+}
+
+func (n *uiNotifier) Clear() {
+	if n != nil {
+		n.watchers.Store(nil)
+	}
+}
+
+// SetModalOccluded 协同主窗模态弹窗状态（向后兼容单参入口）：打开时同时遮挡全部槽位，关闭后恢复。
+func (m *Manager) SetModalOccluded(occluded bool) { m.SetOcclusionState(occluded, false, occluded) }
 
 // SetOcclusionState 分层同步主窗与设置弹窗的遮挡态：
 // SlotSettings 位于设置弹窗内部，仅受上方二级弹窗（secondaryAboveSettings）遮挡，不受 settingsModalOpen 自身遮挡。
@@ -24,16 +101,13 @@ func (m *Manager) SetOcclusionState(mainModalOpen, settingsModalOpen, secondaryA
 	if m == nil {
 		return
 	}
-	anyOpen := mainModalOpen || settingsModalOpen || secondaryAboveSettings
-	var changed bool
+	anyOpen, changed := mainModalOpen || settingsModalOpen || secondaryAboveSettings, false
 	m.mutate(func(next *managerState) bool {
 		if next.mainModalOpen == mainModalOpen && next.settingsModalOpen == settingsModalOpen &&
 			next.secondaryAboveSettings == secondaryAboveSettings && next.modalOccluded == anyOpen {
-			changed = false
 			return false
 		}
-		next.mainModalOpen, next.settingsModalOpen = mainModalOpen, settingsModalOpen
-		next.secondaryAboveSettings, next.modalOccluded = secondaryAboveSettings, anyOpen
+		next.mainModalOpen, next.settingsModalOpen, next.secondaryAboveSettings, next.modalOccluded = mainModalOpen, settingsModalOpen, secondaryAboveSettings, anyOpen
 		changed = true
 		return true
 	})
@@ -57,114 +131,75 @@ func (m *Manager) IsOccludedFor(slot uischema.SlotKind) bool {
 	return st.mainModalOpen || st.settingsModalOpen || st.secondaryAboveSettings
 }
 
-// SetSlotBadge 更新指定槽位或视图的实时角标计数（负值归零），并在值变化时触发宿主重绘。
-func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
-	if m == nil {
-		return
-	}
+func (m *Manager) mutateSlotMeta(pluginID, target string, update func(*SlotMeta) bool) {
 	key := normalizeMetaKey(pluginID, target)
-	if key == "" {
+	if m == nil || key == "" {
 		return
 	}
-	count = max(0, count)
-	var changed bool
+	trimmedPID, changed := strings.TrimSpace(pluginID), false
 	m.mutate(func(next *managerState) bool {
 		changed = false
 		if next.closed {
 			return false
 		}
 		cur := next.slotMeta[key]
-		if cur.HasBadge && cur.BadgeCount == count && (pluginID == "" || cur.PluginID == pluginID) {
+		if !update(&cur) && (trimmedPID == "" || cur.PluginID == trimmedPID) {
 			return false
 		}
-		if pluginID != "" {
-			cur.PluginID = strings.TrimSpace(pluginID)
+		if trimmedPID != "" {
+			cur.PluginID = trimmedPID
 		}
-		cur.BadgeCount, cur.HasBadge = count, true
-		next.slotMeta[key] = cur
-		changed = true
+		next.slotMeta[key], changed = cur, true
 		return true
 	})
 	if changed {
 		m.invalidate()
 	}
+}
+
+// SetSlotBadge 更新指定槽位或视图的实时角标计数（负值归零），并在值变化时触发宿主重绘。
+func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
+	count = max(0, count)
+	m.mutateSlotMeta(pluginID, target, func(cur *SlotMeta) bool {
+		if cur.HasBadge && cur.BadgeCount == count {
+			return false
+		}
+		cur.BadgeCount, cur.HasBadge = count, true
+		return true
+	})
 }
 
 // SetSlotTitle 更新指定槽位或面板标签页的动态标题（空串清除覆写以恢复默认标题），并在值变化时触发宿主重绘。
 func (m *Manager) SetSlotTitle(pluginID, target, title string) {
-	if m == nil {
-		return
-	}
-	key := normalizeMetaKey(pluginID, target)
-	if key == "" {
-		return
-	}
 	trimmed := strings.TrimSpace(title)
 	hasTitle := trimmed != ""
-	var changed bool
-	m.mutate(func(next *managerState) bool {
-		changed = false
-		if next.closed {
+	m.mutateSlotMeta(pluginID, target, func(cur *SlotMeta) bool {
+		if cur.HasTitle == hasTitle && cur.Title == trimmed {
 			return false
-		}
-		cur := next.slotMeta[key]
-		if cur.HasTitle == hasTitle && cur.Title == trimmed && (pluginID == "" || cur.PluginID == pluginID) {
-			return false
-		}
-		if pluginID != "" {
-			cur.PluginID = strings.TrimSpace(pluginID)
 		}
 		cur.Title, cur.HasTitle = trimmed, hasTitle
-		next.slotMeta[key] = cur
-		changed = true
 		return true
 	})
-	if changed {
-		m.invalidate()
-	}
 }
 
 // SetSlotUnread 更新指定槽位或面板标签页的未读红点状态，并在值变化时触发宿主重绘。
 func (m *Manager) SetSlotUnread(pluginID, target string, unread bool) {
-	if m == nil {
-		return
-	}
-	key := normalizeMetaKey(pluginID, target)
-	if key == "" {
-		return
-	}
-	var changed bool
-	m.mutate(func(next *managerState) bool {
-		changed = false
-		if next.closed {
+	m.mutateSlotMeta(pluginID, target, func(cur *SlotMeta) bool {
+		if cur.HasUnread && cur.Unread == unread {
 			return false
-		}
-		cur := next.slotMeta[key]
-		if cur.HasUnread && cur.Unread == unread && (pluginID == "" || cur.PluginID == pluginID) {
-			return false
-		}
-		if pluginID != "" {
-			cur.PluginID = strings.TrimSpace(pluginID)
 		}
 		cur.Unread, cur.HasUnread = unread, true
-		next.slotMeta[key] = cur
-		changed = true
 		return true
 	})
-	if changed {
-		m.invalidate()
-	}
 }
 
 // SlotMeta 查询指定槽位或表面 ID 当前的动态元数据快照。
 func (m *Manager) SlotMeta(pluginID, target string) (SlotMeta, bool) {
-	if m == nil {
+	raw := strings.TrimSpace(target)
+	if m == nil || raw == "" {
 		return SlotMeta{}, false
 	}
-	st, raw := m.loadState(), strings.TrimSpace(target)
-	if raw == "" {
-		return SlotMeta{}, false
-	}
+	st := m.loadState()
 	if pid := strings.TrimSpace(pluginID); pid != "" && !strings.HasPrefix(raw, externalSlotPrefix) {
 		if meta, ok := st.slotMeta[externalSlotKey(pid, raw)]; ok {
 			return meta, true
@@ -184,20 +219,15 @@ func (m *Manager) SlotBadgeCount(pluginID, slotID string, fallback int) int {
 
 // PanelMeta 返回指定面板标签页当前的动态标题与未读红点，优先匹配多实例 tab 专属键，再回退到面板 kind 键。
 func (m *Manager) PanelMeta(tabID int, kind string) (SlotMeta, bool) {
-	if m == nil {
-		return SlotMeta{}, false
-	}
-	kind = strings.TrimSpace(kind)
-	if kind == "" {
+	if kind = strings.TrimSpace(kind); m == nil || kind == "" {
 		return SlotMeta{}, false
 	}
 	st := m.loadState()
 	tabMeta, hasTab := st.slotMeta[fmt.Sprintf("%s:%d", kind, tabID)]
-	kindMeta, hasKind := st.slotMeta[kind]
+	merged, hasKind := st.slotMeta[kind]
 	if !hasTab && !hasKind {
 		return SlotMeta{}, false
 	}
-	merged := kindMeta
 	if hasTab {
 		if tabMeta.HasTitle {
 			merged.Title, merged.HasTitle = tabMeta.Title, true
@@ -219,8 +249,8 @@ func (m *Manager) applySlotMetaAction(pluginID, surfaceID string, act uischema.H
 	target := strings.TrimSpace(act.Target)
 	if target == "" {
 		target = strings.TrimSpace(surfaceID)
-	} else if !strings.HasPrefix(target, externalSlotPrefix) && target != surfaceID {
-		if _, exists := m.loadState().instances[target]; !exists && strings.TrimSpace(pluginID) != "" {
+	} else if !strings.HasPrefix(target, externalSlotPrefix) && target != surfaceID && strings.TrimSpace(pluginID) != "" {
+		if _, exists := m.loadState().instances[target]; !exists {
 			target = externalSlotKey(pluginID, target)
 		}
 	}
@@ -230,16 +260,15 @@ func (m *Manager) applySlotMetaAction(pluginID, surfaceID string, act uischema.H
 		m.SetSlotBadge(pluginID, target, count)
 		return map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "count": count}, true
 	case uischema.HostActionSetTitle:
-		title := extractPayloadString(act.Payload, "title", "text", "label")
+		title := strings.TrimSpace(extractPayload[string](act.Payload, "title", "text", "label"))
 		m.SetSlotTitle(pluginID, target, title)
 		return map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "title": title}, true
 	case uischema.HostActionSetUnread:
-		unread := extractPayloadBool(act.Payload, "unread", "value")
+		unread := extractPayload[bool](act.Payload, "unread", "value")
 		m.SetSlotUnread(pluginID, target, unread)
 		return map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "unread": unread}, true
-	default:
-		return nil, false
 	}
+	return nil, false
 }
 
 func clearSurfaceSlotMetaLocked(next *managerState, surfaceID string) {
@@ -247,18 +276,16 @@ func clearSurfaceSlotMetaLocked(next *managerState, surfaceID string) {
 }
 
 func clearPluginSlotMetaLocked(next *managerState, pluginID string) {
-	prefix := externalSlotPrefix + pluginID + ":"
 	for k, meta := range next.slotMeta {
-		if meta.PluginID == pluginID || strings.HasPrefix(k, prefix) {
+		if meta.PluginID == pluginID || strings.HasPrefix(k, externalSlotPrefix+pluginID+":") {
 			delete(next.slotMeta, k)
 		}
 	}
 }
 
 func clearPluginNativeMountsLocked(next *managerState, pluginID string) {
-	prefix := externalSlotPrefix + pluginID + ":"
 	for k := range next.nativeMounts {
-		if strings.HasPrefix(k, prefix) {
+		if strings.HasPrefix(k, externalSlotPrefix+pluginID+":") {
 			delete(next.nativeMounts, k)
 		}
 	}
@@ -269,8 +296,7 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 	if m == nil || m.cfg.Runtime == nil || pluginID == "" || surfaceID == "" {
 		return
 	}
-	genKey := firstNonEmptyStr(generation, "gen0")
-	shouldMount := false
+	genKey, shouldMount := firstNonEmptyStr(generation, "gen0"), false
 	m.mutate(func(next *managerState) bool {
 		if next.closed || next.nativeMounts[surfaceID] == genKey {
 			return false
@@ -278,8 +304,7 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 		if next.nativeMounts == nil {
 			next.nativeMounts = map[string]string{}
 		}
-		next.nativeMounts[surfaceID] = genKey
-		shouldMount = true
+		next.nativeMounts[surfaceID], shouldMount = genKey, true
 		return true
 	})
 	if !shouldMount {
@@ -288,12 +313,7 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 	go func() {
 		ctx, cancel := context.WithTimeout(m.lifeCtx, mountRPCTimeout)
 		defer cancel()
-		_, err := m.cfg.Runtime.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
-			SurfaceID: surfaceID,
-			SlotID:    slotID,
-			Kind:      kind,
-		})
-		if err != nil {
+		if _, err := m.cfg.Runtime.MountUI(ctx, pluginID, pluginapi.UIMountRequest{SurfaceID: surfaceID, SlotID: slotID, Kind: kind}); err != nil {
 			m.mutate(func(next *managerState) bool {
 				if next.nativeMounts[surfaceID] != genKey {
 					return false
@@ -309,11 +329,8 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 }
 
 func normalizeMetaKey(pluginID, target string) string {
-	raw := strings.TrimSpace(target)
-	if raw == "" || strings.HasPrefix(raw, externalSlotPrefix) {
-		return raw
-	}
-	if pid := strings.TrimSpace(pluginID); pid != "" {
+	raw, pid := strings.TrimSpace(target), strings.TrimSpace(pluginID)
+	if raw != "" && !strings.HasPrefix(raw, externalSlotPrefix) && pid != "" {
 		return externalSlotKey(pid, raw)
 	}
 	return raw
@@ -339,32 +356,23 @@ func extractBadgeCount(payload map[string]any) int {
 	return 0
 }
 
-func extractPayloadString(payload map[string]any, keys ...string) string {
+func extractPayload[T any](payload map[string]any, keys ...string) T {
 	for _, k := range keys {
-		if s, ok := payload[k].(string); ok {
-			return strings.TrimSpace(s)
+		if v, ok := payload[k].(T); ok {
+			return v
 		}
 	}
-	return ""
-}
-
-func extractPayloadBool(payload map[string]any, keys ...string) bool {
-	for _, k := range keys {
-		if b, ok := payload[k].(bool); ok {
-			return b
-		}
-	}
-	return false
+	var zero T
+	return zero
 }
 
 func detachSurfaceLocked(next *managerState, surfaceID string) *surfaceInstance {
 	inst := next.instances[surfaceID]
-	if inst == nil {
-		return nil
-	}
-	delete(next.instances, surfaceID)
-	if inst.page != nil {
-		delete(next.boundPages, inst.page)
+	if inst != nil {
+		delete(next.instances, surfaceID)
+		if inst.page != nil {
+			delete(next.boundPages, inst.page)
+		}
 	}
 	return inst
 }

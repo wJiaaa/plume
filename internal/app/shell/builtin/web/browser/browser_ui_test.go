@@ -176,6 +176,19 @@ func (f fakeScreenshotHandle) Screenshot(_ context.Context) (domain.ScreenshotRe
 	}, nil
 }
 
+func assertCleanBrowserSignals(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖 Effect StaticEffects=%v", se)
+	}
+}
+
 func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	a, p, _ := newTestAppAndPlugin(t)
 	_, _ = p.SettingsStore().AddBookmark("Example", "https://example.com")
@@ -187,8 +200,8 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	palDark.Reduced = true
 
 	// 1. 空页无头渲染（含书签快捷入口），零 panic。
-	tester := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, palLight, mZH, stateplugins.PanelBodyReq{
+	tester := ui.NewTester(func() {
+		p.BuildPanelBody(palLight, mZH, stateplugins.PanelBodyReq{
 			TabID: 1, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
 		})
 	}, 640, 720)
@@ -197,6 +210,7 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	if !strings.Contains(strings.Join(tester.Texts(), " "), "Example") {
 		t.Fatalf("expected bookmark chip rendered on empty tab, texts=%v", tester.Texts())
 	}
+	assertCleanBrowserSignals(t, tester)
 
 	// 2. 打开网页并测试元素检查卡片与「交给 Agent」回填草稿 + PNG 截图附件。
 	if err := p.OpenURLInPanel("sess-ui-1", "https://example.com/app", true); err != nil {
@@ -211,8 +225,8 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	}
 	p.SetInspectCapture("sess-ui-1", capItem)
 
-	tester2 := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, palDark, mZH, stateplugins.PanelBodyReq{
+	tester2 := ui.NewTester(func() {
+		p.BuildPanelBody(palDark, mZH, stateplugins.PanelBodyReq{
 			TabID: 1, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: true,
 		})
 	}, 640, 720)
@@ -221,8 +235,9 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	if !strings.Contains(strings.Join(tester2.Texts(), " "), "main > button.submit") {
 		t.Fatalf("expected inspect capture selector rendered, texts=%v", tester2.Texts())
 	}
+	assertCleanBrowserSignals(t, tester2)
 
-	p.SendInspectToDraft(nil, "sess-ui-1", capItem, fakeScreenshotHandle{}, "ok")
+	p.SendInspectToDraft("sess-ui-1", capItem, fakeScreenshotHandle{}, "ok")
 	draft := a.Drafts["sess-ui-1"]
 	if !strings.Contains(draft.Text, "main > button.submit") || !strings.Contains(draft.Text, "https://example.com/app") {
 		t.Fatalf("expected element context written to draft, got %q", draft.Text)
@@ -232,15 +247,14 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	}
 
 	// 3. 设置页 + Overlay 无头渲染零 panic。
-	settingsTester := ui.NewTester(func(c *ui.Context) {
-		p.BuildSettingsBody(c, palLight, mZH)
-		if p.HasSettingsOverlay() {
-			p.BuildSettingsOverlays(c, palLight, mZH)
-		}
+	settingsTester := ui.NewTester(func() {
+		p.BuildSettingsBody(palLight, mZH)
+		p.BuildSettingsOverlays(palLight, mZH)
 	}, 720, 800)
 	settingsTester.SetLocale("zh-Hans")
 	settingsTester.Frame()
 	if !strings.Contains(strings.Join(settingsTester.Texts(), " "), mZH.BrowserSettingsDefaultOpenTitle()) {
 		t.Fatalf("expected browser settings rendered, texts=%v", settingsTester.Texts())
 	}
+	assertCleanBrowserSignals(t, settingsTester)
 }

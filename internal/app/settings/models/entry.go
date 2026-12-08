@@ -2,7 +2,6 @@
 package models
 
 import (
-	"github.com/egoist/mygo/ui"
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
@@ -45,10 +44,12 @@ type view struct {
 	host *Host
 }
 
-func BuildModelsPage(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildModelsPage(c, p, m)
+// BuildModelsPage 渲染「设置 › 模型」主页面。
+func BuildModelsPage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildModelsPage(p, m)
 }
 
-func BuildSettingsModelsOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSettingsModelsOverlays(c, p)
+// BuildSettingsModelsOverlays 渲染模型设置页相关的全部锚点菜单与模态弹窗。
+func BuildSettingsModelsOverlays(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSettingsModelsOverlays(p)
 }

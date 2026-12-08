@@ -4,7 +4,9 @@ package appearance
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -15,8 +17,8 @@ type Host struct {
 	ActiveStudioSkinInfo       func(m locales.Messages) (name, base string, ok bool)
 	ApplySkinStudioID          func(id *string) bool
 	NotifyPopoutWindows        func()
-	OpenSkinStudio             func(c *ui.Context)
-	ResolvedDarkTarget         func(c *ui.Context) bool
+	OpenSkinStudio             func()
+	ResolvedDarkTarget         func() bool
 	SetFontSmoothingPreference func(on bool, restartToast string)
 	SetThemeSource             func(source mygo.ThemeSource)
 	SetWindowVibrancy          func(on bool)
@@ -34,11 +36,40 @@ type view struct {
 	host *Host
 }
 
+type appearanceRev struct {
+	settings uint64
+	theme    uint64
+}
+
+func (a *view) appearanceRevision() appearanceRev {
+	return appearanceRev{
+		settings: a.Signals.Watch(kit.DomainSettings),
+		theme:    a.Signals.Watch(kit.DomainTheme),
+	}
+}
+
+func watchAppearanceSignal[T comparable](a *view, read func() T) *ui.Signal[T] {
+	sig := ui.NewSignal(read())
+	ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+		if next := read(); sig.Peek() != next {
+			sig.Set(next)
+		}
+	})
+	return sig
+}
+
 func (a *view) activeStudioSkinInfo(m locales.Messages) (string, string, bool) {
 	if a.host.ActiveStudioSkinInfo == nil {
 		return "", "", false
 	}
 	return a.host.ActiveStudioSkinInfo(m)
+}
+
+func (a *view) applySkinStudioID(id *string) bool {
+	if a.host.ApplySkinStudioID == nil {
+		return false
+	}
+	return a.host.ApplySkinStudioID(id)
 }
 
 func (a *view) notifyPopoutWindows() {
@@ -47,7 +78,23 @@ func (a *view) notifyPopoutWindows() {
 	}
 }
 
+func (a *view) setThemeSource(source mygo.ThemeSource) {
+	if a.host.SetThemeSource != nil {
+		a.host.SetThemeSource(source)
+	}
+}
+
+func (a *view) saveAndNotify(domains ...kit.UIDomain) {
+	a.SavePreferences()
+	a.notifyPopoutWindows()
+	if len(domains) == 0 {
+		a.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+		return
+	}
+	a.Signals.Notify(domains...)
+}
+
 // BuildAppearancePage 渲染「设置 › 外观」页面。
-func BuildAppearancePage(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildAppearancePage(c, p, m)
+func BuildAppearancePage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildAppearancePage(p, m)
 }

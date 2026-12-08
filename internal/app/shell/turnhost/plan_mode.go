@@ -8,12 +8,15 @@ import (
 	"log"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
+	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -63,17 +66,19 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	if sessionID == "" {
 		a.AgentRuntime.Workflow.PlanDraftMode = on
+		notifyDomains(a, kit.DomainComposer, kit.DomainChat)
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
 	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
+	notifyDomains(a, kit.DomainComposer, kit.DomainChat)
 	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.PlanMode = on
 	})
 }
 
 // TogglePlanModeFor 切换指定会话（空 ID 表示未建会话草稿）的计划模式，并给出轻提示。
-func TogglePlanModeFor(a *state.App, _ *ui.Context, sessionID string) {
+func TogglePlanModeFor(a *state.App, sessionID string) {
 	if a == nil {
 		return
 	}
@@ -126,7 +131,7 @@ func ExecuteSlashPlanFor(
 	}
 	task := strings.TrimSpace(rest)
 	if task == "" {
-		TogglePlanModeFor(a, nil, sessionID)
+		TogglePlanModeFor(a, sessionID)
 		if clearDraft != nil {
 			clearDraft(setText)
 		}
@@ -221,6 +226,7 @@ func BuildPlanSessionLauncher(
 			view.Loading = false
 			a.RT.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
 			startTurn(view, req.Prompt, nil, false, model)
+			notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
 			deskwin.NotifyPopoutWindows(a)
 			doneCh <- nil
 		})
@@ -294,4 +300,90 @@ func pushEngineWarningToast(a *state.App, sessionID, raw string) {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(text))
 	a.PushToast(ui.Toast{ID: fmt.Sprintf("engine-warn:%s:%08x", sessionID, h.Sum32()), Title: text, Type: "warning"})
+}
+
+func notifyDomains(a *state.App, domains ...kit.UIDomain) {
+	if a != nil {
+		a.Signals.Notify(domains...)
+	}
+}
+
+func currentUILocale() (loc string) {
+	defer func() { _ = recover() }()
+	if cur := ui.Current(); cur != nil {
+		return cur.Locale()
+	}
+	return ""
+}
+
+func writeCurrentClipboard(text string) (ok bool) {
+	defer func() { _ = recover() }()
+	if cur := ui.Current(); cur != nil {
+		cur.WriteClipboard(text)
+		return true
+	}
+	return false
+}
+
+func syncExtensionsHub(s *state.App) {
+	if s == nil {
+		return
+	}
+	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
+	s.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
+}
+
+func cancelSessionElicitation(s *state.App, sessionID string) {
+	if s == nil {
+		return
+	}
+	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
+	s.Signals.Notify(kit.DomainComposer)
+}
+
+const (
+	streamFallbackNotifyInterval = 150 * time.Millisecond
+	toolDeltaNotifyInterval      = 120 * time.Millisecond
+)
+
+// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏或独立会话窗。
+// 后台并行子代理会话未在任何可见窗格渲染时，中间流式碎片仅写内存与局部信号，禁止逐 token 广播全局 DomainChat。
+func isTurnSessionVisible(a *state.App, sid string) bool {
+	if a == nil || sid == "" || a.CurrentID == sid {
+		return true
+	}
+	if p := a.Composer.Panes.Primary; p != nil && p.SessionID == sid {
+		return true
+	}
+	if p := a.Composer.Panes.Secondary; p != nil && p.SessionID == sid {
+		return true
+	}
+	return a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil
+}
+
+func notifyStreamDelta(a *state.App, sid string, cur *state.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
+	should := force
+	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
+		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
+	}
+	if !should {
+		return
+	}
+	*lastNotify = now
+	notifyDomains(a, kit.DomainChat)
+	if a != nil && sid != "" && a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil {
+		deskwin.NotifyPopoutWindows(a)
+	}
+}
+
+func notifyToolDelta(a *state.App, sid string, force bool, now time.Time, lastNotify *time.Time) {
+	if !force && (!isTurnSessionVisible(a, sid) || (!lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval)) {
+		return
+	}
+	*lastNotify = now
+	notifyDomains(a, kit.DomainChat)
+	if a != nil && sid != "" && a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil {
+		deskwin.NotifyPopoutWindows(a)
+	}
 }

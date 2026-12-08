@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -28,15 +29,15 @@ func baseFontMetrics(fontSize float32) (ascent, descent float32) {
 		m := cached.(fontBaselineMetrics)
 		return m.ascent, m.descent
 	}
-	probe := ui.ShapeText("Hg中", ui.Font{Size: fontSize, LineHeight: 1.0}, 0)
+	probe := ui.ShapeText("Hg中", style.Of(style.FontSize(fontSize), style.LineHeight(1.0)), 0)
 	var m fontBaselineMetrics
-	if lines := probe.Lines(); len(lines) > 0 && lines[0].Ascent > 0 {
+	if len(probe.Lines) > 0 && probe.Lines[0].Ascent > 0 {
 		m = fontBaselineMetrics{
-			ascent:  lines[0].Ascent,
-			descent: max(float32(0), lines[0].Descent),
+			ascent:  probe.Lines[0].Ascent,
+			descent: max(float32(0), probe.Lines[0].Descent),
 		}
 	} else {
-		_, h := probe.Size()
+		h := probe.Height
 		if h <= 0 {
 			h = fontSize * 1.18
 		}
@@ -101,26 +102,16 @@ func measureChipVisual(chip InlineChip, availW, fontSize, lineHeight float32) ch
 	}
 	chromeW := 2*marginX + 2*padX + iconExtra
 	maxTextW := max(24, maxW-chromeW)
-	font := ui.Font{Size: fontSize, LineHeight: 1.0}
-	var (
-		disp   string
-		layout *ui.TextLayout
-		tw, th float32
-	)
-	if chip.Style == ChipStyleQuote {
-		disp, layout, tw, th = TruncateChipLabelEnd(chip.Label, maxTextW, font)
-	} else {
-		disp, layout, tw, th = TruncateChipLabel(chip.Label, maxTextW, font)
-	}
-	textBaseline := baseAscent
-	if lines := layout.Lines(); len(lines) > 0 && lines[0].Baseline > 0 {
-		textBaseline = lines[0].Baseline
+	fontAttr := style.Of(style.FontSize(fontSize), style.LineHeight(1.0))
+	disp, drawText, tw, th, textBaseline := shapeTruncatedChipLabel(chip.Label, maxTextW, fontAttr, chip.Style == ChipStyleQuote)
+	if textBaseline <= 0 {
+		textBaseline = baseAscent
 	}
 	totalW := min(maxW, float32(math.Ceil(float64(chromeW+tw))))
 	return chipVisual{
 		chip:         chip,
 		display:      disp,
-		layout:       layout,
+		drawText:     drawText,
 		fontSize:     fontSize,
 		textW:        tw,
 		textH:        th,
@@ -161,10 +152,13 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 	s.chipVisuals[chip.ID] = &vis
 	tokenName := chip.PlaceholderToken()
 	meta := ChipMeta{ID: chip.ID, CopyText: chip.CopyText}
+	// MyGo 1.0 richtext 内联对象以 ObjectHeight 置于基线之上（ObjectDescent=0），
+	// 传 baseAscent 可使整行 Ascent/Descent 与周边正文严格一致，插入/删除芯片 0px 基线和行高抖动。
+	boxH := max(float32(1), vis.ascent)
 	if at, ok := s.chipAttachments[chip.ID]; ok && at != nil {
 		at.Name = tokenName
 		at.Width = vis.width
-		at.Height = vis.height
+		at.Height = boxH
 		at.Data = meta
 		return at, changed
 	}
@@ -173,7 +167,7 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 	at := &richtext.Attachment{
 		Name:   tokenName,
 		Width:  vis.width,
-		Height: vis.height,
+		Height: boxH,
 		Data:   meta,
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			s.paintChip(p, r, chipID)
@@ -209,17 +203,18 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
 		radius = 4
 	}
 	marginX, padX := chipInsetsFor(vis.chip.Style)
-	// 视觉底色胶囊仅在绘制阶段按行距余量对称外扩，不撑大布局对象盒，保证插入/删除芯片 0px 基线与行高抖动。
+	// MyGo 保证内联对象矩形 r.Y == line.Baseline - ObjectHeight；对象盒高度为 ascent，
+	// 视觉底色胶囊向下延展 descent 并按行距余量对称外扩，保证 0px 基线与行高抖动且胶囊等高共基线。
+	baselineY := r.Y + r.H
+	fullH := vis.height
+	if vis.ascent > 0 && math.Abs(float64(r.H-vis.ascent)) > 0.5 {
+		fullH = r.H * (vis.height / vis.ascent)
+	}
 	pill := ui.Rect{
 		X: r.X + marginX,
 		Y: r.Y - vis.pillPadY,
 		W: max(1, r.W-2*marginX),
-		H: r.H + 2*vis.pillPadY,
-	}
-	// MyGo 保证内联对象矩形 r.Y == line.Baseline - ObjectHeight；按比例换算可在窄栏缩放时仍保持共基线。
-	baselineY := r.Y + vis.ascent
-	if vis.height > 0 && math.Abs(float64(r.H-vis.height)) > 0.5 {
-		baselineY = r.Y + r.H*(vis.ascent/vis.height)
+		H: fullH + 2*vis.pillPadY,
 	}
 	hovered := s.hoveredChipID == chipID
 	textCol := vis.chip.TextColor
@@ -271,7 +266,7 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
 		p.Icon(vis.chip.Icon, icRect, icCol)
 		x += vis.iconSize + chipIconGap
 	}
-	if vis.layout != nil {
+	if vis.drawText != nil {
 		textClip := ui.Rect{
 			X: x,
 			Y: pill.Y,
@@ -280,10 +275,10 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
 		}
 		textY := baselineY - vis.textBaseline
 		p.Clip(textClip, 0, func() {
-			p.TextLayout(vis.layout, x, textY, textCol)
+			vis.drawText(p, x, textY, textCol)
 		})
 	}
-	s.drawnChips = append(s.drawnChips, drawnChipRect{ID: chipID, Rect: pill})
+	s.upsertDrawnChip(chipID, pill)
 }
 
 // normalizeChipObjectSpans 在排版前按默认字体真实 ascent/descent 分配内联芯片基线上下高度并去除 Link 下划线，
@@ -294,11 +289,15 @@ func normalizeChipObjectSpans(spans []ui.Span) []ui.Span {
 	}
 	objText := string(richtext.ObjectReplacement)
 	for i := range spans {
-		if spans[i].ObjectWidth > 0 && spans[i].Text == objText {
-			spans[i].Underline = false
+		if spans[i].Text != objText {
+			continue
+		}
+		spans[i].Style = style.Of(spans[i].Style, style.Underline(false))
+		if spans[i].ObjectWidth > 0 {
 			totalH := spans[i].ObjectHeight + spans[i].ObjectDescent
 			if totalH > 0 {
-				baseAscent, baseDescent := baseFontMetrics(spans[i].Size)
+				fs := style.Resolve(spans[i].Style).FontSize()
+				baseAscent, baseDescent := baseFontMetrics(fs)
 				if baseSum := baseAscent + baseDescent; baseSum > 0 {
 					ratio := totalH / baseSum
 					spans[i].ObjectHeight = max(1, baseAscent*ratio)

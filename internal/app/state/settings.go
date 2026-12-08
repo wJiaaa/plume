@@ -18,7 +18,7 @@ import (
 type SettingsUIState struct {
 	SettingsOpen                  bool
 	SettingsSection               SettingsSectionID
-	SettingsScroll                ui.ScrollState
+	SettingsScroll                *ui.ScrollState
 	SettingsGeneralActive         bool
 	SettingsDefaultModels         any // 惰性持有 *settings/dialog/defaultmodels.State，经 defaultmodels.StateFor 访问
 	SettingsPersonalization       any // 惰性持有 *settings/dialog/personalization.State，经 StateFor 强类型访问
@@ -32,7 +32,7 @@ type SettingsUIState struct {
 	RetryOpenKind                 llm.FailureKind
 	ProjectLayers                 ProjectLayersState
 	ColorPickerKey                string
-	ColorPickerAnchors            map[string]*ui.Handle
+	ColorPickerAnchors            map[string]*ui.Element
 	AppearanceFonts               AppearanceFontsState
 
 	ArchivedQuery          string
@@ -42,7 +42,7 @@ type SettingsUIState struct {
 	ArchivedSelected       map[string]bool
 	ArchivedClearConfirm   bool
 	ArchivedClearBusy      bool
-	ArchivedListState      ui.ListState
+	ArchivedScroll         *ui.ScrollState
 	ArchivedCacheValid     bool
 	ArchivedCacheSig       uint64
 	ArchivedCacheCount     int
@@ -95,10 +95,10 @@ type AppearanceFontsState struct {
 	CodeCustomOpen  bool
 	UiFontEditing   bool
 	UiFontDraft     string
-	UiFontHandle    ui.Handle
+	UiFontHandle    ui.Element
 	CodeFontEditing bool
 	CodeFontDraft   string
-	CodeFontHandle  ui.Handle
+	CodeFontHandle  ui.Element
 }
 
 type ProviderAddModalState struct {
@@ -109,9 +109,9 @@ type ProviderAddModalState struct {
 	ShowKey   bool
 	AutoFetch bool
 	ErrText   string
-	NameH     ui.Handle
-	UrlH      ui.Handle
-	KeyH      ui.Handle
+	NameH     ui.Element
+	UrlH      ui.Element
+	KeyH      ui.Element
 }
 
 // modelEditorModalState 是新建/编辑模型弹窗的草稿。base 是被编辑的原模型：表单不展示的字段（思考档位、生图标记）原样带回。
@@ -137,14 +137,14 @@ type ModelEditorModalState struct {
 	PricesAtStore    [4]string
 	StoredPricing    *llm.ModelPricing
 	CatalogQuery     string
-	CatalogScroll    ui.ScrollState
-	BodyScroll       ui.ScrollState
+	CatalogScroll    *ui.ScrollState
+	BodyScroll       *ui.ScrollState
 	ErrText          string
-	IdH              ui.Handle
-	NameH            ui.Handle
-	CtxH             ui.Handle
-	OutH             ui.Handle
-	CatalogH         ui.Handle
+	IdH              ui.Element
+	NameH            ui.Element
+	CtxH             ui.Element
+	OutH             ui.Element
+	CatalogH         ui.Element
 }
 
 type FetchModelsModalState struct {
@@ -153,14 +153,14 @@ type FetchModelsModalState struct {
 	Custom     []string
 	Search     string
 	Unchecked  map[string]bool
-	Scroll     ui.ScrollState
-	SearchH    ui.Handle
+	Scroll     *ui.ScrollState
+	SearchH    ui.Element
 }
 
 type ProviderImportModalState struct {
 	Preview  transfer.ProviderImportPreview
 	Selected map[string]bool
-	Scroll   ui.ScrollState
+	Scroll   *ui.ScrollState
 }
 
 type LegacyImportModalState struct {
@@ -191,13 +191,13 @@ type SettingsModelsState struct {
 	DraftAPIKey  string
 	ShowAPIKey   bool
 	Renaming     bool
-	RenameH      ui.Handle
-	UrlH         ui.Handle
-	KeyH         ui.Handle
+	RenameH      ui.Element
+	UrlH         ui.Element
+	KeyH         ui.Element
 	SaveError    string
 
-	ProviderListScroll ui.ScrollState
-	EditorScroll       ui.ScrollState
+	ProviderListScroll *ui.ScrollState
+	EditorScroll       *ui.ScrollState
 
 	SelectingModels bool
 	SelectedModels  map[string]bool
@@ -214,12 +214,12 @@ type SettingsModelsState struct {
 	CatalogResult   *catalog.CatalogSyncResult
 
 	TransferMenuOpen   bool
-	TransferBtnH       ui.Handle
+	TransferBtnH       ui.Element
 	ChatgptAuthorizing bool
 	ChatgptDeleting    bool
 	RowMenuModelID     string
 	RowMenuProviderID  string
-	RowMenuHandles     map[string]*ui.Handle
+	RowMenuHandles     map[string]*ui.Element
 	AddModal           *ProviderAddModalState
 	ModelModal         *ModelEditorModalState
 	FetchModal         *FetchModelsModalState
@@ -298,17 +298,17 @@ func (s *SettingsModelsState) OpenImportModal(preview transfer.ProviderImportPre
 	}
 	s.ImportModal = &ProviderImportModalState{Preview: preview, Selected: sel}
 }
-func (s *SettingsModelsState) RowMenuHandleFor(providerID, modelID string) *ui.Handle {
+func (s *SettingsModelsState) RowMenuHandleFor(providerID, modelID string) *ui.Element {
 	if s.RowMenuHandles == nil {
-		s.RowMenuHandles = map[string]*ui.Handle{}
+		s.RowMenuHandles = map[string]*ui.Element{}
 	}
 	key := providerID + "/" + modelID
 	if h, ok := s.RowMenuHandles[key]; ok {
 		return h
 	}
-	h := &ui.Handle{}
-	s.RowMenuHandles[key] = h
-	return h
+	var h ui.Element
+	s.RowMenuHandles[key] = &h
+	return &h
 }
 
 // HasSettingsModelsOverlay 判断模型设置子页是否存在展开中的菜单或子弹窗。

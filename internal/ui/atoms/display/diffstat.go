@@ -4,6 +4,7 @@ package display
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -15,31 +16,31 @@ func FormatGroupedInt(n int) string {
 	if neg {
 		n = -n
 	}
-	s := fmt.Sprintf("%d", n)
-	if len(s) <= 3 {
+	raw := fmt.Sprintf("%d", n)
+	if len(raw) <= 3 {
 		if neg {
-			return "-" + s
+			return "-" + raw
 		}
-		return s
+		return raw
 	}
-	out := make([]byte, 0, len(s)+(len(s)-1)/3+1)
+	out := make([]byte, 0, len(raw)+(len(raw)-1)/3+1)
 	if neg {
 		out = append(out, '-')
 	}
-	rem := len(s) % 3
+	rem := len(raw) % 3
 	if rem == 0 {
 		rem = 3
 	}
-	out = append(out, s[:rem]...)
-	for i := rem; i < len(s); i += 3 {
+	out = append(out, raw[:rem]...)
+	for i := rem; i < len(raw); i += 3 {
 		out = append(out, ',')
-		out = append(out, s[i:i+3]...)
+		out = append(out, raw[i:i+3]...)
 	}
 	return string(out)
 }
 
 // DiffStat 渲染统一风格的绿 +N / 红 −M 改动行数统计（等宽数字 tnum + Unicode 负号 −）。
-func DiffStat(c *ui.Context, p theme.Palette, added, removed int, fontSize, gap float32, grouped, showZero bool) {
+func DiffStat(p theme.Palette, added, removed int, fontSize, gap float32, grouped, showZero bool) {
 	if !showZero && added <= 0 && removed <= 0 {
 		return
 	}
@@ -55,12 +56,18 @@ func DiffStat(c *ui.Context, p theme.Palette, added, removed int, fontSize, gap 
 		}
 		return fmt.Sprintf("%d", n)
 	}
-	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Style(s.Gap(gap), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		if showZero || added > 0 {
-			ui.Text(c, "+"+fmtNum(added)).Font("monospace").FontSize(fontSize).TextColor(p.Ok).FontFeatures("tnum").SingleLine()
+			ui.Text("+"+fmtNum(added)).Style(
+				s.Font("monospace"), s.FontSize(fontSize),
+				s.TextColor(p.Ok), s.FontFeatures("tnum"), s.SingleLine(true),
+			)
 		}
 		if showZero || removed > 0 {
-			ui.Text(c, "−"+fmtNum(removed)).Font("monospace").FontSize(fontSize).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+			ui.Text("−"+fmtNum(removed)).Style(
+				s.Font("monospace"), s.FontSize(fontSize),
+				s.TextColor(p.Danger), s.FontFeatures("tnum"), s.SingleLine(true),
+			)
 		}
 	})
 }

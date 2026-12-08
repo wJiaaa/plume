@@ -48,7 +48,7 @@ type Config struct {
 	DataDir             string
 	LifeCtx             func() context.Context
 	PostUI              func(fn func())
-	ReduceMotion        func(c *ui.Context) bool
+	ReduceMotion        func() bool
 	SaveMedia           func(ctx context.Context, mime string, data []byte) (string, error)
 	ReadMedia           func(ctx context.Context, mediaRef string) (string, []byte, error)
 	WriteClipboardText  func(text string)
@@ -249,11 +249,11 @@ func (s *Service) postUI(fn func()) {
 	fn()
 }
 
-func (s *Service) reduceMotion(c *ui.Context) bool {
+func (s *Service) reduceMotion() bool {
 	if s != nil && s.cfg.ReduceMotion != nil {
-		return s.cfg.ReduceMotion(c)
+		return s.cfg.ReduceMotion()
 	}
-	return c.Preferences().ReduceMotion
+	return ui.Current().Preferences().ReduceMotion
 }
 
 func (s *Service) mintGestureToken(prefix string) string {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
@@ -176,8 +177,8 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	if h.app.Overlays.ModelMenuActive != 119 {
 		t.Fatalf("按 ↑ 环绕后 active=%d，期望 119", h.app.Overlays.ModelMenuActive)
 	}
-	if h.app.Overlays.ModelMenuScroll.Y <= 1000 {
-		t.Fatalf("环绕到末尾后滚动位置应同步跳到底部，实际 scrollY=%.1f", h.app.Overlays.ModelMenuScroll.Y)
+	if kit.ScrollY(h.app.Overlays.ModelMenuScroll) <= 1000 {
+		t.Fatalf("环绕到末尾后滚动位置应同步跳到底部，实际 scrollY=%.1f", kit.ScrollY(h.app.Overlays.ModelMenuScroll))
 	}
 	if !h.tester.HasText("Model 119") {
 		t.Fatal("按 ↑ 滚到底部后 Model 119 应已挂载并可见")
@@ -199,6 +200,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	}
 	h.settle()
 	h.app.Overlays.ModelMenuQuery = "model 087"
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("Model 087") || h.tester.HasText("Model 000") {
 		t.Fatalf("搜索 model 087 后结果异常：has087=%v has000=%v", h.tester.HasText("Model 087"), h.tester.HasText("Model 000"))
@@ -211,6 +213,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 
 	// 切换左侧厂商轨筛选（只看 DeepSeek），Model 003 应可见、Model 000（Claude）应过滤掉。
 	h.app.Overlays.ModelMenuPick = state.ModelRailPick(kit.BrandDeepSeek)
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("Model 003") {
 		t.Fatal("筛选 DeepSeek 后 Model 003 应可见")
@@ -222,16 +225,16 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 
 // TestPlumeScrollTextGPUFadeAndMarquee 验证纯 GPU 字形着色器在截断渐隐、悬停跑马灯与右侧清空让位下的像素与语义表现。
 func TestPlumeScrollTextGPUFadeAndMarquee(t *testing.T) {
-	bg := ui.Hex("#ffffff")
-	ink := ui.Hex("#111111")
+	bg := s.Hex("#ffffff")
+	ink := s.Hex("#111111")
 	longText := "DeepSeek V4.1 Flash 1017 · OpenCode Go Ultra Long Model Title"
-	active := false
-	reveal := false
-	hoverClear := float32(0)
+	active := ui.NewSignal(false)
+	reveal := ui.NewSignal(false)
+	hoverClear := float32(48)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Size(140, 28).Background(bg).AlignItems(ui.Center).Children(func() {
-			anim.PlumeScrollTextWithClear(c, "st-demo", longText, 14, 400, ink, active, reveal, hoverClear, false)
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(140), s.Height(28), s.Background(bg), s.Align(s.Center)).Children(func() {
+			anim.PlumeScrollTextWithClear("st-demo", longText, 14, 400, ink, active, reveal, hoverClear, false)
 		})
 	}, 140, 28)
 	// 第 1 帧测量并布局得到 boxW，第 2 帧进入 GPU 着色器路径。
@@ -258,7 +261,7 @@ func TestPlumeScrollTextGPUFadeAndMarquee(t *testing.T) {
 	}
 
 	// 激活悬停跑马灯：300ms 延迟内保持原位，超过 300ms 后文字向左滚动（像素变化）。
-	active = true
+	active.Set(true)
 	tt.Frame()
 	before := snapshot(image.Rect(0, 0, 140, 28))
 	tt.Advance(150 * time.Millisecond)
@@ -273,9 +276,8 @@ func TestPlumeScrollTextGPUFadeAndMarquee(t *testing.T) {
 	}
 
 	// 右侧 hoverClear 让位区应彻底清空为背景色，不透出残字。
-	active = false
-	reveal = true
-	hoverClear = 48
+	active.Set(false)
+	reveal.Set(true)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	img := tt.Image()
@@ -306,6 +308,7 @@ func TestFoldedUserBubbleGPUFadeAndExpand(t *testing.T) {
 			} else {
 				h.app.Prefs.Theme = "light"
 			}
+			h.app.Signals.Notify(kit.DomainTheme)
 			now := time.Now().UnixMilli()
 			s := seedTestSession(t, h, "折叠气泡验证", []llm.Message{
 				{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: longBody}}, Timestamp: now - 1000},

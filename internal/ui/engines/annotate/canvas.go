@@ -1,13 +1,13 @@
 // canvas.go 实现原图像素标注画布控件：支持独立视口与全屏选区开窗两种模式、
-// 多行文字就地编辑与 MyGo 严格拖拽接线。
+// 多行文字就地编辑与 MyGo 1.0 Retained + Signals 指针/键盘接线。
 package annotate
 
 import (
 	"fmt"
 	"image"
 	"image/color"
-	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -15,10 +15,11 @@ import (
 
 // CanvasOptions 配置画布的可选扩展能力（供全屏原地选区浮层与看图器共用）。
 type CanvasOptions struct {
-	SrcImg       *image.NRGBA     // 原图像素，用于实时马赛克笔刷所见即所得预览
-	Viewport     *ViewportMapping // 非空时使用外部全屏坐标映射（不自动居中 Contain）
-	HideBackdrop bool             // 为 true 时不重复绘制 srcBmp（由外部浮层绘制）
-	ShowMosaic   bool             // 为 true 且当前为马赛克工具时绘制圆形笔刷落点圈
+	SrcImg       *image.NRGBA           // 原图像素，用于实时马赛克笔刷所见即所得预览
+	Viewport     *ViewportMapping       // 非空时使用外部全屏坐标映射（不自动居中 Contain）
+	ViewportFunc func() ViewportMapping // 非空时动态提供外部坐标映射（优先于 Viewport）
+	HideBackdrop bool                   // 为 true 时不重复绘制 srcBmp（由外部浮层绘制）
+	ShowMosaic   bool                   // 为 true 且当前为马赛克工具时绘制圆形笔刷落点圈
 }
 
 type mosaicCacheKey struct {
@@ -26,7 +27,7 @@ type mosaicCacheKey struct {
 	gx, gy int
 }
 
-// CanvasState 保存标注画布的瞬态交互状态与马赛克预览缓存（由调用方跨帧持有）。
+// CanvasState 保存标注画布的瞬态交互状态、行内文本信号与马赛克预览缓存（由调用方跨帧持有）。
 type CanvasState struct {
 	Dragging       bool
 	DragMode       dragMode
@@ -50,7 +51,15 @@ type CanvasState struct {
 	TextSynced       string
 	TextUndoPushed   bool
 	PendingTextFocus bool
-	TextHandle       ui.Handle
+	TextEl           ui.Element
+
+	textDraftSig           *ui.Signal[string]
+	textFocusSig           *ui.Signal[bool]
+	uiRev                  *ui.Signal[uint64]
+	hoverRev               *ui.Signal[uint64]
+	lastPtrX               float32
+	lastPtrY               float32
+	textFocusedBeforePress bool
 
 	mosaicCacheSrc *image.NRGBA
 	mosaicCache    map[mosaicCacheKey]color.NRGBA
@@ -63,61 +72,6 @@ const (
 	dragCreate
 	dragEdit
 )
-
-// SyncTextSelection 将画布文本草稿与当前选中的 ToolText 项保持双向同步（Undo 后自动刷新 TextDraft）。
-func (s *CanvasState) SyncTextSelection(doc *Document) *Item {
-	if s == nil || doc == nil {
-		return nil
-	}
-	sel := doc.FindItem(doc.SelectedID)
-	if sel == nil || sel.Kind != ToolText {
-		s.EditingTextID = 0
-		s.TextSynced = ""
-		s.TextUndoPushed = false
-		s.PendingTextFocus = false
-		return nil
-	}
-	if s.EditingTextID != sel.ID || sel.Text != s.TextSynced {
-		s.EditingTextID = sel.ID
-		s.TextDraft = sel.Text
-		s.TextSynced = sel.Text
-		s.TextUndoPushed = false
-	}
-	return sel
-}
-
-// ApplyTextDraftChange 将用户输入的文本变化压入撤销栈（每次编辑会话首次变更入栈）并写入模型。
-func (s *CanvasState) ApplyTextDraftChange(doc *Document, sel *Item) {
-	if s == nil || doc == nil || sel == nil || s.TextDraft == sel.Text {
-		return
-	}
-	if !s.TextUndoPushed {
-		doc.PushUndo()
-		s.TextUndoPushed = true
-	}
-	sel.Text = s.TextDraft
-	s.TextSynced = s.TextDraft
-}
-
-// FlushText 提交当前编辑中的文字项（空白文字自动删除），用于导出前或按 Esc/⌘Enter 提交。
-func (s *CanvasState) FlushText(doc *Document) bool {
-	if s == nil || doc == nil || s.EditingTextID == 0 {
-		return false
-	}
-	sel := doc.FindItem(s.EditingTextID)
-	if sel == nil || sel.Kind != ToolText {
-		s.EditingTextID = 0
-		s.TextSynced = ""
-		s.TextUndoPushed = false
-		return false
-	}
-	s.ApplyTextDraftChange(doc, sel)
-	if strings.TrimSpace(sel.Text) == "" {
-		doc.DeleteItem(sel.ID)
-	}
-	s.TextUndoPushed = false
-	return true
-}
 
 // ViewportMapping 描述原图像素与屏幕画布矩形的等比映射关系。
 type ViewportMapping struct {
@@ -167,63 +121,132 @@ func (m ViewportMapping) ImageToScreen(pt Point) (float32, float32) {
 	return m.ImgRect.X + float32(pt.X*m.Scale), m.ImgRect.Y + float32(pt.Y*m.Scale)
 }
 
+func resolveCanvasMapping(box ui.Rect, doc *Document, opts CanvasOptions) ViewportMapping {
+	if opts.ViewportFunc != nil {
+		return opts.ViewportFunc()
+	}
+	if opts.Viewport != nil {
+		return *opts.Viewport
+	}
+	return ComputeViewportMapping(box, doc.Width, doc.Height)
+}
+
 // BuildCanvas 渲染可交互的标注画布（默认 Contain 居中适配模式）。
-func BuildCanvas(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, p theme.Palette, textPlaceholder string) {
-	BuildCanvasWithOptions(c, key, srcBmp, doc, st, p, textPlaceholder, CanvasOptions{ShowMosaic: true})
+func BuildCanvas(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, p theme.Palette, textPlaceholder string) ui.Element {
+	return BuildCanvasWithOptions(key, srcBmp, doc, st, p, textPlaceholder, CanvasOptions{ShowMosaic: true})
 }
 
 // BuildCanvasWithOptions 渲染可交互标注画布，支持原地截屏开窗映射与实时马赛克像素源。
-func BuildCanvasWithOptions(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, p theme.Palette, textPlaceholder string, opts CanvasOptions) {
+func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, p theme.Palette, textPlaceholder string, opts CanvasOptions) ui.Element {
 	if doc == nil || st == nil {
-		return
+		return ui.Element{}
 	}
-	canvas := ui.Box(c.Key(key)).Grow(1).MinWidth(0).MinHeight(0).Fill().Clip()
-	bounds := canvas.Bounds()
-	mapping := ComputeViewportMapping(bounds, doc.Width, doc.Height)
-	if opts.Viewport != nil {
-		mapping = *opts.Viewport
-	}
+	doc.ensureRev()
+	st.ensureSignals()
+	st.SyncTextSelection(doc)
 
-	px, py, over := canvas.PointerPosition()
-	if over && mapping.Scale > 0 {
-		st.HoverPt = mapping.ScreenToImage(bounds.X+px, bounds.Y+py, doc.Width, doc.Height)
-		st.HasHover = true
-	} else {
-		st.HasHover = false
-	}
+	var canvas ui.Element
+	var canvasSize ui.Reader[ui.Size]
+	canvas = ui.Box().Key(key).Ref(&canvas)
+	canvasSize = canvas.Size()
+	canvas.Style(
+		s.Grow(1), s.MinWidth(0), s.MinHeight(0),
+		s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip),
+		s.Cursor(func() s.CursorShape {
+			_ = doc.Rev()
+			_ = st.rev()
+			_ = st.hoverRev.Get()
+			sz := canvasSize.Get()
+			m := resolveCanvasMapping(ui.Rect{W: sz.Width, H: sz.Height}, doc, opts)
+			return resolveCanvasCursor(doc, st, max(8.0, 9.0/max(0.1, m.Scale)))
+		}),
+	)
 
-	hitRadius := max(8.0, 9.0/max(0.1, mapping.Scale))
-	canvas.Cursor(resolveCanvasCursor(doc, st, hitRadius))
-
-	shiftHeld := c.Modifiers()&ui.Shift != 0
-	textWasFocused := st.EditingTextID != 0 && st.TextHandle.Focused(c)
-
-	dx, dy, held := canvas.Dragged()
-	if canvas.PressCanceled() {
-		st.CancelDrag(doc)
-	} else if held {
-		imgPt := mapping.ScreenToImage(bounds.X+px, bounds.Y+py, doc.Width, doc.Height)
-		if !st.Dragging {
-			st.beginDrag(doc, imgPt, hitRadius, textWasFocused)
+	canvas.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			st.textFocusedBeforePress = st.TextFocused()
+		}
+	})
+	canvas.OnHover(func(in bool) {
+		if !in && st.HasHover {
+			st.HasHover = false
+			st.bumpHover()
+			if opts.ShowMosaic && doc.ActiveTool == ToolMosaic {
+				canvas.Repaint()
+			}
+		}
+	})
+	canvas.OnPointerMove(func(x, y float32) {
+		bounds := canvas.Bounds()
+		m := resolveCanvasMapping(bounds, doc, opts)
+		if m.Scale > 0 {
+			st.HoverPt = m.ScreenToImage(bounds.X+x, bounds.Y+y, doc.Width, doc.Height)
+			st.HasHover = true
 		} else {
-			st.updateDrag(doc, dx, dy, mapping.Scale, shiftHeld)
+			st.HasHover = false
 		}
-	} else if st.Dragging {
-		st.finishDrag(doc, hitRadius)
-	}
+		st.bumpHover()
+		if opts.ShowMosaic && doc.ActiveTool == ToolMosaic && !st.Dragging {
+			canvas.Repaint()
+		}
+	})
+	canvas.OnPointer(func(ev ui.PointerEvent) {
+		bounds := canvas.Bounds()
+		m := resolveCanvasMapping(bounds, doc, opts)
+		hitRadius := max(8.0, 9.0/max(0.1, m.Scale))
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			st.lastPtrX, st.lastPtrY = ev.X, ev.Y
+			imgPt := m.ScreenToImage(bounds.X+ev.X, bounds.Y+ev.Y, doc.Width, doc.Height)
+			st.HoverPt, st.HasHover = imgPt, true
+			textWasFocused := st.textFocusedBeforePress
+			st.textFocusedBeforePress = false
+			st.beginDrag(doc, imgPt, hitRadius, textWasFocused)
+			if textWasFocused {
+				st.BlurText()
+			}
+			st.bump()
+			canvas.Repaint()
+		case ui.PointerMove:
+			if !st.Dragging {
+				return
+			}
+			dx, dy := ev.X-st.lastPtrX, ev.Y-st.lastPtrY
+			st.lastPtrX, st.lastPtrY = ev.X, ev.Y
+			st.HoverPt = m.ScreenToImage(bounds.X+ev.X, bounds.Y+ev.Y, doc.Width, doc.Height)
+			st.HasHover = true
+			st.updateDrag(doc, dx, dy, m.Scale, ev.Mods&ui.Shift != 0)
+			canvas.Repaint()
+		case ui.PointerRelease:
+			if !st.Dragging {
+				return
+			}
+			st.finishDrag(doc, hitRadius)
+			st.bump()
+			canvas.Repaint()
+		case ui.PointerCancel:
+			st.CancelDrag(doc)
+			st.bump()
+			canvas.Repaint()
+		}
+	})
 
+	useExternalClip := opts.Viewport != nil || opts.ViewportFunc != nil
 	canvas.Draw(func(painter *ui.Painter, r ui.Rect) {
-		m := ComputeViewportMapping(r, doc.Width, doc.Height)
-		if opts.Viewport != nil {
-			m = *opts.Viewport
-		}
+		m := ui.Untrack(func() ViewportMapping {
+			return resolveCanvasMapping(r, doc, opts)
+		})
 		if !opts.HideBackdrop && srcBmp != nil && m.ImgRect.W > 0 && m.ImgRect.H > 0 {
 			painter.Image(srcBmp, m.ImgRect, ui.Contain)
 		}
 		clipR := m.ImgRect
-		if opts.Viewport != nil {
+		if useExternalClip {
 			clipR = r
 		}
+		textFocused := st.TextFocused()
 		painter.Clip(clipR, 0, func() {
 			stepSeq := 0
 			for _, it := range doc.Items {
@@ -231,7 +254,7 @@ func BuildCanvasWithOptions(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *D
 					stepSeq++
 					it.StepNumber = stepSeq
 				}
-				editingThis := it.Kind == ToolText && it.ID == st.EditingTextID && st.TextHandle.Focused(c)
+				editingThis := it.Kind == ToolText && it.ID == st.EditingTextID && textFocused
 				paintPreviewItem(painter, m, it, it.ID == doc.SelectedID, editingThis, opts.SrcImg, st, p)
 			}
 			if st.Draft != nil {
@@ -247,46 +270,108 @@ func BuildCanvasWithOptions(c *ui.Context, key string, srcBmp *ui.Bitmap, doc *D
 		})
 	})
 
-	renderInlineTextEditor(c, canvas, key, bounds, mapping, doc, st, textPlaceholder)
+	ui.Effect(func() {
+		_ = doc.Rev()
+		_ = st.rev()
+		_ = st.textFocusSig.Get()
+		_ = canvasSize.Get()
+		if opts.ViewportFunc != nil {
+			_ = opts.ViewportFunc()
+		}
+		canvas.Repaint()
+	})
+	ui.Watch(func() uint64 {
+		return doc.Rev() ^ (st.rev() << 1)
+	}, func(_, _ uint64) {
+		sel := st.SyncTextSelection(doc)
+		if sel != nil && st.PendingTextFocus {
+			st.PendingTextFocus = false
+			st.textFocusSig.Set(true)
+		}
+	})
+
+	renderInlineTextEditor(canvas, canvasSize, key, doc, st, textPlaceholder, opts)
+	return canvas
 }
 
-func renderInlineTextEditor(c *ui.Context, canvas ui.Element, key string, bounds ui.Rect, mapping ViewportMapping, doc *Document, st *CanvasState, placeholder string) {
-	sel := st.SyncTextSelection(doc)
-	if sel == nil || mapping.ImgRect.W <= 0 {
-		return
-	}
-	sx, sy := mapping.ImageToScreen(sel.Start)
-	fs := max(float32(11), float32(sel.FontSize*mapping.Scale))
-	pad := max(float32(4), float32(sel.TextPadding()*mapping.Scale))
-	boxW := max(float32(120), float32(sel.TextWidth*mapping.Scale))
-	lines := wrapTextLines(st.TextDraft, sel.FontSize, max(24.0, sel.TextWidth-sel.TextPadding()*2))
-	lh := max(float32(16), fs*1.35)
-	boxH := max(float32(34), float32(max(1, len(lines)))*lh+pad*2)
-
-	bgCol := ui.RGBA(20, 20, 24, 0.72)
-	if sel.TextBg.A > 0 {
-		bgCol = toUIColor(sel.TextBg)
-	}
+func renderInlineTextEditor(canvas ui.Element, canvasSize ui.Reader[ui.Size], key string, doc *Document, st *CanvasState, placeholder string, opts CanvasOptions) {
+	selTextID := ui.NewMemo(func() int {
+		_ = doc.Rev()
+		_ = st.rev()
+		sel := doc.FindItem(doc.SelectedID)
+		if sel == nil || sel.Kind != ToolText {
+			return 0
+		}
+		return sel.ID
+	})
 
 	canvas.Children(func() {
-		localX := max(float32(4), sx-bounds.X)
-		localY := max(float32(4), sy-bounds.Y)
-		inp := ui.TextAreaBase(c.Key(fmt.Sprintf("%s-txt-%d", key, sel.ID)), &st.TextDraft).
-			Absolute().Left(localX).Top(localY).Width(boxW).Height(boxH).
-			Padding(pad, pad).Radius(max(float32(4), fs*0.2)).
-			Background(bgCol).Border(1, ui.RGBA(56, 189, 248, 0.75)).
-			TextColor(toUIColor(sel.Color)).PlaceholderColor(ui.RGBA(255, 255, 255, 0.45)).
-			FontSize(fs).LineHeight(1.35).Placeholder(placeholder).Bind(&st.TextHandle)
-		if inp.Shortcut(ui.Cmd, ui.KeyEnter) || inp.Shortcut(ui.Ctrl, ui.KeyEnter) {
-			st.FlushText(doc)
-			st.TextHandle.CancelFocus(c)
-		}
-		if inp.Changed() {
-			st.ApplyTextDraftChange(doc, sel)
-		}
-		if st.PendingTextFocus {
-			st.PendingTextFocus = false
-			st.TextHandle.Focus(c)
-		}
+		ui.DynamicOn(selTextID.Get, func(id int) {
+			if id == 0 {
+				return
+			}
+			commit := func() {
+				st.FlushText(doc)
+				st.BlurText()
+			}
+			ta := ui.TextAreaBase(st.textDraftSig).Placeholder(placeholder)
+			el := ta.Key(fmt.Sprintf("%s-txt-%d", key, id)).
+				Ref(&st.TextEl).
+				FocusBind(st.textFocusSig, true).
+				Style(
+					s.Position(s.Absolute),
+					s.BorderWidth(1),
+					s.BorderColor(s.RGBA(56, 189, 248, 0.75)),
+					s.PlaceholderColor(s.RGBA(255, 255, 255, 0.45)),
+					s.LineHeight(1.35),
+					s.Dynamic(func() s.Attr {
+						_ = doc.Rev()
+						draft := st.textDraftSig.Get()
+						_ = canvasSize.Get()
+						sel := doc.FindItem(id)
+						if sel == nil || sel.Kind != ToolText {
+							return s.Attr{}
+						}
+						bounds := canvas.Bounds()
+						m := resolveCanvasMapping(bounds, doc, opts)
+						if m.ImgRect.W <= 0 {
+							return s.Attr{}
+						}
+						sx, sy := m.ImageToScreen(sel.Start)
+						fs := max(float32(11), float32(sel.FontSize*m.Scale))
+						pad := max(float32(4), float32(sel.TextPadding()*m.Scale))
+						boxW := max(float32(120), float32(sel.TextWidth*m.Scale))
+						lines := wrapTextLines(draft, sel.FontSize, max(24.0, sel.TextWidth-sel.TextPadding()*2))
+						lh := max(float32(16), fs*1.35)
+						boxH := max(float32(34), float32(max(1, len(lines)))*lh+pad*2)
+						bgCol := s.RGBA(20, 20, 24, 0.72)
+						if sel.TextBg.A > 0 {
+							bgCol = toUIColor(sel.TextBg)
+						}
+						return s.Of(
+							s.Left(max(float32(4), sx-bounds.X)),
+							s.Top(max(float32(4), sy-bounds.Y)),
+							s.Width(boxW), s.Height(boxH),
+							s.Padding(pad, pad), s.Radius(max(float32(4), fs*0.2)),
+							s.Background(bgCol), s.TextColor(toUIColor(sel.Color)), s.FontSize(fs),
+						)
+					}),
+				).
+				OnChange(func() {
+					st.TextDraft = st.textDraftSig.Peek()
+					if sel := doc.FindItem(id); sel != nil {
+						st.ApplyTextDraftChange(doc, sel)
+					}
+				}).
+				OnShortcut(ui.Cmd, ui.KeyEnter, commit).
+				OnShortcut(ui.Ctrl, ui.KeyEnter, commit)
+			if st.PendingTextFocus {
+				st.PendingTextFocus = false
+				el.AutoFocus()
+			}
+			ui.OnCleanup(func() {
+				st.TextEl = ui.Element{}
+			})
+		})
 	})
 }

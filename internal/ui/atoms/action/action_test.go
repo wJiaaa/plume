@@ -4,35 +4,55 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无效 Effect/Watch：%v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("存在视图/绑定内非法信号写：%v", ow)
+	}
+}
+
 func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
+		p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 		iconClicks := 0
+		rightClicks := 0
 		disabledClicks := 0
 		primaryClicks := 0
-		chipSelected := false
+		chipSelected := ui.NewSignal(false)
 		written := ""
-		copiedNow := false
+		pillWritten := ""
+		var copiedSig, pillCopiedSig *ui.Signal[bool]
+		var capturedRef ui.Element
 
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Column(c).Padding(16).Gap(10).Children(func() {
-				IconButton(c, p, IconSpec{
-					Key:      "ic-ok",
-					Icon:     icons.Settings,
-					Label:    "设置图标",
-					Tone:     IconToneMuted,
-					Emphasis: true,
-					Badge:    3,
-					OnClick:  func() { iconClicks++ },
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Padding(16), s.Gap(10)).Children(func() {
+				IconButton(p, IconSpec{
+					Key:          "ic-ok",
+					Icon:         icons.Settings,
+					Label:        "设置图标",
+					Tone:         IconToneMuted,
+					Emphasis:     true,
+					Badge:        3,
+					Ref:          &capturedRef,
+					OnClick:      func() { iconClicks++ },
+					OnRightClick: func(ui.Element) { rightClicks++ },
 				})
-				IconButton(c, p, IconSpec{
+				IconButton(p, IconSpec{
 					Key:     "ic-accent",
 					Icon:    icons.Paintbrush,
 					Label:   "强调圆钮",
@@ -41,7 +61,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Radius:  p.RCard,
 					OnClick: func() { iconClicks++ },
 				})
-				IconButton(c, p, IconSpec{
+				IconButton(p, IconSpec{
 					Key:      "ic-subtle",
 					Icon:     icons.Copy,
 					Label:    "浅底迷你钮",
@@ -51,14 +71,14 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Radius:   10,
 					OnClick:  func() { iconClicks++ },
 				})
-				IconButton(c, p, IconSpec{
+				IconButton(p, IconSpec{
 					Key:      "ic-dis",
 					Icon:     icons.Trash2,
 					Label:    "禁用图标",
 					Disabled: true,
 					OnClick:  func() { disabledClicks++ },
 				})
-				Button(c, p, ButtonSpec{
+				Button(p, ButtonSpec{
 					Key:     "btn-primary",
 					Label:   "保存改动",
 					Icon:    icons.Check,
@@ -66,26 +86,40 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Size:    SizeMD,
 					OnClick: func() { primaryClicks++ },
 				})
-				_, copiedNow = CopyButton(c, p, CopySpec{
+				_, copiedSig = CopyButton(p, CopySpec{
 					Key:     "btn-copy",
 					Label:   "复制文本",
 					Text:    "hello plume",
 					OnWrite: func(text string) { written = text },
 				})
-				Chip(c, p, ChipSpec{
-					Key:      "chip-a",
-					Label:    "Tokyo Night",
-					Selected: chipSelected,
-					Accent:   true,
-					OnClick:  func() { chipSelected = !chipSelected },
+				_, pillCopiedSig = CopyPillButton(p, CopyPillSpec{
+					Key:        "btn-pill-copy",
+					Label:      "复制代码",
+					CopyText:   "Copy",
+					CopiedText: "Copied",
+					Text:       "code snippet",
+					OnWrite:    func(text string) { pillWritten = text },
+				})
+				Chip(p, ChipSpec{
+					Key:          "chip-a",
+					Label:        "Tokyo Night",
+					SelectedFunc: chipSelected.Get,
+					Accent:       true,
+					OnClick:      func() { chipSelected.Set(!chipSelected.Peek()) },
 				})
 			})
-		}, 480, 320)
+		}, 480, 400)
 		tester.SetDark(dark)
 		tester.Frame()
 
+		if !capturedRef.Valid() {
+			t.Fatalf("dark=%v IconSpec.Ref 未捕获有效 Element", dark)
+		}
 		if err := tester.Click("设置图标"); err != nil {
 			t.Fatalf("dark=%v 点击 IconButton 失败：%v", dark, err)
+		}
+		if err := tester.RightClick("设置图标"); err != nil {
+			t.Fatalf("dark=%v 右键 IconButton 失败：%v", dark, err)
 		}
 		if err := tester.Click("强调圆钮"); err != nil {
 			t.Fatalf("dark=%v 点击 IconToneAccent 失败：%v", dark, err)
@@ -100,36 +134,44 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 		if err := tester.Click("复制文本"); err != nil {
 			t.Fatalf("dark=%v 点击 CopyButton 失败：%v", dark, err)
 		}
+		if err := tester.Click("复制代码"); err != nil {
+			t.Fatalf("dark=%v 点击 CopyPillButton 失败：%v", dark, err)
+		}
 		if err := tester.Click("Tokyo Night"); err != nil {
 			t.Fatalf("dark=%v 点击 Chip 失败：%v", dark, err)
 		}
 		tester.Frame()
 
-		if iconClicks != 3 || primaryClicks != 1 || disabledClicks != 0 {
-			t.Fatalf("dark=%v 按钮计数异常：icon=%d primary=%d disabled=%d", dark, iconClicks, primaryClicks, disabledClicks)
+		if iconClicks != 3 || rightClicks != 1 || primaryClicks != 1 || disabledClicks != 0 {
+			t.Fatalf("dark=%v 按钮计数异常：icon=%d right=%d primary=%d disabled=%d", dark, iconClicks, rightClicks, primaryClicks, disabledClicks)
 		}
-		if written != "hello plume" || !copiedNow {
-			t.Fatalf("dark=%v 复制按钮状态异常：written=%q copied=%v", dark, written, copiedNow)
+		if written != "hello plume" || !copiedSig.Peek() {
+			t.Fatalf("dark=%v 复制按钮状态异常：written=%q copied=%v", dark, written, copiedSig.Peek())
 		}
-		if !chipSelected {
+		if pillWritten != "code snippet" || !pillCopiedSig.Peek() || !tester.HasText("Copied") {
+			t.Fatalf("dark=%v CopyPillButton 状态异常：written=%q copied=%v texts=%q", dark, pillWritten, pillCopiedSig.Peek(), tester.Texts())
+		}
+		if !chipSelected.Peek() || !tester.Checked("Tokyo Night") {
 			t.Fatalf("dark=%v Chip 选中态未切换", dark)
 		}
 
 		// 超过 CopyFeedbackDuration 后应自动退出已复制对勾态。
 		tester.Advance(CopyFeedbackDuration + 50*time.Millisecond)
 		tester.Frame()
-		if copiedNow {
-			t.Fatalf("dark=%v 复制反馈超时后未恢复默认态", dark)
+		if copiedSig.Peek() || pillCopiedSig.Peek() {
+			t.Fatalf("dark=%v 复制反馈超时后未恢复默认态：copy=%v pill=%v", dark, copiedSig.Peek(), pillCopiedSig.Peek())
 		}
+		assertCleanReactive(t, tester)
 	}
 }
 
 func TestIconButtonTooltipBelow(t *testing.T) {
-	p := theme.Compute(true, ui.Hex("#339cff"), 1)
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(60, 40).Children(func() {
-			IconButton(c, p, IconSpec{
+	p := theme.Compute(true, s.Hex("#339cff"), 1)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(60, 40)).Children(func() {
+			IconButton(p, IconSpec{
 				Key:          "ic-below",
 				Icon:         icons.ExternalLink,
 				Label:        "外部打开",
@@ -137,14 +179,13 @@ func TestIconButtonTooltipBelow(t *testing.T) {
 			})
 		})
 	}, 280, 180)
-	btn, ok := tt.Access("外部打开")
+	btn, ok := tt.AccessNamed("外部打开")
 	if !ok {
 		t.Fatal("未找到图标按钮")
 	}
-	tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	for range 8 {
 		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
 	}
 	tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
 	if !ok {
@@ -153,10 +194,11 @@ func TestIconButtonTooltipBelow(t *testing.T) {
 	if tip.Bounds.Y < btn.Bounds.Y+btn.Bounds.H {
 		t.Fatalf("TooltipBelow=true 时提示应位于按钮下方：btn=%+v tip=%+v", btn.Bounds, tip.Bounds)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestIconButtonTooltipPlacements(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	cases := []struct {
 		name      string
 		placement theme.TooltipPlacement
@@ -180,10 +222,11 @@ func TestIconButtonTooltipPlacements(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell)
-				ui.Column(c).Fill().Center().Children(func() {
-					IconButton(c, p, IconSpec{
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					IconButton(p, IconSpec{
 						Key:              "ic-" + tc.name,
 						Icon:             icons.Settings,
 						Label:            "方向按钮",
@@ -192,14 +235,13 @@ func TestIconButtonTooltipPlacements(t *testing.T) {
 					})
 				})
 			}, 320, 200)
-			btn, ok := tt.Access("方向按钮")
+			btn, ok := tt.AccessNamed("方向按钮")
 			if !ok {
 				t.Fatal("未找到方向按钮")
 			}
-			tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+			tt.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 			for range 8 {
 				tt.Advance(100 * time.Millisecond)
-				tt.Frame()
 			}
 			tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
 			if !ok {
@@ -208,19 +250,21 @@ func TestIconButtonTooltipPlacements(t *testing.T) {
 			if !tc.check(btn.Bounds, tip.Bounds) {
 				t.Fatalf("placement=%s 方向不符合预期：btn=%+v tip=%+v", tc.name, btn.Bounds, tip.Bounds)
 			}
+			assertCleanReactive(t, tt)
 		})
 	}
 }
 
 func TestButtonSoftToneAndKeycaps(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
+		p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 		softClicks := 0
 		primaryClicks := 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Row(c).Padding(16).Gap(8).Children(func() {
-				Button(c, p, ButtonSpec{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Row().Style(s.Padding(16), s.Gap(8)).Children(func() {
+				Button(p, ButtonSpec{
 					Key:        "btn-soft",
 					Label:      "修改…",
 					Tone:       ToneSoft,
@@ -229,7 +273,7 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 					Keycaps:    []string{"Esc"},
 					OnClick:    func() { softClicks++ },
 				})
-				Button(c, p, ButtonSpec{
+				Button(p, ButtonSpec{
 					Key:     "btn-pri-key",
 					Label:   "接受",
 					Tone:    TonePrimary,
@@ -257,5 +301,6 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 		if softClicks != 1 || primaryClicks != 1 {
 			t.Fatalf("dark=%v 点击计数异常: soft=%d primary=%d", dark, softClicks, primaryClicks)
 		}
+		assertCleanReactive(t, tt)
 	}
 }

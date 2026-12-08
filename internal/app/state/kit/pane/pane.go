@@ -28,7 +28,7 @@ const (
 	PopoutPrefix = "popout:"
 )
 
-// ChatPane 封装单个聊天窗格的会话绑定、导航历史、输入框状态与全部窗格级 UI 锚点句柄。
+// ChatPane 封装单个聊天窗格的会话绑定、导航历史、输入框状态与全部窗格级 UI 锚点元素引用。
 type ChatPane struct {
 	ID                  string
 	Mode                PaneMode
@@ -37,18 +37,18 @@ type ChatPane struct {
 	HistoryIdx          int
 	StageW              float32
 	StageH              float32
-	PaneHandle          ui.Handle
+	PaneHandle          ui.Element
 	PaneRect            ui.Rect
-	TitleMenuHandle     ui.Handle
+	TitleMenuHandle     ui.Element
 	Composer            ComposerUIState
 	Child               ChildHooks
 	CollapsedApprovalID string
-	ModelBtnHandle      ui.Handle
-	ThinkingBtnHandle   ui.Handle
-	PermBtnHandle       ui.Handle
-	ContextBtnHandle    ui.Handle
-	ProjectPickerHandle ui.Handle
-	BranchChipHandle    ui.Handle
+	ModelBtnHandle      ui.Element
+	ThinkingBtnHandle   ui.Element
+	PermBtnHandle       ui.Element
+	ContextBtnHandle    ui.Element
+	ProjectPickerHandle ui.Element
+	BranchChipHandle    ui.Element
 }
 
 // NewChatPane 创建带有稳定标识与默认输入框游标的聊天窗格。
@@ -56,12 +56,13 @@ func NewChatPane(id string, mode PaneMode) *ChatPane {
 	if id == "" {
 		id = PrimaryID
 	}
-	return &ChatPane{
+	p := &ChatPane{
 		ID:         id,
 		Mode:       mode,
 		HistoryIdx: -1,
-		Composer:   NewComposerUIState(),
 	}
+	p.Composer.InitDefaults()
+	return p
 }
 
 // IsChild 报告当前窗格是否处于子会话精简模式。
@@ -86,14 +87,6 @@ func (p *ChatPane) ScopedKey(name string) string {
 		id = p.ID
 	}
 	return "pane:" + id + ":" + name
-}
-
-// Key 为 MyGo UI 控件/浮层赋予带窗格 ID 前缀的隔离身份（返回绑定该键的 *ui.Context）。
-func (p *ChatPane) Key(c *ui.Context, name string) *ui.Context {
-	if c == nil {
-		return nil
-	}
-	return c.Key(p.ScopedKey(name))
 }
 
 // Manager 管理同一主窗口内的 Primary/Secondary 聊天窗格、激活焦点与同窗口会话互斥规则。

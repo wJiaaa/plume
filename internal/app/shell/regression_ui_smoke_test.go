@@ -37,6 +37,7 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = false
 	h.app.Panels.PanelOpen = true
+	h.app.Signals.Notify()
 	tab := panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
 	if tab == nil || tab.Term == nil {
 		t.Fatalf("新建终端标签失败：initErr=%q", func() string {
@@ -92,6 +93,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 			h.app.Sessions = []session.Summary{s}
 			h.app.CurrentID = ""
 			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
+			h.app.Signals.Notify()
 			h.settle()
 
 			if h.tester.HasText("进行中") {
@@ -103,7 +105,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 				t.Fatalf("找不到侧栏会话行，画面上是 %q", h.tester.Texts())
 			}
 			// 悬停到会话行中心，仅推 1 帧检查按钮浮出与行尾「刚刚」彻底互斥（零重影叠加）。
-			h.tester.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+			h.tester.MoveTo(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 			h.tester.Frame()
 			h.tester.Advance(16 * time.Millisecond)
 			h.tester.Frame()
@@ -122,6 +124,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Settings.SettingsOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 1. 两条不同 ID 但同标题的 Toast：关闭后一条不应把前一条藏起来再原地弹回，且各自保留完整文本操作钮。
@@ -188,6 +191,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.SidebarOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 确认初始侧栏展开（存在「新对话」按钮）。
@@ -197,6 +201,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 
 	// 关闭侧栏后仅推 1 帧（16ms）：ReduceMotion=on 必须真正瞬切，不得退化为 500ms 弹簧仍停在展开态。
 	h.app.SidebarOpen = false
+	h.app.Signals.Notify()
 	h.tester.Frame()
 	h.tester.Advance(16 * time.Millisecond)
 	h.tester.Frame()
@@ -276,11 +281,12 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Sessions = list
+	h.app.Signals.Notify()
 	h.settle()
 
 	// 普通原地单击项目内会话，松手帧不得残留 sessDrag.active。
 	rowRect := findSidebarSessionRow(t, h, "项目内会话一")
-	h.tester.ClickAt(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+	h.tester.ClickAt(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 	h.settle()
 	if h.app.SessionList.SessDrag.Active {
 		t.Fatalf("普通单击会话后 sessDrag.active 必须立刻清零，否则后续拖拽全部瘫痪：%#v", h.app.SessionList.SessDrag)
@@ -291,7 +297,7 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到项目行 %q", p1.Name)
 	}
-	h.tester.ClickAt(projRect.X+projRect.W/2, projRect.Y+projRect.H/2)
+	h.tester.ClickAt(ui.Point{X: projRect.X + projRect.W/2, Y: projRect.Y + projRect.H/2})
 	h.settle()
 	if h.app.SessionList.ProjDrag.Active {
 		t.Fatalf("普通单击项目后 projDrag.active 必须立刻清零，否则后续项目拖拽瘫痪：%#v", h.app.SessionList.ProjDrag)
@@ -389,6 +395,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		CreatedAt: now - 4000, UpdatedAt: now - 3000,
 	}
 	h.app.Sessions = append(h.app.Sessions, child)
+	h.app.Signals.Notify()
 	h.settle()
 
 	parentBtn, okP := h.tester.AccessByRole(ui.RoleButton, "父行宽度基线")
@@ -400,7 +407,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	assertNear(t, "子行宽度应与父行一致", childBtn.Bounds.W, parentBtn.Bounds.W)
 
 	// 2. 暗色模式下悬停卡在行右侧弹出、不与行重叠、不越过窗口边界。
-	h.tester.Move(parentBtn.Bounds.X+24, parentBtn.Bounds.Y+parentBtn.Bounds.H/2)
+	h.tester.MoveTo(ui.Point{X: parentBtn.Bounds.X + 24, Y: parentBtn.Bounds.Y + parentBtn.Bounds.H/2})
 	h.tester.Advance(500 * time.Millisecond)
 	h.tester.Frame()
 	h.applyUntil("暗色悬停卡统计加载", func() bool {
@@ -413,7 +420,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	if turnsRect.X <= parentBtn.Bounds.X+parentBtn.Bounds.W {
 		t.Fatalf("暗色悬停卡应位于会话行右侧不重叠：cardX=%.1f rowRight=%.1f", turnsRect.X, parentBtn.Bounds.X+parentBtn.Bounds.W)
 	}
-	h.tester.Move(900, 300)
+	h.tester.MoveTo(ui.Point{X: 900, Y: 300})
 	h.settle()
 
 	// 3. 项目名吸顶：两个项目各 20 条会话并展开分页，滚过项目 A 时项目 A 吸顶，继续滚过项目 A 后被项目 B 顶走。
@@ -434,6 +441,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 			},
 		)
 	}
+	h.app.Signals.Notify()
 	h.settle()
 
 	headA0, okA := h.tester.Find("吸顶项目A")
@@ -442,7 +450,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		t.Fatalf("找不到吸顶项目标题：okA=%v okB=%v", okA, okB)
 	}
 	// 向下滚动 220px（落在项目 A 中部）：项目 A 标题应吸顶不随内容滚出视口，项目 B 上移。
-	h.app.SidebarScroll.Y = 220
+	h.app.SidebarScroll.ScrollTo(0, 220)
 	h.tester.Frame()
 	h.tester.Frame()
 	headA1, okA1 := h.tester.Find("吸顶项目A")
@@ -457,7 +465,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		t.Fatalf("滚动后项目 B 应向上移动：y0=%.1f y1=%.1f", headB0.Y, headB1.Y)
 	}
 	// 继续滚过项目 A 全部会话（800px）：项目 B 标题顶上并吸顶。
-	h.app.SidebarScroll.Y = 800
+	h.app.SidebarScroll.ScrollTo(0, 800)
 	h.tester.Frame()
 	h.tester.Frame()
 	headB2, okB2 := h.tester.Find("吸顶项目B")

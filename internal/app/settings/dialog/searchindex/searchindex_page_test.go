@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
@@ -36,12 +37,15 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	tavilyFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildWebSearchPage(c, p, st, host)
-		BuildWebSearchOverlays(c, p, st, host)
-		tavilyFocused = st.KeyHandles[websearch.KeyTavily].Focused(c)
+	tavilyFocused := func() bool {
+		el := st.KeyHandles[websearch.KeyTavily]
+		return el != nil && el.Valid() && ui.Untrack(el.Focused)
+	}
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildWebSearchPage(p, st, host)
+		BuildWebSearchOverlays(p, st, host)
 	}, 900, 1100)
 
 	tester.Frame()
@@ -61,18 +65,20 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 
 	// 2. 通过 FocusField 展开并聚焦 Tavily 密钥抽屉，按 Esc 真失焦。
 	st.FocusField = "key-tavily"
+	st.Notify()
 	tester.Frame()
-	if st.ExpandedKey != websearch.KeyTavily || !tavilyFocused {
-		t.Fatalf("设置 FocusField=key-tavily 后 Tavily 密钥抽屉应展开并聚焦：expanded=%q focused=%v", st.ExpandedKey, tavilyFocused)
+	if st.ExpandedKey != websearch.KeyTavily || !tavilyFocused() {
+		t.Fatalf("设置 FocusField=key-tavily 后 Tavily 密钥抽屉应展开并聚焦：expanded=%q focused=%v", st.ExpandedKey, tavilyFocused())
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if st.FocusField != "" || tavilyFocused {
-		t.Fatalf("密钥输入框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, tavilyFocused)
+	if st.FocusField != "" || tavilyFocused() {
+		t.Fatalf("密钥输入框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, tavilyFocused())
 	}
 
 	// 输入并保存 Tavily 密钥 -> 自动收起抽屉。
 	st.DraftKeys[websearch.KeyTavily] = "tvly-secret-123456"
+	st.Notify()
 	tester.Frame()
 	if err := tester.Click("保存 Tavily 密钥"); err != nil {
 		t.Fatalf("点击保存 Tavily 密钥失败：%v", err)
@@ -91,6 +97,7 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 		t.Fatalf("点击后应展开 Brave 密钥抽屉，got=%q", st.ExpandedKey)
 	}
 	st.DraftKeys[websearch.KeyBrave] = "brv-secret-654321"
+	st.Notify()
 	tester.Frame()
 	if err := tester.Click("保存 Brave Search 密钥"); err != nil {
 		t.Fatalf("点击保存 Brave Search 密钥失败：%v", err)
@@ -118,7 +125,7 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 		if !ok {
 			t.Fatalf("找不到按钮 %q，access=%+v", name, tester.AccessAll())
 		}
-		tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	}
 
 	// 3. 点击 Tavily 设为默认源 -> 歧义 Banner 消失，顶部显示「恢复自动」按钮。
@@ -201,6 +208,7 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	if st.ExpandedKey != websearch.KeyExa || st.FocusField != "key-exa" {
 		t.Fatalf("点击「填写密钥」应重新展开并聚焦 Exa 输入框：expanded=%q focus=%q", st.ExpandedKey, st.FocusField)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testing.T) {
@@ -246,12 +254,14 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	searchFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildIndexPage(c, p, st, host)
-		BuildIndexOverlays(c, p, st, host)
-		searchFocused = st.SearchHandle.Focused(c)
+	searchFocused := func() bool {
+		return st.SearchHandle.Valid() && ui.Untrack(st.SearchHandle.Focused)
+	}
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildIndexPage(p, st, host)
+		BuildIndexOverlays(p, st, host)
 	}, 920, 1180)
 
 	tester.Frame()
@@ -270,19 +280,21 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 
 	// 2. 试搜输入框 FocusBind 按 Esc 真失焦。
 	st.FocusField = "index-query"
+	st.Notify()
 	tester.Frame()
-	if !searchFocused {
+	if !searchFocused() {
 		t.Fatal("设置 FocusField=index-query 后试搜框应获焦")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if st.FocusField != "" || searchFocused {
-		t.Fatalf("试搜框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, searchFocused)
+	if st.FocusField != "" || searchFocused() {
+		t.Fatalf("试搜框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, searchFocused())
 	}
 
 	// 3. 试搜 < 2 字符（"H"）：回车严格拦截，展示「请输入至少 2 个字符」，绝不触发 QuerySymbols！
 	st.Query = "H"
 	st.FocusField = "index-query"
+	st.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -296,6 +308,7 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	// 4. 试搜 ≥ 2 字符（"Handle"）：回车触发查询并渲染结果，点击结果行触发 OnOpenFileAtLine。
 	st.Query = "Handle"
 	st.FocusField = "index-query"
+	st.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -365,10 +378,12 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 
 	// 6. 验证 40,000 符号上限截断告警渲染。
 	st.Stats.Truncated = true
+	st.Notify()
 	tester.Frame()
 	if _, ok := tester.Find("已达 40,000 符号索引上限（已截断）"); !ok {
 		t.Fatalf("Truncated=true 时应展示 40,000 符号截断告警，texts=%v", tester.Texts())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
@@ -437,9 +452,10 @@ func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildIndexPage(c, p, st, host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildIndexPage(p, st, host)
 	}, 920, 1080)
 
 	// 1. 首帧异步触发 LSP 探测，绝不阻塞 UI 主线程。
@@ -493,5 +509,19 @@ func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
 	tester.Frame()
 	if st.Searching || !st.HasResult || st.LastQuery != "FreshSymbol" || len(st.Result.Hits) != 1 || st.Result.Hits[0].Symbol.Name != "FreshSymbol" {
 		t.Fatalf("异步试搜结果异常：searching=%v last=%q res=%+v", st.Searching, st.LastQuery, st.Result)
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if got := tester.Untracked(); len(got) != 0 {
+		t.Fatalf("期望 Untracked() 为空，实际=%v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("期望 OwnedWrites() 为空，实际=%v", got)
+	}
+	if got := tester.StaticEffects(); len(got) != 0 {
+		t.Fatalf("期望 StaticEffects() 为空，实际=%v", got)
 	}
 }

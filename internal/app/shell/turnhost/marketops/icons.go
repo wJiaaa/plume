@@ -30,6 +30,7 @@ func commitDecodedIcons(s *state.App, attempted []string, decoded map[string]*ui
 				mkt.IconsFailed[k] = true
 			}
 		}
+		notifyAppSignals(s)
 	})
 }
 

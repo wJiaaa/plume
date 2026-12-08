@@ -55,7 +55,7 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 	// 1. 同脉父会话 scratch 目录内允许改名、复制副本，且自身临时目录根受保护不可直接改名。
 	st.RenamingPath = parentFile
 	st.RenameDraft = "renamed.txt"
-	v.commitFilesRename(nil, st)
+	v.commitFilesRename(st)
 	renamedPath := filepath.Join(parentScratch, "renamed.txt")
 	if _, err := os.Stat(renamedPath); err != nil {
 		t.Fatalf("同脉 scratch 内文件应允许改名：%v", err)
@@ -66,7 +66,7 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 	st.CreateBaseDir = ownScratch
 	st.CreatingDir = true
 	st.NewFileDraft = "sub"
-	v.createNewFileInFilesPanel(nil, st)
+	v.createNewFileInFilesPanel(st)
 	if info, err := os.Stat(filepath.Join(ownScratch, "sub")); err != nil || !info.IsDir() {
 		t.Fatalf("同脉 scratch 内应允许新建目录：%v", err)
 	}
@@ -74,7 +74,7 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 	// 3. scratch 根目录本身受保护，禁止直接改名。
 	st.RenamingPath = ownScratch
 	st.RenameDraft = "hacked"
-	v.commitFilesRename(nil, st)
+	v.commitFilesRename(st)
 	if _, err := os.Stat(ownScratch); err != nil {
 		t.Fatalf("scratch 根目录本身应受保护，不应被改名：%v", err)
 	}
@@ -82,7 +82,7 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 	// 4. 非同脉其他会话的 scratch 目录仍应被白名单拒绝。
 	st.RenamingPath = otherFile
 	st.RenameDraft = "pwned.txt"
-	v.commitFilesRename(nil, st)
+	v.commitFilesRename(st)
 	if _, err := os.Stat(otherFile); err != nil {
 		t.Fatalf("非同脉会话 scratch 文件应被白名单拦截，不应改名：%v", err)
 	}
@@ -126,7 +126,7 @@ func TestOpenDirInTerminalTabReusesExistingTabAndFormatsCDByShell(t *testing.T) 
 	}
 	startedNew := false
 	v := &view{App: a, host: &Host{StartTerminal: func(*state.PanelTab) { startedNew = true }}}
-	v.openDirInTerminalTab(nil, targetDir)
+	v.openDirInTerminalTab(targetDir)
 
 	if startedNew || len(a.Panels.PanelTabs) != 2 {
 		t.Fatalf("已有存活终端标签时应复用而不是新建：startedNew=%v tabs=%d", startedNew, len(a.Panels.PanelTabs))
@@ -141,7 +141,7 @@ func TestOpenDirInTerminalTabReusesExistingTabAndFormatsCDByShell(t *testing.T) 
 	// 若现有终端已退出，则回落新建终端标签。
 	existingTerm.Exited = true
 	sentCmd = ""
-	v.openDirInTerminalTab(nil, targetDir)
+	v.openDirInTerminalTab(targetDir)
 	if !startedNew || len(a.Panels.PanelTabs) != 3 {
 		t.Fatalf("无存活终端时应新建终端标签：startedNew=%v tabs=%d", startedNew, len(a.Panels.PanelTabs))
 	}

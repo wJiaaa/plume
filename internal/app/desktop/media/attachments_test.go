@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -110,5 +115,59 @@ func TestLoadFileAttachmentFolderBodilessCSVAndImage(t *testing.T) {
 		!strings.Contains(outText, "contents not included]") ||
 		!strings.Contains(outText, "name,val") {
 		t.Fatalf("发送载荷缺少预期内容块：%q", outText)
+	}
+}
+
+func TestCopyMediaImageToClipboardMyGo1(t *testing.T) {
+	dir := t.TempDir()
+	app := &state.App{DataDir: filepath.Join(dir, "data")}
+
+	// 准备一张 JPEG 图片，验证 CopyMediaImageToClipboard 自动转码为 PNG 写入 MyGo 1.0 ui.Clipboard。
+	img := image.NewRGBA(image.Rect(0, 0, 6, 6))
+	for y := 0; y < 6; y++ {
+		for x := 0; x < 6; x++ {
+			img.Set(x, y, color.RGBA{R: 120, G: 180, B: 240, A: 255})
+		}
+	}
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	att, err := SaveImageAttachment(app, "sample.jpg", jpgBuf.Bytes(), "image/jpeg")
+	if err != nil {
+		t.Fatalf("保存 JPEG 附件失败：%v", err)
+	}
+
+	var copyErr error
+	var gotData transfer.Data
+	tester := ui.NewTester(func() {
+		ui.ButtonBase().Key("copy-img-btn").Style(s.Width(80), s.Height(32)).Label("Copy").OnClick(func() {
+			cb := ui.Current().Clipboard()
+			copyErr = CopyMediaImageToClipboard(app, cb, att.MediaPath)
+			gotData = cb.Data(transfer.PNG)
+		})
+	}, 200, 80)
+	tester.Frame()
+	if err := tester.Click("Copy"); err != nil {
+		t.Fatalf("点击复制按钮失败：%v", err)
+	}
+	if copyErr != nil {
+		t.Fatalf("CopyMediaImageToClipboard 返回错误：%v", copyErr)
+	}
+	rawPNG, err := gotData.Read(transfer.PNG)
+	if err != nil || len(rawPNG) == 0 {
+		t.Fatalf("剪贴板未写入有效 PNG 数据：len=%d err=%v", len(rawPNG), err)
+	}
+	if _, err := png.Decode(bytes.NewReader(rawPNG)); err != nil {
+		t.Fatalf("剪贴板写入数据不是合法 PNG：%v", err)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("检测到 Untracked 信号读取: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("检测到 OwnedWrites 违规写入: %v", w)
+	}
+	if sf := tester.StaticEffects(); len(sf) > 0 {
+		t.Fatalf("检测到 StaticEffects 死监听: %v", sf)
 	}
 }

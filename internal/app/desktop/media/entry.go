@@ -53,6 +53,6 @@ func SaveImageAttachment(a *state.App, name string, raw []byte, mediaType string
 }
 
 // CopyMediaImageToClipboard 读取 session-media 中的图片并写入系统剪贴板。
-func CopyMediaImageToClipboard(a *state.App, svc ui.Services, relPath string) error {
-	return (&view{App: a}).copyMediaImageToClipboard(svc, relPath)
+func CopyMediaImageToClipboard(a *state.App, cb ui.Clipboard, relPath string) error {
+	return (&view{App: a}).copyMediaImageToClipboard(cb, relPath)
 }

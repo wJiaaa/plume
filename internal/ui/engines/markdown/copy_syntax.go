@@ -1,32 +1,26 @@
-// copy_syntax.go 负责跨块选区对应 Markdown 源码的上下文归属、语法包裹补全与字符转义。
+// copy_syntax.go 负责跨块与跨视图选区的 Markdown 源码归属拆分、行内语法包裹补全与边界空白处理。
 package markdown
 
 import (
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// mdRun is a run of selected parts that one view copies as Markdown:
-// this one, or a view sharing its selection within it. first and last
-// are where the run starts and ends among this view's blocks.
 type mdRun struct {
 	st          *viewState
 	from, to    int
 	first, last elemInfo
 }
 
-// runs splits the selected parts into runs of the views that know them.
-// Parts no view knows within a run (the text of blocks built by
-// Options.Block, Math or HTML) stay in it, and those between runs or at
-// the ends go.
 func (st *viewState) runs(parts []ui.SelectedText) []mdRun {
 	var runs []mdRun
 	for k, p := range parts {
-		owner, at, ok := st.owner(p.ID)
+		owner, at, ok := st.owner(p.Element.ID())
 		if !ok {
 			continue
 		}
@@ -39,35 +33,28 @@ func (st *viewState) runs(parts []ui.SelectedText) []mdRun {
 	return runs
 }
 
-// owner returns the view that copies element id, this one or a view
-// sharing its selection within it, and where the element is among this
-// view's blocks.
 func (st *viewState) owner(id uint64) (*viewState, elemInfo, bool) {
 	if inf, ok := st.elem(id); ok {
 		return st, inf, true
 	}
 	for _, n := range st.nested {
 		if n.st.knows(id) {
-			return n.st, elemInfo{id: id, block: n.block, line: -1}, true
+			return n.st, elemInfo{row: n.row, block: n.row.i, line: -1}, true
 		}
 	}
 	return nil, elemInfo{}, false
 }
 
-// knows reports whether the view, or a view sharing its selection within
-// it, built element id.
 func (st *viewState) knows(id uint64) bool {
 	_, _, ok := st.owner(id)
 	return ok
 }
 
-// ownMarkdown returns the Markdown of the selected parts of this view's
-// own text.
 func (st *viewState) ownMarkdown(parts []ui.SelectedText) string {
 	d := st.doc
 	first, last := parts[0], parts[len(parts)-1]
-	fi, ok1 := st.elem(first.ID)
-	li, ok2 := st.elem(last.ID)
+	fi, ok1 := st.elem(first.Element.ID())
+	li, ok2 := st.elem(last.Element.ID())
 	if !ok1 || !ok2 {
 		return st.copyText(parts)
 	}
@@ -77,16 +64,11 @@ func (st *viewState) ownMarkdown(parts []ui.SelectedText) string {
 	atStart := first.Start == 0 && fi.line <= 0
 	atEnd := last.End >= utf8.RuneCountInString(last.Text)
 	if lb.Kind == parser.CodeBlock && atEnd {
-		// Only the last chunk of lines ends the block.
 		atEnd = li.line+chunkLines >= d.LineCount(li.block)
 	}
-	// From a block's start, or to its end, its syntax too: a heading's #,
-	// a list's marker, a quote's >, a table row's pipes, a code block's
-	// fences when it is selected whole.
 	switch {
 	case !atStart:
 	case fb.Kind == parser.TableCell:
-		// A row's pipes go with it when cells after it are selected too.
 		if fi.block == fb.Parent+1 && li.block != fi.block {
 			a = lineStartOf(d.Source(), fb.Start)
 		}
@@ -113,9 +95,40 @@ func (st *viewState) ownMarkdown(parts []ui.SelectedText) string {
 	if b < a {
 		a, b = b, a
 	}
+	body := d.Source()[a:b]
 	prefix := st.openAt(fi.block, a)
 	suffix := st.closeAt(li.block, b)
-	return prefix + d.Source()[a:b] + suffix
+	var lead, trail string
+	if st.inEmphasis(fi.block, a) {
+		rest := strings.TrimLeftFunc(body, unicode.IsSpace)
+		lead, body = body[:len(body)-len(rest)], rest
+	}
+	if st.inEmphasis(li.block, b) {
+		rest := strings.TrimRightFunc(body, unicode.IsSpace)
+		trail, body = body[len(rest):], rest
+	}
+	if body == "" {
+		return lead + trail
+	}
+	return lead + prefix + body + suffix + trail
+}
+
+func (st *viewState) inEmphasis(i, at int) bool {
+	in := st.doc.Inlines(i)
+	inner := -1
+	for k := range in {
+		if n := &in[k]; n.Start < at && at < n.End && st.openSyntax(in, k) != "" {
+			inner = k
+		}
+	}
+	if inner == -1 {
+		return false
+	}
+	switch in[inner].Kind {
+	case parser.Emphasis, parser.Strong, parser.Strikethrough:
+		return true
+	}
+	return false
 }
 
 func lineEndOf(src string, off int) int {
@@ -125,8 +138,6 @@ func lineEndOf(src string, off int) int {
 	return off
 }
 
-// openAt returns the opening syntax of the inline spans of block i that
-// offset at falls inside, outermost first.
 func (st *viewState) openAt(i, at int) string {
 	in := st.doc.Inlines(i)
 	var b strings.Builder
@@ -141,8 +152,6 @@ func (st *viewState) openAt(i, at int) string {
 	return b.String()
 }
 
-// closeAt returns the closing syntax of the inline spans of block i that
-// offset at falls inside, innermost first.
 func (st *viewState) closeAt(i, at int) string {
 	in := st.doc.Inlines(i)
 	var closes []string
@@ -178,7 +187,6 @@ func (st *viewState) closeSyntax(in []parser.Inline, k int) string {
 	switch n.Kind {
 	case parser.Emphasis, parser.Strong, parser.Strikethrough, parser.Link:
 		if k+1 < n.Next {
-			// The end of its last child.
 			end := in[k+1].End
 			for j := k + 1; j < n.Next; j = in[j].Next {
 				end = in[j].End

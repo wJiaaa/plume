@@ -1,4 +1,4 @@
-// action.go 维护原生轻槽位文档的本地表单草稿态同步、必填校验错误收集与防旧代/旧修订动作提交。
+// action.go 维护原生轻槽位文档的信号化表单草稿态同步、必填校验错误收集与防旧代/旧修订动作提交。
 package pluginsurface
 
 import (
@@ -6,60 +6,38 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 type draftState struct {
 	generation      string
 	revision        uint64
-	textValues      map[string]*string
-	boolValues      map[string]bool
-	selectValues    map[string]string
-	fieldErrors     map[string]string
-	validationError string
+	textValues      map[string]*ui.Signal[string]
+	boolValues      map[string]*ui.Signal[bool]
+	selectValues    map[string]*ui.Signal[string]
+	fieldErrors     map[string]*ui.Signal[string]
+	validationError *ui.Signal[string]
 }
 
 func draftKey(owner, docID string) string {
 	return owner + "\x00" + docID
 }
 
-func (d *draftState) clearFieldError(id string) {
-	if d == nil {
-		return
-	}
-	delete(d.fieldErrors, id)
-	d.validationError = ""
-}
-
-func (d *draftState) textPtr(n uischema.Node) *string {
-	if d == nil {
-		v, _ := n.StringValue()
-		return &v
-	}
-	if d.textValues == nil {
-		d.textValues = make(map[string]*string)
-	}
-	ptr := d.textValues[n.ID]
-	if ptr == nil {
-		v, _ := n.StringValue()
-		ptr = &v
-		d.textValues[n.ID] = ptr
-	}
-	return ptr
-}
-
-func (st *State) syncDraft(key string, s Surface) {
+func (st *State) syncDraft(key string, surf Surface) {
 	draft := st.drafts[key]
-	if draft == nil || draft.generation != s.Generation || draft.revision != s.Revision {
+	if draft == nil || draft.generation != surf.Generation || draft.revision != surf.Revision {
 		draft = &draftState{
-			generation:   s.Generation,
-			revision:     s.Revision,
-			textValues:   make(map[string]*string),
-			boolValues:   make(map[string]bool),
-			selectValues: make(map[string]string),
-			fieldErrors:  make(map[string]string),
+			generation:      surf.Generation,
+			revision:        surf.Revision,
+			textValues:      make(map[string]*ui.Signal[string]),
+			boolValues:      make(map[string]*ui.Signal[bool]),
+			selectValues:    make(map[string]*ui.Signal[string]),
+			fieldErrors:     make(map[string]*ui.Signal[string]),
+			validationError: ui.NewSignal(""),
 		}
-		initDraftNodes(draft, s.Document.Nodes)
+		initDraftNodes(draft, surf.Document.Nodes)
 		st.drafts[key] = draft
 	}
 }
@@ -69,18 +47,92 @@ func initDraftNodes(draft *draftState, nodes []uischema.Node) {
 		switch n.Kind {
 		case uischema.NodeInput, uischema.NodeShortcut:
 			v, _ := n.StringValue()
-			val := v
-			draft.textValues[n.ID] = &val
+			draft.textValues[n.ID] = ui.NewSignal(v)
+			draft.fieldErrors[n.ID] = ui.NewSignal("")
 		case uischema.NodeToggle:
 			v, _ := n.BoolValue()
-			draft.boolValues[n.ID] = v
+			draft.boolValues[n.ID] = ui.NewSignal(v)
+			draft.fieldErrors[n.ID] = ui.NewSignal("")
 		case uischema.NodeSelect:
 			v, _ := n.StringValue()
-			draft.selectValues[n.ID] = v
+			draft.selectValues[n.ID] = ui.NewSignal(v)
+			draft.fieldErrors[n.ID] = ui.NewSignal("")
 		}
 		if len(n.Children) > 0 {
 			initDraftNodes(draft, n.Children)
 		}
+	}
+}
+
+func (d *draftState) textSignal(n uischema.Node) *ui.Signal[string] {
+	if d != nil {
+		if sig := d.textValues[n.ID]; sig != nil {
+			return sig
+		}
+	}
+	v, _ := n.StringValue()
+	return ui.NewSignal(v)
+}
+
+func (d *draftState) boolSignal(n uischema.Node) *ui.Signal[bool] {
+	if d != nil {
+		if sig := d.boolValues[n.ID]; sig != nil {
+			return sig
+		}
+	}
+	v, _ := n.BoolValue()
+	return ui.NewSignal(v)
+}
+
+func (d *draftState) selectSignal(n uischema.Node) *ui.Signal[string] {
+	if d != nil {
+		if sig := d.selectValues[n.ID]; sig != nil {
+			return sig
+		}
+	}
+	v, _ := n.StringValue()
+	return ui.NewSignal(v)
+}
+
+func (d *draftState) errorSignal(id string) *ui.Signal[string] {
+	if d == nil {
+		return nil
+	}
+	return d.fieldErrors[id]
+}
+
+func (d *draftState) clearFieldError(id string) {
+	if d == nil {
+		return
+	}
+	if sig := d.fieldErrors[id]; sig != nil {
+		sig.Set("")
+	}
+	if d.validationError != nil {
+		d.validationError.Set("")
+	}
+}
+
+func (d *draftState) clearAllErrors() {
+	if d == nil {
+		return
+	}
+	for _, sig := range d.fieldErrors {
+		if sig != nil {
+			sig.Set("")
+		}
+	}
+	if d.validationError != nil {
+		d.validationError.Set("")
+	}
+}
+
+func (d *draftState) setFieldError(id, msg string) {
+	if d == nil {
+		return
+	}
+	if sig := d.fieldErrors[id]; sig != nil {
+		sig.Set(msg)
 	}
 }
 
@@ -131,15 +183,15 @@ func (st *State) submitAction(owner, expectedGeneration string, expectedRevision
 		target Surface
 		found  bool
 	)
-	for _, s := range st.surfaces {
-		if s.Owner == owner && s.Document.ID == docID {
-			if expectedGeneration != "" && s.Generation != expectedGeneration {
-				return fmt.Errorf("plugin surface %s/%s generation mismatch: displayed=%s current=%s", owner, docID, expectedGeneration, s.Generation)
+	for _, surf := range st.surfaces {
+		if surf.Owner == owner && surf.Document.ID == docID {
+			if expectedGeneration != "" && surf.Generation != expectedGeneration {
+				return fmt.Errorf("plugin surface %s/%s generation mismatch: displayed=%s current=%s", owner, docID, expectedGeneration, surf.Generation)
 			}
-			if expectedRevision != 0 && s.Revision != expectedRevision {
-				return fmt.Errorf("plugin surface %s/%s revision mismatch: displayed=%d current=%d", owner, docID, expectedRevision, s.Revision)
+			if expectedRevision != 0 && surf.Revision != expectedRevision {
+				return fmt.Errorf("plugin surface %s/%s revision mismatch: displayed=%d current=%d", owner, docID, expectedRevision, surf.Revision)
 			}
-			target = s
+			target = surf
 			found = true
 			break
 		}
@@ -164,15 +216,16 @@ func (st *State) submitAction(owner, expectedGeneration string, expectedRevision
 	}
 	if err := uischema.ValidateAction(target.Document, ev); err != nil {
 		if draft != nil {
-			clear(draft.fieldErrors)
+			draft.clearAllErrors()
 			populateFieldErrors(target.Document.Nodes, draft)
-			draft.validationError = "请检查必填字段与有效选项"
+			if draft.validationError != nil {
+				draft.validationError.Set("请检查必填字段与有效选项")
+			}
 		}
 		return err
 	}
 	if draft != nil {
-		clear(draft.fieldErrors)
-		draft.validationError = ""
+		draft.clearAllErrors()
 	}
 	if st.onAction != nil {
 		return st.onAction(owner, target.Generation, ev)
@@ -184,21 +237,21 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 	if draft == nil {
 		return
 	}
-	if draft.fieldErrors == nil {
-		draft.fieldErrors = make(map[string]string)
-	}
 	for _, n := range nodes {
 		switch n.Kind {
 		case uischema.NodeInput, uischema.NodeShortcut:
 			val := ""
-			if ptr := draft.textValues[n.ID]; ptr != nil {
-				val = *ptr
+			if sig := draft.textValues[n.ID]; sig != nil {
+				val = sig.Peek()
 			}
 			if n.Required && strings.TrimSpace(val) == "" {
-				draft.fieldErrors[n.ID] = "此项为必填"
+				draft.setFieldError(n.ID, "此项为必填")
 			}
 		case uischema.NodeSelect:
-			cur := draft.selectValues[n.ID]
+			cur := ""
+			if sig := draft.selectValues[n.ID]; sig != nil {
+				cur = sig.Peek()
+			}
 			valid := false
 			for _, opt := range n.Options {
 				if opt.ID == cur {
@@ -207,7 +260,7 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 				}
 			}
 			if !valid {
-				draft.fieldErrors[n.ID] = "请选择有效选项"
+				draft.setFieldError(n.ID, "请选择有效选项")
 			}
 		}
 		if len(n.Children) > 0 {
@@ -222,7 +275,7 @@ func collectDraftValues(nodes []uischema.Node, draft *draftState, values map[str
 		case uischema.NodeInput, uischema.NodeShortcut:
 			val := ""
 			if draft != nil && draft.textValues[n.ID] != nil {
-				val = *draft.textValues[n.ID]
+				val = draft.textValues[n.ID].Peek()
 			} else if sv, ok := n.StringValue(); ok {
 				val = sv
 			}
@@ -233,8 +286,8 @@ func collectDraftValues(nodes []uischema.Node, draft *draftState, values map[str
 			values[n.ID] = raw
 		case uischema.NodeToggle:
 			val := false
-			if draft != nil {
-				val = draft.boolValues[n.ID]
+			if draft != nil && draft.boolValues[n.ID] != nil {
+				val = draft.boolValues[n.ID].Peek()
 			} else if bv, ok := n.BoolValue(); ok {
 				val = bv
 			}
@@ -245,8 +298,8 @@ func collectDraftValues(nodes []uischema.Node, draft *draftState, values map[str
 			values[n.ID] = raw
 		case uischema.NodeSelect:
 			val := ""
-			if draft != nil {
-				val = draft.selectValues[n.ID]
+			if draft != nil && draft.selectValues[n.ID] != nil {
+				val = draft.selectValues[n.ID].Peek()
 			} else if sv, ok := n.StringValue(); ok {
 				val = sv
 			}

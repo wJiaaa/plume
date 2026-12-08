@@ -6,14 +6,15 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/sidebar/rail/meters"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
-
-	sidebarsess "plume/internal/app/sidebar/sessions"
 )
 
 type stubRailMeterContributor struct {
@@ -31,18 +32,20 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 	countButtons := func(reg *stateplugins.Registry) int {
 		a := &state.App{RT: &state.Runtime{Plugins: reg}}
 		h := &Host{
-			ToggleCmdK:              func(*ui.Context) {},
+			ToggleCmdK:              func() {},
 			UnreadNotificationCount: func() int { return 0 },
 			HasUpdateIndicator:      func() bool { return false },
-			OpenSkinStudio:          func(*ui.Context) {},
+			OpenSkinStudio:          func() {},
 		}
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			BuildRail(a, h, c, p, 0)
-			BuildRailMeterPopover(a, h, c, p)
+		tester := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			BuildRail(a, h, p, 0)
+			BuildRailMeterPopover(a, h, p)
 		}, 360, 560)
 		tester.SetLocale("zh-Hans")
+		t.Cleanup(func() { tester.SetLocale("") })
 		tester.Frame()
+		assertCleanRailSignals(t, tester)
 
 		n := 0
 		for _, info := range tester.AccessAll() {
@@ -97,10 +100,10 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 
 	a := &state.App{RT: &state.Runtime{Plugins: reg}}
 	h := &Host{
-		ToggleCmdK:              func(*ui.Context) {},
+		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 		OpenPluginSettings: func(pluginID string) {
 			openedSettingsID = pluginID
 		},
@@ -109,15 +112,16 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c.Key("root")).Fill().Children(func() {
-			BuildRail(a, h, c, p, 0)
-			ui.Box(c.Key("stage")).Grow(1).FillHeight().Background(p.Shell)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildRail(a, h, p, 0)
+			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
 		})
-		BuildRailMeterPopover(a, h, c, p)
+		BuildRailMeterPopover(a, h, p)
 	}, 480, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
@@ -142,7 +146,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 
 	// 2. 悬停满 120ms 后弹出右侧详情卡，包含标题、余量与刷新按钮；点击刷新触发回调。
 	bx, by := meterRect.X+meterRect.W/2, meterRect.Y+meterRect.H/2
-	tester.Move(bx, by)
+	tester.MoveTo(ui.Point{X: bx, Y: by})
 	tester.Frame()
 	if a.SessionList.RailMeter.ShownID != "" {
 		t.Fatal("悬停 0ms 时不应立即弹出详情卡")
@@ -174,6 +178,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	if a.SessionList.RailMeter.ShownID != "" {
 		t.Fatalf("点击打开设置后应关闭悬停详情卡，got=%q", a.SessionList.RailMeter.ShownID)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestRailMetersCapAtFour(t *testing.T) {
@@ -196,19 +201,20 @@ func TestRailMetersCapAtFour(t *testing.T) {
 
 	a := &state.App{RT: &state.Runtime{Plugins: reg}}
 	h := &Host{
-		ToggleCmdK:              func(*ui.Context) {},
+		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildRail(a, h, c, p, 0)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildRail(a, h, p, 0)
 	}, 120, 640)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	for _, want := range titles[:4] {
@@ -219,6 +225,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 	if _, ok := tester.Find("Meter 5"); ok {
 		t.Fatal("第 5 项配额环应被 4 项上限截断")
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
@@ -247,21 +254,22 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 	}
 	if w := TopRightMetersReservedWidth(a2, 1000, true); w <= 0 {
 		t.Fatalf("有可见用量环时 TopRightMetersReservedWidth 应大于 0，got=%v", w)
 	}
-	t2 := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c.Key("root")).Fill().Children(func() {
-			BuildSidebar(a2, h2, c, p, 256, 1, 40)
-			ui.Box(c.Key("stage")).Grow(1).FillHeight().Background(p.Shell)
+	t2 := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSidebar(a2, h2, p, 256, 1, 40)
+			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
 		})
-		BuildTopRightMeters(a2, h2, c, p, 40, 46, 1000, true)
-		BuildRailMeterPopover(a2, h2, c, p)
+		BuildTopRightMeters(a2, h2, p, 40, 46, 1000, true)
+		BuildRailMeterPopover(a2, h2, p)
 	}, 1000, 560)
 	t2.SetLocale("zh-Hans")
+	t.Cleanup(func() { t2.SetLocale("") })
 	t2.Frame()
 
 	codexRect, ok := t2.Find("Codex CLI")
@@ -282,8 +290,9 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	if !(setRect.Y > 450 && setRect.W > 130) {
 		t.Fatalf("左侧栏底栏「设置」按钮应恢复完整宽度：set=%+v", setRect)
 	}
+	assertCleanRailSignals(t, t2)
 
-	// 场景 2：4 个插件在 640px 会话窗宽下自动省略为 1 环 + `···`（更多配额 (3)），悬停 120ms 向下弹出聚合浮层。
+	// 场景 2：4 个插件在 640px 会话窗宽下自动省略为 1 环 + `···`（更多状态 (3)），悬停 120ms 向下弹出聚合浮层。
 	var refreshed3 int
 	var openedPlugin string
 	reg4 := stateplugins.NewRegistry()
@@ -307,16 +316,17 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 		OpenPluginSettings:      func(id string) { openedPlugin = id },
 	}
-	t4 := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Box(c.Key("stage")).Fill().Background(p.Shell)
-		BuildTopRightMeters(a4, h4, c, p, 40, 46, 640, true)
-		BuildRailMeterPopover(a4, h4, c, p)
+	t4 := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRightMeters(a4, h4, p, 40, 46, 640, true)
+		BuildRailMeterPopover(a4, h4, p)
 	}, 640, 560)
 	t4.SetLocale("zh-Hans")
+	t.Cleanup(func() { t4.SetLocale("") })
 	t4.SetPreferences(ui.Preferences{ReduceMotion: true})
 	t4.Frame()
 
@@ -329,11 +339,11 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	}
 
 	// 悬停 `···` 超过 120ms 向下弹出「更多状态」浮层。
-	t4.Move(moreRect.X+moreRect.W/2, moreRect.Y+moreRect.H/2)
+	t4.MoveTo(ui.Point{X: moreRect.X + moreRect.W/2, Y: moreRect.Y + moreRect.H/2})
 	t4.Frame()
 	t4.Advance(140 * time.Millisecond)
 	t4.Frame()
-	if a4.SessionList.RailMeter.ShownID != railMeterOverflowID {
+	if a4.SessionList.RailMeter.ShownID != meters.OverflowID {
 		t.Fatalf("悬停省略按钮 120ms 后应展开溢出浮层，got=%q", a4.SessionList.RailMeter.ShownID)
 	}
 	m3Rect, ok := t4.Find("Meter 3")
@@ -357,6 +367,7 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	if openedPlugin != "p3" {
 		t.Fatalf("点击溢出浮层行应打开对应插件设置页 p3，got=%q", openedPlugin)
 	}
+	assertCleanRailSignals(t, t4)
 }
 
 func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
@@ -374,12 +385,12 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 					Subtitle:  "Online",
 					Order:     10,
 					OnRefresh: func() {},
-					RenderPopover: func(c *ui.Context, p theme.Palette) {
-						ui.Column(c.Key("custom-plugin-body")).FillWidth().Padding(8, 12, 10, 12).Gap(6).Children(func() {
-							ui.Text(c, "延迟 12ms").FontSize(12).TextColor(p.Ink)
-							btn := ui.ButtonBase(c.Key("custom-restart-btn")).Height(26).Padding(0, 8).Label("重启隧道")
+					RenderPopover: func(p theme.Palette) {
+						ui.Column().Key("custom-plugin-body").Style(s.Width(s.Fill), s.Padding(8, 12, 10, 12), s.Gap(6)).Children(func() {
+							ui.Text("延迟 12ms").Style(s.FontSize(12), s.TextColor(p.Ink))
+							btn := ui.ButtonBase().Key("custom-restart-btn").Style(s.Height(26), s.Padding(0, 8)).Label("重启隧道")
 							btn.Children(func() {
-								ui.Text(c, "重启隧道").FontSize(12).TextColor(p.Ink)
+								ui.Text("重启隧道").Style(s.FontSize(12), s.TextColor(p.Ink))
 							})
 							btn.OnClick(func() { customClicked++ })
 						})
@@ -393,18 +404,19 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	h := &Host{
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
+		OpenSkinStudio:          func() {},
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Box(c.Key("stage")).Fill().Background(p.Shell)
-		BuildTopRightMeters(a, h, c, p, 40, 16, 900, false)
-		BuildRailMeterPopover(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRightMeters(a, h, p, 40, 16, 900, false)
+		BuildRailMeterPopover(a, h, p)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
@@ -412,7 +424,7 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到顶栏 Tunnel 状态按钮")
 	}
-	tester.Move(btnRect.X+btnRect.W/2, btnRect.Y+btnRect.H/2)
+	tester.MoveTo(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
 	tester.Frame()
 	tester.Advance(140 * time.Millisecond)
 	tester.Frame()
@@ -430,9 +442,10 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	if customClicked != 1 {
 		t.Fatalf("点击插件自定义按钮应触发回调，got=%d", customClicked)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
-func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want ui.Color, tol int) bool {
+func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want s.Color, tol int) bool {
 	t.Helper()
 	img := tester.Image()
 	b := img.Bounds()
@@ -451,7 +464,7 @@ func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want ui.Color, 
 	return false
 }
 
-func colorDiffClose(got color.RGBA, want ui.Color, tol int) bool {
+func colorDiffClose(got color.RGBA, want s.Color, tol int) bool {
 	abs := func(v int) int {
 		if v < 0 {
 			return -v

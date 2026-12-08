@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -17,8 +18,8 @@ type stubContributor struct {
 	items []stateplugins.RailMeterItem
 }
 
-func (s *stubContributor) RailMeters() []stateplugins.RailMeterItem {
-	return s.items
+func (sc *stubContributor) RailMeters() []stateplugins.RailMeterItem {
+	return sc.items
 }
 
 func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T) {
@@ -35,12 +36,12 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 				Subtitle:  "Online",
 				Order:     10,
 				OnRefresh: func() {},
-				RenderPopover: func(c *ui.Context, p theme.Palette) {
-					ui.Column(c.Key("custom-body")).FillWidth().Padding(8, 12, 10, 12).Gap(6).Children(func() {
-						ui.Text(c, "延迟 12ms").FontSize(12).TextColor(p.Ink)
-						btn := ui.ButtonBase(c.Key("custom-btn")).Height(26).Padding(0, 8).Label("重启隧道")
+				RenderPopover: func(p theme.Palette) {
+					ui.Column().Key("custom-body").Style(s.Width(s.Fill), s.Padding(8, 12, 10, 12), s.Gap(6)).Children(func() {
+						ui.Text("延迟 12ms").Style(s.FontSize(12), s.TextColor(p.Ink))
+						btn := ui.ButtonBase().Key("custom-btn").Style(s.Height(26), s.Padding(0, 8)).Label("重启隧道")
 						btn.Children(func() {
-							ui.Text(c, "重启隧道").FontSize(12).TextColor(p.Ink)
+							ui.Text("重启隧道").Style(s.FontSize(12), s.TextColor(p.Ink))
 						})
 						btn.OnClick(func() { actionCount++ })
 					})
@@ -54,13 +55,14 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Box(c.Key("stage")).Fill().Background(p.Shell)
-		BuildTopRight(a, h, c, p, 40, 16, 900, false)
-		BuildPopover(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRight(a, h, p, 40, 16, 900, false)
+		BuildPopover(a, h, p)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
@@ -68,7 +70,7 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 	if !ok {
 		t.Fatal("未找到顶栏 Tunnel 按钮")
 	}
-	tester.Move(btnRect.X+btnRect.W/2, btnRect.Y+btnRect.H/2)
+	tester.MoveTo(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
 	tester.Frame()
 	tester.Advance(140 * time.Millisecond)
 	tester.Frame()
@@ -112,13 +114,14 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Box(c.Key("stage")).Fill().Background(p.Shell)
-		BuildTopRight(a, h, c, p, 40, 16, 640, false)
-		BuildPopover(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRight(a, h, p, 40, 16, 640, false)
+		BuildPopover(a, h, p)
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
@@ -126,7 +129,7 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 	if !ok {
 		t.Fatalf("640px 宽度下应折叠为「更多状态 (3)」，visible=%d", a.SessionList.RailMeter.VisibleCount)
 	}
-	tester.Move(moreRect.X+moreRect.W/2, moreRect.Y+moreRect.H/2)
+	tester.MoveTo(ui.Point{X: moreRect.X + moreRect.W/2, Y: moreRect.Y + moreRect.H/2})
 	tester.Frame()
 	tester.Advance(140 * time.Millisecond)
 	tester.Frame()
@@ -167,13 +170,14 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Box(c.Key("stage")).Fill().Background(p.Shell)
-		BuildTopRight(a, h, c, p, 40, 16, 640, false)
-		BuildPopover(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRight(a, h, p, 40, 16, 640, false)
+		BuildPopover(a, h, p)
 	}, 640, 560)
 	tester.SetLocale("en")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
@@ -181,7 +185,7 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected English overflow label 'More status (2)', texts=%v", tester.Texts())
 	}
-	tester.Move(moreRect.X+moreRect.W/2, moreRect.Y+moreRect.H/2)
+	tester.MoveTo(ui.Point{X: moreRect.X + moreRect.W/2, Y: moreRect.Y + moreRect.H/2})
 	tester.Frame()
 	tester.Advance(140 * time.Millisecond)
 	tester.Frame()

@@ -5,11 +5,25 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+}
 
 func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 	// 覆盖全部 22 类原生组件：Card, Stack, Row, Grid, Tabs, Tab, Each, Divider,
@@ -57,12 +71,12 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 	st := NewBlockState()
 	var sentDisplay, sentModel string
 	var persisted []json.RawMessage
-	interactive := true
+	interactive := ui.NewSignal(true)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		diag, err := Render(c, p, src, st, RenderOptions{
-			Key:         "test-all-22",
-			Interactive: interactive,
+	tt := ui.NewTester(func() {
+		diag, err := Render(p, src, st, RenderOptions{
+			Key:             "test-all-22",
+			InteractiveFunc: interactive.Get,
 			OnStateChange: func(raw json.RawMessage) {
 				persisted = append(persisted, raw)
 			},
@@ -84,6 +98,15 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 	if !tt.HasText("发布控制面板") || !tt.HasText("立即部署") {
 		t.Fatalf("expected card and button text in %q", tt.Texts())
 	}
+
+	// 1b. 切换 Tab 到「清单」，验证 <Each> 展开内容即时呈现
+	clickByText(t, tt, "清单")
+	tt.Frame()
+	if !tt.HasText("项目 Alpha") || !tt.HasText("项目 Beta") {
+		t.Fatalf("switching tab must render Each items, got %q", tt.Texts())
+	}
+	clickByText(t, tt, "总览")
+	tt.Frame()
 
 	// 2. 点击「立即部署」按钮 -> 触发 OnSend（干净 displayText + <interface-values> modelText），按钮变为「已发送」并锁定
 	clickByText(t, tt, "立即部署")
@@ -126,13 +149,30 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 	}
 
 	// 5. 非顶层/中断态 Interactive=false 时点击 Choice 与 Button 全部禁用
-	interactive = false
+	interactive.Set(false)
 	tt.Frame()
 	clickByText(t, tt, "canary")
 	clickByText(t, tt, "立即部署")
 	tt.Frame()
 	if st.Values["mode"] != "full" || sentDisplay != "" {
 		t.Fatalf("non-interactive block must reject interaction: mode=%v sent=%q", st.Values["mode"], sentDisplay)
+	}
+
+	assertCleanReactive(t, tt)
+}
+
+func TestStreamingPlaceholderReducedAndAnimated(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	for _, reduced := range []bool{false, true} {
+		tt := ui.NewTester(func() {
+			RenderStreamingPlaceholder(p, "stream-ph", Labels{}, reduced)
+		}, 600, 160)
+		tt.Frame()
+		tt.Advance(240 * time.Millisecond)
+		if !tt.HasText("正在构建界面…") {
+			t.Fatalf("missing streaming placeholder text (reduced=%v): %q", reduced, tt.Texts())
+		}
+		assertCleanReactive(t, tt)
 	}
 }
 
@@ -142,7 +182,7 @@ func clickByText(t *testing.T, tt *ui.Tester, text string) {
 	if !ok {
 		t.Fatalf("text %q not found in %q", text, tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 }
 
 func TestHardLimitsFallbackWithoutTruncation(t *testing.T) {
@@ -333,8 +373,8 @@ func TestEachButtonPreservesScopeDataAndUniqueIDs(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	st := NewBlockState()
 	var sent []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, err := Render(c, p, src, st, RenderOptions{
+	tt := ui.NewTester(func() {
+		if _, err := Render(p, src, st, RenderOptions{
 			Key:         "each-btn",
 			Interactive: true,
 			OnSend: func(disp, _ string) bool {
@@ -358,6 +398,8 @@ func TestEachButtonPreservesScopeDataAndUniqueIDs(t *testing.T) {
 	if len(sent) != 2 || sent[1] != "运行 Plume:Beta#1@prod" {
 		t.Fatalf("second button collided or lost scope: %v", sent)
 	}
+
+	assertCleanReactive(t, tt)
 }
 
 func TestRenderMarkdownForCopyAlignsGlobalCodeBlockIndex(t *testing.T) {
@@ -392,8 +434,8 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 </Stack>`
 	st := NewBlockState()
 	persistCalls := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, err := Render(c, p, src, st, RenderOptions{
+	tt := ui.NewTester(func() {
+		if _, err := Render(p, src, st, RenderOptions{
 			Key:         "ro-tabs",
 			Interactive: false,
 			OnStateChange: func(json.RawMessage) {
@@ -406,15 +448,19 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 	tt.Frame()
 	clickByText(t, tt, "标签B")
 	tt.Frame()
+	if !tt.HasText("B内容") {
+		t.Fatalf("non-interactive Tabs should still switch preview panel, got %q", tt.Texts())
+	}
 	if st.Dirty || persistCalls > 0 {
 		t.Fatalf("non-interactive Tabs must not set Dirty or persist: dirty=%v persistCalls=%d", st.Dirty, persistCalls)
 	}
+	assertCleanReactive(t, tt)
 
-	// L4-16: 多窗格 PaneKey 隔离 OpenSelect 与 SliderDrag 瞬态态
+	// L4-16: 多窗格 PaneKey 隔离 OpenSelect 瞬态
 	shared := NewBlockState()
 	selectSrc := `<Select name="region" label="区域" options='["ap-east","us-west"]' default="ap-east" />`
-	tMain := ui.NewTester(func(c *ui.Context) {
-		if _, err := Render(c, p, selectSrc, shared, RenderOptions{
+	tMain := ui.NewTester(func() {
+		if _, err := Render(p, selectSrc, shared, RenderOptions{
 			Key:         "blk-1",
 			PaneKey:     "pane-main",
 			Interactive: true,
@@ -422,8 +468,8 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 			t.Fatalf("pane-main render failed: %v", err)
 		}
 	}, 400, 300)
-	tSplit := ui.NewTester(func(c *ui.Context) {
-		if _, err := Render(c, p, selectSrc, shared, RenderOptions{
+	tSplit := ui.NewTester(func() {
+		if _, err := Render(p, selectSrc, shared, RenderOptions{
 			Key:         "blk-1",
 			PaneKey:     "pane-split",
 			Interactive: true,
@@ -442,4 +488,16 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 	if tSplit.HasText("us-west") {
 		t.Fatalf("pane-split select must remain isolated and closed, got %q", tSplit.Texts())
 	}
+	// 在 pane-main 中选择 us-west：pane-main 收起并显示新值，共享 BlockState 同步到 pane-split。
+	clickByText(t, tMain, "us-west")
+	tMain.Frame()
+	tSplit.Frame()
+	if shared.Values["region"] != "us-west" {
+		t.Fatalf("expected shared region=us-west, got %v", shared.Values["region"])
+	}
+	if !tSplit.HasText("us-west") {
+		t.Fatalf("pane-split select trigger should reflect synced value us-west, got %q", tSplit.Texts())
+	}
+	assertCleanReactive(t, tMain)
+	assertCleanReactive(t, tSplit)
 }

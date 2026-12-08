@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -190,9 +191,11 @@ func modelMenuLockNotice(m locales.Messages, lock sessionEngineLock, hiddenCount
 	return ""
 }
 
-func buildModelMenuLockFooter(c *ui.Context, p theme.Palette, notice string) {
-	ui.Row(c.Key("model-menu-lock-footer")).FillWidth().Padding(8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icons.Lock).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
-		ui.Text(c, notice).FontSize(12).TextColor(p.InkFaint).Grow(1).MinWidth(0)
+func buildModelMenuLockFooter(p theme.Palette, notice string) {
+	ui.Row().Key("model-menu-lock-footer").Style(
+		s.Width(s.Fill), s.Padding(8, 12), s.Gap(6), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(icons.Lock).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ui.Text(notice).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.Grow(1), s.MinWidth(0))
 	})
 }

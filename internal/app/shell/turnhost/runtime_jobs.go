@@ -15,6 +15,7 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	envreg "plume/internal/app/state/environment/registry"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
@@ -31,7 +32,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 	}
 	notifyUI := func(sessionID string) {
 		if s.RT.HasDispatch() {
-			s.RT.Dispatch(func() {})
+			s.RT.Dispatch(func() { notifyDomains(s, kit.DomainChat, kit.DomainSidebar) })
 		}
 	}
 	bgMgr := bgjobs.NewManager(s.RT.ScratchMgr, func(sessionID, jobID, payload string) {
@@ -207,7 +208,7 @@ func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 	if s.RT.Wakeups != nil {
 		s.RT.Wakeups.CancelSession(sessionID)
 	}
-	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	cancelSessionElicitation(s, sessionID)
 	clearRunningScriptForTab(s, sessionID, "")
 	onSessionArchivedExtensions(s, sessionID, cwd)
 }
@@ -219,7 +220,7 @@ func OnSessionDeletedUI(s *state.App, sessionID string) {
 		return
 	}
 	clearRunningScriptForTab(s, sessionID, "")
-	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	cancelSessionElicitation(s, sessionID)
 }
 
 type uiScriptRunner interface {
@@ -236,12 +237,13 @@ func clearRunningScriptForTab(s *state.App, sessionID, tabID string) {
 	}
 	if tabID == "" || info.JobID == tabID {
 		delete(s.AgentRuntime.RunningScripts, sessionID)
+		notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
 	}
 }
 
 // RunProjectScript 在当前会话托管终端中运行指定项目脚本（UI 主线程走 RunFromUIWithExit 零死锁，
 // 退出时经 onExit 回调自动清理 RunningScripts[sid]），记录上次运行并按配置自动打开预览地址。
-func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, scriptID string) {
+func RunProjectScript(s *state.App, sessionID, projectID, cwd, scriptID string) {
 	if s == nil || s.RT.Scripts == nil || s.RT.TermExec == nil {
 		return
 	}
@@ -280,10 +282,8 @@ func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, sc
 	onExit := func(tabID string, _ int) {
 		postUI(s, func() { clearRunningScriptForTab(s, sessionID, tabID) })
 	}
-	var (
-		res bgjobs.TerminalRunResult
-		err error
-	)
+	var res bgjobs.TerminalRunResult
+	var err error
 	if runner, ok := s.RT.TermExec.(uiScriptRunner); ok {
 		res, err = runner.RunFromUIWithExit(ctx, opts, onExit)
 	} else {
@@ -300,11 +300,9 @@ func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, sc
 		s.AgentRuntime.RunningScripts = map[string]*envreg.RunningScriptInfo{}
 	}
 	s.AgentRuntime.RunningScripts[sessionID] = &envreg.RunningScriptInfo{
-		ScriptID: target.ID,
-		Name:     target.Name,
-		JobID:    res.TabID,
-		URL:      target.PreviewURL,
+		ScriptID: target.ID, Name: target.Name, JobID: res.TabID, URL: target.PreviewURL,
 	}
+	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
 	if target.AutoOpenPreview && strings.TrimSpace(target.PreviewURL) != "" {
 		if err := mygo.Shell.OpenExternal(target.PreviewURL); err != nil {
 			s.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -334,9 +332,7 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 		}
 	}
 	clearRunningScriptForTab(s, sessionID, jobID)
-	if s.RT.HasDispatch() {
-		s.RT.Dispatch(func() {})
-	}
+	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
 }
 
 // RevealProjectScript 在 UI 主线程无死锁切换至指定会话项目脚本所在的托管终端标签。
@@ -362,7 +358,10 @@ func RunWorktreeInitForSession(s *state.App, ctx context.Context, req corescript
 		}
 	}
 	out, err := s.RT.WorktreeInit.RunWorktreeInit(ctx, req, func(st corescripts.SetupBarState) {
-		postUI(s, func() { s.AgentRuntime.SetupBar.ApplyFromCore(st, time.Now()) })
+		postUI(s, func() {
+			s.AgentRuntime.SetupBar.ApplyFromCore(st, time.Now())
+			notifyDomains(s, kit.DomainChat, kit.DomainComposer)
+		})
 	})
 	if out.NoticeMsg != "" {
 		lvl := out.NoticeLvl

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -46,10 +47,10 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	dark := true
 	snapDir := os.Getenv("PLUME_QUOTE_SNAPSHOT_DIR")
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
-		ui.Column(c).Fill().Background(p.Shell).Justify(ui.End).Children(func() {
-			v.buildComposerFor(c, p, false, cp)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
+			v.buildComposerFor(p, false, cp)
 		})
 	}, 760, 260)
 	settle := func() {
@@ -60,9 +61,11 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	settle()
 
 	// 1. 聚焦输入框并键入“测试”。
-	if err := tt.Click("消息"); err != nil {
-		t.Fatalf("聚焦输入框失败：%v", err)
+	inRect, ok := tt.Find("消息")
+	if !ok {
+		t.Fatalf("未找到输入框元素，texts=%q", tt.Texts())
 	}
+	tt.ClickAt(inRect.Center())
 	tt.Frame()
 	for _, r := range "测试" {
 		tt.Type(string(r))
@@ -77,6 +80,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 		From:          "assistant",
 		PendingInsert: true,
 	})
+	a.Signals.Notify(kit.DomainComposer)
 	settle()
 
 	if a.Composer.Input != "测试 【quote:q-1】" {
@@ -103,6 +107,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 		From:          "assistant",
 		PendingInsert: true,
 	})
+	a.Signals.Notify(kit.DomainComposer)
 	settle()
 
 	if a.Composer.Input != "测试 【quote:q-1】测试完全 【quote:q-2】" {
@@ -116,21 +121,22 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	saveComposerSnapshotPNG(t, snapDir, "quote-02-dark-double.png", tt)
 
 	// 独立浅色测试器导出浅色主题双引文真渲染图（避免跨主题过渡残影）。
-	lightTT := ui.NewTester(func(c *ui.Context) {
+	lightTT := ui.NewTester(func() {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
-		ui.Column(c).Fill().Background(p.Shell).Justify(ui.End).Children(func() {
-			v.buildComposerFor(c, p, false, cp)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
+			v.buildComposerFor(p, false, cp)
 		})
 	}, 760, 260)
 	for range 3 {
 		lightTT.Frame()
 	}
 	saveComposerSnapshotPNG(t, snapDir, "quote-03-light-double.png", lightTT)
+	assertCleanReactive(t, lightTT)
 
 	// 4. 点击第 1 枚行内引文芯片应打开预览状态并记录芯片锚点矩形。
 	settle()
 	r1 = a.Composer.ComposerField.ChipRect(pane.QuoteChipID("q-1"))
-	tt.ClickAt(r1.X+r1.W/2, r1.Y+r1.H/2)
+	tt.ClickAt(ui.Point{X: r1.X + r1.W/2, Y: r1.Y + r1.H/2})
 	settle()
 	if a.Composer.QuotePreviewID != "q-1" || a.Composer.QuoteChips.AnchorRect.W <= 0 {
 		t.Fatalf("点击行内引文芯片应激活预览态并记录锚点矩形：id=%q rect=%+v", a.Composer.QuotePreviewID, a.Composer.QuoteChips.AnchorRect)
@@ -138,7 +144,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	saveComposerSnapshotPNG(t, snapDir, "quote-04-dark-active.png", tt)
 	// 超过双击窗口后再次点击同一芯片，应关闭预览态。
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(r1.X+r1.W/2, r1.Y+r1.H/2)
+	tt.ClickAt(ui.Point{X: r1.X + r1.W/2, Y: r1.Y + r1.H/2})
 	settle()
 	if a.Composer.QuotePreviewID != "" {
 		t.Fatalf("再次点击应关闭预览态，实际 %q", a.Composer.QuotePreviewID)
@@ -160,16 +166,18 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 
 	// 6. 外部移除第 1 条引用（如预览弹窗移除按钮或 RemoveQuote），下一帧自动清理文档孤立芯片并收敛空格。
 	a.Composer.RemoveQuoteByID("q-1")
+	a.Signals.Notify(kit.DomainComposer)
 	settle()
 	if len(a.Composer.Quotes) != 1 || strings.Contains(a.Composer.Input, "quote:q-1") || !strings.Contains(a.Composer.Input, "quote:q-2") {
 		t.Fatalf("外部移除引文后应自动清理文档中对应芯片：quotes=%+v input=%q", a.Composer.Quotes, a.Composer.Input)
 	}
+	assertCleanReactive(t, tt)
 
 	// 7. 窄栏（360px 侧边子会话宽度）下芯片宽度自动钳制不溢出。
-	narrow := ui.NewTester(func(c *ui.Context) {
+	narrow := ui.NewTester(func() {
 		p := kit.PlumePalette(true, theme.AccentBlue, 0.5)
-		ui.Column(c).Fill().Background(p.Shell).Justify(ui.End).Children(func() {
-			v.buildComposerFor(c, p, false, cp)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
+			v.buildComposerFor(p, false, cp)
 		})
 	}, 360, 220)
 	for range 3 {
@@ -180,4 +188,5 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 		t.Fatalf("窄栏下行内引文芯片不应溢出输入框边界：rect=%+v", nr)
 	}
 	saveComposerSnapshotPNG(t, snapDir, "quote-05-dark-narrow.png", narrow)
+	assertCleanReactive(t, narrow)
 }

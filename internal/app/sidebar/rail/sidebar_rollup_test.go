@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -121,12 +122,13 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	a.Prefs.CollapsedSections = []string{state.SectionKeyRecent}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(260).Height(540).Children(func() {
-			BuildSidebar(a, h, c, p, 260, 1, 0)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(260), s.Height(540)).Children(func() {
+			BuildSidebar(a, h, p, 260, 1, 0)
 		})
 	}, 280, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 	tester.Frame()
 
@@ -142,6 +144,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 
 	// 展开「聊天」分组，推进折叠展开动效并验证嵌套顶层 SpawnedFrom 会话可见且点击父会话正常跳转。
 	a.Prefs.CollapsedSections = nil
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -154,4 +157,5 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	if len(opened) != 1 || opened[0] != "s-parent" {
 		t.Fatalf("点击父会话应触发 OpenSession(s-parent)，actual=%v", opened)
 	}
+	assertCleanRailSignals(t, tester)
 }

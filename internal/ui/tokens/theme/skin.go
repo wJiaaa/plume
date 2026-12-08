@@ -1,12 +1,10 @@
-// skin.go 提供宿主通用的声明式皮肤覆写契约（SkinOverride）、色板合成、外圈渐变绘制与平滑换肤过渡。
-// 本文件仅依赖 mygo/ui 与 satin-mygo/motion，零业务依赖，可供内置换肤工坊与未来外部插件共用。
+// skin.go 提供宿主通用的声明式皮肤覆写契约（SkinOverride）、色板合成与外圈渐变绘制。
+// 本文件仅依赖 mygo/style、mygo/ui，零业务依赖，可供内置换肤工坊与未来外部插件共用。
 package theme
 
 import (
-	"math"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 )
 
 // SkinOverride 描述一套皮肤对 Plume 全站语义色板、圆角与窗口外圈渐变的覆写项。
@@ -15,42 +13,42 @@ type SkinOverride struct {
 	Key            string
 	Dark           bool
 	HasBackdrop    bool
-	BackdropFrom   ui.Color
-	BackdropTo     ui.Color
-	WindowBg       ui.Color
-	WindowTint     ui.Color
-	Shell          ui.Color
-	Sidebar        ui.Color
-	SidebarSurface ui.Color
-	Card           ui.Color
-	CardHover      ui.Color
-	Elevated       ui.Color
-	Input          ui.Color
-	Float          ui.Color
-	Line           ui.Color
-	LineSoft       ui.Color
-	LineFloat      ui.Color
-	Ink            ui.Color
-	InkMuted       ui.Color
-	InkFaint       ui.Color
-	Accent         ui.Color
-	AccentDim      ui.Color
-	OnAccent       ui.Color
-	Violet         ui.Color
-	Ok             ui.Color
-	Warning        ui.Color
-	Danger         ui.Color
-	CodeBg         ui.Color
-	CodeFg         ui.Color
-	InlineCodeBg   ui.Color
-	InlineCodeFg   ui.Color
+	BackdropFrom   s.Color
+	BackdropTo     s.Color
+	WindowBg       s.Color
+	WindowTint     s.Color
+	Shell          s.Color
+	Sidebar        s.Color
+	SidebarSurface s.Color
+	Card           s.Color
+	CardHover      s.Color
+	Elevated       s.Color
+	Input          s.Color
+	Float          s.Color
+	Line           s.Color
+	LineSoft       s.Color
+	LineFloat      s.Color
+	Ink            s.Color
+	InkMuted       s.Color
+	InkFaint       s.Color
+	Accent         s.Color
+	AccentDim      s.Color
+	OnAccent       s.Color
+	Violet         s.Color
+	Ok             s.Color
+	Warning        s.Color
+	Danger         s.Color
+	CodeBg         s.Color
+	CodeFg         s.Color
+	InlineCodeBg   s.Color
+	InlineCodeFg   s.Color
 	HasRadiusBtn   bool
 	RadiusBtn      float32
 	HasRadiusCard  bool
 	RadiusCard     float32
 }
 
-func pickColor(override, fallback ui.Color) ui.Color {
+func pickColor(override, fallback s.Color) s.Color {
 	if override.A > 0 {
 		return override
 	}
@@ -99,11 +97,9 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	out.Warning = pickColor(skin.Warning, out.Warning)
 	out.Danger = pickColor(skin.Danger, out.Danger)
 
-	// 若未显式覆写 LineFloat，按皮肤新 Ink 推导半透明描边以适配外圈底纹。
 	if skin.LineFloat.A == 0 {
 		out.LineFloat = out.Ink.Alpha(0.12)
 	}
-	// 用户气泡与输入框托盘随皮肤前景/主背景自然协调。
 	if skin.Dark {
 		out.BubbleUserBg = out.Shell.Mix(out.Ink, 0.05)
 		out.ComposerTray = out.Ink.Alpha(0.06)
@@ -112,7 +108,7 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 		out.ComposerTray = out.Ink.Alpha(0.04)
 	}
 
-	out.CodeBg = pickColor(skin.CodeBg, out.Shell.Mix(ui.RGB(0, 0, 0), Lerp(0.04, 0.16, out.DarkMix)))
+	out.CodeBg = pickColor(skin.CodeBg, out.Shell.Mix(s.RGB(0, 0, 0), Lerp(0.04, 0.16, out.DarkMix)))
 	out.CodeFg = pickColor(skin.CodeFg, out.Ink)
 	out.InlineCodeBg = pickColor(skin.InlineCodeBg, out.Ink.Alpha(Lerp(0.075, 0.10, out.DarkMix)))
 	out.InlineCodeFg = pickColor(skin.InlineCodeFg, out.Ink)
@@ -157,155 +153,4 @@ func (p Palette) DrawWindowBackdrop(painter *ui.Painter, r ui.Rect) {
 		Angle: 160,
 		Oklab: true,
 	}, 0)
-}
-
-type skinThemeKey struct {
-	isSkin   bool
-	skinKey  string
-	dark     bool
-	accent   ui.Color
-	contrast int32
-	base     BaseColors
-}
-
-func defaultThemeKey(dark bool, accent ui.Color, contrast float64, base BaseColors) skinThemeKey {
-	return skinThemeKey{
-		dark:     dark,
-		accent:   accent,
-		contrast: int32(math.Round(contrast * 1000)),
-		base:     base,
-	}
-}
-
-type skinTrack struct {
-	initialized bool
-	hasActive   bool
-	lastKey     skinThemeKey
-	from        Palette
-	to          Palette
-	shown       Palette
-	wasMoving   bool
-	epoch       uint64
-}
-
-// ResolveWithSkin 在原有 Resolve 的基础上增加完整皮肤覆写与全色板 Oklab 平滑过渡。
-func ResolveWithSkin(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, skin *SkinOverride, reduced bool) Palette {
-	return ResolveWithSkinAndColors(c, targetDark, targetAccent, targetContrast, BaseColors{}, skin, reduced)
-}
-
-// ResolveWithSkinAndColors 同时支持换肤工坊皮肤覆写与用户自定义浅/深基底色。
-func ResolveWithSkinAndColors(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, base BaseColors, skin *SkinOverride, reduced bool) Palette {
-	if targetAccent.A == 0 {
-		targetAccent = ui.Hex("#339cff")
-	}
-	root := c.Root()
-	st := ui.Local(root, "plume-theme-skin-track", func() skinTrack { return skinTrack{} })
-
-	if skin == nil && !st.hasActive {
-		p := ResolveWithColors(c, targetDark, targetAccent, targetContrast, base, reduced)
-		st.initialized = true
-		st.shown = p
-		st.from = p
-		st.to = p
-		st.lastKey = defaultThemeKey(targetDark, targetAccent, targetContrast, base)
-		p.Epoch += st.epoch
-		return p
-	}
-
-	st.hasActive = true
-	var targetKey skinThemeKey
-	var skinBaseAccent ui.Color
-	if skin != nil {
-		skinBaseAccent = skin.Accent
-		if skinBaseAccent.A == 0 {
-			skinBaseAccent = targetAccent
-		}
-		targetKey = skinThemeKey{
-			isSkin:   true,
-			skinKey:  skin.Key,
-			dark:     skin.Dark,
-			accent:   skinBaseAccent,
-			contrast: int32(math.Round(targetContrast * 1000)),
-		}
-	} else {
-		targetKey = defaultThemeKey(targetDark, targetAccent, targetContrast, base)
-	}
-	targetPalette := st.to
-	if !st.initialized || targetKey != st.lastKey {
-		if skin != nil {
-			targetPalette = ApplySkin(Compute(skin.Dark, skinBaseAccent, targetContrast), *skin)
-		} else {
-			targetPalette = ComputeWithColors(targetDark, targetAccent, targetContrast, base)
-		}
-	}
-
-	moving := false
-	if !st.initialized || reduced {
-		if st.initialized && st.lastKey != targetKey {
-			st.epoch++
-		}
-		st.initialized = true
-		st.lastKey = targetKey
-		st.from = targetPalette
-		st.to = targetPalette
-		st.shown = targetPalette
-		root.Jump("plume-theme-skin-k", 1)
-	} else {
-		if targetKey != st.lastKey {
-			st.from = st.shown
-			st.to = targetPalette
-			st.lastKey = targetKey
-			root.Jump("plume-theme-skin-k", 0)
-		}
-		k := root.AnimateTo("plume-theme-skin-k", 1, ui.Animation{
-			Duration:  DarkDuration,
-			Ease:      motion.EaseOutStrong,
-			NonMotion: true,
-		})
-		if k >= 1-SnapEpsilon {
-			st.from = st.to
-			st.shown = st.to
-		} else {
-			st.shown = Mix(st.from, st.to, max(0, k))
-			moving = true
-		}
-	}
-
-	if st.wasMoving && !moving {
-		st.epoch++
-	}
-	st.wasMoving = moving
-
-	// 撤下皮肤并收敛至稳态默认外观时，同步底层明暗/对比度/强调色/自定义基底色轨道并交回原 Resolve 路径。
-	if skin == nil && !moving {
-		st.hasActive = false
-		syncDefaultTracks(root, targetDark, targetAccent, targetContrast, base)
-	}
-
-	out := st.shown
-	out.Animating = moving
-	out.Reduced = reduced
-	out.Epoch = st.epoch
-	return out
-}
-
-func syncDefaultTracks(root ui.Element, dark bool, accent ui.Color, contrast float64, base BaseColors) {
-	wantDark := float32(0)
-	if dark {
-		wantDark = 1
-	}
-	root.Jump("plume-theme-dark", wantDark)
-	root.Jump("plume-theme-contrast", float32(contrast))
-	accTrack := ui.Local(root, "plume-theme-accent-track", func() accentTrack { return accentTrack{} })
-	accTrack.initialized = true
-	accTrack.from = accent
-	accTrack.to = accent
-	accTrack.shown = accent
-	root.Jump("plume-theme-accent-k", 1)
-	baseTrack := ui.Local(root, "plume-theme-base-track", func() baseColorsTrack { return baseColorsTrack{} })
-	baseTrack.initialized = true
-	baseTrack.from = base
-	baseTrack.to = base
-	baseTrack.shown = base
-	root.Jump("plume-theme-base-k", 1)
 }

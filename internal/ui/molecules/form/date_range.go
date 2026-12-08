@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -13,15 +14,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// DateRangeSpec 描述通用日期区间选择器的起止文本、标签、错误提示、日历弹层受控态与快捷预设。
+// DateRangeSpec 描述通用日期区间选择器的起止文本信号、标签、错误提示、日历弹层受控态与快捷预设。
 type DateRangeSpec struct {
 	Key        string
-	Start      *string
-	End        *string
+	Start      *ui.Signal[string]
+	End        *ui.Signal[string]
 	StartLabel string
 	EndLabel   string
 	ErrorText  string
-	Open       *bool // 可选：由调用方接管日历弹层开关状态，便于宿主弹窗协调 Escape/外侧关闭
+	ErrorFunc  func() string    // 可选响应式错误文案，非空时优先于 ErrorText
+	Open       *ui.Signal[bool] // 可选：由调用方接管日历弹层开关信号，便于宿主弹窗协调 Escape/外侧关闭
 	Presets    []DateRangePreset
 	OnChange   func()
 }
@@ -39,17 +41,15 @@ const (
 )
 
 type dateRangeState struct {
-	open            bool
-	activeSlot      uint8
-	viewYear        int
-	viewMonth       time.Month
-	monthGrid       bool
-	anchor          ui.Handle
-	startHandle     ui.Handle
-	endHandle       ui.Handle
-	wasStartFocused bool
-	wasEndFocused   bool
-	hoverISO        string
+	start      *ui.Signal[string]
+	end        *ui.Signal[string]
+	open       *ui.Signal[bool]
+	activeSlot *ui.Signal[uint8]
+	viewYear   *ui.Signal[int]
+	viewMonth  *ui.Signal[time.Month]
+	monthGrid  *ui.Signal[bool]
+	hoverISO   *ui.Signal[string]
+	anchor     ui.Element
 }
 
 // ParseDateRange 将 YYYY-MM-DD 起止日期字符串解析为闭区间本地 Unix 毫秒 [startMs, endMs]（结束含当日 23:59:59.999）。
@@ -83,7 +83,8 @@ func sameISODay(a, b time.Time) bool {
 	return a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day()
 }
 
-func (st *dateRangeState) syncViewMonth(slot uint8, startStr, endStr string, now time.Time) {
+func (st *dateRangeState) syncViewMonth(slot uint8, now time.Time) {
+	startStr, endStr := st.start.Peek(), st.end.Peek()
 	var target time.Time
 	var ok bool
 	if slot == dateSlotEnd {
@@ -100,12 +101,13 @@ func (st *dateRangeState) syncViewMonth(slot uint8, startStr, endStr string, now
 	if !ok {
 		target = now
 	}
-	st.viewYear = target.Year()
-	st.viewMonth = target.Month()
+	st.viewYear.Set(target.Year())
+	st.viewMonth.Set(target.Month())
 }
 
 // DateRangePicker 渲染带日历区间弹层的标准日期区间选择器，支持直接点选、快捷跨度预设与键盘编辑。
-func DateRangePicker(c *ui.Context, p theme.Palette, spec DateRangeSpec) {
+func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
+	c := ui.Current()
 	startLabel := spec.StartLabel
 	if startLabel == "" {
 		startLabel = "Start (YYYY-MM-DD)"
@@ -114,66 +116,73 @@ func DateRangePicker(c *ui.Context, p theme.Palette, spec DateRangeSpec) {
 	if endLabel == "" {
 		endLabel = "End (YYYY-MM-DD)"
 	}
-	invalid := strings.TrimSpace(spec.ErrorText) != ""
+	startSig := spec.Start
+	if startSig == nil {
+		startSig = ui.NewSignal("")
+	}
+	endSig := spec.End
+	if endSig == nil {
+		endSig = ui.NewSignal("")
+	}
+	openSig := spec.Open
+	if openSig == nil {
+		openSig = ui.NewSignal(false)
+	}
+
+	readErr := func() string {
+		if spec.ErrorFunc != nil {
+			return spec.ErrorFunc()
+		}
+		return spec.ErrorText
+	}
+	invalidFn := func() bool { return strings.TrimSpace(readErr()) != "" }
+
 	now := c.Now().In(time.Local)
-
-	root := ui.Column(c.Key(spec.Key)).FillWidth().Gap(theme.Space8)
-	st := ui.Local(root, "date-range-state", func() dateRangeState {
-		return dateRangeState{
-			viewYear:  now.Year(),
-			viewMonth: now.Month(),
-		}
-	})
-	if st.viewYear == 0 {
-		st.viewYear = now.Year()
-		st.viewMonth = now.Month()
+	st := &dateRangeState{
+		start:      startSig,
+		end:        endSig,
+		open:       openSig,
+		activeSlot: ui.NewSignal(dateSlotStart),
+		viewYear:   ui.NewSignal(now.Year()),
+		viewMonth:  ui.NewSignal(now.Month()),
+		monthGrid:  ui.NewSignal(false),
+		hoverISO:   ui.NewSignal(""),
 	}
 
-	if spec.Open != nil {
-		st.open = *spec.Open
-	}
 	setOpen := func(v bool) {
-		st.open = v
+		st.open.Set(v)
 		if !v {
-			st.monthGrid = false
-			st.hoverISO = ""
-		}
-		if spec.Open != nil {
-			*spec.Open = v
+			st.monthGrid.Set(false)
+			st.hoverISO.Set("")
 		}
 	}
 	openSlot := func(slot uint8) {
-		st.activeSlot = slot
-		st.monthGrid = false
-		st.hoverISO = ""
-		startVal, endVal := derefStr(spec.Start), derefStr(spec.End)
-		st.syncViewMonth(slot, startVal, endVal, now)
+		st.activeSlot.Set(slot)
+		st.monthGrid.Set(false)
+		st.hoverISO.Set("")
+		st.syncViewMonth(slot, c.Now().In(time.Local))
 		setOpen(true)
 	}
 
-	var anchorPressed bool
+	locale := c.Locale()
+	root := ui.Column().Key(spec.Key).Style(style.Width(style.Fill), style.Gap(theme.Space8))
 	root.Children(func() {
-		ui.Row(c).FillWidth().Wrap().GapX(theme.Space10).GapY(theme.Space8).AlignItems(ui.Center).Children(func() {
-			prevStart, prevEnd := derefStr(spec.Start), derefStr(spec.End)
-
-			pair := ui.Row(c.Key(spec.Key + "-pair")).Bind(&st.anchor).
-				Grow(1).Basis(260).MinWidth(0).MaxWidth(340).
-				Gap(theme.Space6).AlignItems(ui.Center)
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.GapX(theme.Space10), style.GapY(theme.Space8), style.Align(style.Center)).Children(func() {
+			pair := ui.Row().Key(spec.Key+"-pair").Ref(&st.anchor).
+				Style(style.Grow(1), style.Basis(260), style.MinWidth(0), style.MaxWidth(340), style.Gap(theme.Space6), style.Align(style.Center))
 			pair.Children(func() {
-				p1 := buildDateSlotBox(c, p, dateSlotSpec{
-					boxKey:     spec.Key + "-start-box",
-					inputKey:   spec.Key + "-start",
-					calKey:     spec.Key + "-start-cal",
-					value:      spec.Start,
-					label:      startLabel,
-					calLabel:   calendarTriggerLabel(c.Locale(), startLabel),
-					invalid:    invalid,
-					active:     st.open && st.activeSlot == dateSlotStart,
-					open:       st.open,
-					handle:     &st.startHandle,
-					wasFocused: &st.wasStartFocused,
+				buildDateSlotBox(p, dateSlotSpec{
+					boxKey:   spec.Key + "-start-box",
+					inputKey: spec.Key + "-start",
+					calKey:   spec.Key + "-start-cal",
+					value:    startSig,
+					label:    startLabel,
+					calLabel: calendarTriggerLabel(locale, startLabel),
+					invalid:  invalidFn,
+					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotStart },
+					open:     st.open,
 					onTrigger: func() {
-						if st.open && st.activeSlot == dateSlotStart {
+						if st.open.Peek() && st.activeSlot.Peek() == dateSlotStart {
 							setOpen(false)
 							return
 						}
@@ -181,22 +190,29 @@ func DateRangePicker(c *ui.Context, p theme.Palette, spec DateRangeSpec) {
 					},
 					onFocusOpen: func() { openSlot(dateSlotStart) },
 					onDismiss:   func() { setOpen(false) },
+					onEdited: func(v string) {
+						if d, ok := parseISODate(v); ok {
+							st.viewYear.Set(d.Year())
+							st.viewMonth.Set(d.Month())
+						}
+						if spec.OnChange != nil {
+							spec.OnChange()
+						}
+					},
 				})
-				ui.Text(c, "–").FontSize(theme.FontBody).TextColor(p.InkFaint).Shrink(0)
-				p2 := buildDateSlotBox(c, p, dateSlotSpec{
-					boxKey:     spec.Key + "-end-box",
-					inputKey:   spec.Key + "-end",
-					calKey:     spec.Key + "-end-cal",
-					value:      spec.End,
-					label:      endLabel,
-					calLabel:   calendarTriggerLabel(c.Locale(), endLabel),
-					invalid:    invalid,
-					active:     st.open && st.activeSlot == dateSlotEnd,
-					open:       st.open,
-					handle:     &st.endHandle,
-					wasFocused: &st.wasEndFocused,
+				ui.Text("–").Style(style.FontSize(theme.FontBody), style.TextColor(p.InkFaint), style.NoShrink(true))
+				buildDateSlotBox(p, dateSlotSpec{
+					boxKey:   spec.Key + "-end-box",
+					inputKey: spec.Key + "-end",
+					calKey:   spec.Key + "-end-cal",
+					value:    endSig,
+					label:    endLabel,
+					calLabel: calendarTriggerLabel(locale, endLabel),
+					invalid:  invalidFn,
+					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotEnd },
+					open:     st.open,
 					onTrigger: func() {
-						if st.open && st.activeSlot == dateSlotEnd {
+						if st.open.Peek() && st.activeSlot.Peek() == dateSlotEnd {
 							setOpen(false)
 							return
 						}
@@ -204,48 +220,40 @@ func DateRangePicker(c *ui.Context, p theme.Palette, spec DateRangeSpec) {
 					},
 					onFocusOpen: func() { openSlot(dateSlotEnd) },
 					onDismiss:   func() { setOpen(false) },
+					onEdited: func(v string) {
+						if d, ok := parseISODate(v); ok {
+							st.viewYear.Set(d.Year())
+							st.viewMonth.Set(d.Month())
+						}
+						if spec.OnChange != nil {
+							spec.OnChange()
+						}
+					},
 				})
-				anchorPressed = p1 || p2
 			})
 
-			curStart, curEnd := derefStr(spec.Start), derefStr(spec.End)
-			if curStart != prevStart || curEnd != prevEnd {
-				if curStart != prevStart {
-					if d, ok := parseISODate(curStart); ok {
-						st.viewYear, st.viewMonth = d.Year(), d.Month()
-					}
-				} else if d, ok := parseISODate(curEnd); ok {
-					st.viewYear, st.viewMonth = d.Year(), d.Month()
-				}
-				if spec.OnChange != nil {
-					spec.OnChange()
-				}
-			}
-
 			if len(spec.Presets) > 0 {
-				ui.Row(c).Wrap().Gap(theme.Space6).AlignItems(ui.Center).Shrink(0).MaxWidthPercent(100).Children(func() {
-					trimStart := strings.TrimSpace(curStart)
-					trimEnd := strings.TrimSpace(curEnd)
-					todayStr := formatISODate(now)
+				ui.Row().Style(style.Wrap(true), style.Gap(theme.Space6), style.Align(style.Center), style.NoShrink(true), style.MaxWidth(style.Percent(100))).Children(func() {
 					for _, pr := range spec.Presets {
 						preset := pr
 						days := max(1, preset.Days)
-						wantStart := formatISODate(now.AddDate(0, 0, -(days - 1)))
-						selected := trimStart == wantStart && trimEnd == todayStr
-						action.Chip(c, p, action.ChipSpec{
-							Key:      spec.Key + "-pre-" + preset.Key,
-							Label:    preset.Label,
-							Selected: selected,
-							Accent:   true,
-							Height:   theme.HeightMD,
+						action.Chip(p, action.ChipSpec{
+							Key:   spec.Key + "-pre-" + preset.Key,
+							Label: preset.Label,
+							SelectedFunc: func() bool {
+								today := c.Now().In(time.Local)
+								wantStart := formatISODate(today.AddDate(0, 0, -(days - 1)))
+								wantEnd := formatISODate(today)
+								return strings.TrimSpace(startSig.Get()) == wantStart && strings.TrimSpace(endSig.Get()) == wantEnd
+							},
+							Accent: true,
+							Height: theme.HeightMD,
 							OnClick: func() {
-								if spec.Start != nil {
-									*spec.Start = wantStart
-								}
-								if spec.End != nil {
-									*spec.End = todayStr
-								}
-								st.viewYear, st.viewMonth = now.Year(), now.Month()
+								today := c.Now().In(time.Local)
+								startSig.Set(formatISODate(today.AddDate(0, 0, -(days - 1))))
+								endSig.Set(formatISODate(today))
+								st.viewYear.Set(today.Year())
+								st.viewMonth.Set(today.Month())
 								setOpen(false)
 								if spec.OnChange != nil {
 									spec.OnChange()
@@ -257,97 +265,97 @@ func DateRangePicker(c *ui.Context, p theme.Palette, spec DateRangeSpec) {
 			}
 		})
 
-		if invalid {
-			ui.Text(c, spec.ErrorText).FontSize(theme.FontCaption).TextColor(p.Danger)
-		}
+		ui.Show(invalidFn, func() {
+			ui.Text(readErr).Style(style.FontSize(theme.FontCaption), style.TextColor(p.Danger))
+		})
 	})
 
-	if st.open {
-		renderDateRangeCalendarPopover(c, p, spec, st, startLabel, endLabel, now, anchorPressed, setOpen)
-	}
+	ui.Show(st.open, func() {
+		renderDateRangeCalendarPopover(p, spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
+	})
 }
 
 type dateSlotSpec struct {
 	boxKey      string
 	inputKey    string
 	calKey      string
-	value       *string
+	value       *ui.Signal[string]
 	label       string
 	calLabel    string
-	invalid     bool
-	active      bool
-	open        bool
-	handle      *ui.Handle
-	wasFocused  *bool
+	invalid     func() bool
+	active      func() bool
+	open        *ui.Signal[bool]
 	onTrigger   func()
 	onFocusOpen func()
 	onDismiss   func()
+	onEdited    func(string)
 }
 
-func buildDateSlotBox(c *ui.Context, p theme.Palette, s dateSlotSpec) bool {
-	focused := s.handle.Focused(c)
-	if focused && !*s.wasFocused {
-		s.onFocusOpen()
-	}
-	*s.wasFocused = focused
+func buildDateSlotBox(p theme.Palette, s dateSlotSpec) {
+	activeBorder := p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
+	box := ui.Row().Key(s.boxKey).Style(
+		style.Grow(1), style.MinWidth(108), style.Height(theme.HeightMD),
+		style.Padding(0, theme.Space8, 0, theme.Space4), style.Gap(theme.Space4),
+		style.Radius(p.RBtn), style.Background(p.Input),
+		style.BorderWidth(1), style.BorderColor(p.Line),
+		style.Hover(style.BorderColor(p.InkFaint.Alpha(0.55))),
+		style.FocusWithin(style.BorderColor(p.InkFaint.Alpha(0.55))),
+		style.When(s.active,
+			style.BorderColor(activeBorder),
+			style.Hover(style.BorderColor(activeBorder)),
+			style.FocusWithin(style.BorderColor(activeBorder)),
+		),
+		style.When(s.invalid,
+			style.BorderColor(p.Danger),
+			style.Hover(style.BorderColor(p.Danger)),
+			style.FocusWithin(style.BorderColor(p.Danger)),
+		),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		style.Align(style.Center),
+	)
 
-	border := p.Line
-	bg := p.Input
-	if s.invalid {
-		border = p.Danger
-	} else if s.active {
-		border = p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
-	}
-
-	box := ui.Row(c.Key(s.boxKey)).Grow(1).MinWidth(108).Height(theme.HeightMD).
-		Padding(0, theme.Space8, 0, theme.Space4).Gap(theme.Space4).
-		Radius(p.RBtn).Background(bg).AlignItems(ui.Center)
-	if !s.invalid && !s.active && (focused || box.Hovered()) {
-		border = p.InkFaint.Alpha(0.55)
-	}
-	p.HoverWith(box.Border(1, border), motion.FieldFocus())
-
-	var btnPressed bool
 	box.Children(func() {
-		calBtn := ui.ButtonBase(c.Key(s.calKey)).Size(20, 20).Radius(p.RXS).Center().
-			Cursor(ui.CursorPointer).Label(s.calLabel)
-		iconCol := p.IconMuted
-		btnBg := ui.Transparent
-		if s.active {
-			iconCol = p.Accent
-			btnBg = p.AccentDim
-		} else if calBtn.Hovered() {
-			iconCol = p.Icon
-			btnBg = p.CardHover
-		}
-		p.Hover(calBtn.Background(btnBg)).Children(func() {
-			ui.Icon(c, icons.Calendar).Size(12.5, 12.5).TextColor(iconCol)
+		calBtn := ui.ButtonBase().Key(s.calKey).Style(
+			style.Width(20), style.Height(20),
+			style.Radius(p.RXS), style.Align(style.Center), style.Justify(style.Center),
+			style.Cursor(style.CursorPointer),
+			style.Background(style.Transparent),
+			style.TextColor(p.IconMuted),
+			style.Hover(style.Background(p.CardHover), style.TextColor(p.Icon)),
+			style.When(s.active,
+				style.Background(p.AccentDim),
+				style.TextColor(p.Accent),
+				style.Hover(style.Background(p.AccentDim), style.TextColor(p.Accent)),
+			),
+			theme.HoverAttr(p.Animating),
+		).Label(s.calLabel).OnClick(s.onTrigger)
+		calBtn.Children(func() {
+			ui.Icon(icons.Calendar).Style(style.Width(12.5), style.Height(12.5))
 		})
-		calBtn.OnClick(s.onTrigger)
-		btnPressed = calBtn.Pressed()
 
-		in := ui.TextInputBase(c.Key(s.inputKey), s.value).
-			Label(s.label).Placeholder("YYYY-MM-DD").PlaceholderColor(p.InkFaint).
-			FontSize(theme.FontSmall).FontFeatures("tnum").TextColor(p.Ink).
-			Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
-			Bind(s.handle)
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if (k.Key == ui.KeyEscape || k.Key == ui.KeyEnter) && s.open {
+		ti := ui.TextInputBase(s.value).Placeholder("YYYY-MM-DD")
+		ti.OnChange(func() {
+			if s.onEdited != nil {
+				s.onEdited(s.value.Peek())
+			}
+		})
+		ti.OnTextKey(func(k ui.TextKey) bool {
+			if (k.Key == ui.KeyEscape || k.Key == ui.KeyEnter) && s.open.Peek() {
 				s.onDismiss()
 				return true
 			}
 			return false
 		})
+		in := ti.Key(s.inputKey).
+			Label(s.label).
+			Style(style.PlaceholderColor(p.InkFaint), style.FontSize(theme.FontSmall), style.FontFeatures("tnum"), style.TextColor(p.Ink), style.Grow(1), style.MinWidth(0)).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		in.OnFocus(func(focused bool) {
+			if focused {
+				s.onFocusOpen()
+			}
+		})
 	})
-	return box.Pressed() || btnPressed
-}
-
-func derefStr(ptr *string) string {
-	if ptr == nil {
-		return ""
-	}
-	return *ptr
 }
 
 func calendarTriggerLabel(locale, fieldLabel string) string {

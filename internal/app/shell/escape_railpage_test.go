@@ -5,6 +5,7 @@ import (
 	"context"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -29,8 +30,8 @@ func (p *stubRailPageOverlayPlugin) Deactivate(context.Context) error        { r
 func (p *stubRailPageOverlayPlugin) RailPages(locales.Messages) []stateplugins.RailPageSpec {
 	return []stateplugins.RailPageSpec{{ID: "test-rail-page", Title: "测试独立页"}}
 }
-func (p *stubRailPageOverlayPlugin) BuildRailPage(c *ui.Context, _ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
-	ui.Box(c.Key("test-rail-page-body")).Fill()
+func (p *stubRailPageOverlayPlugin) BuildRailPage(_ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
+	ui.Box().Key("test-rail-page-body").Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 func (p *stubRailPageOverlayPlugin) HasRailPageOverlay() bool { return p.overlayOpen }
 
@@ -46,6 +47,7 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
 	h.app.RT.Plugins = reg
 	h.app.OpenPluginRailPage("test-rail-page")
+	h.app.Signals.Notify()
 	h.settle()
 
 	if !h.app.hasAnyOverlayOpen() {
@@ -53,7 +55,7 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 	}
 
 	// 页内弹窗打开期间按 Escape，必须保留在独立页中。
-	h.tester.KeyDown(ui.KeyEscape)
+	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != "test-rail-page" {
 		t.Fatalf("页内弹窗打开期间按 Escape 不得退出独立页，got=%q", h.app.Overlays.ActivePluginRailPage)
@@ -61,11 +63,12 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 
 	// 页内弹窗关闭后再按 Escape，应正常退出独立页。
 	stub.overlayOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.hasAnyOverlayOpen() {
 		t.Fatal("页内弹窗关闭后 hasAnyOverlayOpen 应返回 false")
 	}
-	h.tester.KeyDown(ui.KeyEscape)
+	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != "" {
 		t.Fatalf("页内弹窗关闭后按 Escape 应退出独立页，got=%q", h.app.Overlays.ActivePluginRailPage)

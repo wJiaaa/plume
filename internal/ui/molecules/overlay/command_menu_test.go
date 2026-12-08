@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -63,26 +64,29 @@ func sampleCommandMenuItems() []CommandMenuItem {
 }
 
 func TestCommandMenuDesktopSingleLineVsCompactTwoLine(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	items := sampleCommandMenuItems()
-	var anchor ui.Handle
-	menuWidth := CommandMenuDefaultWidth
+	var anchor ui.Element
+	menuWidth := ui.NewSignal(CommandMenuDefaultWidth)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("root")).Fill().Padding(24).Children(func() {
-			ui.Spacer(c)
-			ui.ButtonBase(c.Key("composer-anchor")).FillWidth().Height(48).Label("输入框").Bind(&anchor)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			ui.Spacer()
+			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
-		CommandMenu(c, p, CommandMenuSpec{
-			Key:          "test-cmd-menu",
-			AnchorHandle: anchor,
-			Width:        menuWidth,
-			HeaderTitle:  "命令",
-			FooterHints:  "↑↓ 选择 · Tab/Enter 确认",
-			ShowGroups:   true,
-			Items:        items,
-			Active:       0,
+		ui.Dynamic(func() {
+			CommandMenu(p, CommandMenuSpec{
+				Key:         "test-cmd-menu",
+				Anchor:      anchor,
+				Width:       menuWidth.Get(),
+				HeaderTitle: "命令",
+				FooterHints: "↑↓ 选择 · Tab/Enter 确认",
+				ShowGroups:  true,
+				Items:       items,
+				Active:      0,
+			})
 		})
 	}, 800, 520)
 
@@ -123,8 +127,8 @@ func TestCommandMenuDesktopSingleLineVsCompactTwoLine(t *testing.T) {
 	}
 
 	// 2. 窄窗格（380px < 460px）：切换双行紧凑模式（48px 行高），说明位于命令下方且与 `/` 左缘对齐。
-	menuWidth = 380
-	tester.SetSize(440, 520)
+	menuWidth.Set(380)
+	tester.Resize(440, 520)
 	tester.Frame()
 	tester.Frame()
 	rowCompact, ok := tester.AccessByRole(ui.RoleMenuItem, "/clear")
@@ -141,41 +145,47 @@ func TestCommandMenuDesktopSingleLineVsCompactTwoLine(t *testing.T) {
 	}
 
 	// 3. 超窄宽度（320px < 360px）：隐藏右侧 Esc 键帽以防底栏拥挤。
-	menuWidth = 320
+	menuWidth.Set(320)
 	tester.Frame()
 	if tester.HasText("Esc") {
 		t.Fatalf("宽度 < 360px 时底栏应隐藏 Esc 键帽，texts=%q", tester.Texts())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestCommandMenuGroupsFilteringAndInteraction(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	allItems := sampleCommandMenuItems()
-	items := allItems
-	showGroups := true
-	query := ""
+	curItems := allItems
+	itemsRev := ui.NewSignal(0)
+	showGroups := ui.NewSignal(true)
+	query := ui.NewSignal("")
 	selected := -1
 	closed := false
-	var anchor ui.Handle
+	var anchor ui.Element
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("root")).Fill().Padding(24).Children(func() {
-			ui.Spacer(c)
-			ui.ButtonBase(c.Key("composer-anchor")).FillWidth().Height(48).Label("输入框").Bind(&anchor)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			ui.Spacer()
+			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
-		CommandMenu(c, p, CommandMenuSpec{
-			Key:          "test-cmd-interact",
-			AnchorHandle: anchor,
-			Width:        CommandMenuDefaultWidth,
-			HeaderTitle:  "命令",
-			Query:        query,
-			FooterHints:  "↑↓ Select · Tab/Enter Confirm",
-			ShowGroups:   showGroups,
-			Items:        items,
-			Active:       0,
-			OnClose:      func() { closed = true },
-			OnSelect:     func(idx int) { selected = idx },
+		ui.Dynamic(func() {
+			_ = itemsRev.Get()
+			CommandMenu(p, CommandMenuSpec{
+				Key:         "test-cmd-interact",
+				Anchor:      anchor,
+				Width:       CommandMenuDefaultWidth,
+				HeaderTitle: "命令",
+				Query:       query.Get(),
+				FooterHints: "↑↓ Select · Tab/Enter Confirm",
+				ShowGroups:  showGroups.Get(),
+				Items:       curItems,
+				Active:      0,
+				OnClose:     func() { closed = true },
+				OnSelect:    func(idx int) { selected = idx },
+			})
 		})
 	}, 760, 520)
 
@@ -219,9 +229,10 @@ func TestCommandMenuGroupsFilteringAndInteraction(t *testing.T) {
 	}
 
 	// 4. 筛选态（ShowGroups=false, Query="git"）：显示 /git 查询徽标，隐藏分组标题。
-	showGroups = false
-	query = "git"
-	items = []CommandMenuItem{allItems[2]}
+	showGroups.Set(false)
+	query.Set("git")
+	curItems = []CommandMenuItem{allItems[2]}
+	itemsRev.Set(1)
 	tester.Frame()
 	if !tester.HasText("/git") {
 		t.Fatalf("筛选态顶栏应显示 /git 查询徽标，texts=%q", tester.Texts())
@@ -229,6 +240,7 @@ func TestCommandMenuGroupsFilteringAndInteraction(t *testing.T) {
 	if tester.HasText("自定义命令") || tester.HasText("MCP") {
 		t.Fatalf("筛选态不应显示分组标题，texts=%q", tester.Texts())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestCommandMenuActiveScrollYAcrossGroups(t *testing.T) {
@@ -287,35 +299,36 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 			name = "dark"
 		}
 		t.Run(name, func(t *testing.T) {
-			p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-			var anchor ui.Handle
-			open := false
+			p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
+			var anchor ui.Element
+			open := ui.NewSignal(false)
 
-			tester := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell)
-				ui.Column(c.Key("root")).Fill().Padding(24).Children(func() {
-					ui.Spacer(c)
-					ui.ButtonBase(c.Key("composer-anchor")).FillWidth().Height(48).Label("输入框").Bind(&anchor)
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+					ui.Spacer()
+					ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 				})
-				if open {
-					CommandMenu(c, p, CommandMenuSpec{
-						Key:          "sanity-cmd-menu",
-						AnchorHandle: anchor,
-						Width:        CommandMenuDefaultWidth,
-						HeaderTitle:  "命令",
-						FooterHints:  "↑↓ 选择 · Tab/Enter 确认",
-						ShowGroups:   true,
-						Items:        items,
-						Active:       1,
-						OnClose:      func() { open = false },
+				ui.Show(open, func() {
+					CommandMenu(p, CommandMenuSpec{
+						Key:         "sanity-cmd-menu",
+						Anchor:      anchor,
+						Width:       CommandMenuDefaultWidth,
+						HeaderTitle: "命令",
+						FooterHints: "↑↓ 选择 · Tab/Enter 确认",
+						ShowGroups:  true,
+						Items:       items,
+						Active:      1,
+						OnClose:     func() { open.Set(false) },
 					})
-				}
+				})
 			}, 760, 520)
 			tester.SetDark(dark)
 			tester.Frame()
 			basePix := bytes.Clone(tester.Image().Pix)
 
-			open = true
+			open.Set(true)
 			tester.Frame()
 			tester.Advance(250 * time.Millisecond)
 			tester.Frame()
@@ -346,11 +359,12 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 			}
 
 			// NoExit=true 关闭当帧立刻还原底图，零退场拖影。
-			open = false
+			open.Set(false)
 			tester.Frame()
 			if !bytes.Equal(basePix, tester.Image().Pix) {
 				t.Fatalf("mode=%s 关闭命令菜单后应立即卸载无残影", name)
 			}
+			assertNoReactiveIssues(t, tester)
 		})
 	}
 }

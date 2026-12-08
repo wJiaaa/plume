@@ -2,7 +2,9 @@ package display
 
 import (
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -54,11 +56,12 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 	}
 	for _, dark := range []bool{false, true} {
 		for _, expanded := range []bool{false, true} {
-			p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
+			p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 			p.Reduced = true
-			tester := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell)
-				AvatarPile(c, p, AvatarPileOptions{
+			tester := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell))
+				AvatarPile(p, AvatarPileOptions{
 					Key:      "test-pile",
 					Items:    items,
 					FocusID:  "t4",
@@ -73,6 +76,7 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 			if !tester.HasText("+2") {
 				t.Fatalf("dark=%v expanded=%v: expected +2 overflow coin (4 items, max=3 -> 2 faces + +2), texts=%v", dark, expanded, tester.Texts())
 			}
+			assertCleanReactive(t, tester)
 		}
 	}
 }
@@ -80,28 +84,30 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 func TestAgentAvatarAnimatedMoodTransitionsAndReduced(t *testing.T) {
 	av := Avatar{Shape: "drop", Color: "green"}
 	for _, reduced := range []bool{false, true} {
-		mood := AvatarMoodWorking
-		hovered := false
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+		mood := ui.NewSignal(AvatarMoodWorking)
+		hovered := ui.NewSignal(false)
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 		p.Reduced = reduced
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			AgentAvatarAnimated(c, "anim-av", av, 22, mood, p, hovered)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			AgentAvatarAnimated("anim-av", av, 22, mood, p, hovered)
 		}, 120, 80)
 		tester.Frame()
-		hovered = true
-		tester.Frame()
-		hovered = false
-		mood = AvatarMoodDone
-		tester.Frame()
-		mood = AvatarMoodWorking
-		tester.Frame()
-		mood = AvatarMoodWaiting
-		tester.Frame()
-		mood = AvatarMoodFailed
-		tester.Frame()
-		mood = AvatarMoodStopped
-		tester.Frame()
+		hovered.Set(true)
+		tester.Advance(50 * time.Millisecond)
+		hovered.Set(false)
+		mood.Set(AvatarMoodDone)
+		tester.Advance(100 * time.Millisecond)
+		mood.Set(AvatarMoodWorking)
+		tester.Advance(50 * time.Millisecond)
+		mood.Set(AvatarMoodWaiting)
+		tester.Advance(50 * time.Millisecond)
+		mood.Set(AvatarMoodFailed)
+		tester.Advance(100 * time.Millisecond)
+		mood.Set(AvatarMoodStopped)
+		tester.Advance(400 * time.Millisecond)
+		assertCleanReactive(t, tester)
 	}
 }
 
@@ -111,21 +117,20 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 		{ID: "b", Avatar: Avatar{Shape: "drop", Color: "green"}, Mood: AvatarMoodWaiting},
 		{ID: "c", Avatar: Avatar{Shape: "squircle", Color: "pink"}, Mood: AvatarMoodStopped},
 	}
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	p.Reduced = true
 
 	measure := func(expanded bool) float32 {
-		var w float32
-		tester := ui.NewTester(func(c *ui.Context) {
-			el := AvatarPile(c, p, AvatarPileOptions{
+		var el ui.Element
+		tester := ui.NewTester(func() {
+			el = AvatarPile(p, AvatarPileOptions{
 				Key: "fixed-w-pile", Items: items, Size: 22, Max: 4,
 				Surface: p.Card.Alpha(0.60), Expanded: expanded, Reduced: true,
 			})
-			w = el.Bounds().W
 		}, 300, 80)
 		tester.Frame()
-		tester.Frame()
-		return w
+		assertCleanReactive(t, tester)
+		return el.Bounds().W
 	}
 	wCollapsed, wExpanded := measure(false), measure(true)
 	if wCollapsed <= 0 || wCollapsed != wExpanded {

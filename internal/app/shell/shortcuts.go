@@ -4,20 +4,20 @@ package shell
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
-	panelskinstudio "plume/internal/app/panel/skinstudio"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
@@ -32,37 +32,21 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type pageToolbarContributor interface {
-	BuildPageToolbar(c *ui.Context, p theme.Palette, m locales.Messages, pageID string)
-}
+type (
+	pageToolbarContributor interface {
+		BuildPageToolbar(p theme.Palette, m locales.Messages, pageID string)
+	}
+	railPageToolbarContributor interface {
+		BuildRailPageToolbar(p theme.Palette, m locales.Messages, pageID string)
+	}
+	sessionToolbarContributor interface {
+		BuildSessionToolbar(p theme.Palette, m locales.Messages, sessionID string)
+	}
+)
 
-type railPageToolbarContributor interface {
-	BuildRailPageToolbar(c *ui.Context, p theme.Palette, m locales.Messages, pageID string)
-}
-
-type sessionToolbarContributor interface {
-	BuildSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages, sessionID string)
-}
-
-// resolveWindowPaletteAndFont 消费浅/深独立外观访问器（强调色、对比度与 UI 字体栈），供主窗口根视图使用。
-func (a *app) resolveWindowPaletteAndFont(c *ui.Context) (theme.Palette, string) {
-	dark := a.resolvedDarkTarget(c)
-	skinOv := panelskinstudio.ActiveSkinOverride(&a.App)
-	p := kit.AnimatedPlumePaletteWithSkinAndColors(
-		c, dark,
-		a.Prefs.ResolvedAccentColorFor(dark),
-		a.Prefs.ContrastValueFor(dark),
-		a.Prefs.CustomBaseColors(),
-		skinOv,
-		a.ReduceMotion(c),
-	)
-	fontDark := panelskinstudio.EffectiveDarkTarget(&a.App, &a.panels.skinstudio, c)
-	return p, a.Prefs.UiFontStackFor(fontDark)
-}
-
-func (a *app) resolvePageToolbarFn(c *ui.Context, p theme.Palette, m locales.Messages, railPage stateplugins.RailPageContributor) func() {
+func (a *app) resolvePageToolbarFn(p theme.Palette, m locales.Messages, railPage stateplugins.RailPageContributor) func() {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
-		return func() { turnhost.BuildExtensionsTopBar(&a.App, c, p) }
+		return func() { turnhost.BuildExtensionsTopBar(&a.App, p) }
 	}
 	if railPage == nil {
 		return nil
@@ -70,213 +54,259 @@ func (a *app) resolvePageToolbarFn(c *ui.Context, p theme.Palette, m locales.Mes
 	pageID := a.Overlays.ActivePluginRailPage
 	switch tc := any(railPage).(type) {
 	case pageToolbarContributor:
-		return func() { tc.BuildPageToolbar(c, p, m, pageID) }
+		return func() { tc.BuildPageToolbar(p, m, pageID) }
 	case railPageToolbarContributor:
-		return func() { tc.BuildRailPageToolbar(c, p, m, pageID) }
-	default:
-		return nil
+		return func() { tc.BuildRailPageToolbar(p, m, pageID) }
 	}
+	return nil
 }
 
-func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages, stageW float32) {
+func (a *app) buildMainSessionToolbar(p theme.Palette, m locales.Messages, stageW float32) {
 	if a.RT.Plugins != nil && a.CurrentID != "" {
 		for _, plug := range a.RT.Plugins.EnabledPlugins() {
 			if tc, ok := plug.(sessionToolbarContributor); ok {
-				tc.BuildSessionToolbar(c, p, m, a.CurrentID)
+				tc.BuildSessionToolbar(p, m, a.CurrentID)
 			}
 		}
 	}
 	if a.extUI != nil && a.CurrentID != "" {
-		a.extUI.BuildSessionToolbar(c, p, a.CurrentID)
+		a.extUI.BuildSessionToolbar(p, a.CurrentID)
 	}
 	if a.CurrentID != "" && a.CurrentProject() == nil {
 		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
-			btn := ui.ButtonBase(c.Key("chat-ws-top-btn")).Height(24).Padding(0, 8).Radius(p.RBtn).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("临时工作区")
-			theme.AttachTooltip(c, btn, "临时工作区："+chatCWD+" · 点击查看文件", theme.TooltipBottom)
-			bg := p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))
-			if btn.Pressed() {
-				bg = p.Elevated
-			} else if btn.Hovered() {
-				bg = p.CardHover
-			}
-			p.Hover(btn.Background(bg))
+			btn := ui.ButtonBase().Key("chat-ws-top-btn").Style(
+				s.Height(24), s.Padding(0, 8), s.Radius(p.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)), theme.HoverAttr(p.Animating),
+			).Label("临时工作区").OnClick(func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) })
+			theme.AttachTooltip(btn, "临时工作区："+chatCWD+" · 点击查看文件", theme.TooltipBottom)
 			btn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-					ui.Icon(c, icons.FolderOpen).Size(12.5, 12.5).TextColor(p.Icon).Shrink(0)
-					ui.Text(c, "临时工作区").FontSize(11.5).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine()
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Icon(icons.FolderOpen).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.Icon), s.NoShrink(true))
+					ui.Text("临时工作区").Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
 				})
 			})
-			btn.OnClick(func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files, c) })
 		}
 	}
-	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, c, p, stageW, false)
-	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays, c, p)
+	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, p, stageW, false)
+	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays, p)
 }
 
-// resolveActiveRailPage 解析当前激活的插件活动栏独立页；若处于扩展中心页或对应插件已热停用，则自动清零回退聊天。
-func (a *app) resolveActiveRailPage(m locales.Messages) stateplugins.RailPageContributor {
-	if a.AgentRuntime.SidebarNav.IsExtensions() {
-		a.Overlays.ActivePluginRailPage = ""
-		return nil
-	}
-	if a.Overlays.ActivePluginRailPage == "" {
-		return nil
-	}
-	if a.RT.Plugins != nil {
-		if rc := a.RT.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, m); rc != nil {
-			return rc
-		}
-	}
-	a.Overlays.ActivePluginRailPage = ""
-	return nil
-}
-
+// registerGlobalShortcuts 在主窗口根视图挂载时一次性声明式注册全局快捷键与插件/条件键位仲裁。
 // 与原生菜单栏对齐：仅在设置页开启且无子模态阻塞时，允许 Cmd/Ctrl+K 与 Cmd/Ctrl+N 切出设置页。
-func (a *app) handleGlobalShortcuts(c *ui.Context) {
+func (a *app) registerGlobalShortcuts() {
 	leaveStandalonePages := func() {
 		a.AgentRuntime.LeaveExtensions()
 		a.LeavePluginRailPage()
+		a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
 	}
-	if deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) {
-		if a.Overlays.CmdKOpen && c.Shortcut(ui.Cmd, ui.KeyK) {
-			deskoverlays.ToggleCmdK(&a.App, c)
+	modalOpen := func() bool { return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) }
+	canLeaveSettingsModal := func() bool {
+		return a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true)
+	}
+	runPanelAction := func(fn func()) {
+		if modalOpen() || a.Overlays.CmdKOpen {
 			return
 		}
+		a.CloseTransientPopovers()
+		leaveStandalonePages()
+		fn()
+	}
+	bindPanelToggle := func(mods ui.Modifiers, key ui.Key, kind state.PanelTabKind) {
+		ui.Shortcut(mods, key, func() { runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, kind) }) })
+	}
 
-		if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
-			if c.Shortcut(ui.Cmd, ui.KeyK) {
-				a.Settings.SettingsOpen = false
-				deskoverlays.ToggleCmdK(&a.App, c)
-				return
-			}
-			if c.Shortcut(ui.Cmd, ui.KeyN) {
-				a.Settings.SettingsOpen = false
-				a.Overlays.CmdKOpen = false
+	ui.Dynamic(func() {
+		a.watchDomains(kit.DomainPlugins, kit.DomainOverlays, kit.DomainLayout)
+		if !modalOpen() && a.Overlays.ActivePluginRailPage == "" && a.RT != nil && a.RT.Plugins != nil {
+			a.RT.Plugins.HandleGlobalShortcut(a.ActiveSessionID())
+		}
+	})
+
+	ui.Shortcut(ui.Cmd, ui.KeyK, a.triggerCmdKShortcut)
+	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+		if modalOpen() {
+			if canLeaveSettingsModal() {
+				a.Settings.SettingsOpen, a.Overlays.CmdKOpen = false, false
 				a.CloseTransientPopovers()
 				leaveStandalonePages()
 				a.sessions.OpenLooseNewChat()
+				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			}
+			return
+		}
+		if !a.Overlays.CmdKOpen {
+			leaveStandalonePages()
+			a.sessions.OpenLooseNewChat()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+		if !modalOpen() {
+			a.CloseTransientPopovers()
+			a.Overlays.CmdKOpen, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, true
+			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyB, a.triggerToggleSidebarShortcut)
+	bindPanelToggle(ui.Ctrl, ui.KeyBackquote, state.PanelTerminal)
+	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyP, func() { runPanelAction(func() { panelpreview.FocusPreviewPanel(&a.App, &a.panels.preview) }) })
+	bindPanelToggle(ui.Cmd, ui.KeyP, state.PanelFiles)
+	registerGitPanelToggleShortcut(runtime.GOOS, func() {
+		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, state.PanelGit) })
+	})
+	bindPanelToggle(ui.Cmd, ui.KeyJ, state.PanelTasks)
+	bindPanelToggle(ui.Cmd, ui.KeyL, state.PanelTrace)
+
+	// 终端搜索：仅当终端面板打开且当前标签页为终端、无遮罩时挂载，避免抢占编辑器/网页查找。
+	ui.Show(func() bool {
+		a.watchDomains(kit.DomainPanel, kit.DomainOverlays, kit.DomainLayout)
+		if modalOpen() || a.Overlays.CmdKOpen || a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" || !a.Panels.PanelOpen {
+			return false
+		}
+		tab := a.ActivePanelTab()
+		return tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil
+	}, func() {
+		mods := ui.Cmd
+		if runtime.GOOS != "darwin" {
+			mods = ui.Ctrl | ui.Shift
+		}
+		ui.Shortcut(mods, ui.KeyF, func() {
+			if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
+				panelterminal.OpenTerminalSearch(&a.App, tab)
+			}
+		})
+	})
+
+	// 会话前后历史导航：无浮层遮罩且不在插件独立页时挂载。
+	ui.Show(func() bool {
+		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
+		return !a.hasAnyOverlayOpen() && a.Overlays.ActivePluginRailPage == ""
+	}, func() {
+		step := func(delta int) {
+			if !a.hasAnyOverlayOpen() && a.Overlays.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.App) {
+				a.sessions.StepHistory(delta)
+			}
+		}
+		ui.Shortcut(0, ui.KeyBack, func() { step(-1) })
+		ui.Shortcut(0, ui.KeyForward, func() { step(1) })
+		if runtime.GOOS == "darwin" {
+			ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, func() { step(-1) })
+			ui.Shortcut(ui.Cmd, ui.KeyBracketRight, func() { step(1) })
+		} else {
+			ui.Shortcut(ui.Alt, ui.KeyLeft, func() { step(-1) })
+			ui.Shortcut(ui.Alt, ui.KeyRight, func() { step(1) })
+		}
+	})
+
+	// 全局 Escape 仲裁：按 编辑态退出 → 退出插件独立页 → 取消面板全屏 → 停止当前对话 依次生效；无处理目标时不挂载。
+	ui.Show(func() bool {
+		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainPanel, kit.DomainSidebar, kit.DomainChat)
+		_ = a.Overlays.EnvCard.Version()
+		if a.hasAnyOverlayOpen() {
+			return false
+		}
+		inExt, inPlugin := a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage != ""
+		return a.SessionList.Shortcuts.HasAnyEditMode() || inPlugin ||
+			(!inExt && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized) ||
+			(!inExt && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App))
+	}, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			if a.hasAnyOverlayOpen() {
 				return
 			}
-		}
-		return
-	}
-	inPluginPage := a.Overlays.ActivePluginRailPage != ""
-	if !inPluginPage && a.RT.Plugins != nil && a.RT.Plugins.HandleGlobalShortcut(c, a.ActiveSessionID()) {
-		return
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyK) {
-		deskoverlays.ToggleCmdK(&a.App, c)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyComma) {
-		a.CloseTransientPopovers()
-		a.Overlays.CmdKOpen = false
-		a.SkinStudio.DialogOpen = false
-		a.Settings.SettingsOpen = true
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.Overlays.CmdKOpen && !a.Settings.SettingsOpen {
-		deskbridge.ToggleSidebarClean(&a.App)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.Overlays.CmdKOpen {
-		leaveStandalonePages()
-		a.sessions.OpenLooseNewChat()
-	}
-	if c.Shortcut(ui.Ctrl, ui.KeyBackquote) && !a.Overlays.CmdKOpen {
-		a.CloseTransientPopovers()
-		leaveStandalonePages()
-		panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, c, state.PanelTerminal)
-	}
-	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyP) && !a.Overlays.CmdKOpen {
-		a.CloseTransientPopovers()
-		leaveStandalonePages()
-		panelpreview.FocusPreviewPanel(&a.App, &a.panels.preview, c)
-	} else if c.Shortcut(ui.Cmd, ui.KeyP) && !a.Overlays.CmdKOpen {
-		a.CloseTransientPopovers()
-		leaveStandalonePages()
-		panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, c, state.PanelFiles)
-	}
-	if isGitPanelToggleShortcut(c, runtime.GOOS) && !a.Overlays.CmdKOpen {
-		a.CloseTransientPopovers()
-		leaveStandalonePages()
-		panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, c, state.PanelGit)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyJ) && !a.Overlays.CmdKOpen {
-		a.CloseTransientPopovers()
-		leaveStandalonePages()
-		panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, c, state.PanelTasks)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyL) && !a.Overlays.CmdKOpen {
-		a.CloseTransientPopovers()
-		leaveStandalonePages()
-		panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, c, state.PanelTrace)
-	}
-	inPluginPage = a.Overlays.ActivePluginRailPage != ""
-	if !a.Overlays.CmdKOpen && !a.AgentRuntime.SidebarNav.IsExtensions() && !inPluginPage && a.Panels.PanelOpen {
-		if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
-			if (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyF)) ||
-				(runtime.GOOS != "darwin" && c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyF)) {
-				panelterminal.OpenTerminalSearch(&a.App, c, tab)
-			}
-		}
-	}
-	if !a.hasAnyOverlayOpen() {
-		inExt := a.AgentRuntime.SidebarNav.IsExtensions()
-		escapeHandled := false
-		if a.SessionList.Shortcuts.HasAnyEditMode() && c.Shortcut(0, ui.KeyEscape) {
-			a.SessionList.Shortcuts.ExitAllEditModes()
-			escapeHandled = true
-		}
-		if !escapeHandled && inPluginPage && c.Shortcut(0, ui.KeyEscape) {
-			a.LeavePluginRailPage()
-			escapeHandled = true
-		}
-		if !escapeHandled && !inExt && !inPluginPage && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized && !panelframe.PanelConsumesEscape(&a.App, c) && c.Shortcut(0, ui.KeyEscape) {
-			panelframe.SetPanelMaximized(&a.App, c, false)
-			escapeHandled = true
-		}
-		if !panelframe.PanelFocusWithin(&a.App, c) {
-			if !inPluginPage {
-				if c.Shortcut(0, ui.KeyBack) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketLeft)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyLeft)) {
-					a.sessions.StepHistory(-1)
-				}
-				if c.Shortcut(0, ui.KeyForward) || (runtime.GOOS == "darwin" && c.Shortcut(ui.Cmd, ui.KeyBracketRight)) || (runtime.GOOS != "darwin" && c.Shortcut(ui.Alt, ui.KeyRight)) {
-					a.sessions.StepHistory(1)
-				}
-			}
-			if !escapeHandled && !inExt && !inPluginPage && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App) && c.Shortcut(0, ui.KeyEscape) {
+			inExt, inPlugin := a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage != ""
+			switch {
+			case a.SessionList.Shortcuts.HasAnyEditMode():
+				a.SessionList.Shortcuts.ExitAllEditModes()
+				a.Signals.Notify(kit.DomainSidebar)
+			case inPlugin:
+				a.LeavePluginRailPage()
+				a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			case !inExt && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized && !panelframe.PanelConsumesEscape(&a.App):
+				panelframe.SetPanelMaximized(&a.App, false)
+			case !inExt && !panelframe.PanelFocusWithin(&a.App) && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App):
 				a.turns.StopCurrent()
 			}
-		}
+		})
+	})
+}
+
+// registerGitPanelToggleShortcut 注册 Git 面板切换快捷键（macOS 为 ⌘⇧R，Windows/Linux 兼容 Cmd/Ctrl+Shift+R）。
+func registerGitPanelToggleShortcut(goos string, onTrigger func()) {
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyR, onTrigger)
+	if goos != "darwin" {
+		ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyR, onTrigger)
 	}
 }
 
-// isGitPanelToggleShortcut 判断是否触发 Git 面板快捷键（macOS 为 ⌘⇧R，Windows/Linux 兼容 Cmd/Ctrl+Shift+R）。
-func isGitPanelToggleShortcut(c *ui.Context, goos string) bool {
-	if c == nil {
+func (a *app) triggerCmdKShortcut() {
+	if deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) {
+		if a.Overlays.CmdKOpen {
+			deskoverlays.ToggleCmdK(&a.App)
+		} else if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
+			a.Settings.SettingsOpen = false
+			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			deskoverlays.ToggleCmdK(&a.App)
+		}
+		return
+	}
+	deskoverlays.ToggleCmdK(&a.App)
+}
+
+func (a *app) triggerToggleSidebarShortcut() {
+	if !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.Overlays.CmdKOpen && !a.Settings.SettingsOpen {
+		deskbridge.ToggleSidebarClean(&a.App)
+	}
+}
+
+func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) bool {
+	if mods != ui.Cmd {
 		return false
 	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) {
+	switch key {
+	case ui.KeyB:
+		a.triggerToggleSidebarShortcut()
 		return true
+	case ui.KeyK:
+		a.triggerCmdKShortcut()
+		return true
+	case ui.KeyBracketLeft, ui.KeyBracketRight:
+		if runtime.GOOS == "darwin" && !a.hasAnyOverlayOpen() && a.Overlays.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.App) {
+			delta := 1
+			if key == ui.KeyBracketLeft {
+				delta = -1
+			}
+			a.sessions.StepHistory(delta)
+			return true
+		}
+	case ui.KeyL:
+		if runtime.GOOS != "darwin" && !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.Overlays.CmdKOpen {
+			a.CloseTransientPopovers()
+			a.AgentRuntime.LeaveExtensions()
+			a.LeavePluginRailPage()
+			a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, state.PanelTrace)
+			return true
+		}
 	}
-	return goos != "darwin" && c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyR)
+	return false
 }
 
-type extCmdSnapshot struct {
-	at      time.Time
-	epoch   uint64
-	entries []extproviders.CommandEntry
-}
-
-type extMentionSnapshot struct {
-	key   string
-	at    time.Time
-	items []stateplugins.MentionItem
-}
-
-type extMentionReq struct {
-	key string
-	at  time.Time
-}
+type (
+	extCmdSnapshot struct {
+		at      time.Time
+		epoch   uint64
+		entries []extproviders.CommandEntry
+	}
+	extMentionSnapshot struct {
+		key   string
+		at    time.Time
+		items []stateplugins.MentionItem
+	}
+	extMentionReq struct {
+		key string
+		at  time.Time
+	}
+)
 
 // externalCommandMentionBridge 无锁非阻塞桥接外部插件 CommandHub 与 MentionHub 至桌面壳层命令与补全扩展槽。
 type externalCommandMentionBridge struct {
@@ -292,20 +322,18 @@ type externalCommandMentionBridge struct {
 }
 
 func (b *externalCommandMentionBridge) invalidate() {
-	if b == nil {
-		return
+	if b != nil {
+		b.cmdEpoch.Add(1)
+		b.mentionCache.Store(nil)
+		b.mentionIssued.Store(nil)
 	}
-	b.cmdEpoch.Add(1)
-	b.mentionCache.Store(nil)
-	b.mentionIssued.Store(nil)
 }
 
 func (b *externalCommandMentionBridge) listCommands() []extproviders.CommandEntry {
 	if b == nil || b.pluginRT == nil || b.pluginRT.CommandHub() == nil {
 		return nil
 	}
-	epoch := b.cmdEpoch.Load()
-	snap := b.cmdCache.Load()
+	epoch, snap := b.cmdEpoch.Load(), b.cmdCache.Load()
 	if snap != nil && snap.epoch == epoch && time.Since(snap.at) < 2*time.Second {
 		return snap.entries
 	}
@@ -317,7 +345,7 @@ func (b *externalCommandMentionBridge) listCommands() []extproviders.CommandEntr
 			defer cancel()
 			list := hub.ListAll(ctx)
 			b.cmdCache.Store(&extCmdSnapshot{at: time.Now(), epoch: epoch, entries: list})
-			rt.Dispatch(func() {})
+			rt.Dispatch(func() { b.app.Signals.Notify(kit.DomainComposer, kit.DomainPlugins) })
 		})
 	}
 	if snap != nil {
@@ -326,37 +354,34 @@ func (b *externalCommandMentionBridge) listCommands() []extproviders.CommandEntr
 	return nil
 }
 
-func (b *externalCommandMentionBridge) SlashCommands(_ locales.Messages) (out []commands.Entry) {
+func (b *externalCommandMentionBridge) filterCommands(prefix string) (out []commands.Entry) {
 	for _, e := range b.listCommands() {
-		if e.Prefix == "/" {
+		if e.Prefix == prefix {
 			out = append(out, commands.Entry{Name: e.Name, Description: cmp.Or(e.Description, e.Title), ArgumentHint: e.Usage, Source: e.PluginID})
 		}
 	}
 	return out
 }
-
-func (b *externalCommandMentionBridge) DollarCommands(_ locales.Messages) (out []commands.Entry) {
-	for _, e := range b.listCommands() {
-		if e.Prefix == "$" {
-			out = append(out, commands.Entry{Name: e.Name, Description: cmp.Or(e.Description, e.Title), ArgumentHint: e.Usage, Source: e.PluginID})
-		}
-	}
-	return out
+func (b *externalCommandMentionBridge) SlashCommands(_ locales.Messages) []commands.Entry {
+	return b.filterCommands("/")
+}
+func (b *externalCommandMentionBridge) DollarCommands(_ locales.Messages) []commands.Entry {
+	return b.filterCommands("$")
 }
 
 func (b *externalCommandMentionBridge) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
-	for _, item := range b.listCommands() {
-		e := item
-		out = append(out, stateplugins.PluginCmdKEntry{ID: "ext-cmd:" + e.PluginID + ":" + e.FullName(), Group: e.PluginID, Title: cmp.Or(e.Title, e.FullName()), Subtitle: cmp.Or(e.Description, e.Usage, e.PluginID), Keywords: []string{e.Name, e.FullName(), e.PluginID}, Icon: icons.Terminal, Run: func(_ *ui.Context) { b.executeExternalCommand(sessionID, e.FullName(), "") }})
+	for _, e := range b.listCommands() {
+		item := e
+		out = append(out, stateplugins.PluginCmdKEntry{ID: "ext-cmd:" + item.PluginID + ":" + item.FullName(), Group: item.PluginID, Title: cmp.Or(item.Title, item.FullName()), Subtitle: cmp.Or(item.Description, item.Usage, item.PluginID), Keywords: []string{item.Name, item.FullName(), item.PluginID}, Icon: icons.Terminal, Run: func() { b.executeExternalCommand(sessionID, item.FullName(), "") }})
 	}
 	return out
 }
-func (*externalCommandMentionBridge) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
-func (b *externalCommandMentionBridge) ExecuteSlashCommand(sessionID, name, args string) bool {
-	return b.matchAndExecute(sessionID, "/", name, args)
+func (*externalCommandMentionBridge) HandleGlobalShortcut(_ string) bool { return false }
+func (b *externalCommandMentionBridge) ExecuteSlashCommand(s, n, a string) bool {
+	return b.matchAndExecute(s, "/", n, a)
 }
-func (b *externalCommandMentionBridge) ExecuteDollarCommand(sessionID, name, args string) bool {
-	return b.matchAndExecute(sessionID, "$", name, args)
+func (b *externalCommandMentionBridge) ExecuteDollarCommand(s, n, a string) bool {
+	return b.matchAndExecute(s, "$", n, a)
 }
 
 func (b *externalCommandMentionBridge) matchAndExecute(sessionID, prefix, name, args string) bool {
@@ -367,30 +392,4 @@ func (b *externalCommandMentionBridge) matchAndExecute(sessionID, prefix, name, 
 		}
 	}
 	return false
-}
-
-func (b *externalCommandMentionBridge) executeExternalCommand(sessionID, fullName, args string) bool {
-	if fullName == "" || b.rt == nil || b.pluginRT == nil || b.pluginRT.CommandHub() == nil {
-		return false
-	}
-	sid := cmp.Or(strings.TrimSpace(sessionID), b.app.ActiveSessionID())
-	cwd, hub, rt := b.app.SessionCWD(sid), b.pluginRT.CommandHub(), b.rt
-	rt.Spawn(func() {
-		cmdCtx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), 15*time.Second)
-		defer cancel()
-		resp, _, err := hub.Execute(cmdCtx, fullName, args, sid, cwd)
-		rt.Dispatch(func() {
-			if err != nil {
-				b.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s: %v", fullName, err), Type: "error"})
-				return
-			}
-			if p := strings.TrimSpace(resp.Prompt); p != "" {
-				b.app.applyComposerDraft(sid, p, false, nil)
-			}
-			if out := strings.TrimSpace(resp.Output); out != "" {
-				b.app.PushToast(ui.Toast{Title: out, Type: "info"})
-			}
-		})
-	})
-	return true
 }

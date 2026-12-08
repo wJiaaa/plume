@@ -25,6 +25,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func assertCleanPreviewSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if got := tester.Untracked(); len(got) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("unexpected owned signal writes during build: %v", got)
+	}
+	if got := tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("unexpected static effects without reactive dependencies: %v", got)
+	}
+}
+
 func newPreviewTestHarness(t *testing.T) (*state.App, *Plugin, *[]string, *bool) {
 	t.Helper()
 	dir := t.TempDir()
@@ -176,8 +189,8 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	pal.Reduced = true
 
 	// 1. 流式参数生成期显示无脚本静态草稿，绝不执行脚本。
-	draftTester := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	draftTester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID:    "main",
 			SessionID: "sess-p1",
 			CallID:    "call-stream",
@@ -190,6 +203,7 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	}, 600, 400)
 	draftTester.SetLocale("zh-Hans")
 	draftTester.Frame()
+	assertCleanPreviewSignals(t, draftTester)
 	draftText := strings.Join(draftTester.Texts(), " ")
 	if !strings.Contains(draftText, "Live Plot") || !strings.Contains(draftText, "Draft Chart") || strings.Contains(draftText, "evil()") {
 		t.Fatalf("unexpected streaming draft texts: %q", draftText)
@@ -234,28 +248,30 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	p.HostManager().ActivateInChat(snap.ID)
 	*focused = false
 	detailsRaw, _ := json.Marshal(domain.CardDetails{SnapshotID: snap.ID, Title: snap.Title, Published: true, Height: 360})
-	blurTester := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	blurTester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-pub", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
 	}, 600, 500)
 	blurTester.SetLocale("zh-Hans")
 	blurTester.Frame()
+	assertCleanPreviewSignals(t, blurTester)
 	if !strings.Contains(strings.Join(blurTester.Texts(), " "), mZH.PreviewWebPausedBlur()) {
 		t.Fatalf("expected blur pause state, texts=%v", blurTester.Texts())
 	}
 
 	*focused = true
-	p.openInRightPanel(nil, snap)
-	movedTester := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	p.openInRightPanel(snap)
+	movedTester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-pub", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
 	}, 600, 500)
 	movedTester.SetLocale("zh-Hans")
 	movedTester.Frame()
+	assertCleanPreviewSignals(t, movedTester)
 	if !strings.Contains(strings.Join(movedTester.Texts(), " "), mZH.PreviewWebMovedToPanelNotice()) {
 		t.Fatalf("expected moved-to-panel notice in chat card, texts=%v", movedTester.Texts())
 	}
@@ -273,13 +289,14 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	}
 
 	// 5. 右侧面板渲染零 panic，且删会话级联清理。
-	panelTester := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+	panelTester := ui.NewTester(func() {
+		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 			TabID: 2, Kind: domain.PanelKind, SessionID: "sess-p1", PanelW: 520, PanelH: 640, Shown: true,
 		})
 	}, 520, 640)
 	panelTester.SetLocale("zh-Hans")
 	panelTester.Frame()
+	assertCleanPreviewSignals(t, panelTester)
 	p.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventSessionDeleted, SessionID: "sess-p1"})
 	if _, exists := p.Store().Get(snap.ID); exists {
 		t.Fatal("session delete must cascade-remove preview snapshots")

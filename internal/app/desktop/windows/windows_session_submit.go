@@ -82,14 +82,14 @@ func (a *view) executeSessionWindowPlan(sw *state.SessionPopoutWindow, rest stri
 	task := strings.TrimSpace(rest)
 	if task == "" {
 		if a.host.TogglePlanModeFor != nil {
-			a.host.TogglePlanModeFor(nil, sw.SessionID)
+			a.host.TogglePlanModeFor(sw.SessionID)
 		}
 		a.clearSessionWindowInput(sw, setText)
 		return
 	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	if !a.AgentRuntime.Workflow.PlanModeBySess[sw.SessionID] && a.host.TogglePlanModeFor != nil {
-		a.host.TogglePlanModeFor(nil, sw.SessionID)
+		a.host.TogglePlanModeFor(sw.SessionID)
 	}
 	a.submitSessionWindowComposer(sw, task, later, setText)
 }

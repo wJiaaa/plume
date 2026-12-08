@@ -11,6 +11,7 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -19,6 +20,35 @@ import (
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
+
+type dispatchCardUIState struct {
+	Destination     string // "" | "main" | "existing" | "new" | "here"
+	BusyDest        string // "" | "main" | "existing:<id>" | "new" | "here"
+	TargetSessionID string
+	TargetTitle     string
+	ReportBack      bool
+	ModelID         string
+	mp              modelpicker.State
+	ThinkingEffort  string
+	EffortMenuOpen  bool
+	effortAnchor    ui.Element
+	LaunchError     string
+	DispatchedTask  string
+	rev             *ui.Signal[uint64]
+}
+
+func (st *dispatchCardUIState) ensureRev() *ui.Signal[uint64] {
+	if st.rev == nil {
+		st.rev = ui.NewSignal[uint64](0)
+	}
+	return st.rev
+}
+
+func (st *dispatchCardUIState) bump() {
+	if st != nil && st.rev != nil {
+		st.rev.Update(func(v uint64) uint64 { return v + 1 })
+	}
+}
 
 func (p *Plugin) effortDisplayLabel(effort string, tr sideMessages, m locales.Messages) string {
 	norm := strings.TrimSpace(effort)
@@ -29,24 +59,23 @@ func (p *Plugin) effortDisplayLabel(effort string, tr sideMessages, m locales.Me
 }
 
 func (p *Plugin) buildEffortPickerPopover(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	key string,
-	anchor ui.Handle,
+	anchor ui.Element,
 	selectedEffort, inheritLabel string,
 	onPick func(effort string),
 	onClose func(),
 ) {
-	overlay.Popover(c, pal, overlay.PopoverSpec{
-		Key:          key,
-		AnchorHandle: anchor,
-		Placement:    overlay.PlacementBottom,
-		Width:        176,
-		MaxHeight:    220,
-		OnClose:      onClose,
+	overlay.Popover(pal, overlay.PopoverSpec{
+		Key:       key,
+		Anchor:    anchor,
+		Placement: overlay.PlacementBottom,
+		Width:     176,
+		MaxHeight: 220,
+		OnClose:   onClose,
 		Body: func(_ ui.Element) {
-			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+			overlay.MenuItem(pal, overlay.MenuItemSpec{
 				Key:      key + "-inherit",
 				Title:    inheritLabel,
 				Selected: strings.TrimSpace(selectedEffort) == "",
@@ -54,7 +83,7 @@ func (p *Plugin) buildEffortPickerPopover(
 			})
 			for _, opt := range kit.ThinkingOptions {
 				val := string(opt.Value)
-				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+				overlay.MenuItem(pal, overlay.MenuItemSpec{
 					Key:      key + "-eff-" + val,
 					Title:    opt.Label(m),
 					Selected: strings.EqualFold(strings.TrimSpace(selectedEffort), val),
@@ -144,6 +173,8 @@ func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *
 	if sum, ok := p.lookupSessionUI(payload.ParentID); ok {
 		st.TargetTitle = sum.Title
 	}
+	st.bump()
+	p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 }
 
 // dispatchToExistingPeer 替用户向当前侧边聊天发送一条消息，触发其调用 send_to_session 工具（不再绕过侧边聊天直发 PeerLetter）。
@@ -164,6 +195,8 @@ func (p *Plugin) dispatchToExistingPeer(target session.Summary, payload sidechat
 	st.Destination = "existing"
 	st.TargetSessionID = target.ID
 	st.TargetTitle = targetTitle
+	st.bump()
+	p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 }
 
 func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
@@ -204,9 +237,11 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 		})
 		if err != nil {
 			st.Destination = "new"
-			st.ModelMenuOpen = false
+			st.mp.Close()
 			st.EffortMenuOpen = false
 			st.LaunchError = err.Error()
+			st.bump()
+			p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 			return
 		}
 		created = sum
@@ -237,11 +272,13 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 	p.recordSideSpawnedSession(payload.ChildID, created.ID)
 	p.sendToSessionView(created.ID, payload.Instruction, nil, nil)
 	st.Destination = "new"
-	st.ModelMenuOpen = false
+	st.mp.Close()
 	st.EffortMenuOpen = false
 	st.LaunchError = ""
 	st.TargetSessionID = created.ID
 	st.TargetTitle = created.Title
+	st.bump()
+	p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 }
 
 func (p *Plugin) dispatchDoHere(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
@@ -254,6 +291,8 @@ func (p *Plugin) dispatchDoHere(payload sidechatdomain.DispatchCardPayload, st *
 		p.sendToSessionView(payload.ChildID, payload.Instruction, nil, nil)
 	}
 	st.Destination = "here"
+	st.bump()
+	p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 }
 
 func (p *Plugin) inspectDispatchedNewSession(st *dispatchCardUIState) (running, failed bool, errText string) {

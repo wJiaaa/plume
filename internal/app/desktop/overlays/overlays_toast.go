@@ -2,11 +2,11 @@
 package overlays
 
 import (
-	"fmt"
 	"os"
 	"regexp"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -24,62 +24,68 @@ var (
 	toastURLCredsRe     = regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s@]+)@`)
 )
 
-func (a *view) buildToastViewport(c *ui.Context, p theme.Palette) {
-	a.buildToastViewportAt(c, p, kit.MainToolbarHeight+10)
+func (a *view) buildToastViewport(p theme.Palette) {
+	a.buildToastViewportAt(p, kit.MainToolbarHeight+10)
 }
 
-func (a *view) buildToastViewportAt(c *ui.Context, p theme.Palette, topPad float32) {
-	m := locales.In(c.Locale())
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(topPad, 16, 16, 16).Justify(ui.Start).AlignItems(ui.Center).Gap(8)
-		for idx, item := range toasts {
-			t := item
-			toast := ui.ToastBase(c, t)
-			p.Motion(toast.Root, motion.Toast())
+func (a *view) buildToastViewportAt(p theme.Palette, topPad float32) {
+	m := locales.In(ui.Current().Locale())
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Style(
+			s.Position(s.Absolute),
+			s.Top(0), s.Left(0), s.Right(0),
+			s.Padding(topPad, 16, 16, 16),
+			s.Justify(s.Start),
+			s.Align(s.Center),
+			s.Gap(8),
+		).PassThrough(true)
+	}, func(t ui.ToastParts) {
+		if !p.Reduced && (a.App == nil || !a.ReduceMotion()) {
+			p.Motion(t.Root, motion.ToastSpec())
+		}
 
-			tone, icon := feedback.BannerInfo, icons.Info
-			switch t.Type {
-			case "success":
-				tone, icon = feedback.BannerSuccess, icons.Check
-			case "warning":
-				tone, icon = feedback.BannerWarning, icons.TriangleAlert
-			case "error":
-				tone, icon = feedback.BannerDanger, icons.TriangleAlert
-			}
-			keyID := t.ID
-			if keyID == "" {
-				keyID = fmt.Sprintf("idx-%d", idx)
-			}
-			var actions []feedback.ToastActionSpec
-			var actionBtn func() ui.Element
-			if t.Action != "" {
-				actionBtn = toast.ActionButton
-				actions = append(actions, feedback.ToastActionSpec{
-					Key:    "toast-act-" + keyID,
-					Label:  t.Action,
-					Icon:   toastActionIcon(t.Action),
-					Accent: true,
-				})
-			}
-			count := 0
-			if t.ID != "" {
-				count = a.Overlays.ToastCounts[t.ID]
-			}
-			feedback.ToastCard(c, p, feedback.ToastCardSpec{
-				Key:          "toast-card-" + keyID,
-				Tone:         tone,
-				Icon:         icon,
-				CloseIcon:    icons.Close,
-				CloseLabel:   m.CommonDismissToast(),
-				Title:        t.Title,
-				Detail:       t.Description,
-				Count:        count,
-				Actions:      actions,
-				Root:         func() ui.Element { return toast.Root },
-				ActionButton: actionBtn,
-				CloseButton:  toast.CloseButton,
+		tone, icon := feedback.BannerInfo, icons.Info
+		switch t.Type {
+		case "success":
+			tone, icon = feedback.BannerSuccess, icons.Check
+		case "warning":
+			tone, icon = feedback.BannerWarning, icons.TriangleAlert
+		case "error":
+			tone, icon = feedback.BannerDanger, icons.TriangleAlert
+		}
+		keyID := t.ID
+		if keyID == "" {
+			keyID = "toast"
+		}
+		var actions []feedback.ToastActionSpec
+		var actionBtn func() ui.Element
+		if t.Action != "" {
+			actionBtn = t.ActionButton
+			actions = append(actions, feedback.ToastActionSpec{
+				Key:    "toast-act-" + keyID,
+				Label:  t.Action,
+				Icon:   toastActionIcon(t.Action),
+				Accent: true,
 			})
 		}
+		count := 0
+		if t.ID != "" && a.App != nil {
+			count = a.Overlays.ToastCounts[t.ID]
+		}
+		feedback.ToastCard(p, feedback.ToastCardSpec{
+			Key:          "toast-card-" + keyID,
+			Tone:         tone,
+			Icon:         icon,
+			CloseIcon:    icons.Close,
+			CloseLabel:   m.CommonDismissToast(),
+			Title:        t.Title,
+			Detail:       t.Description,
+			Count:        count,
+			Actions:      actions,
+			Root:         func() ui.Element { return t.Root },
+			ActionButton: actionBtn,
+			CloseButton:  t.CloseButton,
+		})
 	})
 }
 
@@ -99,13 +105,13 @@ func toastActionIcon(label string) *ui.SVG {
 }
 
 // PushTroubleshootErrorToast 发送一条带「排查」图标按钮的错误 Toast；仅在调用方显式请求排查入口时展示，避免对通用报错强行注入关闭设置页的按钮。
-func PushTroubleshootErrorToast(a *state.App, h *Host, c *ui.Context, id, title, detail string) {
+func PushTroubleshootErrorToast(a *state.App, h *Host, id, title, detail string) {
 	if a == nil || !hasReadableToastError(ui.Toast{Title: title, Description: detail}) {
 		return
 	}
 	t := ui.Toast{ID: id, Title: title, Description: detail, Type: "error", Action: "排查此错误"}
 	t.OnAction = func() {
-		(&view{App: a, host: h.orEmpty()}).openToastTroubleshootDraft(c, t)
+		(&view{App: a, host: h.orEmpty()}).openToastTroubleshootDraft(t)
 	}
 	a.PushToast(t)
 }
@@ -117,11 +123,11 @@ func hasReadableToastError(t ui.Toast) bool {
 // RedactToastErrorSummary 汇总并脱敏错误 Toast 中的常见密钥、口令与用户主目录路径，用于预填排查对话草稿。
 func RedactToastErrorSummary(title, description string) string {
 	var parts []string
-	if s := strings.TrimSpace(title); s != "" {
-		parts = append(parts, s)
+	if trimmed := strings.TrimSpace(title); trimmed != "" {
+		parts = append(parts, trimmed)
 	}
-	if s := strings.TrimSpace(description); s != "" && s != strings.TrimSpace(title) {
-		parts = append(parts, s)
+	if trimmed := strings.TrimSpace(description); trimmed != "" && trimmed != strings.TrimSpace(title) {
+		parts = append(parts, trimmed)
 	}
 	raw := strings.Join(parts, "\n")
 	if raw == "" {
@@ -139,7 +145,7 @@ func RedactToastErrorSummary(title, description string) string {
 	return redacted
 }
 
-func (a *view) openToastTroubleshootDraft(c *ui.Context, t ui.Toast) {
+func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	summary := RedactToastErrorSummary(t.Title, t.Description)
 	if summary == "" {
 		return
@@ -172,9 +178,10 @@ func (a *view) openToastTroubleshootDraft(c *ui.Context, t ui.Toast) {
 			ap.Composer.Input = draft
 		}
 	}
-	if c != nil {
-		a.Composer.InputHandle.Focus(c)
+	if a.Composer.InputHandle.Valid() {
+		a.Composer.InputHandle.Focus()
 	}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainComposer, kit.DomainLayout)
 	if a.Host.FocusMainWindow != nil {
 		a.Host.FocusMainWindow()
 	}

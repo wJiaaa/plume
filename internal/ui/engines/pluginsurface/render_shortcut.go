@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -29,11 +30,6 @@ var surfaceIconMap = map[string]*ui.SVG{
 	"server": icons.Server, "images": icons.Images,
 }
 
-type shortcutRecorderState struct {
-	recording bool
-	handle    ui.Handle
-}
-
 func resolveSurfaceIcon(name string) *ui.SVG {
 	return cmp.Or(surfaceIconMap[strings.ToLower(strings.TrimSpace(name))], icons.Puzzle)
 }
@@ -47,108 +43,95 @@ func isIconOnlySurface(doc uischema.Document) bool {
 
 func visibleInlineSurfaces(items []Surface) []Surface {
 	var out []Surface
-	for _, s := range items {
-		if !isHiddenInlineSurface(s) {
-			out = append(out, s)
+	for _, item := range items {
+		if !isHiddenInlineSurface(item) {
+			out = append(out, item)
 		}
 	}
 	return out
 }
 
-func isHiddenInlineSurface(s Surface) bool {
-	return s.Document.Slot == uischema.SlotComposerItem && s.Document.Disabled && isIconOnlySurface(s.Document)
+func isHiddenInlineSurface(surf Surface) bool {
+	return surf.Document.Slot == uischema.SlotComposerItem && surf.Document.Disabled && isIconOnlySurface(surf.Document)
 }
 
-func (st *State) renderIconOnlyComposerButton(c *ui.Context, p Palette, keyPrefix string, s Surface) {
-	doc := s.Document
+func (st *State) renderIconOnlyComposerButton(p Palette, keyPrefix string, surf Surface) {
+	doc := surf.Document
 	icon := resolveSurfaceIcon(doc.Icon)
-	tip := inlineTooltip(s)
+	tip := inlineTooltip(surf)
 	lbl := strings.TrimSpace(tip)
 	if lbl == "" {
 		lbl = doc.ID
 	}
-	btn := ui.ButtonBase(c.Key(keyPrefix+"-icon-btn")).Size(28, 28).Shrink(0).Radius(14).Center().
-		Cursor(ui.CursorPointer).Label(lbl).Disabled(doc.Disabled)
+	attrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent), s.TextColor(p.InkMuted), theme.HoverAttr(p.Animating)}
+	if doc.Disabled {
+		attrs = append(attrs, s.Opacity(0.45))
+	} else {
+		attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Of(s.Background(p.CardHover), s.TextColor(p.Ink))))
+	}
+	btn := ui.ButtonBase().Key(keyPrefix + "-icon-btn").Style(attrs...).Label(lbl).Disabled(doc.Disabled)
 	if tip != "" {
 		btn.Tooltip(tip)
 	}
-	p.Hover(btn)
-	fg := p.InkMuted
-	if !doc.Disabled && btn.Hovered() {
-		btn.Background(p.CardHover)
-		fg = p.Ink
-	}
-	if doc.Disabled {
-		btn.Opacity(0.45)
-	}
-	btn.Children(func() { ui.Icon(c, icon).Size(15, 15).TextColor(fg) })
-	owner, gen, docID, rev := s.Owner, s.Generation, doc.ID, s.Revision
+	btn.Children(func() {
+		ui.Icon(icon).Style(s.Width(15), s.Height(15))
+	})
+	owner, gen, docID, rev := surf.Owner, surf.Generation, doc.ID, surf.Revision
 	btn.OnClick(func() {
 		_ = st.submitUIAction(owner, gen, docID, rev, docID, true)
 	})
 }
 
-func (st *State) renderShortcutNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState) {
-	fieldErr := ""
-	if draft != nil {
-		fieldErr = draft.fieldErrors[n.ID]
+func (st *State) renderShortcutNode(p Palette, key string, surf Surface, n uischema.Node, draft *draftState) {
+	errSig := draft.errorSignal(n.ID)
+	var errFn func() string
+	if errSig != nil {
+		errFn = errSig.Get
 	}
-	stableKey := fmt.Sprintf("ps-hk-%s-%s-%s", s.Owner, s.Document.ID, n.ID)
-	form.Field(c, p, form.FieldSpec{
-		Key:      key + "-fld-" + n.ID,
-		Label:    n.Label,
-		Required: n.Required,
-		Hint:     n.Tooltip,
-		Error:    fieldErr,
+	stableKey := fmt.Sprintf("ps-hk-%s-%s-%s", surf.Owner, surf.Document.ID, n.ID)
+	form.Field(p, form.FieldSpec{
+		Key:       key + "-fld-" + n.ID,
+		Label:     n.Label,
+		Required:  n.Required,
+		Hint:      n.Tooltip,
+		ErrorFunc: errFn,
 	}, func() {
-		st.renderShortcutControl(c, p, key, stableKey, s, n, draft)
+		st.renderShortcutControl(p, key, stableKey, surf, n, draft)
 	})
 }
 
 func (st *State) renderSettingsShortcutRow(
-	c *ui.Context, p Palette, key, stableKey string, s Surface, n uischema.Node, draft *draftState,
+	p Palette, key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
 ) {
-	disabled := s.Document.Disabled || n.Disabled
-	fieldErr := ""
-	if draft != nil {
-		fieldErr = draft.fieldErrors[n.ID]
-	}
-	row := ui.Row(c.Key(key+"-hk-row-"+n.ID)).FillWidth().Padding(13, theme.Space16).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.Space12)
+	disabled := surf.Document.Disabled || n.Disabled
+	errSig := draft.errorSignal(n.ID)
+	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(13, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)}
 	if disabled {
-		row.Opacity(0.50)
+		rowAttrs = append(rowAttrs, s.Opacity(0.50))
 	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space2).Children(func() {
-				ui.Text(c, n.Label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+	ui.Row().Key(key + "-hk-row-" + n.ID).Style(rowAttrs...).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
+				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 				if n.Required {
-					ui.Text(c, "*").FontSize(theme.FontControl).TextColor(p.Danger)
+					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(p.Danger))
 				}
 			})
 			if tip := strings.TrimSpace(n.Tooltip); tip != "" {
-				ui.Text(c, tip).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(nodeTextColor(p, n.Tone, true))
+				ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(nodeTextColor(p, n.Tone, true)))
 			}
-			if fieldErr != "" {
-				ui.Text(c, fieldErr).FontSize(theme.FontCaption).TextColor(p.Danger)
-			}
+			renderInlineFieldError(p, errSig)
 		})
-		st.renderShortcutControl(c, p, key, stableKey+"-hk-"+n.ID, s, n, draft)
+		st.renderShortcutControl(p, key, stableKey+"-hk-"+n.ID, surf, n, draft)
 	})
 }
 
 func (st *State) renderShortcutControl(
-	c *ui.Context, p Palette, key, stableKey string, s Surface, n uischema.Node, draft *draftState,
+	p Palette, key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
 ) {
-	disabled := s.Document.Disabled || n.Disabled
-	ptr := draft.textPtr(n)
-	val := strings.TrimSpace(*ptr)
-
-	wrap := ui.Row(c.Key(stableKey + "-wrap")).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0)
-	rec := ui.Local(wrap, "recorder", func() shortcutRecorderState { return shortcutRecorderState{} })
-	if rec.recording && (disabled || !rec.handle.Focused(c)) {
-		rec.recording = false
-	}
+	disabled := surf.Document.Disabled || n.Disabled
+	valSig := draft.textSignal(n)
+	recording := ui.NewSignal(false)
 
 	placeholder := strings.TrimSpace(n.Placeholder)
 	if placeholder == "" {
@@ -159,47 +142,42 @@ func (st *State) renderShortcutControl(
 		recordingHint = "Press shortcut..."
 	}
 
-	displayText, textCol, bg, borderCol := placeholder, p.InkMuted, p.Input, p.Line
-	switch {
-	case rec.recording:
-		displayText, textCol, bg, borderCol = recordingHint, p.Accent, p.AccentDim, p.Accent
-	case val != "":
-		displayText, textCol = formatShortcutDisplay(val, runtime.GOOS), p.Ink
-	}
-
-	owner, gen, docID, rev, fldID, submitOnChange := s.Owner, s.Generation, s.Document.ID, s.Revision, n.ID, n.SubmitOnChange
+	owner, gen, docID, rev, fldID, submitOnChange := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
 	applyNext := func(next string) {
-		*ptr = next
+		valSig.Set(next)
 		draft.clearFieldError(fldID)
 		if submitOnChange {
 			_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
 		}
 	}
 
-	wrap.Children(func() {
-		btn := ui.ButtonBase(c.Key(stableKey+"-btn")).MinWidth(148).Height(30).Padding(0, 12).
-			Radius(p.RBtn).Center().Background(bg).Border(1, borderCol).
-			Label(n.Label).Disabled(disabled).Bind(&rec.handle)
+	ui.Row().Key(stableKey+"-wrap").Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
+		btnAttrs := []s.Attr{
+			s.MinWidth(148), s.Height(30), s.Padding(0, 12), s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), theme.HoverAttr(p.Animating),
+			s.Dynamic(func() s.Attr {
+				if recording.Get() {
+					return s.Of(s.Background(p.AccentDim), s.BorderColor(p.Accent))
+				}
+				return s.Of(s.Background(p.Input), s.BorderColor(p.Line))
+			}),
+		}
 		if !disabled {
-			btn.Cursor(ui.CursorPointer)
+			btnAttrs = append(btnAttrs, s.Cursor(s.CursorPointer), s.When(func() bool { return !recording.Get() }, s.Hover(s.Background(p.CardHover))))
 		}
-		if !rec.recording && !disabled && btn.Hovered() {
-			p.Hover(btn.Background(p.CardHover))
-		} else {
-			p.Hover(btn)
-		}
-		btn.HandleInput(func(ev ui.InputEvent) bool {
-			if !rec.recording || ev.Kind != ui.InputKeyDown {
+
+		btn := ui.ButtonBase().Key(stableKey+"-btn").Style(btnAttrs...).
+			Label(n.Label).Disabled(disabled).FocusBind(recording, true)
+
+		btn.OnKey(func(ev ui.KeyEvent) bool {
+			if !recording.Peek() {
 				return false
 			}
 			if ev.Key == ui.KeyEscape {
-				rec.recording = false
-				rec.handle.CancelFocus(c)
+				recording.Set(false)
 				return true
 			}
 			if ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete {
-				rec.recording = false
-				rec.handle.CancelFocus(c)
+				recording.Set(false)
 				applyNext("")
 				return true
 			}
@@ -207,108 +185,113 @@ func (st *State) renderShortcutControl(
 			if acc == "" {
 				return true
 			}
-			rec.recording = false
-			rec.handle.CancelFocus(c)
+			recording.Set(false)
 			applyNext(acc)
 			return true
 		})
 		btn.Children(func() {
-			ui.Text(c, displayText).FontSize(theme.FontCaption).FontFeatures("tnum").
-				FontWeight(theme.WeightMedium).TextColor(textCol).SingleLine()
+			ui.Text(func() string {
+				if recording.Get() {
+					return recordingHint
+				}
+				if v := strings.TrimSpace(valSig.Get()); v != "" {
+					return formatShortcutDisplay(v, runtime.GOOS)
+				}
+				return placeholder
+			}).Style(
+				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+				s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+				s.Dynamic(func() s.Attr {
+					if recording.Get() {
+						return s.TextColor(p.Accent)
+					}
+					if strings.TrimSpace(valSig.Get()) != "" {
+						return s.TextColor(p.Ink)
+					}
+					return s.TextColor(p.InkMuted)
+				}),
+			)
 		})
 		if !disabled {
-			btn.OnClick(func() {
-				rec.recording = true
-				rec.handle.Focus(c)
-			})
+			btn.OnClick(func() { recording.Set(true) })
 		}
 
-		if !disabled && val != "" {
+		if !disabled {
 			clearTip := "清除快捷键"
 			if isASCIIOnly(placeholder) {
 				clearTip = "Clear shortcut"
 			}
-			action.Button(c, p, action.ButtonSpec{
-				Key:     key + "-hk-clr-" + n.ID,
-				Icon:    icons.Eraser,
-				Tooltip: clearTip,
-				Tone:    action.ToneOutline,
-				Size:    action.SizeXS,
-				OnClick: func() {
-					rec.recording = false
-					rec.handle.CancelFocus(c)
-					applyNext("")
-				},
+			ui.Show(func() bool { return strings.TrimSpace(valSig.Get()) != "" }, func() {
+				action.Button(p, action.ButtonSpec{Key: key + "-hk-clr-" + n.ID, Icon: icons.Eraser, Tooltip: clearTip, Tone: action.ToneOutline, Size: action.SizeXS, OnClick: func() { recording.Set(false); applyNext("") }})
 			})
 		}
 	})
 }
 
-func (st *State) renderSettingsActionRow(c *ui.Context, p Palette, key string, s Surface, n uischema.Node) {
-	ui.Row(c.Key(key+"-act-row")).FillWidth().Padding(13, theme.Space16).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.Space12).Children(func() {
+func (st *State) renderSettingsActionRow(p Palette, key string, surf Surface, n uischema.Node) {
+	ui.Row().Key(key+"-act-row").Style(s.Width(s.Fill), s.Padding(13, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)).Children(func() {
 		if len(n.Children) == 0 {
 			return
 		}
 		left := n.Children[0]
 		if left.Kind == uischema.NodeStack {
-			ui.Column(c.Key(key + "-act-l")).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+			ui.Column().Key(key+"-act-l").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				for i, ch := range left.Children {
 					chKey := fmt.Sprintf("%s-l%d", key, i)
 					if ch.Kind == uischema.NodeText {
 						if i == 0 && !ch.Muted && ch.Tone == "" {
-							ui.Text(c.Key(chKey), ch.Text).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+							ui.Text(ch.Text).Key(chKey).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 						} else {
-							el := ui.Text(c.Key(chKey), ch.Text).FontSize(theme.FontCaption).LineHeight(1.4).
-								TextColor(nodeTextColor(p, ch.Tone, true))
+							attrs := []s.Attr{s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(nodeTextColor(p, ch.Tone, true))}
 							if ch.Mono {
-								el.Font("monospace")
+								attrs = append(attrs, s.Font("monospace"))
 							}
+							ui.Text(ch.Text).Key(chKey).Style(attrs...)
 						}
 						continue
 					}
-					st.buildNodes(c, p, chKey, s, []uischema.Node{ch}, false)
+					st.buildNodes(p, chKey, surf, []uischema.Node{ch}, false)
 				}
 			})
 		} else {
-			ui.Box(c.Key(key + "-act-l")).Grow(1).MinWidth(0).Children(func() {
-				st.buildNodes(c, p, key+"-l", s, []uischema.Node{left}, false)
+			ui.Box().Key(key+"-act-l").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				st.buildNodes(p, key+"-l", surf, []uischema.Node{left}, false)
 			})
 		}
 		if len(n.Children) > 1 {
-			ui.Row(c.Key(key + "-act-r")).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
+			ui.Row().Key(key+"-act-r").Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				for i, ch := range n.Children[1:] {
-					st.renderSettingsRowTrailing(c, p, fmt.Sprintf("%s-r%d", key, i), s, ch)
+					st.renderSettingsRowTrailing(p, fmt.Sprintf("%s-r%d", key, i), surf, ch)
 				}
 			})
 		}
 	})
 }
 
-func (st *State) renderSettingsRowTrailing(c *ui.Context, p Palette, key string, s Surface, n uischema.Node) {
+func (st *State) renderSettingsRowTrailing(p Palette, key string, surf Surface, n uischema.Node) {
 	switch n.Kind {
 	case uischema.NodeButton:
-		st.renderSettingsToolbarButton(c, p, key, s, n)
+		st.renderSettingsToolbarButton(p, key, surf, n)
 	case uischema.NodeBadge:
-		display.Badge(c, p, display.BadgeSpec{Key: key, Text: n.Text, Tone: mapBadgeTone(n.EffectiveTone()), Dot: true})
+		display.Badge(p, display.BadgeSpec{Key: key, Text: n.Text, Tone: mapBadgeTone(n.EffectiveTone()), Dot: true})
 	case uischema.NodeRow:
-		ui.Row(c.Key(key)).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
+		ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 			for i, ch := range n.Children {
-				st.renderSettingsRowTrailing(c, p, fmt.Sprintf("%s-%d", key, i), s, ch)
+				st.renderSettingsRowTrailing(p, fmt.Sprintf("%s-%d", key, i), surf, ch)
 			}
 		})
 	default:
-		st.buildNodes(c, p, key, s, []uischema.Node{n}, true)
+		st.buildNodes(p, key, surf, []uischema.Node{n}, true)
 	}
 }
 
-func isASCIIOnly(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
+func isASCIIOnly(str string) bool {
+	for i := 0; i < len(str); i++ {
+		if str[i] >= 0x80 {
 			return false
 		}
 	}
-	return s != ""
+	return str != ""
 }
 
 func formatShortcutDisplay(acc, goos string) string {
@@ -347,8 +330,8 @@ func formatShortcutDisplay(acc, goos string) string {
 }
 
 // recordAcceleratorFromEvent 将真实键盘按下事件转换为规范全局热键字符串（至少含一个修饰键，或 F1-F12 功能键）。
-func recordAcceleratorFromEvent(ev ui.InputEvent) string {
-	key := ev.PhysicalKey
+func recordAcceleratorFromEvent(ev ui.KeyEvent) string {
+	key := ev.Physical
 	if key == ui.KeyUnknown {
 		key = ev.Key
 	}

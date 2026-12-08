@@ -5,8 +5,10 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"plume/internal/core/llm/catalog"
 	"time"
+
+	"plume/internal/app/state/kit"
+	"plume/internal/core/llm/catalog"
 )
 
 // startModelCatalogSync 先换上缓存的目录，启动后拉一次、之后每小时一次（对齐 Electron agent.ts）；ctx 取消即停。
@@ -25,7 +27,7 @@ func (a *view) startModelCatalogSync(ctx context.Context) {
 			}
 			if res.Status == catalog.CatalogUpdated {
 				// 目录换了：设置页的目录状态行与搜索结果要重画。
-				update(func() {})
+				update(func() { a.Signals.Notify(kit.DomainSettings) })
 			}
 			select {
 			case <-ctx.Done():
@@ -44,6 +46,7 @@ func (a *view) updateModelCatalogNow() {
 	}
 	st.UpdatingCatalog = true
 	st.CatalogResult = nil
+	a.Signals.Notify(kit.DomainSettings)
 	cacheFile := catalog.CatalogCachePath(a.DataDir)
 	client := a.catalogHTTPClient()
 	update := a.RT.Dispatch
@@ -53,6 +56,7 @@ func (a *view) updateModelCatalogNow() {
 		update(func() {
 			a.Settings.SettingsModels.UpdatingCatalog = false
 			a.Settings.SettingsModels.CatalogResult = &res
+			a.Signals.Notify(kit.DomainSettings)
 		})
 	}()
 }

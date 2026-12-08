@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
@@ -81,12 +82,12 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	if !ok || titleRect.Y >= kit.MainToolbarHeight {
 		t.Fatalf("找不到顶行会话标题：rect=%v ok=%v", titleRect, ok)
 	}
-	h.tester.Move(titleRect.X+titleRect.W/2, titleRect.Y+titleRect.H/2)
+	h.tester.MoveTo(ui.Point{X: titleRect.X + titleRect.W/2, Y: titleRect.Y + titleRect.H/2})
 	h.tester.Frame()
-	if h.tester.Cursor() == ui.CursorPointer {
+	if h.tester.Cursor() == s.CursorPointer {
 		t.Fatal("悬停顶行纯文本标题不应切换为指针光标")
 	}
-	h.tester.ClickAt(titleRect.X+titleRect.W/2, titleRect.Y+titleRect.H/2)
+	h.tester.ClickAt(ui.Point{X: titleRect.X + titleRect.W/2, Y: titleRect.Y + titleRect.H/2})
 	h.settle()
 	if _, ok := h.tester.Find("会话选项"); ok {
 		t.Fatal("点击顶行纯文本标题不应打开会话菜单")
@@ -155,7 +156,7 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	}
 	h.settle()
 	for _, size := range [][2]int{{380, 760}, {900, 440}, {380, 440}} {
-		h.tester.SetSize(size[0], size[1])
+		h.tester.Resize(float32(size[0]), float32(size[1]))
 		h.settle()
 		menuRect, ok := h.tester.Find("会话选项")
 		if !ok {
@@ -179,7 +180,7 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 			t.Fatalf("窗口 %dx%d 下顶行菜单越出窗口边界：menu=%v", size[0], size[1], menuRect)
 		}
 	}
-	h.tester.SetSize(1280, 820)
+	h.tester.Resize(1280, 820)
 	h.settle()
 
 	// 切到新对话时关闭菜单并隐藏顶行入口，再切回会话不带回旧菜单。
@@ -217,7 +218,7 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	}
 
 	// 窄窗口下侧栏转为浮层抽屉，按 Esc 收起。
-	h.tester.SetSize(640, 760)
+	h.tester.Resize(640, 760)
 	h.settle()
 	if _, ok := h.tester.Find("会话侧栏"); !ok {
 		t.Fatalf("窄窗口展开侧栏时应渲染为浮层抽屉，画面上是 %q", h.tester.Texts())
@@ -365,7 +366,7 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 	h.settle()
 
 	// 引用回复到输入框（多引用签 + 点击预览弹层）。
-	h.app.sessions.QuoteMessage(&ui.Context{}, h.app.Views[s.ID].Messages[1])
+	h.app.sessions.QuoteMessage(h.app.Views[s.ID].Messages[1])
 	h.settle()
 	if len(h.app.Composer.Quotes) != 1 || !strings.Contains(h.app.Composer.Quotes[0].Text, "原始回答内容") || !h.tester.HasText("原始回答内容") {
 		t.Fatalf("引用芯片未生效：quotes=%+v", h.app.Composer.Quotes)
@@ -480,6 +481,7 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 		t.Fatal("应成功粘贴剪贴板图片")
 	}
 	h.app.Composer.Input = "未发草稿"
+	h.app.Signals.Notify(kit.DomainComposer)
 	h.settle()
 	if len(h.app.Composer.Attachments) != 2 {
 		t.Fatalf("应挂上 2 个附件，实际 %d", len(h.app.Composer.Attachments))
@@ -507,6 +509,7 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 	h.app.Composer.Input = ""
 	h.app.Composer.Attachments = nil
 	h.app.Composer.PendingFocus = true
+	h.app.Signals.Notify(kit.DomainComposer)
 	h.settle()
 	h.tester.Key(0, ui.KeyUp)
 	h.tester.Frame()
@@ -551,6 +554,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
 	h.app.Overlays.CmdKQuery = "命令面板目标"
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.tester.Frame()
 	if err := h.tester.Click("命令面板目标会话"); err != nil {
 		t.Fatalf("命令面板应筛出目标会话：%v", err)
@@ -564,6 +568,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityFailed)
 	h.app.Overlays.NotifyMenuOpen = true
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	if !h.tester.HasText("执行失败") {
 		t.Fatalf("通知菜单应显示失败会话，画面上是 %q", h.tester.Texts())
@@ -579,12 +584,14 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	// 设置 › 常规 & 存储 & 已归档搜索和清空。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	h.settle()
 	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("请求重试") || !h.tester.HasText("运行时防止休眠") {
 		t.Fatalf("常规设置页缺少关键项，画面上是 %q", h.tester.Texts())
 	}
 
 	h.app.Settings.SettingsSection = state.SecStorage
+	h.app.Signals.Notify(kit.DomainSettings)
 	setstorage.RefreshStorageInfo(&h.app.App)
 	h.applyUntil("加载存储统计", func() bool { return h.app.Settings.StorageLoaded })
 	h.settle()
@@ -595,11 +602,13 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	// 已归档页面：筛选 + 清空全部确认。
 	h.app.Settings.SettingsSection = state.SecArchived
 	h.app.Settings.ArchivedQuery = "阿尔法"
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	if !h.tester.HasText("旧归档阿尔法") || h.tester.HasText("旧归档贝塔") {
 		t.Fatalf("已归档搜索筛选异常，画面上是 %q", h.tester.Texts())
 	}
 	h.app.Settings.ArchivedQuery = ""
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	if err := h.tester.Click("清空全部"); err != nil {
 		t.Fatal(err)

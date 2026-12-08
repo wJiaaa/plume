@@ -1,10 +1,11 @@
-// scale_fade.go 提供不触发 MyGo v0.10.0 大坐标 CPU ClipMask 的纯 GPU 离屏缩放淡入淡出效果，
+// scale_fade.go 提供纯 GPU 离屏缩放淡入淡出效果，
 // 以及对齐旧版 Plume overlay.css 的对话框标准时长、缓动曲线与通用遮罩/入场缩放原语。
 package theme
 
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,11 +32,20 @@ var (
 	// DialogEffectMargin 为弹窗离屏缩放留足双层投影（offsetY=8, blur=22 → 1.5*blur+offsetY≈42）外扩边距，
 	// 避免动画期间投影边缘被裁切，且与稳态 Cache 的 ink 边距一致不触发纹理重分配。
 	DialogEffectMargin = ui.Point{X: 44, Y: 44}
+
+	dialogBackdropFadeAttr = s.Of(
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: DialogEnterDuration, Ease: EasePlumeOut},
+			Opacity:      true,
+			ExitDuration: DialogExitDuration,
+			ExitEase:     EasePlumeIn,
+		}),
+		s.Enter(s.Opacity(0)),
+		s.Exit(s.Opacity(0)),
+	)
 )
 
 // scaleFadeEffect 将元素的离屏缓存位图围绕元素几何中心做缩放与透明混合。
-// 由于元素自身不设置 Element.Scale（world.Set 保持 false），其内部圆角裁切与滚动区在光栅化进离屏纹理时
-// 不会经过 ui/effect.go 的 unworld 逆矩阵计算，从根源避免大坐标窗口触发 CPU raster.ClipMask 纹理堆积。
 type scaleFadeEffect struct {
 	scale   float32
 	opacity float32
@@ -45,7 +55,7 @@ type scaleFadeEffect struct {
 // ScaleFadeEffect 返回用于弹窗原地微缩放淡入/淡出的离屏效果。
 // 当 opacity >= 0.999 时不施加额外 Tint，直接透传宿主 Painter 透明度；
 // margin 应覆盖元素外投影范围（如 DialogEffectMargin），避免动画期间投影边缘被裁切。
-func ScaleFadeEffect(scale, opacity float32, margin ui.Point) ui.Effect {
+func ScaleFadeEffect(scale, opacity float32, margin ui.Point) ui.ElementEffect {
 	return scaleFadeEffect{
 		scale:   scale,
 		opacity: opacity,
@@ -61,15 +71,10 @@ func (e scaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bit
 	paintScaleFade(p, box, content, inset, e.scale, e.opacity)
 }
 
-// paintScaleFade 围绕 box 几何中心缩放并淡变绘制离屏位图。
 func paintScaleFade(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity float32) {
 	paintScaleFadeAt(p, box, content, inset, scale, opacity, 0.5, 0.5)
 }
 
-// paintScaleFadeAt 围绕 box 内自定义比例锚点 (originX, originY) 缩放并淡变绘制离屏位图：
-//   - GPU 后端通过 p.Transform(ui.Scaling) 保持浮点亚像素采样，避免 ImageRegion 无 Transform 时
-//     走 p.snap(dst) 整数像素取整导致 0.98→1.00 尾段阶梯顿挫；
-//   - 软件光栅后端按该锚点计算轴对齐目标矩形，绕开逐像素逆仿射 transformed() 开销。
 func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity, originX, originY float32) {
 	if content == nil || opacity <= dialogEffectEpsilon || scale <= 0 {
 		return
@@ -93,10 +98,10 @@ func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.P
 	var opts ui.ImageOptions
 	if opacity < 1-dialogEffectEpsilon {
 		alpha := min(float32(1), max(float32(0), opacity))
-		opts.Tint = ui.RGBA(255, 255, 255, alpha)
+		opts.Tint = s.RGBA(255, 255, 255, alpha)
 	}
 	if p.Accelerated() {
-		p.Transform(ui.Scaling(scale, scale), px, py, func() {
+		p.Transform(ui.Scaling(scale, scale).Around(px, py), func() {
 			p.ImageRegion(content, ui.Rect{}, from, opts)
 		})
 		return
@@ -111,31 +116,26 @@ func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.P
 }
 
 // DialogMotionTrack 追踪常驻弹窗（如设置、Cmd+K）的开关动画轨迹，
-// 让 200ms 入场与 120ms 退场的中间帧在 Painter 阶段按实时时钟采样，仅走纯重绘（repaintFrame），
-// 无需每帧重建整棵应用视图树，同时支持半途平滑折返与三态 ReduceMotion。
-//
-// 从完全关闭态打开时，入场起点推迟到下一帧再定：打开那一帧要首次构建、排版并光栅化整页内容，
-// 往往耗时数十毫秒，若从它开始计时，首个可见帧已走过大半条 EasePlumeOut 曲线，读起来像直接弹出。
-// 这与 Chromium CSS 动画在首帧上屏后才确定开始时间的做法一致。
+// 让 200ms 入场与 120ms 退场的中间帧在 Painter 阶段按实时时钟采样，仅走纯重绘，
+// 同时支持半途平滑折返与三态 ReduceMotion。
 type DialogMotionTrack struct {
-	initialized bool
-	open        bool
-	from        float32
-	to          float32
-	startAt     time.Time
-	// startPending 为 true 时 startAt 只是打开那一帧的时间，首个更晚的采样会把它改成该帧时间。
+	initialized  bool
+	open         bool
+	from         float32
+	to           float32
+	startAt      time.Time
 	startPending bool
 	duration     time.Duration
 	ease         ui.Easing
 }
 
-// Sync 在视图构建阶段同步弹窗开关目标（使用默认 200ms 入场 / 120ms 退场时长），
+// Sync 同步弹窗开关目标（使用默认 200ms 入场 / 120ms 退场时长），
 // 返回当前进度、是否处于过渡中以及距离落定的剩余时长。
 func (t *DialogMotionTrack) Sync(now time.Time, open, reduced bool) (progress float32, moving bool, remaining time.Duration) {
 	return t.SyncWithDuration(now, open, reduced, DialogEnterDuration, DialogExitDuration)
 }
 
-// SyncWithDuration 在视图构建阶段按自定义入场与退场时长同步浮层/卡片开关目标，
+// SyncWithDuration 按自定义入场与退场时长同步浮层/卡片开关目标，
 // 支持半途平滑折返与减弱动效瞬切；若入参时长非正值则回退标准弹窗时长。
 func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, enterDur, exitDur time.Duration) (progress float32, moving bool, remaining time.Duration) {
 	if enterDur <= 0 {
@@ -175,7 +175,6 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 		t.from = cur
 		t.to = target
 		t.startAt = now
-		// 只有从不可见处打开时内容才需要重新构建；半途折返时内容仍在屏上，立即开始计时。
 		t.startPending = open && cur <= dialogEffectEpsilon
 		if cur == target {
 			t.duration, t.ease = 0, nil
@@ -230,13 +229,12 @@ type dialogTrackScaleFadeEffect struct {
 }
 
 // DialogScaleFadeEffect 返回由 DialogMotionTrack 驱动、围绕几何中心缩放的纯重绘淡变效果。
-func DialogScaleFadeEffect(track *DialogMotionTrack, margin ui.Point) ui.Effect {
+func DialogScaleFadeEffect(track *DialogMotionTrack, margin ui.Point) ui.ElementEffect {
 	return DialogScaleFadeEffectAt(track, 0.5, 0.5, margin)
 }
 
-// DialogScaleFadeEffectAt 返回由 DialogMotionTrack 驱动、围绕自定义比例锚点 (originX, originY) 缩放的纯重绘淡变效果；
-// 例如右上角锚点传 (1, 0)，中心锚点传 (0.5, 0.5)。
-func DialogScaleFadeEffectAt(track *DialogMotionTrack, originX, originY float32, margin ui.Point) ui.Effect {
+// DialogScaleFadeEffectAt 返回由 DialogMotionTrack 驱动、围绕自定义比例锚点 (originX, originY) 缩放的纯重绘淡变效果。
+func DialogScaleFadeEffectAt(track *DialogMotionTrack, originX, originY float32, margin ui.Point) ui.ElementEffect {
 	return dialogTrackScaleFadeEffect{
 		track:   track,
 		originX: originX,
@@ -252,7 +250,7 @@ func (e dialogTrackScaleFadeEffect) EffectMargin() ui.Point {
 func (e dialogTrackScaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
 	cur, moving, _ := e.track.Sample(p.Now())
 	if moving {
-		p.AnimationFrame()
+		p.RepaintNext()
 	}
 	if cur <= dialogEffectEpsilon {
 		return
@@ -277,45 +275,101 @@ func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content 
 		t := float32(max(0.0, elapsed.Seconds()/DialogEnterDuration.Seconds()))
 		k := min(float32(1), max(float32(0), EasePlumeOut(t)))
 		scale = DialogStartScale + (1-DialogStartScale)*k
-		p.AnimationFrame()
+		p.RepaintNext()
 	}
 	paintScaleFade(p, box, content, inset, scale, 1)
 }
 
-// DialogBackdropTransition 返回对齐旧版 Plume 的弹窗遮罩/容器纯淡入淡出过渡：
-// 入场 200ms EasePlumeOut，退场 120ms EasePlumeIn，零位移与零元素级缩放；
-// 当 reduced 为 true 时单帧瞬切，支持应用内三态 ReduceMotion。
-func DialogBackdropTransition(reduced bool) ui.ElementTransition {
+// DialogBackdropAttr 返回对齐旧版 Plume 的弹窗遮罩/容器纯淡入淡出样式属性：
+// 入场 200ms EasePlumeOut，退场 120ms EasePlumeIn；reduced 为 true 时单帧瞬切。
+func DialogBackdropAttr(reduced bool) s.Attr {
 	if reduced {
-		return ui.ElementTransition{
-			Duration:     -1,
-			ExitDuration: -1,
-			Position:     true,
-		}
+		return s.Attr{}
 	}
-	return ui.ElementTransition{
-		Duration:     DialogEnterDuration,
-		Ease:         EasePlumeOut,
-		ExitDuration: DialogExitDuration,
-		ExitEase:     EasePlumeIn,
-		Position:     true,
-		Enter:        &ui.Motion{Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
-	}
+	return dialogBackdropFadeAttr
 }
 
-// DialogEnterScaleEffect 为调用方关闭即早返回的通用弹窗提供 200ms 原地微缩放（0.98 → 1）入场效果：
-// 透明度由外层宿主 Transition 统一驱动，此处仅叠加中心缩放并透传宿主透明度；
-// 中间帧通过 PaintEffect 的 Painter.AnimationFrame() 纯重绘，仅在落定时由 c.After 卸载离屏缓存。
-func DialogEnterScaleEffect(c *ui.Context, card ui.Element, reduced bool) ui.Effect {
+// AttachDialogEnterScale 为弹窗卡片挂载 200ms 原地微缩放（0.98 → 1）入场效果，落定后自动卸载离屏效果。
+func AttachDialogEnterScale(card ui.Element, reduced bool) ui.Element {
 	if reduced {
-		return nil
+		return card
 	}
-	bornAt := *ui.Local(card, "plume-dialog-enter-at", func() time.Time { return c.Now() })
-	elapsed := c.Now().Sub(bornAt)
-	if elapsed >= DialogEnterDuration {
-		return nil
+	c := ui.Current()
+	bornAt := c.Now()
+	card.Effect(dialogEnterScaleEffect{bornAt: bornAt, margin: DialogEffectMargin})
+	cancel := c.After(DialogEnterDuration, func() {
+		if card.Valid() {
+			card.Effect(nil)
+		}
+	})
+	ui.OnCleanup(cancel)
+	return card
+}
+
+// BindDialogMotion 将常驻模态浮层的持久化 DialogMotionTrack 绑定到当前作用域，
+// 每次开关边沿实时读取 reduced，并在主题重挂载时延续原轨迹进度避免已开弹窗闪隐。
+func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (mounted ui.Reader[bool], animating ui.Reader[bool]) {
+	if track == nil {
+		track = &DialogMotionTrack{}
 	}
-	c.After(DialogEnterDuration - elapsed)
-	return dialogEnterScaleEffect{bornAt: bornAt, margin: DialogEffectMargin}
+	c := ui.Current()
+	readReduced := func() bool {
+		return reduced != nil && reduced()
+	}
+	initOpen := ui.Untrack(open)
+	prog, moving, rem := track.Sync(c.Now(), initOpen, ui.Untrack(readReduced))
+	initMounted := initOpen || moving || prog > dialogEffectEpsilon
+	initAnimating := initMounted && (moving || prog < 1-dialogEffectEpsilon)
+
+	mountedSig := ui.NewSignal(initMounted)
+	animatingSig := ui.NewSignal(initAnimating)
+	curOpen := initOpen
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
+
+	var scheduleTimer func(d time.Duration)
+	scheduleTimer = func(d time.Duration) {
+		stopTimer()
+		if d <= 0 {
+			d = 16 * time.Millisecond
+		}
+		cancel = c.After(d, func() {
+			cancel = nil
+			pNow, stillMoving, nextRem := track.Sample(c.Now())
+			if stillMoving {
+				scheduleTimer(nextRem)
+				return
+			}
+			animatingSig.Set(curOpen && pNow < 1-dialogEffectEpsilon)
+			if !curOpen && pNow <= dialogEffectEpsilon {
+				mountedSig.Set(false)
+			}
+		})
+	}
+	if moving {
+		scheduleTimer(rem)
+	}
+
+	ui.Watch(open, func(nextOpen, _ bool) {
+		curOpen = nextOpen
+		stopTimer()
+		pNow, isMoving, nextRem := track.Sync(c.Now(), nextOpen, ui.Untrack(readReduced))
+		if !nextOpen && !isMoving && pNow <= dialogEffectEpsilon {
+			mountedSig.Set(false)
+			animatingSig.Set(false)
+			return
+		}
+		mountedSig.Set(true)
+		animatingSig.Set(isMoving || pNow < 1-dialogEffectEpsilon)
+		if isMoving {
+			scheduleTimer(nextRem)
+		}
+	})
+	return mountedSig, animatingSig
 }

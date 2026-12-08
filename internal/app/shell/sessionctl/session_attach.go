@@ -61,7 +61,14 @@ func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
 		paths = paths[:kit.MaxAttachmentBatchCount]
 	}
 	var added []state.PendingAttachment
+	var asyncImgFiles []struct{ id, path string }
 	for _, p := range paths {
+		if a.RT.HasDispatch() && deskmedia.ShouldAttachImageFileAsync(p) {
+			ph := deskmedia.PreparePendingImagePlaceholder(a, "", p)
+			added = append(added, ph)
+			asyncImgFiles = append(asyncImgFiles, struct{ id, path string }{ph.Id, p})
+			continue
+		}
 		att, err := deskmedia.LoadFileAttachment(a, p)
 		if err != nil {
 			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -70,12 +77,64 @@ func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
 		added = append(added, att)
 	}
 	if len(added) > 0 {
-		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, added, "")
 		if cp != nil && !a.IsLegacyPrimaryPane(cp) {
 			cp.Composer.PendingFocus = true
 		} else {
 			a.Composer.PendingFocus = true
 		}
+		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, added, "")
+		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
+			deskwin.NotifyPopoutWindows(a)
+		}
+	}
+	for _, item := range asyncImgFiles {
+		targetPane := cp
+		deskmedia.StartAsyncImageFile(a, item.id, item.path, func(res deskmedia.AsyncImageResult) {
+			s.finishAsyncImageAttachment(targetPane, res)
+		})
+	}
+}
+
+func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, res deskmedia.AsyncImageResult) {
+	a := s.App
+	updateSlice := func(list []state.PendingAttachment) ([]state.PendingAttachment, bool) {
+		for i := range list {
+			if list[i].Id != res.AttachmentID {
+				continue
+			}
+			if res.Err != nil {
+				return append(list[:i], list[i+1:]...), true
+			}
+			list[i].Name = res.Name
+			list[i].MediaType = res.MediaType
+			list[i].MediaPath = res.MediaPath
+			list[i].SourcePath = res.SourcePath
+			list[i].Loading = false
+			return list, true
+		}
+		return list, false
+	}
+	changed := false
+	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+		cp.Composer.Attachments, changed = updateSlice(cp.Composer.Attachments)
+	} else {
+		a.Composer.Attachments, changed = updateSlice(a.Composer.Attachments)
+	}
+	if !changed {
+		for sid, d := range a.Drafts {
+			if next, ok := updateSlice(d.Attachments); ok {
+				d.Attachments = next
+				a.Drafts[sid] = d
+				changed = true
+				break
+			}
+		}
+	}
+	if res.Err != nil {
+		a.PushToast(ui.Toast{Title: res.Err.Error(), Type: "error"})
+	}
+	if changed {
+		a.Signals.Notify(kit.DomainComposer)
 		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
 			deskwin.NotifyPopoutWindows(a)
 		}
@@ -106,6 +165,18 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 	raw := a.Host.ReadClipboardImage()
 	if len(raw) == 0 {
 		return false
+	}
+	if a.RT.HasDispatch() && len(raw) > deskmedia.AsyncImageThresholdBytes {
+		ph := deskmedia.PreparePendingImagePlaceholder(a, "", "")
+		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []state.PendingAttachment{ph}, "")
+		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
+			deskwin.NotifyPopoutWindows(a)
+		}
+		targetPane := cp
+		deskmedia.StartAsyncImageBytes(a, ph.Id, "", raw, "", func(res deskmedia.AsyncImageResult) {
+			s.finishAsyncImageAttachment(targetPane, res)
+		})
+		return true
 	}
 	att, err := deskmedia.SaveImageAttachment(a, "", raw, "")
 	if err != nil {

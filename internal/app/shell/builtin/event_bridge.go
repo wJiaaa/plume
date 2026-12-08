@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -124,6 +125,7 @@ func attachStateSync(a *state.App, reg *stateplugins.Registry, persistReady *ato
 		if a.RT != nil && a.RT.Agent != nil && a.RT.Agent.Registry() != nil {
 			a.RT.Agent.Registry().SetPluginEnabled(pluginID, enabled)
 		}
+		a.Signals.Notify(kit.DomainPlugins)
 		if persistReady == nil || !persistReady.Load() {
 			return
 		}
@@ -194,12 +196,14 @@ func PublishSessionArchiveOrDelete(a *state.App, sessionID string, deleted, wasA
 		ev := buildSessionMetaEvent(a, stateplugins.EventSessionDeleted, sessionID)
 		ev.Deleted = true
 		a.RT.Plugins.PublishEvent(ev)
+		a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
 		return
 	}
 	if !wasArchived {
 		ev := buildSessionMetaEvent(a, stateplugins.EventSessionArchived, sessionID)
 		ev.Archived = true
 		a.RT.Plugins.PublishEvent(ev)
+		a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
 	}
 }
 
@@ -211,6 +215,7 @@ func PublishSessionUnarchived(a *state.App, sessionID string) {
 	ev := buildSessionMetaEvent(a, stateplugins.EventSessionArchived, sessionID)
 	ev.Archived = false
 	a.RT.Plugins.PublishEvent(ev)
+	a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
 }
 
 // PublishTurnStarted 在后台安全广播会话新一轮推理开始事件（仅依赖并发安全的 *state.Runtime）。
@@ -235,4 +240,5 @@ func PublishTurnFinished(a *state.App, sessionID, outcome string) {
 	ev := buildSessionMetaEvent(a, stateplugins.EventTurnFinished, sessionID)
 	ev.Outcome = outcome
 	a.RT.Plugins.PublishEvent(ev)
+	a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
 }

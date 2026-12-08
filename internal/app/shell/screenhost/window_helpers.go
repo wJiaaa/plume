@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/platform/screencap"
@@ -61,10 +62,10 @@ func (s *Service) openOverlayToastWindow(toast *overlayToast, hold time.Duration
 		DisableMove:   true,
 		DisableShadow: true,
 		SkipTaskbar:   true,
-		Content: ui.View(func(c *ui.Context) {
-			c.Root().Background(ui.Transparent)
-			ui.Box(c.Key("screenhost-toast-root")).Fill().IgnoreInput(true).Children(func() {
-				buildOverlayToastCard(c, toast)
+		Content: ui.View(func() {
+			ui.Current().Root().Style(st.Background(st.Transparent))
+			ui.Box().Key("screenhost-toast-root").Style(st.Width(st.Fill), st.Height(st.Fill)).IgnoreInput(true).Children(func() {
+				buildOverlayToastCard(toast)
 			})
 		}),
 	}

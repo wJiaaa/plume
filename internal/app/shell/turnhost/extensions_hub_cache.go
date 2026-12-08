@@ -61,6 +61,7 @@ func InvalidateExtensionsHubCache(s *state.App) {
 	c.gen++
 	c.valid = false
 	marketops.ClearIconNegativeCache(s, true)
+	syncExtensionsHub(s)
 }
 
 func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHubSnapshot {
@@ -269,6 +270,7 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 				s.AgentRuntime.ExtensionsHub.ActionError = ""
 				s.AgentRuntime.ExtensionsHub.ActionNotice = "已完成 OAuth 授权并重新连接：" + srv.Name
 			}
+			syncExtensionsHub(s)
 		})
 	}
 	if s.RT != nil {
@@ -309,6 +311,7 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 				s.AgentRuntime.ExtensionsHub.ActionError = ""
 				s.AgentRuntime.ExtensionsHub.ActionNotice = "已退出 OAuth 授权：" + srv.Name
 			}
+			syncExtensionsHub(s)
 		})
 	}
 	if s.RT != nil {
@@ -371,6 +374,7 @@ func reconnectMCPServer(s *state.App, b *toolsext.Bundle, serverID string, notif
 			} else {
 				s.AgentRuntime.ExtensionsHub.ActionError = ""
 			}
+			syncExtensionsHub(s)
 		}
 		if async {
 			rt.Dispatch(finish)

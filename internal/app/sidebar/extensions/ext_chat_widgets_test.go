@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -42,28 +43,26 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 	st := &stateext.ElicitationState{}
 	st.Open(req, 1, nil)
 
-	limitFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildElicitationCard(c, p, st, ElicitationHost{
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildElicitationCard(p, st, ElicitationHost{
 			Reduced: true,
 			OnAnswer: func(_ mcp.ElicitContext, ans mcp.ElicitAnswer) error {
 				gotAnswers = append(gotAnswers, ans)
 				return nil
 			},
 		})
-		limitFocused = st.HandleFor("limit").Focused(c)
 	}, 640, 720)
 
 	// 1. 首个文本输入框经 FocusBind 自动聚焦，按 Esc 真正释放焦点。
 	tester.Frame()
-	if !limitFocused {
+	if !st.HandleFor("limit").Focused() {
 		t.Fatal("首个数字输入框应经 FocusBind 获焦")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if st.FocusField != "" || limitFocused {
-		t.Fatalf("按 Esc 后 Elicitation 输入框必须真正失焦：focus=%q focused=%v", st.FocusField, limitFocused)
+	if st.FocusField != "" || st.HandleFor("limit").Focused() {
+		t.Fatalf("按 Esc 后 Elicitation 输入框必须真正失焦：focus=%q focused=%v", st.FocusField, st.HandleFor("limit").Focused())
 	}
 
 	// 2. 必填项为空直接点「提交」应被校验拦截并展示内联红字，不触发 OnAnswer。
@@ -84,6 +83,7 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 	}
 	st.SetTextDraft("limit", "20")
 	st.SetTextDraft("table", "orders")
+	SyncElicitationState(st)
 	tester.Frame()
 	if err := tester.Click("提交"); err != nil {
 		t.Fatalf("填完合法值后点击提交失败：%v", err)
@@ -98,6 +98,7 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 
 	// 4. 重新打开分别验证「拒绝提供(decline)」与「取消(cancel)」两个协议出口。
 	st.Open(req, 0, nil)
+	SyncElicitationState(st)
 	tester.Frame()
 	if err := tester.Click("拒绝提供"); err != nil {
 		t.Fatalf("点击拒绝提供失败：%v", err)
@@ -108,6 +109,7 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 	}
 
 	st.Open(req, 0, nil)
+	SyncElicitationState(st)
 	tester.Frame()
 	if err := tester.Click("取消"); err != nil {
 		t.Fatalf("点击取消失败：%v", err)
@@ -116,6 +118,7 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 	if len(gotAnswers) != 3 || gotAnswers[2].Action != mcp.ElicitCancel {
 		t.Fatalf("点击取消应回调 cancel，got=%+v", gotAnswers)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestPendingHooksBannerAndWorktreeIsolatedApproval(t *testing.T) {
@@ -167,12 +170,12 @@ func TestPendingHooksBannerAndWorktreeIsolatedApproval(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-			BuildPendingHooksBanner(c, p, st, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+			BuildPendingHooksBanner(p, st, host)
 		})
-		BuildPendingHooksDialog(c, p, st, host)
+		BuildPendingHooksDialog(p, st, host)
 	}, 840, 760)
 
 	// 1. 输入框上方横幅准确显示「该项目有 2 条待审核钩子」，点击「逐条审查」弹出审查框。
@@ -217,6 +220,7 @@ func TestPendingHooksBannerAndWorktreeIsolatedApproval(t *testing.T) {
 	if stB0 != hooks.TrustPending || stB1 != hooks.TrustPending {
 		t.Fatalf("工作树 B 必须独立保持待审核态，绝不共享工作树 A 信任：fp0=%q fp1=%q", stB0, stB1)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
@@ -250,9 +254,9 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 	runsState.Show("s1")
 	var copied string
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHookRunsModal(c, p, runsState, HookRunsHost{
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHookRunsModal(p, runsState, HookRunsHost{
 			Records:    records,
 			OnCopyText: func(text string) { copied = text },
 		})
@@ -282,6 +286,7 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 	if copied != "guard-cmd --token=[REDACTED] #519" {
 		t.Fatalf("复制内容应为脱敏命令，got=%q", copied)
 	}
+	assertCleanExtSignals(t, tester)
 
 	// 验证上下文记忆文件只读预览弹窗：展示路径、最后进入提示词时间、正文及外部打开回调。
 	memState := &stateext.MemoryPreviewState{}
@@ -294,9 +299,9 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 	}, "项目经验（learned.md）", "# 核心约定\n始终使用 GOWORK=off 执行测试。")
 
 	var openedPath string
-	memTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildMemoryFileModal(c, p, memState, MemoryModalHost{
+	memTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildMemoryFileModal(p, memState, MemoryModalHost{
 			OnOpenPath: func(path string) error {
 				openedPath = path
 				return nil
@@ -320,4 +325,5 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 	if openedPath != "/repo/.plume/memory/learned.md" {
 		t.Fatalf("点击在外部打开应回调目标路径，got=%q", openedPath)
 	}
+	assertCleanExtSignals(t, memTester)
 }

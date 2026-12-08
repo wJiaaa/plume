@@ -52,6 +52,7 @@ type Plugin struct {
 	hooks     []agent.Hook
 	mu        sync.RWMutex
 	host      stateplugins.HostContext
+	uiMounts  []*uiMount
 	live      map[string]sessionsdomain.SessionLiveInfo
 	seenIDs   []string
 	seenSet   map[string]struct{}
@@ -145,6 +146,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	if p.app != nil && p.app.RT.LetterLedger != nil {
 		p.app.RT.LetterLedger.SetOnChange(nil)
 	}
+	p.notifyUIMounts()
 	if host != nil {
 		host.RequestRepaint()
 	}
@@ -311,6 +313,7 @@ func (p *Plugin) ledger() *delivery.LetterLedger {
 }
 
 func (p *Plugin) requestRepaint() {
+	p.notifyUIMounts()
 	p.mu.RLock()
 	host := p.host
 	p.mu.RUnlock()

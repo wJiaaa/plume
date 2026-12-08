@@ -173,7 +173,7 @@ fi
 # ==============================================================================
 echo "==> [阶段 2/2] 并行执行双模块全量无头单元测试（-p ${TEST_P}，shell ${SHELL_SHARDS} 分片）与 Windows 交叉编译"
 
-test_flags=()
+test_flags=("-trimpath=false")
 if [ -n "${CI:-}" ] || [ "${PLUME_NO_CACHE:-0}" = "1" ]; then
 	test_flags+=("-count=1")
 fi

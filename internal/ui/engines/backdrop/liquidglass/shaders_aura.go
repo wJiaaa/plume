@@ -5,6 +5,7 @@ package liquidglass
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -83,7 +84,7 @@ var (
 )
 
 // DrawAmbientAura 在全屏画布绘制丝绸晨雾微光背景；GPU 走 AuraShader，无头软件渲染自动降级为柔和双色渐变与光晕圆。
-func DrawAmbientAura(painter *ui.Painter, r ui.Rect, focusX, focusY float32, lp Palette, accent ui.Color, reduced bool, vals *shader.Values) {
+func DrawAmbientAura(painter *ui.Painter, r ui.Rect, focusX, focusY float32, lp Palette, accent s.Color, reduced bool, vals *shader.Values) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
@@ -108,8 +109,8 @@ func DrawAmbientAura(painter *ui.Painter, r ui.Rect, focusX, focusY float32, lp 
 	}
 
 	// 软件渲染兜底：纯线性丝绸晨雾微阶渐变（绝不绘制硬边缘实心圆，保持通透洁净）
-	topTint := MixColor(ui.RGB(242, 246, 255), ui.RGB(22, 27, 40), lp.DarkMix)
-	midTint := MixColor(ui.RGB(249, 248, 254), ui.RGB(24, 24, 34), lp.DarkMix)
+	topTint := MixColor(s.RGB(242, 246, 255), s.RGB(22, 27, 40), lp.DarkMix)
+	midTint := MixColor(s.RGB(249, 248, 254), s.RGB(24, 24, 34), lp.DarkMix)
 	painter.FillGradient(r, ui.LinearGradient{
 		Angle: 145,
 		Stops: []ui.GradientStop{

@@ -8,6 +8,7 @@ import (
 
 	envview "plume/internal/app/state/environment"
 	envreg "plume/internal/app/state/environment/registry"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 )
 
@@ -240,18 +241,21 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	}
 	a.Overlays.ActivePluginRailPage = pageID
 	if pageID == "" {
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 		return
 	}
 	a.Settings.SettingsOpen = false
 	a.Overlays.CmdKOpen = false
 	a.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 }
 
 // LeavePluginRailPage 退出当前插件活动栏独立页并回到聊天视图。
 func (a *App) LeavePluginRailPage() {
 	if a != nil {
 		a.Overlays.ActivePluginRailPage = ""
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 	}
 }
 
@@ -335,14 +339,10 @@ func (a *App) HasPopoutModalOpen(paneID string) bool {
 	if a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == paneID {
 		return true
 	}
-	if a.Overlays.TargetPaneID == paneID && (a.Overlays.FullAccessConfirm || a.Overlays.RetryConfirm || a.Overlays.RevertConfirm != nil ||
+	return a.Overlays.TargetPaneID == paneID && (a.Overlays.FullAccessConfirm || a.Overlays.RetryConfirm || a.Overlays.RevertConfirm != nil ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
-		a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil) {
-		return true
-	}
-	return false
+		a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil)
 }
-
 func (a *App) closePopoutTransientPopovers() {
 	if a == nil {
 		return
@@ -352,8 +352,7 @@ func (a *App) closePopoutTransientPopovers() {
 			continue
 		}
 		if sw.Pane != nil {
-			sw.Pane.Composer.Ac.Open = false
-			sw.Pane.Composer.QuotePreviewID = ""
+			sw.Pane.Composer.Ac.Open, sw.Pane.Composer.QuotePreviewID = false, ""
 		}
 		sw.EnvCard.CloseTransient()
 		sw.EnvRuntime.CloseMenus()

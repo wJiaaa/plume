@@ -227,6 +227,7 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 	}
 	h2.app.Views[sStop.ID] = stopView
 	h2.app.CurrentID = sStop.ID
+	h2.notifyAll()
 	h2.tester.Frame()
 	if _, ok := h2.tester.Find(locales.ChatContinue()); !ok {
 		t.Fatal("末条无助手回复（last==nil）但带 LastStop 时，真渲染必须显示 ResumeRow 的继续按钮")

@@ -60,8 +60,10 @@ func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
 	h.app.Views[s.ID] = view
 	h.app.CurrentID = s.ID
 	h.app.ModelIdx = 0 // 选中带 ContextTokens=400_000 的模型 A
+	h.notifyAll()
 	h.tester.Frame()
 	h.app.Overlays.ContextMenuOpen = true
+	h.notifyAll()
 	h.tester.Frame()
 
 	m := locales.In("zh")
@@ -78,6 +80,7 @@ func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPersonalization
+	h.notifyAll()
 	h.tester.Frame()
 
 	m := locales.In("zh")
@@ -113,6 +116,7 @@ func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 
 	// 3. 保存全局自定义指令触发 2s「已保存」反馈。
 	st.InstructionsDraft = "始终用中文并附验证输出"
+	st.Notify()
 	h.tester.Frame()
 	if err := h.tester.Click(m.CommonSave()); err != nil {
 		t.Fatalf("点击保存全局指令失败: %v", err)
@@ -155,6 +159,7 @@ func TestPhase3VisualGeneralProjectLayerCards(t *testing.T) {
 	h.app.Prefs.SelectedProjectID = "proj-1"
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("等待项目配置层加载完成", func() bool {
 		return h.app.Settings.ProjectLayers.Loaded && len(h.app.Settings.ProjectLayers.Items) == 1
@@ -238,6 +243,8 @@ func TestPhase3VisualTranscriptDividersRecallAndQueue(t *testing.T) {
 
 	h.app.Views[s.ID] = view
 	h.app.CurrentID = s.ID
+	h.app.EnsurePanes().Primary.SessionID = s.ID
+	h.notifyAll()
 	h.tester.Frame()
 
 	if !h.tester.HasText(m.QueueSteerBadge()) || !h.tester.HasText(m.CompactRunning()) || !h.tester.HasText(m.ModelSwitchDivider("m1", "m2")) {
@@ -290,7 +297,7 @@ func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
 	if sw == nil {
 		t.Fatal("应创建独立会话窗实例")
 	}
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -324,6 +331,7 @@ func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
 	sw.EnsurePane().Composer.Input = "@compact"
 	h.app.PendingToasts = nil
 	sw.PendingToasts = nil
+	h.notifyAll()
 	swTester.Frame()
 	if err := swTester.Click(m.CommonSend()); err != nil {
 		t.Fatalf("无模型时独立窗 @compact 发送按钮应可点击，err=%v", err)
@@ -395,7 +403,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 	h.app.Views[s.ID] = view
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.Panels.SessionWindows[s.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -408,6 +416,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 	view.Messages = append(view.Messages, &state.ChatMessage{
 		Id: 4, Seq: 3, Mine: false, Text: "", Done: true, Failed: "upstream 503", CreatedAt: now,
 	})
+	h.notifyAll()
 	swTester.Frame()
 	if !swTester.HasText("upstream 503") {
 		t.Fatalf("独立窗末条失败回复（LastStop==nil）应渲染失败原因，got=%v", swTester.Texts())
@@ -422,6 +431,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 
 	sw.PendingToasts = nil
 	sw.EnsurePane().Composer.Input = "@Compact\u3000保留重点"
+	h.notifyAll()
 	swTester.Frame()
 	if err := swTester.Click(m.CommonSend()); err != nil {
 		t.Fatalf("无模型时独立窗 @Compact（大写+全角空格）发送按钮应可用：%v", err)
@@ -475,8 +485,10 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h.app.ModelIdx = 0
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
+	h.notifyAll()
 	h.tester.Frame()
 	h.app.Overlays.ContextMenuOpen = true
+	h.notifyAll()
 	h.tester.Frame()
 
 	m := locales.In("zh")
@@ -552,27 +564,27 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_rest.png"), h.tester.Image())
 
-		h.tester.Move(msgRect.X+msgRect.W/2, msgRect.Y+msgRect.H/2)
+		h.tester.MoveTo(ui.Point{X: msgRect.X + msgRect.W/2, Y: msgRect.Y + msgRect.H/2})
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_messages.png"), h.tester.Image())
 
-		h.tester.Move(memRect.X+memRect.W/2, memRect.Y+memRect.H/2)
+		h.tester.MoveTo(ui.Point{X: memRect.X + memRect.W/2, Y: memRect.Y + memRect.H/2})
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_rules.png"), h.tester.Image())
 
-		h.tester.Move(newInRect.X+newInRect.W/2, newInRect.Y+newInRect.H/2)
+		h.tester.MoveTo(ui.Point{X: newInRect.X + newInRect.W/2, Y: newInRect.Y + newInRect.H/2})
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_new_input.png"), h.tester.Image())
 
 		h.app.Prefs.Theme = string(mygo.ThemeLight)
 		h.tester.SetDark(false)
-		h.tester.Move(memRect.X+memRect.W/2, memRect.Y+memRect.H/2)
+		h.tester.MoveTo(ui.Point{X: memRect.X + memRect.W/2, Y: memRect.Y + memRect.H/2})
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_light_hover_rules.png"), h.tester.Image())
 
 		h.app.Prefs.Theme = string(mygo.ThemeDark)
 		h.tester.SetDark(true)
-		h.tester.Move(2, 2)
+		h.tester.MoveTo(ui.Point{X: 2, Y: 2})
 	}
 
 	// 验证极低用量（0.0%，119 / 1.0M）下 100.0% 完整展示不截断。
@@ -580,6 +592,7 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	view.CompactionRuns = nil
 	view.Messages[1].Usage = &llm.Usage{Input: 119, Output: 0, CacheRead: 0, Total: 119}
 	view.ContextEstimate = &session.ContextEstimate{Tools: 50, SystemPrompt: 30, Conventions: 25, Messages: 14}
+	h.notifyAll()
 	h.tester.Frame()
 	if !h.tester.HasText("100.0%") {
 		t.Fatalf("极低用量场景下剩余空间与本步新增输入应完整展示 100.0%%，不得截断：%v", h.tester.Texts())

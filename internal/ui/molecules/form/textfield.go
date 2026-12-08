@@ -2,6 +2,7 @@
 package form
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -15,7 +16,7 @@ type TextFieldSpec struct {
 	BoxKey      string
 	InputKey    string
 	ClearKey    string
-	Value       *string
+	Value       *ui.Signal[string]
 	Label       string
 	Placeholder string
 	ClearLabel  string
@@ -31,13 +32,15 @@ type TextFieldSpec struct {
 	Clearable   bool
 	AutoFocus   bool
 	Disabled    bool
-	Handle      *ui.Handle
+	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	OnChange    func(string)
+	OnSubmit    func()
 	OnTextKey   func(ui.TextKey) bool
 	OnClear     func()
 }
 
 // TextField 渲染统一视觉与交互契约的单行输入框，返回外框容器与内部输入元素。
-func TextField(c *ui.Context, p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
+func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightDefault
@@ -70,6 +73,10 @@ func TextField(c *ui.Context, p theme.Palette, spec TextFieldSpec) (box, input u
 	if label == "" {
 		label = spec.Placeholder
 	}
+	val := spec.Value
+	if val == nil {
+		val = ui.NewSignal("")
+	}
 
 	bg := p.Input
 	border := p.Line
@@ -80,62 +87,86 @@ func TextField(c *ui.Context, p theme.Palette, spec TextFieldSpec) (box, input u
 	if spec.Invalid {
 		border = p.Danger
 	}
-
-	box = ui.Row(c.Key(boxKey)).FillWidth().Height(h).Padding(0, padX).Gap(theme.Space6).
-		Radius(radius).Background(bg).AlignItems(ui.Center)
-	focused := spec.Handle != nil && spec.Handle.Focused(c)
 	bw := spec.BorderWidth
 	if bw <= 0 {
 		bw = 1
 	}
-	if !spec.Invalid && !spec.Disabled {
-		if focused && spec.FocusAccent {
-			border = p.Accent.Alpha(0.75)
+
+	boxAttrs := []s.Attr{
+		s.Width(s.Fill),
+		s.Height(h),
+		s.Padding(0, padX),
+		s.Gap(theme.Space6),
+		s.Radius(radius),
+		s.Background(bg),
+		s.BorderWidth(bw),
+		s.BorderColor(border),
+		s.Align(s.Center),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+	}
+	if spec.Disabled {
+		boxAttrs = append(boxAttrs, s.Opacity(0.50))
+	} else if !spec.Invalid {
+		boxAttrs = append(boxAttrs, s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))))
+		if spec.FocusAccent {
+			focusAttrs := []s.Attr{s.BorderColor(p.Accent.Alpha(0.75))}
 			if spec.BorderWidth <= 0 {
-				bw = 1.5
+				focusAttrs = append(focusAttrs, s.BorderWidth(1.5))
 			}
-		} else if focused || box.Hovered() {
-			border = p.InkFaint.Alpha(0.55)
+			boxAttrs = append(boxAttrs, s.FocusWithin(focusAttrs...))
+		} else {
+			boxAttrs = append(boxAttrs, s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))))
 		}
 	}
-	p.HoverWith(box.Border(bw, border), motion.FieldFocus())
-	if spec.Disabled {
-		box.Opacity(0.50)
-	}
+
+	box = ui.Row().Key(boxKey).Style(boxAttrs...)
 	box.Children(func() {
 		if spec.PrefixIcon != nil {
-			ui.Icon(c, spec.PrefixIcon).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
+			ui.Icon(spec.PrefixIcon).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
 		}
-		input = ui.TextInputBase(c.Key(spec.InputKey), spec.Value).
-			Label(label).Placeholder(spec.Placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(fontSize).TextColor(p.Ink).Disabled(spec.Disabled).Grow(1).MinWidth(0).
+		ti := ui.TextInputBase(val).Placeholder(spec.Placeholder)
+		if spec.OnTextKey != nil {
+			ti.OnTextKey(spec.OnTextKey)
+		}
+		if spec.OnSubmit != nil {
+			ti.OnSubmit(spec.OnSubmit)
+		}
+		if spec.OnChange != nil {
+			ti.OnChange(func() { spec.OnChange(val.Peek()) })
+		}
+		input = ti.Key(spec.InputKey).
+			Label(label).
+			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(fontSize), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			Disabled(spec.Disabled).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-		if spec.Handle != nil {
-			input.Bind(spec.Handle)
+		if spec.Ref != nil {
+			input.Ref(spec.Ref)
 		}
 		if spec.AutoFocus {
 			input.AutoFocus()
 		}
-		if spec.OnTextKey != nil {
-			input.OnTextKey(spec.OnTextKey)
-		}
-		if spec.Clearable && !spec.Disabled && spec.Value != nil && *spec.Value != "" {
-			action.IconButton(c, p, action.IconSpec{
-				Key:      clearKey,
-				Icon:     icons.Close,
-				Label:    clearLabel,
-				Size:     18,
-				IconSize: 11,
-				Radius:   p.RSM,
-				OnClick: func() {
-					*spec.Value = ""
-					if spec.OnClear != nil {
-						spec.OnClear()
-					}
-					if spec.Handle != nil {
-						spec.Handle.Focus(c)
-					}
-				},
+		if spec.Clearable && !spec.Disabled {
+			ui.Show(func() bool { return val.Get() != "" }, func() {
+				action.IconButton(p, action.IconSpec{
+					Key:      clearKey,
+					Icon:     icons.Close,
+					Label:    clearLabel,
+					Size:     18,
+					IconSize: 11,
+					Radius:   p.RSM,
+					OnClick: func() {
+						val.Set("")
+						if spec.OnChange != nil {
+							spec.OnChange("")
+						}
+						if spec.OnClear != nil {
+							spec.OnClear()
+						}
+						if input.Valid() {
+							input.Focus()
+						}
+					},
+				})
 			})
 		}
 	})

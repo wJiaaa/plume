@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -38,25 +39,25 @@ type FormattedOutput struct {
 const maxHighlightBytes = 16_000
 
 type syntaxPalette struct {
-	text    ui.Color
-	muted   ui.Color
-	faint   ui.Color
-	cmd     ui.Color
-	keyword ui.Color
-	str     ui.Color
-	num     ui.Color
-	prop    ui.Color
-	varCol  ui.Color
-	op      ui.Color
-	punc    ui.Color
-	cmt     ui.Color
-	ok      ui.Color
-	danger  ui.Color
-	accent  ui.Color
+	text    style.Color
+	muted   style.Color
+	faint   style.Color
+	cmd     style.Color
+	keyword style.Color
+	str     style.Color
+	num     style.Color
+	prop    style.Color
+	varCol  style.Color
+	op      style.Color
+	punc    style.Color
+	cmt     style.Color
+	ok      style.Color
+	danger  style.Color
+	accent  style.Color
 }
 
 func resolveSyntaxPalette(ct *editor.Theme, p theme.Palette) syntaxPalette {
-	colOf := func(kind editor.TokenKind, fallback ui.Color) ui.Color {
+	colOf := func(kind editor.TokenKind, fallback style.Color) style.Color {
 		if ct != nil && ct.Tokens[kind].Color.A > 0 {
 			return ct.Tokens[kind].Color
 		}
@@ -118,11 +119,11 @@ func isAllDigits(s string) bool {
 func TokenizeShell(cmd, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
 	sp := resolveSyntaxPalette(ct, p)
 	var out []ui.Span
-	emit := func(text string, col ui.Color) {
+	emit := func(text string, col style.Color) {
 		if text == "" {
 			return
 		}
-		out = append(out, ui.Span{Text: text, Font: fontFamily, Size: size, Color: col})
+		out = append(out, ui.Span{Text: text, Style: style.Of(style.Font(fontFamily), style.FontSize(size), style.TextColor(col))})
 	}
 	atCmdStart := true
 	n := len(cmd)
@@ -252,11 +253,11 @@ func PrettyJSON(raw []byte) (string, bool) {
 func TokenizeJSON(src, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
 	sp := resolveSyntaxPalette(ct, p)
 	var out []ui.Span
-	emit := func(text string, col ui.Color) {
+	emit := func(text string, col style.Color) {
 		if text == "" {
 			return
 		}
-		out = append(out, ui.Span{Text: text, Font: fontFamily, Size: size, Color: col})
+		out = append(out, ui.Span{Text: text, Style: style.Of(style.Font(fontFamily), style.FontSize(size), style.TextColor(col))})
 	}
 	n := len(src)
 	for i := 0; i < n; {

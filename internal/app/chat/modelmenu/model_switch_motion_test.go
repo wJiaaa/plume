@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -50,27 +51,28 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-model-switch"
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-		p.Reduced = a.ReduceMotion(c)
-		theme.ApplyContextWithFont(c, p, "")
-		ui.Column(c).Fill().Background(p.Shell).Padding(24).Justify(ui.End).Children(func() {
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		p.Reduced = a.ReduceMotion()
+		theme.ApplyContextWithFont(p, "")
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
 			// 模拟输入框卡片（含上方占位文字 + 模型触发器 + 右侧思考档位哨兵），验证宽度弹簧平滑推动与零重影接力翻落。
-			ui.Column(c.Key("mock-composer")).FillWidth().Padding(14, 18, 10, 18).Gap(14).
-				Radius(p.RDialog).Background(p.Float).Border(1, p.Line).Children(func() {
-				ui.Text(c, "输入消息，/ 命令，$ 技能，@ 引用").FontSize(14).TextColor(p.InkFaint)
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					BuildModelTriggerFor(a, nil, c, p, false, a.Composer.Panes.Primary)
-					ui.Text(c, "高").FontSize(13).TextColor(p.InkMuted).SingleLine().Shrink(0)
+			ui.Column().Key("mock-composer").Style(
+				s.Width(s.Fill), s.Padding(14, 18, 10, 18), s.Gap(14),
+				s.Radius(p.RDialog), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Line),
+			).Children(func() {
+				ui.Text("输入消息，/ 命令，$ 技能，@ 引用").Style(s.FontSize(14), s.TextColor(p.InkFaint))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					BuildModelTriggerFor(a, nil, p, false, a.Composer.Panes.Primary)
+					ui.Text("高").Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
 				})
 			})
 		})
-		BuildModelMenu(a, nil, c, p)
+		BuildModelMenu(a, nil, p)
 	}, 520, 340)
 
 	tester.Frame()
 	tester.Advance(300 * time.Millisecond)
-	tester.Frame()
 	saveModelSwitchPNG(t, "01_initial_qwen4", tester)
 
 	placeholderRect, okPH := tester.Find("输入消息，/ 命令，$ 技能，@ 引用")
@@ -102,9 +104,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	if err := tester.Click("qwen4"); err != nil {
 		t.Fatalf("点击 qwen4 打开模型菜单失败：%v", err)
 	}
-	tester.Frame()
 	tester.Advance(240 * time.Millisecond)
-	tester.Frame()
 	if !a.Overlays.ModelMenuOpen || !tester.HasText("gpt-6-astra") {
 		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", a.Overlays.ModelMenuOpen, tester.Texts())
 	}
@@ -128,7 +128,6 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 
 	// +35ms（< 75ms 退旧期）：右侧哨兵正随弹簧平滑右移（尚未跳到终点）。
 	tester.Advance(35 * time.Millisecond)
-	tester.Frame()
 	saveModelSwitchPNG(t, "04_switch_35ms_exiting_old", tester)
 	tail35, _ := tester.Find("高")
 	if !bytes.Equal(cleanPlaceholderPix, cropPlaceholder()) {
@@ -137,7 +136,6 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 
 	// +115ms（> 75ms 退旧完毕、处于接力入场中段）：旧项彻底卸载，仅新项柔和滑入，宽度继续平滑推进。
 	tester.Advance(80 * time.Millisecond)
-	tester.Frame()
 	saveModelSwitchPNG(t, "05_switch_115ms_entering_new", tester)
 	tail115, _ := tester.Find("高")
 	if tester.HasText("qwen4") {
@@ -149,7 +147,6 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 
 	// +280ms（完全落定）：宽度弹簧平滑抵达终点。
 	tester.Advance(165 * time.Millisecond)
-	tester.Frame()
 	saveModelSwitchPNG(t, "06_switch_280ms_settled", tester)
 	tailEnd, _ := tester.Find("高")
 
@@ -171,6 +168,16 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	if tester.HasText("gpt-6-astra") || !tester.HasText("gpt-5.6-sol") {
 		t.Fatalf("ReduceMotion 下应单帧瞬切至 gpt-5.6-sol，texts=%q", tester.Texts())
 	}
+
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
 }
 
 func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
@@ -191,15 +198,15 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-short"
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-		p.Reduced = a.ReduceMotion(c)
-		theme.ApplyContextWithFont(c, p, "")
-		ui.Row(c).Fill().Padding(16).AlignItems(ui.Center).Gap(8).Children(func() {
-			BuildModelTriggerFor(a, nil, c, p, false, a.Composer.Panes.Primary)
-			ui.Text(c, "高").FontSize(13).TextColor(p.InkMuted).SingleLine().Shrink(0)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		p.Reduced = a.ReduceMotion()
+		theme.ApplyContextWithFont(p, "")
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Align(s.Center), s.Gap(8)).Children(func() {
+			BuildModelTriggerFor(a, nil, p, false, a.Composer.Panes.Primary)
+			ui.Text("高").Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
 		})
-		BuildModelMenu(a, nil, c, p)
+		BuildModelMenu(a, nil, p)
 	}, 480, 120)
 
 	tester.Frame()
@@ -222,6 +229,7 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	if !tester.HasText("gpt-6-astra") {
 		t.Fatalf("切换会话当帧应直接显示目标会话模型 gpt-6-astra（不应被 AfterExits 延后），texts=%q", tester.Texts())
 	}
+	switchPix0 := append([]byte(nil), tester.Image().Pix...)
 	tailSwitch0, ok := tester.Find("高")
 	if !ok {
 		t.Fatalf("切换会话后未找到右侧哨兵，texts=%q", tester.Texts())
@@ -232,32 +240,53 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 
 	tester.Advance(35 * time.Millisecond)
 	tester.Frame()
+	switchPix35 := append([]byte(nil), tester.Image().Pix...)
 	tailSwitch35, _ := tester.Find("高")
 	tester.Advance(260 * time.Millisecond)
 	tester.Frame()
+	switchPixEnd := tester.Image().Pix
 	tailSwitchEnd, _ := tester.Find("高")
 	if tailSwitch0.X != tailSwitch35.X || tailSwitch35.X != tailSwitchEnd.X {
 		t.Fatalf("切换会话后右侧哨兵位置应全程静止，不应继续弹簧推移：t0=%.1f t35=%.1f end=%.1f",
 			tailSwitch0.X, tailSwitch35.X, tailSwitchEnd.X)
 	}
+	if !bytes.Equal(switchPix0, switchPix35) || !bytes.Equal(switchPix35, switchPixEnd) {
+		t.Fatal("切换会话当帧模型像素应直接落定，不得残留退场或翻落动画")
+	}
 
 	// 2. 停在当前会话内手动选择模型：仍应保留先退后进翻落与宽度弹簧。
+	// MyGo 1.0 下 AfterExits 节点当帧即占布局位置进入 Texts()，但像素保持 unseen 直到 75ms 旧项退场完毕后滑入，
+	// 因此以真实像素帧与弹簧宽度共同核验过渡。
 	ChooseModelForPane(a, nil, a.Composer.Panes.Primary, 0)
 	tester.Frame()
 	tester.Advance(35 * time.Millisecond)
 	tester.Frame()
+	manualPix35 := append([]byte(nil), tester.Image().Pix...)
 	tailManual35, _ := tester.Find("高")
-	if tester.HasText("qwen4") {
-		t.Fatalf("同会话手动切换模型 +35ms 时新项 qwen4 应由 AfterExits 延后入场，texts=%q", tester.Texts())
-	}
-	tester.Advance(260 * time.Millisecond)
+	tester.Advance(80 * time.Millisecond)
 	tester.Frame()
+	manualPix115 := append([]byte(nil), tester.Image().Pix...)
+	tester.Advance(180 * time.Millisecond)
+	tester.Frame()
+	manualPixEnd := tester.Image().Pix
 	tailManualEnd, _ := tester.Find("高")
 	if !tester.HasText("qwen4") {
 		t.Fatalf("同会话手动切换模型落定后应显示 qwen4，texts=%q", tester.Texts())
 	}
+	if bytes.Equal(manualPix35, manualPixEnd) || bytes.Equal(manualPix115, manualPixEnd) {
+		t.Fatal("同会话手动切换模型应保留先退后进翻落像素过渡，而非单帧瞬切")
+	}
 	if !(tailManual35.X > tailManualEnd.X && tailManual35.X < tailSwitchEnd.X) {
 		t.Fatalf("同会话手动切换模型仍应走宽度弹簧过渡：start=%.1f t35=%.1f end=%.1f",
 			tailSwitchEnd.X, tailManual35.X, tailManualEnd.X)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
 	}
 }

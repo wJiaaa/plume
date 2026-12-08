@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -119,16 +120,16 @@ func TestCachePrepareGIFAndRenderOverlay(t *testing.T) {
 	}
 
 	// 用 ui.NewTester 验证 Cover/Tile + Scanlines/Grid + Grain 完整渲染不 panic
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("stage")).Size(320, 200).Children(func() {
-			BuildBackdropOverlay(c, "bd-cover", srcScan, bmpScan, LayerSpec{
+	tester := ui.NewTester(func() {
+		ui.Box().Key("stage").Style(s.Width(320), s.Height(200)).Children(func() {
+			BuildBackdropOverlay("bd-cover", srcScan, bmpScan, LayerSpec{
 				Key:      "anim-1",
 				Fit:      FitCover,
 				Strength: 0.24,
 				Effect:   EffectScanlines,
 				Grain:    true,
 			}, 0.5)
-			BuildBackdropOverlay(c, "bd-tile", srcScan, bmpScan, LayerSpec{
+			BuildBackdropOverlay("bd-tile", srcScan, bmpScan, LayerSpec{
 				Key:      "anim-1",
 				Fit:      FitTile,
 				Strength: 0.38,
@@ -166,9 +167,9 @@ func TestTinyBitmapTileGuardPreventsMillionDraws(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare 1x1 png: %v", err)
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("stage")).Size(1280, 720).Children(func() {
-			BuildBackdropOverlay(c, "bd-tiny-tile", src, bmp, LayerSpec{
+	tester := ui.NewTester(func() {
+		ui.Box().Key("stage").Style(s.Width(1280), s.Height(720)).Children(func() {
+			BuildBackdropOverlay("bd-tiny-tile", src, bmp, LayerSpec{
 				Key:      "tiny-1x1",
 				Fit:      FitTile,
 				Strength: 0.3,

@@ -4,6 +4,7 @@ package display
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -31,7 +32,7 @@ type BadgeSpec struct {
 }
 
 // Badge 渲染语义状态标签或轻量徽章。
-func Badge(c *ui.Context, p theme.Palette, spec BadgeSpec) ui.Element {
+func Badge(p theme.Palette, spec BadgeSpec) ui.Element {
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = theme.FontLabel
@@ -48,27 +49,36 @@ func Badge(c *ui.Context, p theme.Palette, spec BadgeSpec) ui.Element {
 		}
 	}
 
-	var el ui.Element
-	if spec.Key != "" {
-		el = ui.Row(c.Key(spec.Key))
-	} else {
-		el = ui.Row(c)
+	attrs := []s.Attr{
+		s.NoShrink(true),
+		s.Padding(theme.Space2, theme.Space8),
+		s.Gap(theme.Space6),
+		s.Radius(p.RSM),
+		s.Background(bg),
+		s.Align(s.Center),
 	}
-	el.Shrink(0).Padding(theme.Space2, theme.Space8).Gap(theme.Space6).
-		Radius(p.RSM).Background(bg).AlignItems(ui.Center)
 	if spec.Outlined {
-		el.Border(1, p.LineSoft)
+		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(p.LineSoft))
 	}
-	el.Children(func() {
+	el := ui.Row()
+	if spec.Key != "" {
+		el.Key(spec.Key)
+	}
+	el.Style(attrs...).Children(func() {
 		if spec.Dot {
-			ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol), s.NoShrink(true))
 		}
-		ui.Text(c, spec.Text).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+		ui.Text(spec.Text).Style(
+			s.FontSize(fontSize),
+			s.FontWeight(theme.WeightMedium),
+			s.TextColor(fg),
+			s.SingleLine(true),
+		)
 	})
 	return el
 }
 
-func badgeColors(p theme.Palette, tone BadgeTone) (dot, bg, fg ui.Color) {
+func badgeColors(p theme.Palette, tone BadgeTone) (dot, bg, fg s.Color) {
 	switch tone {
 	case BadgeInfo:
 		return p.Accent, p.AccentDim, p.Accent
@@ -84,10 +94,17 @@ func badgeColors(p theme.Palette, tone BadgeTone) (dot, bg, fg ui.Color) {
 }
 
 // MarkNumber 渲染圆形强调色序号标（对齐 Electron MarkNumber：16px 实心强调色圆底 + 白字等宽数字）。
-func MarkNumber(c *ui.Context, p theme.Palette, n int) ui.Element {
-	return ui.Box(c).Height(16).MinWidth(16).Padding(0, 4).Radius(8).
-		Background(p.Accent).Center().Shrink(0).Children(func() {
-		ui.Text(c, strconv.Itoa(n)).FontSize(theme.FontMicro).FontWeight(theme.WeightSemibold).
-			FontFeatures("tnum").TextColor(p.OnAccent).SingleLine()
+func MarkNumber(p theme.Palette, n int) ui.Element {
+	return ui.Box().Style(
+		s.Height(16), s.MinWidth(16), s.Padding(0, 4), s.Radius(8),
+		s.Background(p.Accent), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		ui.Text(strconv.Itoa(n)).Style(
+			s.FontSize(theme.FontMicro),
+			s.FontWeight(theme.WeightSemibold),
+			s.FontFeatures("tnum"),
+			s.TextColor(p.OnAccent),
+			s.SingleLine(true),
+		)
 	})
 }

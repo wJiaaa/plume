@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -79,9 +80,9 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 		OnUpdateAllMarket:      func() {},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
 	}, 1160, 820)
 	tester.Frame()
 	tester.Frame()
@@ -96,9 +97,9 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 		return n
 	}
 
-	// 1. action.Button 输出 Label+Text 共 2 项：仅 1 张未安装卡片（Fresh Plugin）展示「安装」（count == 2）。
-	if got := countExact("安装"); got != 2 {
-		t.Fatalf("应仅有 1 张未安装卡片显示「安装」按钮（2 条节点文本），got=%d texts=%v", got, tester.Texts())
+	// 1. 仅 1 张未安装卡片（Fresh Plugin）展示「安装」按钮。
+	if got := countExact("安装"); got != 1 {
+		t.Fatalf("应仅有 1 张未安装卡片显示「安装」按钮，got=%d texts=%v", got, tester.Texts())
 	}
 	// 2. 2 张本地插件卡片应明确区分展示「本地版」，1 张开发路径卡片展示「开发版」。
 	if got := countExact("本地版"); got != 2 {
@@ -107,13 +108,13 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 	if got := countExact("开发版"); got != 1 {
 		t.Fatalf("1 张 PLUME_PLUGIN_PATHS 卡片应展示「开发版」，got=%d texts=%v", got, tester.Texts())
 	}
-	// 3. 仅线上已安装且最新的 vendor.marketok 展示静态「已安装」（1 条）+ 筛选条「已安装」（2 条）= 3 条。
-	if got := countExact("已安装"); got != 3 {
-		t.Fatalf("筛选条 + 1 张线上已安装卡片应共出现 3 条「已安装」文本，got=%d texts=%v", got, tester.Texts())
+	// 3. 仅线上已安装且最新的 vendor.marketok 展示静态「已安装」（1 条）+ 筛选条「已安装」（1 条）= 2 条。
+	if got := countExact("已安装"); got != 2 {
+		t.Fatalf("筛选条 + 1 张线上已安装卡片应共出现 2 条「已安装」文本，got=%d texts=%v", got, tester.Texts())
 	}
-	// 4. 仅市场生效的 vendor.marketonly 显示「更新」（2 条），被本地覆盖的 com.plumeai.codex 不得显示「更新」。
-	if got := countExact("更新"); got != 2 {
-		t.Fatalf("应仅有 1 张市场生效的过期卡片显示「更新」（2 条节点文本），got=%d texts=%v", got, tester.Texts())
+	// 4. 仅市场生效的 vendor.marketonly 显示「更新」（1 条），被本地覆盖的 com.plumeai.codex 不得显示「更新」。
+	if got := countExact("更新"); got != 1 {
+		t.Fatalf("应仅有 1 张市场生效的过期卡片显示「更新」，got=%d texts=%v", got, tester.Texts())
 	}
 	if _, ok := tester.Find("全部更新"); !ok {
 		t.Fatalf("存在市场生效过期条目时顶栏应展示「全部更新」，texts=%v", tester.Texts())
@@ -136,6 +137,7 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 
 	// 6. 点进本地优先于市场版的 com.plumeai.codex 详情页：抑制「更新到 v0.2.0」，仅提供「卸载本地版」。
 	hub.Market.CloseDetail()
+	SyncHubState(hub)
 	tester.Frame()
 	if err := tester.Click("Codex CLI"); err != nil {
 		t.Fatalf("点击 Codex CLI 卡片进入详情失败：%v", err)
@@ -154,6 +156,7 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 	// 7. 返回列表并删除未覆盖的市场过期条目，仅剩本地覆盖市场的 codex，顶栏「全部更新」必须隐藏。
 	hub.Market.CloseDetail()
 	delete(hub.Market.Catalog.Installed, "vendor.marketonly")
+	SyncHubState(hub)
 	tester.Frame()
 	if _, ok := tester.Find("全部更新"); ok {
 		t.Fatalf("唯一过期条目已被本地版覆盖时顶栏不应展示「全部更新」，texts=%v", tester.Texts())
@@ -188,9 +191,9 @@ func TestMarketCatalogReflectsPluginRuntimeStatesDisabledPendingAndFailed(t *tes
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
 	}, 1160, 820)
 	tester.Frame()
 	tester.Frame()

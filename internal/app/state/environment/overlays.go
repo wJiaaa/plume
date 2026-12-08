@@ -2,6 +2,7 @@
 package environment
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -19,50 +20,77 @@ const (
 )
 
 // BuildOverlays 在顶层 Overlay 中挂载当前已打开的环境卡片子菜单与默认分支确认弹窗，由主窗口全局浮层入口统一调用。
-func BuildOverlays(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
+func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
 	if st == nil {
 		return
 	}
-	if st.OpenInMenu {
-		buildOpenInPopover(c, p, m, st, host)
+	ui.Show(func() bool {
+		_ = st.Version()
+		return st.OpenInMenu
+	}, func() {
+		buildOpenInPopover(p, m, st, host)
+	})
+	ui.Show(func() bool {
+		_ = st.Version()
+		return st.BranchMenu
+	}, func() {
+		buildBranchPopover(p, m, st, host)
+	})
+	ui.Show(func() bool {
+		_ = st.Version()
+		return st.GitActionsMenu
+	}, func() {
+		buildGitActionsPopover(p, m, st, host)
+	})
+	type secAnchorKey struct {
+		open     bool
+		usePoint bool
 	}
-	if st.BranchMenu {
-		buildBranchPopover(c, p, m, st, host)
-	}
-	if st.GitActionsMenu {
-		buildGitActionsPopover(c, p, m, st, host)
-	}
-	if st.SectionsMenu {
-		buildSectionsPopover(c, p, m, st, host, sections)
-	}
-	if st.GitWork.ConfirmDefault != nil {
-		buildDefaultBranchConfirmDialog(c, p, m, st, host)
-	}
+	ui.DynamicOn(func() secAnchorKey {
+		_ = st.Version()
+		return secAnchorKey{open: st.SectionsMenu, usePoint: st.UsePointAnchor}
+	}, func(k secAnchorKey) {
+		if k.open {
+			buildSectionsPopover(p, m, st, host, sections)
+		}
+	})
+	ui.Show(func() bool {
+		_ = st.Version()
+		return st.GitWork.ConfirmDefault != nil
+	}, func() {
+		buildDefaultBranchConfirmDialog(p, m, st, host)
+	})
 }
 
-func buildOpenInPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildOpenInPopover(p theme.Palette, m locales.Messages, st *State, host Host) {
 	if len(host.OpenTargets) == 0 {
-		st.OpenInMenu = false
+		ui.Current().Post(func() {
+			st.OpenInMenu = false
+			st.Touch()
+		})
 		return
 	}
 	cur := selectOpenTarget(host.OpenTargets, host.SelectedOpenID)
 	menuW := overlay.PopoverWidthDefault
-	if r := st.OpenInAnchor.Bounds(c); r.W > 0 {
-		menuW = r.W
+	if st.OpenInAnchor.Valid() {
+		if r := st.OpenInAnchor.Bounds(); r.W > 0 {
+			menuW = r.W
+		}
 	}
 
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "env-openin-popover",
-		AnchorHandle: st.OpenInAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        menuW,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        m.EnvSectionOpenIn(),
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key:       "env-openin-popover",
+		Anchor:    st.OpenInAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     menuW,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     m.EnvSectionOpenIn(),
 		OnClose: func() {
 			st.OpenInMenu = false
+			st.Touch()
 		},
 		Body: func(ui.Element) {
 			for _, target := range host.OpenTargets {
@@ -70,6 +98,7 @@ func buildOpenInPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *
 				selected := t.ID == cur.ID
 				onPick := func() {
 					st.OpenInMenu = false
+					st.Touch()
 					if host.OnSelectOpenTarget != nil {
 						host.OnSelectOpenTarget(t.ID)
 					}
@@ -78,11 +107,11 @@ func buildOpenInPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *
 					}
 				}
 				if t.Icon != nil {
-					buildBitmapMenuItem(c, p, "env-openin-item-"+t.ID, t.Label, t.Icon, selected, onPick)
+					buildBitmapMenuItem(p, "env-openin-item-"+t.ID, t.Label, t.Icon, selected, onPick)
 					continue
 				}
 				iconSVG, _ := openTargetIcons(t)
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
+				overlay.MenuItem(p, overlay.MenuItemSpec{
 					Key:      "env-openin-item-" + t.ID,
 					Title:    t.Label,
 					Icon:     iconSVG,
@@ -95,11 +124,14 @@ func buildOpenInPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *
 	})
 }
 
-func buildSectionsPopover(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
+func buildSectionsPopover(p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
 	catalog := MenuCatalog(sections)
 	if len(catalog) == 0 {
-		st.SectionsMenu = false
-		st.UsePointAnchor = false
+		ui.Current().Post(func() {
+			st.SectionsMenu = false
+			st.UsePointAnchor = false
+			st.Touch()
+		})
 		return
 	}
 
@@ -115,61 +147,61 @@ func buildSectionsPopover(c *ui.Context, p theme.Palette, m locales.Messages, st
 		OnClose: func() {
 			st.SectionsMenu = false
 			st.UsePointAnchor = false
+			st.Touch()
 		},
 		Body: func(ui.Element) {
-			overlay.MenuSection(c, p, "env-sections-title", m.EnvSectionsTitle(), sectionsMenuHeaderPad)
-			for _, meta := range catalog {
-				secID := meta.ID
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:      "env-sec-toggle-" + string(secID),
-					Title:    meta.Label,
-					Selected: !host.Prefs.IsHidden(secID),
-					OnClick: func() {
-						// 若菜单原本锚定空态按钮，恢复分区会让空态按钮卸载；提前固化为坐标锚点确保可连续勾选。
-						if !st.UsePointAnchor {
-							if r := st.SectionsAnchor.Bounds(c); r.W > 0 || r.H > 0 {
-								st.UsePointAnchor = true
-								st.SectionsPoint = ui.Point{X: r.X, Y: r.Y + r.H + overlay.PopoverGap}
+			overlay.MenuSection(p, "env-sections-title", m.EnvSectionsTitle(), sectionsMenuHeaderPad)
+			ui.Dynamic(func() {
+				prefs := host.currentPrefs()
+				for _, meta := range catalog {
+					secID := meta.ID
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key:      "env-sec-toggle-" + string(secID),
+						Title:    meta.Label,
+						Selected: !prefs.IsHidden(secID),
+						OnClick: func() {
+							// 若菜单原本锚定空态按钮，恢复分区会让空态按钮卸载；提前固化为坐标锚点确保可连续勾选。
+							if !st.UsePointAnchor && st.SectionsAnchor.Valid() {
+								if r := st.SectionsAnchor.Bounds(); r.W > 0 || r.H > 0 {
+									st.UsePointAnchor = true
+									st.SectionsPoint = ui.Point{X: r.X, Y: r.Y + r.H + overlay.PopoverGap}
+									st.Touch()
+								}
 							}
-						}
-						if host.OnSavePrefs != nil {
-							host.OnSavePrefs(host.Prefs.ToggleHidden(secID))
-						}
-					},
-				})
-			}
+							if host.OnSavePrefs != nil {
+								host.OnSavePrefs(host.currentPrefs().ToggleHidden(secID))
+							}
+						},
+					})
+				}
+			})
 		},
 	}
 	if st.UsePointAnchor {
 		spec.FromPoint = true
 		spec.Point = st.SectionsPoint
 	} else {
-		spec.AnchorHandle = st.SectionsAnchor
+		spec.Anchor = st.SectionsAnchor
 	}
-	overlay.Popover(c, p, spec)
+	overlay.Popover(p, spec)
 }
 
-func buildBitmapMenuItem(c *ui.Context, p theme.Palette, key, title string, bmp *ui.Bitmap, selected bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).FillWidth().Height(overlay.PopoverMenuRowH).
-		Padding(0, theme.Space8).Radius(overlay.PopoverRowRadius(p)).
-		Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(title)
-
-	bg := ui.Transparent
-	if btn.Pressed() {
-		bg = p.Elevated
-	} else if btn.Hovered() {
-		bg = p.CardHover
-	}
-	p.Hover(btn.Background(bg))
+func buildBitmapMenuItem(p theme.Palette, key, title string, bmp *ui.Bitmap, selected bool, onClick func()) {
+	btn := ui.ButtonBase().Key(key).Style(
+		s.Width(s.Fill), s.Height(overlay.PopoverMenuRowH),
+		s.Padding(0, theme.Space8), s.Radius(overlay.PopoverRowRadius(p)),
+		s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
+		theme.HoverAttr(p.Animating),
+	).Role(ui.RoleMenuItem).Label(title)
 	btn.Children(func() {
-		ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Width(openInMenuIconSlotW).Shrink(0).Center().Children(func() {
-				ui.Image(c, bmp).Size(openInMenuBitmapSize, openInMenuBitmapSize).Fit(ui.Contain)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(openInMenuIconSlotW), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Image(bmp).Fit(ui.Contain).Style(s.Width(openInMenuBitmapSize), s.Height(openInMenuBitmapSize))
 			})
-			ui.Text(c, title).FontSize(theme.FontTitle).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(title).Style(s.FontSize(theme.FontTitle), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			if selected {
-				ui.Icon(c, icons.Check).Size(openInMenuCheckSize, openInMenuCheckSize).
-					TextColor(p.Accent).Shrink(0)
+				ui.Icon(icons.Check).Style(s.Width(openInMenuCheckSize), s.Height(openInMenuCheckSize), s.TextColor(p.Accent), s.NoShrink(true))
 			}
 		})
 	})

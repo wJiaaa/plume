@@ -20,14 +20,14 @@ type ElicitationState struct {
 	QueuedCount  int
 	Values       map[string]any
 	TextDrafts   map[string]string
-	FieldHandles map[string]*ui.Handle
+	FieldHandles map[string]*ui.Element
 	FocusField   string
 	Errors       map[string]string
 	TriedSubmit  bool
 	Submitting   bool
 	SubmitError  string
 	OnResolve    func(ans mcp.ElicitAnswer) error
-	Scroll       ui.ScrollState
+	Scroll       *ui.ScrollState
 
 	activeToken uint64
 	nextToken   uint64
@@ -46,11 +46,20 @@ func (s *ElicitationState) EnsureInit() {
 		s.TextDrafts = map[string]string{}
 	}
 	if s.FieldHandles == nil {
-		s.FieldHandles = map[string]*ui.Handle{}
+		s.FieldHandles = map[string]*ui.Element{}
 	}
 	if s.Errors == nil {
 		s.Errors = map[string]string{}
 	}
+	ensureScroll(&s.Scroll)
+}
+
+// ScrollState 返回表单卡的非空滚动状态（首次访问时惰性创建）。
+func (s *ElicitationState) ScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.Scroll)
 }
 
 // Open 激活一张新的 MCP Elicitation 表单卡，按字段 schema 预填默认值并重置校验错误（向后兼容旧签名）。
@@ -92,14 +101,14 @@ func (s *ElicitationState) activateEntry(entry queuedElicitation) {
 	s.QueuedCount = len(s.queue)
 	s.Values = make(map[string]any, len(cp.Request.Fields))
 	s.TextDrafts = make(map[string]string, len(cp.Request.Fields))
-	s.FieldHandles = make(map[string]*ui.Handle, len(cp.Request.Fields))
+	s.FieldHandles = make(map[string]*ui.Element, len(cp.Request.Fields))
 	s.Errors = map[string]string{}
 	s.TriedSubmit = false
 	s.Submitting = false
 	s.SubmitError = ""
 	s.OnResolve = entry.onResolve
 	s.FocusField = ""
-	s.Scroll.Y = 0
+	resetScroll(&s.Scroll)
 
 	for _, f := range cp.Request.Fields {
 		switch f.Type {
@@ -137,14 +146,14 @@ func (s *ElicitationState) clearActive() {
 	s.QueuedCount = 0
 	s.Values = map[string]any{}
 	s.TextDrafts = map[string]string{}
-	s.FieldHandles = map[string]*ui.Handle{}
+	s.FieldHandles = map[string]*ui.Element{}
 	s.FocusField = ""
 	s.Errors = map[string]string{}
 	s.TriedSubmit = false
 	s.Submitting = false
 	s.SubmitError = ""
 	s.OnResolve = nil
-	s.Scroll.Y = 0
+	resetScroll(&s.Scroll)
 }
 
 // FocusTagForField 返回指定字段名在 ui.FocusBind 中使用的稳定焦点标识。
@@ -152,12 +161,15 @@ func FocusTagForField(fieldName string) string {
 	return "elicit-field-" + fieldName
 }
 
-// HandleFor 返回指定字段名对应的持久 ui.Handle（不存在时惰性创建）。
-func (s *ElicitationState) HandleFor(fieldName string) *ui.Handle {
+// HandleFor 返回指定字段名对应的持久 ui.Element 引用槽位（不存在时惰性创建）。
+func (s *ElicitationState) HandleFor(fieldName string) *ui.Element {
+	if s == nil {
+		return &ui.Element{}
+	}
 	s.EnsureInit()
 	h, ok := s.FieldHandles[fieldName]
 	if !ok || h == nil {
-		h = &ui.Handle{}
+		h = &ui.Element{}
 		s.FieldHandles[fieldName] = h
 	}
 	return h

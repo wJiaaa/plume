@@ -89,7 +89,7 @@ func TestComposerCommandTriggerBoundariesAndMenuRanking(t *testing.T) {
 	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "audit.md", "---\ndescription: 执行 rev 复核\n---\nDescMatch\n")
 
 	h.tester.Frame()
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("/")
@@ -134,6 +134,7 @@ func TestComposerCommandTriggerBoundariesAndMenuRanking(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/")
 	h.tester.Frame()
@@ -166,7 +167,7 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 
 	// 1. Tab 仅补全填词（含条件空格），Escape 关闭菜单。
 	h.tester.Frame()
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("/rev")
@@ -184,6 +185,7 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/rev")
 	h.tester.Frame()
@@ -207,6 +209,7 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/rev")
 	h.tester.Frame()
@@ -220,6 +223,7 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/commit")
 	h.tester.Frame()
@@ -252,7 +256,7 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	m := locales.In("zh")
 
 	// 1. /clear 带参数：弹 warning Toast，保留输入且不切换会话。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("/clear extra")
@@ -277,6 +281,7 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
 	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "a.txt", TextBody: "abc"}}
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/cl")
 	h.tester.Frame()
@@ -305,6 +310,7 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/commands extra")
 	h.tester.Frame()
@@ -323,6 +329,7 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/commands")
 	h.tester.Frame()
@@ -497,7 +504,7 @@ func TestComposerBuiltinPopupPreservesTrailingArgs(t *testing.T) {
 	h.app.Composer.Input = "/commands 多余的话"
 	h.app.Composer.Ac.Open = true
 	h.app.Composer.Ac.Trigger = state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: 0, EndRune: len([]rune("/commands")), Query: "commands"}
-	chatcomposer.ApplyAutocompleteFromClick(&h.app.App, &h.app.chat.composer, nil, state.AcItem{Id: "cmd-commands", Kind: state.AcKindManage, Title: "/commands"})
+	chatcomposer.ApplyAutocompleteFromClick(&h.app.App, &h.app.chat.composer, state.AcItem{Id: "cmd-commands", Kind: state.AcKindManage, Title: "/commands"})
 	if h.app.Settings.SettingsOpen || h.app.Composer.Input != "/commands 多余的话" {
 		t.Fatalf("点击 /commands 应仅填词而不打开设置并保留输入：open=%v input=%q", h.app.Settings.SettingsOpen, h.app.Composer.Input)
 	}
@@ -536,6 +543,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/rev"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	if !h.app.Composer.Ac.Open || h.app.Composer.Ac.Trigger.Query != "rev" {
 		t.Fatalf("光标在 /rev| foo 时应打开补全菜单：open=%v trig=%+v", h.app.Composer.Ac.Open, h.app.Composer.Ac.Trigger)
@@ -555,6 +563,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/rev"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	if !h.app.Composer.Ac.Open || !h.tester.HasText("/review") {
 		t.Fatalf("光标在 /rev| bar 时应列出 /review：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
@@ -576,6 +585,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/cl"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click("/clear"); err != nil {
 		t.Fatalf("点击 /clear 失败：%v", err)
@@ -589,6 +599,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/co"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click("/commands"); err != nil {
 		t.Fatalf("点击 /commands 失败：%v", err)
@@ -603,6 +614,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/co"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
@@ -615,6 +627,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 		t.Fatalf("补全为 /commands 后再按 Enter 应打开命令设置：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.app.Settings.SettingsOpen = false
+	h.notifyAll()
 	h.settle()
 
 	// 打全 /clear（浮层打开、无尾随空格）按 Enter 直接执行。
@@ -622,6 +635,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/clear"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	if !h.app.Composer.Ac.Open {
 		t.Fatal("输入打全的 /clear 仍应打开菜单")
@@ -637,6 +651,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/rev"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("等待 /clear 后重新扫描命令", func() bool { return !h.app.Composer.Ac.ExtCacheLoading && len(h.app.Composer.Ac.Commands) == 1 })
 	h.tester.Frame()
@@ -703,6 +718,7 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/zzzznotfound"))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	if h.app.Composer.Ac.Open {
 		t.Fatalf("扫盘中无匹配命令时不应闪现空弹层：items=%+v", h.app.Composer.Ac.Items)
@@ -715,6 +731,7 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Ac.PendingCursor = len([]rune("/review "))
 	h.app.Composer.PendingFocus = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("粘贴 /review 后自动加载扩展清单", func() bool {
 		return !h.app.Composer.Ac.ExtCacheLoading && !h.app.Composer.Ac.ExtCacheAt.IsZero()
@@ -1012,7 +1029,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
 	h.applyUntil("加载 sB", func() bool { return h.app.Views[sB.ID] != nil && !h.app.Views[sB.ID].Loading })
 	sw := h.app.Panels.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.Frame()
 
 	// 1. 无模型时 /commands 与 /clear 均免模型校验放行，带参拒收并弹 Toast 保留输入。

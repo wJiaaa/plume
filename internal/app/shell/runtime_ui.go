@@ -28,6 +28,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
@@ -71,25 +72,24 @@ func (a *app) hasAnyOverlayOpen() bool {
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。
 func (a *app) onMainWindowFocused() {
-	a.Composer.Ac.ExtCacheAt = time.Time{}
-	a.Composer.Ac.CachedItemsValid = false
+	a.Composer.Ac.ExtCacheAt, a.Composer.Ac.CachedItemsValid = time.Time{}, false
 	for _, cp := range [2]*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
 		if cp != nil {
-			cp.Composer.Ac.ExtCacheAt = time.Time{}
-			cp.Composer.Ac.CachedItemsValid = false
+			cp.Composer.Ac.ExtCacheAt, cp.Composer.Ac.CachedItemsValid = time.Time{}, false
 		}
 	}
 	if cwd := a.CurrentSessionCWD(); cwd != "" {
 		sidebarproj.RefreshProjectConfigFor(&a.App, &a.sidebar.projects, cwd)
 	}
-	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecCommands {
-		setdialog.RefreshSettingsCommands(&a.App, true)
-	}
-	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecGeneral {
-		a.Settings.ProjectLayers.Loaded = false
-	}
-	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization {
-		setdialog.RefreshSettingsPersonalization(&a.App)
+	if a.Settings.SettingsOpen {
+		switch a.Settings.SettingsSection {
+		case state.SecCommands:
+			setdialog.RefreshSettingsCommands(&a.App, true)
+		case state.SecGeneral:
+			a.Settings.ProjectLayers.Loaded = false
+		case state.SecPersonalization:
+			setdialog.RefreshSettingsPersonalization(&a.App)
+		}
 	}
 	for _, tab := range a.Panels.PanelTabs {
 		if tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil {
@@ -127,18 +127,31 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 	}
 	setproviders.RebuildModels(&a.App, &a.settings.providers)
 	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App, &a.chat.modelmenu)
+	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings, kit.DomainChat)
+}
+
+func currentUIContext() (c *ui.Context) {
+	defer func() {
+		if recover() != nil {
+			c = nil
+		}
+	}()
+	return ui.Current()
 }
 
 // resolvedDarkTarget 返回本帧目标明暗：显式固定为浅色/深色时当帧零等待生效（不等 macOS AppKit 异步 KVO 回调），
-// 跟随系统时读取原生窗口主题 c.Theme().Dark。
-func (a *app) resolvedDarkTarget(c *ui.Context) bool {
+// 跟随系统时读取原生窗口主题。
+func (a *app) resolvedDarkTarget() bool {
 	switch mygo.ThemeSource(a.Prefs.Theme) {
 	case mygo.ThemeDark:
 		return true
 	case mygo.ThemeLight:
 		return false
 	default:
-		return c.Theme().Dark
+		if c := currentUIContext(); c != nil {
+			return c.Theme().Dark
+		}
+		return false
 	}
 }
 
@@ -149,6 +162,7 @@ func (a *app) setThemeSource(source mygo.ThemeSource) {
 		a.Host.ApplyThemeSource(source)
 	}
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 	deskwin.NotifyPopoutWindows(&a.App)
 }
 
@@ -163,6 +177,7 @@ func (a *app) setWindowVibrancy(on bool) {
 	if a.Host.SetVibrancy != nil {
 		a.Host.SetVibrancy(on)
 	}
+	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 }
 
 // setFontSmoothingPreference 切换 macOS 字体平滑偏好、同步应用域 NSUserDefaults 并提示重启生效。
@@ -179,6 +194,7 @@ func (a *app) setFontSmoothingPreference(on bool, restartToast string) {
 	if restartToast != "" {
 		a.PushToast(ui.Toast{Title: restartToast})
 	}
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // validateSafeExternalURL 严格校验外链协议，仅放行具备有效 Host 的 http:// 与 https://，拦截 file://、smb://、UNC 与脚本协议。
@@ -194,8 +210,7 @@ func validateSafeExternalURL(rawURL string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid external url: %w", err)
 	}
-	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	if scheme != "http" && scheme != "https" {
+	if scheme := strings.ToLower(strings.TrimSpace(u.Scheme)); scheme != "http" && scheme != "https" {
 		return "", fmt.Errorf("blocked unsafe url scheme %q: only http/https allowed", u.Scheme)
 	}
 	if strings.TrimSpace(u.Host) == "" {
@@ -203,8 +218,6 @@ func validateSafeExternalURL(rawURL string) (string, error) {
 	}
 	return trimmed, nil
 }
-
-// defaultOpenExternalURL 是外链路由的安全兜底实现，放行前强制校验 http/https。
 func (a *app) defaultOpenExternalURL(rawURL, _ string, _ bool) error {
 	cleanURL, err := validateSafeExternalURL(rawURL)
 	if err != nil {
@@ -218,15 +231,9 @@ func (a *app) defaultOpenExternalURL(rawURL, _ string, _ bool) error {
 	}
 	return nil
 }
-
-// hasAnyWindowFocused 线程安全判断主窗口或任意独立会话窗/面板弹出窗是否正处于前台焦点。
 func (a *app) hasAnyWindowFocused() bool {
-	if a.Host.IsWindowFocused != nil && a.Host.IsWindowFocused() {
-		return true
-	}
-	return a.HasFocusedPopoutAtomic()
+	return (a.Host.IsWindowFocused != nil && a.Host.IsWindowFocused()) || a.HasFocusedPopoutAtomic()
 }
-
 func mergeComposerDraftText(existing, incoming string, appendMode bool) string {
 	if incoming == "" {
 		return existing
@@ -248,25 +255,26 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 	}
 	shouldSetText := !(text == "" && (appendMode || len(attachPaths) > 0))
 	applyText := func(dst *pane.ComposerDraftState) {
-		if !shouldSetText {
-			return
+		if shouldSetText {
+			next := mergeComposerDraftText(dst.Input, text, appendMode)
+			dst.Input, dst.PendingDraft, dst.PendingDraftSet = next, next, true
 		}
-		next := mergeComposerDraftText(dst.Input, text, appendMode)
-		dst.Input = next
-		dst.PendingDraft = next
-		dst.PendingDraftSet = true
 	}
-
+	notifyComposer := func() {
+		if a.RT != nil && a.RT.HasDispatch() {
+			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar) })
+		} else {
+			a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+		}
+	}
 	if sid != "" && a.Panels.SessionWindows != nil {
 		if sw := a.Panels.SessionWindows[sid]; sw != nil && !sw.Closing {
 			cp := sw.EnsurePane()
 			applyText(&cp.Composer.ComposerDraftState)
-			cp.Composer.PendingFocus = true
-			cp.Composer.PendingFocusEnd = true
+			cp.Composer.PendingFocus, cp.Composer.PendingFocusEnd, sw.InputDirty = true, true, true
 			if len(attachPaths) > 0 {
 				a.sessions.AttachFilePathsFor(cp, attachPaths)
 			}
-			sw.InputDirty = true
 			deskwin.SyncSessionWindowDraftByID(&a.App, sid)
 			if sw.Win != nil {
 				sw.Win.Focus()
@@ -275,7 +283,6 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 			return
 		}
 	}
-
 	var targetPane *state.ChatPane
 	for _, vp := range a.VisiblePanes() {
 		if vp != nil && strings.TrimSpace(vp.SessionID) == sid {
@@ -294,8 +301,7 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 			dst = &a.Composer.ComposerDraftState
 		}
 		applyText(dst)
-		dst.PendingFocus = true
-		dst.PendingFocusEnd = true
+		dst.PendingFocus, dst.PendingFocusEnd = true, true
 		if len(attachPaths) > 0 {
 			a.sessions.AttachFilePathsFor(targetPane, attachPaths)
 		}
@@ -306,20 +312,12 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 			if a.Drafts == nil {
 				a.Drafts = map[string]state.SessionDraft{}
 			}
-			snap := state.SessionDraft{
-				Text:        dst.Input,
-				Attachments: append([]state.PendingAttachment(nil), dst.Attachments...),
-				Quotes:      append([]state.DraftQuote(nil), dst.Quotes...),
-			}
-			a.Drafts[sid] = snap
-			a.SessionUIEntryFor(sid).Draft = snap
+			snap := state.SessionDraft{Text: dst.Input, Attachments: append([]state.PendingAttachment(nil), dst.Attachments...), Quotes: append([]state.DraftQuote(nil), dst.Quotes...)}
+			a.Drafts[sid], a.SessionUIEntryFor(sid).Draft = snap, snap
 		}
-		if a.RT != nil && a.RT.HasDispatch() {
-			a.RT.Dispatch(func() {})
-		}
+		notifyComposer()
 		return
 	}
-
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
@@ -335,19 +333,39 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 		}
 		d.Attachments = append(d.Attachments, att)
 	}
-	a.Drafts[sid] = d
-	a.SessionUIEntryFor(sid).Draft = d
-	if a.RT != nil && a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
-	}
+	a.Drafts[sid], a.SessionUIEntryFor(sid).Draft = d, d
+	notifyComposer()
 }
 
-func (a *app) renderBackdropLayer(c *ui.Context, p theme.Palette, scope string) {
+func (a *app) renderBackdropLayer(p theme.Palette, scope string) {
 	if a.buildBackdropLayer != nil {
-		a.buildBackdropLayer(c, p, scope)
+		a.buildBackdropLayer(p, scope)
 	}
 }
-
+func (a *app) resolveActiveRailPage(m locales.Messages) stateplugins.RailPageContributor {
+	if a.AgentRuntime.SidebarNav.IsExtensions() {
+		a.Overlays.ActivePluginRailPage = ""
+		return nil
+	}
+	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Plugins != nil {
+		if rc := a.RT.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, m); rc != nil {
+			return rc
+		}
+	}
+	a.Overlays.ActivePluginRailPage = ""
+	return nil
+}
+func (a *app) watchDomains(domains ...kit.UIDomain) {
+	for _, d := range domains {
+		_ = a.Signals.Watch(d)
+	}
+}
+func boolToFloat32(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
+}
 func (a *app) openURL(rawURL, sessionID string, forceExternal bool) error {
 	return shellbuiltin.OpenURL(&a.App, rawURL, sessionID, forceExternal, a.defaultOpenExternalURL)
 }
@@ -355,10 +373,7 @@ func (a *app) openURL(rawURL, sessionID string, forceExternal bool) error {
 func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
 	a.screenHost = screenhost.New(screenhost.Config{
-		DataDir:      dataDir,
-		LifeCtx:      func() context.Context { return a.RT.LifeCtx },
-		PostUI:       a.RT.PostUI,
-		ReduceMotion: a.ReduceMotion,
+		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, ReduceMotion: a.ReduceMotion,
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
 			return mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, mime, data)
 		},
@@ -367,19 +382,15 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 			if err != nil {
 				return "", nil, err
 			}
-			info, err := os.Stat(absPath)
-			if err != nil {
+			if info, err := os.Stat(absPath); err != nil {
 				return "", nil, err
-			}
-			if info.Size() > sessionops.MaxPluginMediaBytes {
+			} else if info.Size() > sessionops.MaxPluginMediaBytes {
 				return "", nil, errors.New("media object exceeds 16 MiB limit")
 			}
 			raw, err := os.ReadFile(absPath)
 			return mimeType, raw, err
 		},
-		WriteClipboardText:  a.Host.WriteClipboardText,
-		WriteClipboardImage: a.Host.WriteClipboardImage,
-		OnShortcutTriggered: pluginRT.SendShortcutTriggered,
+		WriteClipboardText: a.Host.WriteClipboardText, WriteClipboardImage: a.Host.WriteClipboardImage, OnShortcutTriggered: pluginRT.SendShortcutTriggered,
 	})
 	if a.Overlays.OnboardingOpen {
 		a.screenHost.SetShortcutsSuspended(true)

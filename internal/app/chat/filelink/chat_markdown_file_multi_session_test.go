@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -19,7 +17,7 @@ func waitResolveFileRefFor(t *testing.T, a *state.App, cwd, sessionID, raw strin
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		ref := ResolveWorkspaceFileRefFor(a, cwd, sessionID, raw, ui.Services{})
+		ref := ResolveWorkspaceFileRefFor(a, cwd, sessionID, raw, nil)
 		if ref.Ok {
 			return ref
 		}
@@ -82,8 +80,8 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 
 	// 同帧交替查询两会话 50 轮，缓存槽位必须稳定为 2 且零驱逐。
 	for i := 0; i < 50; i++ {
-		aHit := ResolveWorkspaceFileRefFor(app, dirA, "sess-A", "shared.go:10", ui.Services{})
-		bHit := ResolveWorkspaceFileRefFor(app, dirB, "sess-B", "shared.go:20", ui.Services{})
+		aHit := ResolveWorkspaceFileRefFor(app, dirA, "sess-A", "shared.go:10", nil)
+		bHit := ResolveWorkspaceFileRefFor(app, dirB, "sess-B", "shared.go:20", nil)
 		if !aHit.Ok || aHit.AbsPath != fileA || aHit.Line != 10 {
 			t.Fatalf("第 %d 轮 sess-A 命中串位：%+v", i, aHit)
 		}

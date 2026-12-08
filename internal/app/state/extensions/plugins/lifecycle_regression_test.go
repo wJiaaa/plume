@@ -5,8 +5,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -32,7 +30,7 @@ func (s *cleanupOverlayStub) PanelSpecs(locales.Messages) []PluginPanelSpec {
 	}
 	return []PluginPanelSpec{{Kind: "stub-panel", Title: "Stub"}}
 }
-func (s *cleanupOverlayStub) BuildPanelBody(*ui.Context, theme.Palette, locales.Messages, PanelBodyReq) {
+func (s *cleanupOverlayStub) BuildPanelBody(theme.Palette, locales.Messages, PanelBodyReq) {
 }
 func (s *cleanupOverlayStub) CleanupPanelTab(tabID int, kind string) {
 	if kind != "stub-panel" {
@@ -40,9 +38,9 @@ func (s *cleanupOverlayStub) CleanupPanelTab(tabID int, kind string) {
 	}
 	s.cleanedTabs = append(s.cleanedTabs, tabID)
 }
-func (s *cleanupOverlayStub) PanelConsumesEscape(*ui.Context, int, string) bool { return false }
-func (s *cleanupOverlayStub) HasSettingsOverlay() bool                          { return false }
-func (s *cleanupOverlayStub) BuildSettingsOverlays(*ui.Context, theme.Palette, locales.Messages) {
+func (s *cleanupOverlayStub) PanelConsumesEscape(int, string) bool { return false }
+func (s *cleanupOverlayStub) HasSettingsOverlay() bool             { return false }
+func (s *cleanupOverlayStub) BuildSettingsOverlays(theme.Palette, locales.Messages) {
 }
 func (s *cleanupOverlayStub) ResetSettingsOverlays() { s.overlayReset++ }
 

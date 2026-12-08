@@ -36,14 +36,12 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 
 	// 1. 切换到深色后，在不同时间采样，确认首帧迅速响应并按 Oklab 单调柔和变暗，190ms 内干脆落定。
 	h.tester.SetDark(true)
-	h.tester.Advance(32 * time.Millisecond)
-	h.tester.Frame()
+	h.tester.Advance(16 * time.Millisecond)
 	mid1Img := h.tester.Image()
 	mid1Chat := mid1Img.RGBAAt(chatX, chatY)
 	mid1Side := mid1Img.RGBAAt(sideX, sideY)
 
-	h.tester.Advance(55 * time.Millisecond)
-	h.tester.Frame()
+	h.tester.Advance(39 * time.Millisecond)
 	mid2Img := h.tester.Image()
 	mid2Chat := mid2Img.RGBAAt(chatX, chatY)
 	mid2Side := mid2Img.RGBAAt(sideX, sideY)
@@ -60,8 +58,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 
 	// 2. 过渡中途反向切回浅色：应从当前中间亮度顺滑回升，不得先瞬跳深色或瞬跳纯白。
 	h.tester.SetDark(false)
-	h.tester.Advance(45 * time.Millisecond)
-	h.tester.Frame()
+	h.tester.Advance(29 * time.Millisecond)
 	revMid := h.tester.Image().RGBAAt(chatX, chatY)
 	lRevMid := pixelLuma(revMid)
 	if !(lRevMid > lMid2+8 && lRevMid < lStart-4) {
@@ -78,10 +75,10 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步迅速变暗，无滞后撕裂，且 240ms 内精准落定。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
+	h.notifyAll()
 	h.settle()
 	h.tester.SetDark(true)
-	h.tester.Advance(50 * time.Millisecond)
-	h.tester.Frame()
+	h.tester.Advance(34 * time.Millisecond)
 	midSetImg := h.tester.Image()
 	headerPx := midSetImg.RGBAAt(620, 81)
 	// 取「浅色/深色主题」设置卡片内配色预设行留白，避免采到上方主题缩略图里的固定白/黑示意块。
@@ -176,8 +173,7 @@ func TestRailSkinStudioModalAndThemeTransition(t *testing.T) {
 	if h.app.Prefs.Theme != string(mygo.ThemeDark) {
 		t.Fatalf("浅色下在换肤工坊点击「深色」应切为深色，实际 %q", h.app.Prefs.Theme)
 	}
-	h.tester.Advance(48 * time.Millisecond)
-	h.tester.Frame()
+	h.tester.Advance(32 * time.Millisecond)
 	midLuma := pixelLuma(h.tester.Image().RGBAAt(sampleX, sampleY))
 	if !(midLuma < float64(lightPal.Shell.R)-25 && midLuma > float64(darkPal.Shell.R)+10) {
 		t.Fatalf("点击「深色」后应迅速响应并平滑过渡，48ms 亮度=%.1f", midLuma)

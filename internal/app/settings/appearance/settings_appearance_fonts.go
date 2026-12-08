@@ -3,13 +3,14 @@ package appearance
 
 import (
 	"fmt"
-	"plume/internal/app/state/kit"
 	"sort"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
@@ -38,8 +39,8 @@ var builtinCodeFontOptions = []codeFontOption{
 	{label: "Consolas", family: "Consolas", stack: `Consolas, ui-monospace, monospace`},
 }
 
-func collapseSpaces(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+func collapseSpaces(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 func localMonoFontStack(family string) string {
@@ -53,6 +54,9 @@ func (a *view) ensureMonoFontsProbed() {
 		return
 	}
 	st.ProbeStarted = true
+	if a.RT == nil {
+		return
+	}
 	update := a.RT.DispatchFn()
 	if update == nil {
 		// 无主线程派发回调（如无头单测）时不在后台协程直接写状态，避免与渲染帧竞态。
@@ -86,6 +90,7 @@ func (a *view) ensureMonoFontsProbed() {
 			a.Settings.AppearanceFonts.AllFamilies = all
 			a.Settings.AppearanceFonts.ExtraMono = extras
 			a.Settings.AppearanceFonts.Probed = true
+			a.Signals.Notify(kit.DomainSettings)
 		})
 	}()
 }
@@ -108,9 +113,9 @@ func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
 		}
 	}
 	for _, fam := range a.Settings.AppearanceFonts.ExtraMono {
-		s := localMonoFontStack(fam)
-		if collapseSpaces(s) == norm {
-			return codeFontOption{label: fam, family: fam, stack: s}, true
+		st := localMonoFontStack(fam)
+		if collapseSpaces(st) == norm {
+			return codeFontOption{label: fam, family: fam, stack: st}, true
 		}
 	}
 	return codeFontOption{}, false
@@ -129,49 +134,62 @@ func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFo
 	return out
 }
 
-func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages, darkMode bool) {
+func (a *view) buildUIFontRow(p theme.Palette, m locales.Messages, darkMode bool) {
 	st := &a.Settings.AppearanceFonts
-	saved := a.Prefs.UiFontStackFor(darkMode)
+	readSaved := func() string { return a.Prefs.UiFontStackFor(darkMode) }
 	if !st.UiFontEditing {
-		st.UiFontDraft = saved
+		st.UiFontDraft = readSaved()
 	}
-	kit.SettingsRow(c, m.SettingsAppearanceUIFontTitle(), "", p, func() {
-		ui.Box(c).Width(220).Children(func() {
-			prev := st.UiFontDraft
-			_, input := form.TextField(c, p, form.TextFieldSpec{
+	draftSig := ui.NewSignal(st.UiFontDraft)
+	ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+		if st.UiFontEditing {
+			return
+		}
+		saved := readSaved()
+		st.UiFontDraft = saved
+		if draftSig.Peek() != saved {
+			draftSig.Set(saved)
+		}
+	})
+
+	kit.SettingsRow(m.SettingsAppearanceUIFontTitle(), "", p, func() {
+		ui.Box().Style(s.Width(220)).Children(func() {
+			_, input := form.TextField(p, form.TextFieldSpec{
 				BoxKey:      "set-uifont-box",
 				InputKey:    "set-uifont",
-				Value:       &st.UiFontDraft,
+				Value:       draftSig,
 				Label:       m.SettingsAppearanceUIFontTitle(),
 				Placeholder: m.SettingsAppearanceUIFontPlaceholder(),
-				Handle:      &st.UiFontHandle,
+				Ref:         &st.UiFontHandle,
+				OnChange: func(v string) {
+					st.UiFontDraft = v
+					st.UiFontEditing = true
+					sanitized := state.SanitizeFontStack(v)
+					if darkMode {
+						a.Prefs.DarkUIFont = sanitized
+					} else {
+						a.Prefs.LightUIFont = sanitized
+					}
+					a.saveAndNotify()
+				},
 			})
-			focused := input.Focused()
-			if st.UiFontDraft != prev {
-				st.UiFontEditing = true
-				sanitized := state.SanitizeFontStack(st.UiFontDraft)
-				if darkMode {
-					a.Prefs.DarkUIFont = sanitized
-				} else {
-					a.Prefs.LightUIFont = sanitized
+			input.OnFocus(func(focused bool) {
+				if !focused && st.UiFontEditing {
+					st.UiFontEditing = false
+					saved := readSaved()
+					st.UiFontDraft = saved
+					if draftSig.Peek() != saved {
+						draftSig.Set(saved)
+					}
 				}
-				a.SavePreferences()
-				a.host.NotifyPopoutWindows()
-			}
-			if st.UiFontEditing && !focused {
-				st.UiFontEditing = false
-				st.UiFontDraft = a.Prefs.UiFontStackFor(darkMode)
-			}
+			})
 		})
 	})
 }
 
-func (a *view) buildCodeFontRows(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *view) buildCodeFontRows(p theme.Palette, m locales.Messages) {
 	a.ensureMonoFontsProbed()
 	st := &a.Settings.AppearanceFonts
-	savedRaw := a.Prefs.CodeFontRaw()
-	matchedOpt, matched := a.matchCodeFontOption(savedRaw)
-	showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
 
 	optionLabel := func(opt codeFontOption) string {
 		name := opt.label
@@ -184,24 +202,31 @@ func (a *view) buildCodeFontRows(c *ui.Context, p theme.Palette, m locales.Messa
 		return name
 	}
 
-	curLabel := m.SettingsCodeFontCustom()
-	if !showCustom && matched {
-		curLabel = optionLabel(matchedOpt)
-	}
-
-	options := a.codeFontMenuOptions(matchedOpt, matched)
-	kit.SettingsRow(c, m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), p, func() {
-		sel := form.Select(c, p, form.SelectSpec{
+	kit.SettingsRow(m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), p, func() {
+		sel := form.Select(p, form.SelectSpec{
 			Key:   "set-code-font",
 			Label: m.SettingsCodeFontTitle(),
-			Value: curLabel,
+			ValueFunc: func() string {
+				_ = a.appearanceRevision()
+				savedRaw := a.Prefs.CodeFontRaw()
+				matchedOpt, matched := a.matchCodeFontOption(savedRaw)
+				showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
+				if !showCustom && matched {
+					return optionLabel(matchedOpt)
+				}
+				return m.SettingsCodeFontCustom()
+			},
 			Width: 210,
 		})
 		sel.Menu(func(menu *ui.Menu) {
+			savedRaw := a.Prefs.CodeFontRaw()
+			matchedOpt, matched := a.matchCodeFontOption(savedRaw)
+			showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
+			options := a.codeFontMenuOptions(matchedOpt, matched)
 			for _, item := range options {
 				choice := item
 				checked := !showCustom && matched && choice.stack == matchedOpt.stack
-				if menu.Item(optionLabel(choice)).Checked(checked).Chosen() {
+				menu.Item(optionLabel(choice)).Checked(checked).OnClick(func() {
 					st.CodeCustomOpen = false
 					st.CodeFontEditing = false
 					if choice.useSystem {
@@ -209,47 +234,67 @@ func (a *view) buildCodeFontRows(c *ui.Context, p theme.Palette, m locales.Messa
 					} else {
 						a.Prefs.CodeFont = choice.stack
 					}
-					a.SavePreferences()
-					a.host.NotifyPopoutWindows()
-				}
+					a.saveAndNotify()
+				})
 			}
 			menu.Separator()
-			if menu.Item(m.SettingsCodeFontCustom()).Checked(showCustom).Chosen() {
+			menu.Item(m.SettingsCodeFontCustom()).Checked(showCustom).OnClick(func() {
 				st.CodeCustomOpen = true
-				st.CodeFontDraft = savedRaw
-			}
+				st.CodeFontDraft = a.Prefs.CodeFontRaw()
+				a.Signals.Notify(kit.DomainSettings)
+			})
 		})
 	})
 
-	if showCustom {
+	showCustomSig := watchAppearanceSignal(a, func() bool {
+		savedRaw := a.Prefs.CodeFontRaw()
+		_, matched := a.matchCodeFontOption(savedRaw)
+		return st.CodeCustomOpen || (savedRaw != "" && !matched)
+	})
+	ui.Show(showCustomSig, func() {
 		if !st.CodeFontEditing {
-			st.CodeFontDraft = savedRaw
+			st.CodeFontDraft = a.Prefs.CodeFontRaw()
 		}
-		kit.SettingsRow(c, m.SettingsCodeFontCustomStackTitle(), m.SettingsCodeFontCustomStackDetail(), p, func() {
-			ui.Box(c).Width(240).Children(func() {
-				prev := st.CodeFontDraft
-				_, input := form.TextField(c, p, form.TextFieldSpec{
+		draftSig := ui.NewSignal(st.CodeFontDraft)
+		ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+			if st.CodeFontEditing {
+				return
+			}
+			saved := a.Prefs.CodeFontRaw()
+			st.CodeFontDraft = saved
+			if draftSig.Peek() != saved {
+				draftSig.Set(saved)
+			}
+		})
+		kit.SettingsRow(m.SettingsCodeFontCustomStackTitle(), m.SettingsCodeFontCustomStackDetail(), p, func() {
+			ui.Box().Style(s.Width(240)).Children(func() {
+				_, input := form.TextField(p, form.TextFieldSpec{
 					BoxKey:      "set-codefont-custom-box",
 					InputKey:    "set-codefont-custom",
-					Value:       &st.CodeFontDraft,
+					Value:       draftSig,
 					Label:       m.SettingsCodeFontCustomStackTitle(),
 					Placeholder: `"Fira Code", ui-monospace, Menlo, monospace`,
-					Handle:      &st.CodeFontHandle,
+					Ref:         &st.CodeFontHandle,
+					OnChange: func(v string) {
+						st.CodeFontDraft = v
+						st.CodeFontEditing = true
+						st.CodeCustomOpen = true
+						a.Prefs.CodeFont = state.SanitizeFontStack(v)
+						a.saveAndNotify()
+					},
 				})
-				input.Font("monospace")
-				focused := input.Focused()
-				if st.CodeFontDraft != prev {
-					st.CodeFontEditing = true
-					st.CodeCustomOpen = true
-					a.Prefs.CodeFont = state.SanitizeFontStack(st.CodeFontDraft)
-					a.SavePreferences()
-					a.host.NotifyPopoutWindows()
-				}
-				if st.CodeFontEditing && !focused {
-					st.CodeFontEditing = false
-					st.CodeFontDraft = a.Prefs.CodeFontRaw()
-				}
+				input.Style(s.Font("monospace"))
+				input.OnFocus(func(focused bool) {
+					if !focused && st.CodeFontEditing {
+						st.CodeFontEditing = false
+						saved := a.Prefs.CodeFontRaw()
+						st.CodeFontDraft = saved
+						if draftSig.Peek() != saved {
+							draftSig.Set(saved)
+						}
+					}
+				})
 			})
 		})
-	}
+	})
 }

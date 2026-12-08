@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
@@ -12,7 +13,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (r *renderCtx) renderText(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderText(n *ResolvedNode) {
 	p := r.p
 	txt := propString(n.Props, "text", "value")
 	if txt == "" {
@@ -21,29 +22,32 @@ func (r *renderCtx) renderText(c *ui.Context, n *ResolvedNode) {
 	if txt == "" {
 		return
 	}
-	el := ui.Text(c.Key(r.nextKey("text")), txt).LineHeight(1.5).Selectable()
+	fontSize := theme.FontBody
 	switch propString(n.Props, "size") {
 	case "xs", "caption":
-		el.FontSize(theme.FontCaption)
+		fontSize = theme.FontCaption
 	case "sm", "small":
-		el.FontSize(theme.FontSmall)
+		fontSize = theme.FontSmall
 	case "lg":
-		el.FontSize(theme.FontH3)
-	default:
-		el.FontSize(theme.FontBody)
+		fontSize = theme.FontH3
+	}
+	attrs := []s.Attr{
+		s.FontSize(fontSize),
+		s.LineHeight(1.5),
+		s.TextColor(toneTextColor(p, propString(n.Props, "tone", "color"), propBool(n.Props, "muted"))),
 	}
 	if propBool(n.Props, "bold") {
-		el.FontWeight(theme.WeightSemibold)
+		attrs = append(attrs, s.FontWeight(theme.WeightSemibold))
 	} else if propBool(n.Props, "medium") {
-		el.FontWeight(theme.WeightMedium)
+		attrs = append(attrs, s.FontWeight(theme.WeightMedium))
 	}
 	if propBool(n.Props, "mono") {
-		el.Font("monospace")
+		attrs = append(attrs, s.Font("monospace"))
 	}
-	el.TextColor(toneTextColor(p, propString(n.Props, "tone", "color"), propBool(n.Props, "muted")))
+	ui.Text(txt).Key(r.nextKey("text")).Style(attrs...).Selectable()
 }
 
-func (r *renderCtx) renderHeading(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	p := r.p
 	txt := propString(n.Props, "text", "title")
 	if txt == "" {
@@ -62,11 +66,12 @@ func (r *renderCtx) renderHeading(c *ui.Context, n *ResolvedNode) {
 	default:
 		size = theme.FontH3
 	}
-	ui.Text(c.Key(r.nextKey("heading")), txt).FontSize(size).FontWeight(theme.WeightSemibold).
-		TextColor(p.Ink).LineHeight(1.35).Selectable()
+	ui.Text(txt).Key(r.nextKey("heading")).Style(
+		s.FontSize(size), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink), s.LineHeight(1.35),
+	).Selectable()
 }
 
-func (r *renderCtx) renderStat(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderStat(n *ResolvedNode) {
 	p := r.p
 	lbl := propString(n.Props, "label", "title")
 	val := propString(n.Props, "value")
@@ -74,19 +79,23 @@ func (r *renderCtx) renderStat(c *ui.Context, n *ResolvedNode) {
 	unit := propString(n.Props, "unit")
 	tone := propString(n.Props, "tone")
 
-	box := ui.Column(c.Key(r.nextKey("stat"))).FillWidth().Padding(theme.Space12, theme.Space12).Gap(theme.Space4).
-		Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft)
+	box := ui.Column().Key(r.nextKey("stat")).Style(
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space12), s.Gap(theme.Space4),
+		s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+	)
 	box.Children(func() {
 		if lbl != "" {
-			ui.Text(c, lbl).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine()
+			ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true))
 		}
-		ui.Row(c).AlignItems(ui.Baseline).Gap(theme.Space6).Wrap().Children(func() {
+		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 			displayVal := val
 			if unit != "" {
 				displayVal += " " + unit
 			}
-			ui.Text(c, displayVal).FontSize(theme.FontH1).FontWeight(theme.WeightSemibold).
-				FontFeatures("tnum").TextColor(p.Ink).Selectable()
+			ui.Text(displayVal).Style(
+				s.FontSize(theme.FontH1), s.FontWeight(theme.WeightSemibold),
+				s.FontFeatures("tnum"), s.TextColor(p.Ink),
+			).Selectable()
 			if delta != "" {
 				col := toneTextColor(p, tone, true)
 				if tone == "" {
@@ -96,14 +105,16 @@ func (r *renderCtx) renderStat(c *ui.Context, n *ResolvedNode) {
 						col = p.Danger
 					}
 				}
-				ui.Text(c, delta).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-					FontFeatures("tnum").TextColor(col)
+				ui.Text(delta).Style(
+					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+					s.FontFeatures("tnum"), s.TextColor(col),
+				)
 			}
 		})
 	})
 }
 
-func (r *renderCtx) renderBadge(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderBadge(n *ResolvedNode) {
 	txt := propString(n.Props, "label", "text", "value")
 	if txt == "" {
 		txt = n.Text
@@ -111,7 +122,7 @@ func (r *renderCtx) renderBadge(c *ui.Context, n *ResolvedNode) {
 	if txt == "" {
 		return
 	}
-	display.Badge(c, r.p, display.BadgeSpec{
+	display.Badge(r.p, display.BadgeSpec{
 		Key:  r.nextKey("badge"),
 		Text: txt,
 		Tone: parseBadgeTone(propString(n.Props, "tone", "variant")),
@@ -119,7 +130,7 @@ func (r *renderCtx) renderBadge(c *ui.Context, n *ResolvedNode) {
 	})
 }
 
-func (r *renderCtx) renderCallout(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	p := r.p
 	tone := strings.ToLower(propString(n.Props, "tone", "variant"))
 	title := propString(n.Props, "title")
@@ -136,26 +147,29 @@ func (r *renderCtx) renderCallout(c *ui.Context, n *ResolvedNode) {
 	case "danger", "error":
 		accent, ic = p.Danger, icons.CircleAlert
 	}
-	box := ui.Row(c.Key(r.nextKey("callout"))).FillWidth().Padding(theme.Space10, theme.Space12).Gap(theme.Space10).
-		AlignItems(ui.Start).Radius(p.RBtn).Background(accent.Alpha(theme.Lerp(0.08, 0.12, p.DarkMix))).
-		Border(1, accent.Alpha(theme.Lerp(0.22, 0.30, p.DarkMix)))
+	box := ui.Row().Key(r.nextKey("callout")).Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10),
+		s.Align(s.Start), s.Radius(p.RBtn),
+		s.Background(accent.Alpha(theme.Lerp(0.08, 0.12, p.DarkMix))),
+		s.BorderWidth(1), s.BorderColor(accent.Alpha(theme.Lerp(0.22, 0.30, p.DarkMix))),
+	)
 	box.Children(func() {
-		ui.Icon(c, ic).Size(15, 15).TextColor(accent).Margin(2, 0, 0, 0).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+		ui.Icon(ic).Style(s.Width(15), s.Height(15), s.TextColor(accent), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			if title != "" {
-				ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+				ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 			}
 			if body != "" {
-				ui.Text(c, body).FontSize(theme.FontSmall).LineHeight(1.45).TextColor(p.InkMuted).Selectable()
+				ui.Text(body).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.TextColor(p.InkMuted)).Selectable()
 			}
 			for _, ch := range n.Children {
-				r.renderNode(c, ch)
+				r.renderNode(ch)
 			}
 		})
 	})
 }
 
-func (r *renderCtx) renderProgress(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderProgress(n *ResolvedNode) {
 	p := r.p
 	lbl := propString(n.Props, "label", "title")
 	val := propFloat(n.Props, 0, "value")
@@ -174,21 +188,22 @@ func (r *renderCtx) renderProgress(c *ui.Context, n *ResolvedNode) {
 		fillCol = p.Danger
 	}
 	key := r.nextKey("progress")
-	ui.Column(c.Key(key)).FillWidth().Gap(theme.Space4).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			if lbl != "" {
-				ui.Text(c, lbl).FontSize(theme.FontSmall).TextColor(p.InkMuted)
+				ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted))
 			}
-			ui.Text(c, fmt.Sprintf("%d%%", int(ratio*100+0.5))).FontSize(theme.FontCaption).
-				FontFeatures("tnum").TextColor(p.InkMuted)
+			ui.Text(fmt.Sprintf("%d%%", int(ratio*100+0.5))).Style(
+				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkMuted),
+			)
 		})
-		ui.Box(c).FillWidth().Height(6).Radius(3).Background(p.Line).Clip().Children(func() {
-			ui.Box(c).Height(6).WidthPercent(ratio * 100).Radius(3).Background(fillCol)
+		ui.Box().Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(p.Line), s.Overflow(s.Clip)).Children(func() {
+			ui.Box().Style(s.Height(6), s.Width(s.Percent(ratio*100)), s.Radius(3), s.Background(fillCol))
 		})
 	})
 }
 
-func toneTextColor(p theme.Palette, tone string, muted bool) ui.Color {
+func toneTextColor(p theme.Palette, tone string, muted bool) s.Color {
 	switch strings.ToLower(tone) {
 	case "muted", "secondary":
 		return p.InkMuted

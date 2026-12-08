@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -19,6 +20,19 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanGitSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 type stubCommitModel struct {
 	mu      sync.Mutex
@@ -94,21 +108,20 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 
 	staged, unstaged := splitGitChanges(status.Changes)
 	v := &view{App: a, host: &Host{CreateTurnModel: func(state.ComposerModel) agent.Model { return model }}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildGitCommitDialog(c, 1, st, staged, unstaged, GitSyncPlan{Branch: "main"}, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildGitCommitDialog(1, st, staged, unstaged, GitSyncPlan{Branch: "main"}, p)
 	}, 640, 560)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
 
 	// 1. 切换提交说明语言下拉到 English，并确认留空提交说明时「提交」按钮可点击。
-	tester.Frame()
 	if err := tester.Click("跟随界面"); err != nil {
 		t.Fatalf("未渲染提交说明语言选择器：%v", err)
 	}
-	tester.Frame()
 	if err := tester.Click("English"); err != nil {
 		t.Fatalf("无法选择 English 语言项：%v", err)
 	}
-	tester.Frame()
 	if commitLangChoice(st.CommitLang) != commitLangEn {
 		t.Fatalf("语言偏好应更新为 en，got=%q", st.CommitLang)
 	}
@@ -151,6 +164,7 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	if strings.TrimSpace(string(out)) != "feat: add hello file" {
 		t.Fatalf("提交说明不符：got=%q", strings.TrimSpace(string(out)))
 	}
+	assertCleanGitSignals(t, tester)
 }
 
 func TestGitHeaderShowsRepoSwitcherForSiblingSubRepos(t *testing.T) {
@@ -192,17 +206,17 @@ func TestGitHeaderShowsRepoSwitcherForSiblingSubRepos(t *testing.T) {
 	tab := &state.PanelTab{Id: 1, Kind: state.PanelGit, Git: st}
 	v := &view{App: a, host: &Host{}}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildGitPane(c, tab, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildGitPane(tab, p)
 	}, 420, 560)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	// 顶栏应出现仓库切换条，点击展开后应能直接切到兄弟子仓 repo-b。
 	if err := tester.Click("repo-a"); err != nil {
 		t.Fatalf("多子仓场景顶部应展示仓库切换条：%v (texts=%v)", err, tester.Texts())
 	}
-	tester.Frame()
 	if !st.RepoMenuOpen {
 		t.Fatal("点击顶部仓库切换条应展开仓库切换弹层")
 	}
@@ -220,4 +234,5 @@ func TestGitHeaderShowsRepoSwitcherForSiblingSubRepos(t *testing.T) {
 			t.Fatal("等待切换子仓刷新超时")
 		}
 	}
+	assertCleanGitSignals(t, tester)
 }

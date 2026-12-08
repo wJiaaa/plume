@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 )
 
 // handoffPRToAgent 为「询问 Agent」或「让 Agent 审查」准备上下文目录并回填聊天草稿（绝不自动发送）。
-func (p *Plugin) handoffPRToAgent(c *ui.Context, m locales.Messages, pr forge.PRSummary, detail *forge.PRDetail, isReview bool) {
+func (p *Plugin) handoffPRToAgent(m locales.Messages, pr forge.PRSummary, detail *forge.PRDetail, isReview bool) {
 	if p == nil || p.app == nil {
 		return
 	}
@@ -51,7 +52,7 @@ func (p *Plugin) handoffPRToAgent(c *ui.Context, m locales.Messages, pr forge.PR
 		}
 
 		p.dispatchUI(func() {
-			p.applyHandoffDraftOnUI(c, m, matchedProj.ID, matched, addition)
+			p.applyHandoffDraftOnUI(m, matchedProj.ID, matched, addition)
 		})
 	}
 
@@ -62,7 +63,7 @@ func (p *Plugin) handoffPRToAgent(c *ui.Context, m locales.Messages, pr forge.PR
 	prepare()
 }
 
-func (p *Plugin) applyHandoffDraftOnUI(c *ui.Context, m locales.Messages, matchedProjectID string, matched bool, addition string) {
+func (p *Plugin) applyHandoffDraftOnUI(m locales.Messages, matchedProjectID string, matched bool, addition string) {
 	a := p.app
 	if a == nil {
 		return
@@ -91,11 +92,9 @@ func (p *Plugin) applyHandoffDraftOnUI(c *ui.Context, m locales.Messages, matche
 	a.Composer.PendingDraftSet = true
 	a.Composer.PendingFocusEnd = true
 	a.Composer.PendingFocus = true
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer, kit.DomainPlugins)
 
 	p.notifyToast(m.PrDraftFilledToast(), false)
-	if c != nil {
-		c.Invalidate()
-	}
 	p.requestRepaint()
 }
 
@@ -151,12 +150,50 @@ func (p *Plugin) dispatchUI(fn func()) {
 	fn()
 }
 
+func (p *Plugin) ensureSignals() {
+	if p == nil {
+		return
+	}
+	if p.pageRev == nil {
+		p.pageRev = ui.NewSignal[uint64](0)
+	}
+	if p.settingsRev == nil {
+		p.settingsRev = ui.NewSignal[uint64](0)
+	}
+	if p.filterQuerySig == nil {
+		p.filterQuerySig = ui.NewSignal(p.filterQuery)
+	}
+}
+
+func (p *Plugin) bumpPage() {
+	if p == nil || p.inBuild || p.pageRev == nil {
+		return
+	}
+	p.pageRev.Set(p.pageRev.Peek() + 1)
+}
+
+func (p *Plugin) bumpSettings() {
+	if p == nil || p.inBuild || p.settingsRev == nil {
+		return
+	}
+	p.settingsRev.Set(p.settingsRev.Peek() + 1)
+}
+
+func (p *Plugin) bumpAll() {
+	p.bumpPage()
+	p.bumpSettings()
+}
+
 func (p *Plugin) requestRepaint() {
+	p.bumpAll()
+	if p.app != nil && !p.inBuild {
+		p.app.Signals.Notify(kit.DomainPlugins, kit.DomainSettings, kit.DomainOverlays)
+	}
 	if st := p.life.Load(); st != nil && st.host != nil {
 		st.host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.RT != nil {
+	if p.app != nil && p.app.RT != nil && !p.inBuild {
 		p.app.RT.PostUI(func() {})
 	}
 }

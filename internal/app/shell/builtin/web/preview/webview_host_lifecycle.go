@@ -16,16 +16,18 @@ func (h *WebViewHost) ActivateInChat(snapID string) {
 // ActivateInChatForSession 点击卡片激活实时 WebView 交互（按会话窗口工厂单飞创建，防跨窗与并发 TOCTOU 句柄泄漏）。
 func (h *WebViewHost) ActivateInChatForSession(sessionID, snapID string) {
 	var (
-		disposed   bool
-		oldPanel   wvHandle
-		needCreate bool
-		cardSeq    uint64
-		createGen  uint64
-		factoryVer uint64
-		factory    func(mygo.WebViewOptions) (*mygo.WebView, error)
+		disposed     bool
+		stateChanged bool
+		oldPanel     wvHandle
+		needCreate   bool
+		cardSeq      uint64
+		createGen    uint64
+		factoryVer   uint64
+		factory      func(mygo.WebViewOptions) (*mygo.WebView, error)
 	)
 	h.mutate(func(next *hostState) bool {
 		disposed = next.disposed
+		stateChanged = false
 		oldPanel = nil
 		needCreate = false
 		cardSeq, createGen, factoryVer = 0, 0, 0
@@ -35,6 +37,7 @@ func (h *WebViewHost) ActivateInChatForSession(sessionID, snapID string) {
 		}
 		rt := next.ensureCard(snapID)
 		cardSeq = rt.seq
+		stateChanged = !rt.activeInChat || rt.movedToPanel || rt.panelWV != nil
 		rt.activeInChat = true
 		rt.movedToPanel = false
 		oldPanel = rt.panelWV
@@ -74,27 +77,46 @@ func (h *WebViewHost) ActivateInChatForSession(sessionID, snapID string) {
 			next.cards[snapID] = rt
 			return true
 		})
-		if !keep && wv != nil {
+		if keep {
+			stateChanged = true
+		} else if wv != nil {
 			h.destroyHandle(wv)
 		}
 	}
-	h.notify()
+	if stateChanged {
+		h.notify()
+	}
 }
 
 // DeactivateChatToPoster 将对话流内活 WebView 拍静帧缓存并停掉实时渲染（用于移入面板、失焦或回收）。
 func (h *WebViewHost) DeactivateChatToPoster(snapID string, keepActiveFlag bool) {
-	var wv wvHandle
+	_ = h.deactivateChatToPoster(snapID, keepActiveFlag)
+}
+
+func (h *WebViewHost) deactivateChatToPoster(snapID string, keepActiveFlag bool) bool {
+	var (
+		changed bool
+		wv      wvHandle
+	)
 	h.mutate(func(next *hostState) bool {
+		changed = false
 		wv = nil
 		rt, ok := next.cards[snapID]
 		if !ok {
 			return false
 		}
-		if !keepActiveFlag {
+		if !keepActiveFlag && rt.activeInChat {
 			rt.activeInChat = false
+			changed = true
 		}
-		wv = rt.chatWV
-		rt.chatWV = nil
+		if rt.chatWV != nil {
+			wv = rt.chatWV
+			rt.chatWV = nil
+			changed = true
+		}
+		if !changed {
+			return false
+		}
 		next.cards[snapID] = rt
 		return true
 	})
@@ -105,6 +127,7 @@ func (h *WebViewHost) DeactivateChatToPoster(snapID string, keepActiveFlag bool)
 		}
 		h.destroyHandle(wv)
 	}
+	return changed
 }
 
 // MoveToPanel 使用默认/主窗工厂将快照移入右侧面板。
@@ -114,17 +137,19 @@ func (h *WebViewHost) MoveToPanel(snapID string) {
 
 // MoveToPanelForSession 将指定交互网页移入右侧面板：停止对话流 WebView，并按该会话窗口工厂单飞创建面板 WebView。
 func (h *WebViewHost) MoveToPanelForSession(sessionID, snapID string) {
-	h.DeactivateChatToPoster(snapID, false)
+	deactivated := h.deactivateChatToPoster(snapID, false)
 	var (
-		disposed   bool
-		needPanel  bool
-		cardSeq    uint64
-		createGen  uint64
-		factoryVer uint64
-		factory    func(mygo.WebViewOptions) (*mygo.WebView, error)
+		disposed     bool
+		stateChanged bool
+		needPanel    bool
+		cardSeq      uint64
+		createGen    uint64
+		factoryVer   uint64
+		factory      func(mygo.WebViewOptions) (*mygo.WebView, error)
 	)
 	h.mutate(func(next *hostState) bool {
 		disposed = next.disposed
+		stateChanged = deactivated
 		needPanel = false
 		cardSeq, createGen, factoryVer = 0, 0, 0
 		factory = nil
@@ -133,6 +158,9 @@ func (h *WebViewHost) MoveToPanelForSession(sessionID, snapID string) {
 		}
 		rt := next.ensureCard(snapID)
 		cardSeq = rt.seq
+		if !rt.movedToPanel {
+			stateChanged = true
+		}
 		rt.movedToPanel = true
 		needPanel = !rt.panelCreating && (rt.panelWV == nil || rt.panelWV.IsDestroyed())
 		if needPanel {
@@ -167,11 +195,15 @@ func (h *WebViewHost) MoveToPanelForSession(sessionID, snapID string) {
 			next.cards[snapID] = rt
 			return true
 		})
-		if !keep && wv != nil {
+		if keep {
+			stateChanged = true
+		} else if wv != nil {
 			h.destroyHandle(wv)
 		}
 	}
-	h.notify()
+	if stateChanged {
+		h.notify()
+	}
 }
 
 // ReturnFromPanel 关闭右侧面板或用户点「切回对话流」时停止面板 WebView 并恢复对话流静帧。

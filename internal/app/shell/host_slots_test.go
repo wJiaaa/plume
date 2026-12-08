@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -70,14 +71,14 @@ func (p *hostSlotTestPlugin) VisibleSessionIDs() []string {
 	}
 	return out
 }
-func (p *hostSlotTestPlugin) BuildStageBody(c *ui.Context, pal theme.Palette, width, height float32, renderPane func(stateplugins.PaneRenderReq)) bool {
+func (p *hostSlotTestPlugin) BuildStageBody(pal theme.Palette, width, height float32, renderPane func(stateplugins.PaneRenderReq)) bool {
 	if !p.stageActive {
 		return false
 	}
 	half := max(float32(1), (width-1)/2)
-	ui.Row(c.Key("test-stage-split")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c.Key("test-stage-left")).Width(half).FillHeight().Children(func() {
-			ui.Text(c, "STAGE-LEFT-HEADER").FontSize(12).TextColor(pal.Ink)
+	ui.Row().Key("test-stage-split").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+		ui.Column().Key("test-stage-left").Style(s.Width(half), s.Height(s.Fill)).Children(func() {
+			ui.Text("STAGE-LEFT-HEADER").Style(s.FontSize(12), s.TextColor(pal.Ink))
 			renderPane(stateplugins.PaneRenderReq{
 				PaneID:    "left",
 				SessionID: p.leftSID,
@@ -87,8 +88,8 @@ func (p *hostSlotTestPlugin) BuildStageBody(c *ui.Context, pal theme.Palette, wi
 				Height:    height,
 			})
 		})
-		ui.Column(c.Key("test-stage-right")).Width(half).FillHeight().Children(func() {
-			ui.Text(c, "STAGE-RIGHT-HEADER").FontSize(12).TextColor(pal.Ink)
+		ui.Column().Key("test-stage-right").Style(s.Width(half), s.Height(s.Fill)).Children(func() {
+			ui.Text("STAGE-RIGHT-HEADER").Style(s.FontSize(12), s.TextColor(pal.Ink))
 			renderPane(stateplugins.PaneRenderReq{
 				PaneID:    "right",
 				SessionID: p.rightSID,
@@ -126,12 +127,12 @@ func (p *hostSlotTestPlugin) SessionMenuItems(req stateplugins.SidebarSessionReq
 			Placement: stateplugins.SidebarMenuOpenIn,
 			Icon:      icons.Box,
 			Title:     "在分屏中打开",
-			OnClick:   func(*ui.Context) { p.openInHits++ },
+			OnClick:   func() { p.openInHits++ },
 		},
 	}
 }
 
-func (p *hostSlotTestPlugin) InterceptSessionClick(_ *ui.Context, sessionID string, mods ui.Modifiers) bool {
+func (p *hostSlotTestPlugin) InterceptSessionClick(sessionID string, mods ui.Modifiers) bool {
 	if mods&(ui.Cmd|ui.Alt) != 0 {
 		p.intercepted = append(p.intercepted, sessionID)
 		return true
@@ -147,18 +148,20 @@ func (p *hostSlotTestPlugin) CmdKEntries(_ string, _ locales.Messages) []statepl
 			Title:    "切换双屏布局",
 			Keywords: []string{"host-slot-split"},
 			Icon:     icons.Box,
-			Run:      func(*ui.Context) { p.cmdKHits++ },
+			Run:      func() { p.cmdKHits++ },
 		},
 	}
 }
 
 func (p *hostSlotTestPlugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
 
-func (p *hostSlotTestPlugin) HandleGlobalShortcut(c *ui.Context, _ string) bool {
-	if c.Shortcut(ui.Cmd, ui.KeyBackslash) {
-		p.shortcutHits++
-		return true
+func (p *hostSlotTestPlugin) HandleGlobalShortcut(_ string) bool {
+	if ui.Current() == nil {
+		return false
 	}
+	ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() {
+		p.shortcutHits++
+	})
 	return false
 }
 
@@ -179,6 +182,7 @@ func registerHostSlotTestPlugin(t *testing.T, a *state.App, plug stateplugins.Bu
 		t.Fatalf("ActivateAll failed: %v", err)
 	}
 	a.RT.Plugins = reg
+	a.Signals.Notify()
 	return reg
 }
 
@@ -195,8 +199,11 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	h.settle()
 
 	// 1. InterceptSidebarClick：Cmd+Click 拦截短路，不切换 CurrentID。
-	if err := h.tester.ClickWith(ui.Cmd, "会话乙"); err != nil {
-		t.Fatalf("Cmd+Click 会话乙失败: %v", err)
+	h.tester.HoldModifiers(ui.Cmd)
+	clickErr := h.tester.Click("会话乙")
+	h.tester.HoldModifiers(0)
+	if clickErr != nil {
+		t.Fatalf("Cmd+Click 会话乙失败: %v", clickErr)
 	}
 	h.settle()
 	if len(plug.intercepted) != 1 || plug.intercepted[0] != s2.ID || h.app.CurrentID != s1.ID {
@@ -206,6 +213,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 2. SidebarMenuOpenIn 注入与点击执行。
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, s2.ID, "sess-"+s2.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
+	h.app.Signals.Notify()
 	h.settle()
 	if plug.lastMenuReq.InTitleBar {
 		t.Fatal("侧栏菜单应传 InTitleBar=false")
@@ -222,6 +230,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
 	h.app.Overlays.CmdKQuery = "host-slot-split"
+	h.app.Signals.Notify()
 	h.tester.Frame()
 	if err := h.tester.Click("切换双屏布局"); err != nil {
 		t.Fatalf("Cmd+K 未命中插件命令条目：%v", err)
@@ -238,6 +247,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 		t.Fatalf("Cmd+\\ 应派发到插件 HandleGlobalShortcut，got=%d", plug.shortcutHits)
 	}
 	h.app.Settings.SettingsOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyBackslash)
 	h.settle()
@@ -245,6 +255,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 		t.Fatalf("设置弹窗打开时应门控插件全局快捷键，got=%d", plug.shortcutHits)
 	}
 	h.app.Settings.SettingsOpen = false
+	h.app.Signals.Notify()
 	h.settle()
 }
 
@@ -274,6 +285,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	plug.leftSID = s1.ID
 	plug.rightSID = s2.ID
 	plug.activeSide = "left"
+	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("加载右屏会话", func() bool {
 		v := h.app.Views[s2.ID]
@@ -291,6 +303,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	}
 	splitSigHalf := h.app.ChatSplit.ColumnSig
 	h.app.ChatSplit.Share = 0.62
+	h.app.Signals.Notify()
 	h.settle()
 	if h.app.ChatSplit.ColumnSig == splitSigHalf {
 		t.Fatal("修改内存分屏比例 ChatSplit.Share 后 columnSig 应随比例变化")
@@ -306,6 +319,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 		t.Fatalf("热停用插件失败: %v", err)
 	}
 	h.app.Composer.Panes.ClosePane(pane.SecondaryID)
+	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText("STAGE-LEFT-HEADER") || h.tester.HasText("STAGE-RIGHT-HEADER") {
 		t.Fatalf("停用舞台插件后应回退单屏，不应残留分屏头：%q", h.tester.Texts())

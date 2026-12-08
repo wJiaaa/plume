@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -79,4 +80,5 @@ func (a *view) setImageModelID(id string) {
 	}
 	a.Prefs.ImageModel = id
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 }

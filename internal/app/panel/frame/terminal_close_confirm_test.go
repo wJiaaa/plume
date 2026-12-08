@@ -119,14 +119,14 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 	if got := panelterminal.TerminalTabDisplayLabel(realTab, m); !strings.Contains(got, "node") {
 		t.Fatalf("运行中终端标签应展示前台程序名，got=%q", got)
 	}
-	panelframe.ClosePanelTab(a, frameHost, nil, realTab.Id)
+	panelframe.ClosePanelTab(a, frameHost, realTab.Id)
 	if a.Overlays.TerminalCloseConfirm == nil || a.Overlays.TerminalCloseConfirm.TabID != realTab.Id {
 		t.Fatalf("运行中终端关闭应弹出确认框，got=%+v", a.Overlays.TerminalCloseConfirm)
 	}
 	if len(a.Panels.PanelTabs) != 1 {
 		t.Fatalf("确认前不应直接移除终端标签，got=%d", len(a.Panels.PanelTabs))
 	}
-	panelframe.ForceClosePanelTab(a, frameHost, nil, realTab.Id)
+	panelframe.ForceClosePanelTab(a, frameHost, realTab.Id)
 	if len(a.Panels.PanelTabs) != 0 {
 		t.Fatalf("forceClosePanelTab 应直接移除标签，got=%d", len(a.Panels.PanelTabs))
 	}

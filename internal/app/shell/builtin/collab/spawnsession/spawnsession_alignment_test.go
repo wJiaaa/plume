@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -66,16 +67,18 @@ func TestSpawnCardStreamingErrorOfferWithdrawnAndDismissStates(t *testing.T) {
 		Details: dismissibleDet, Done: true,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		ui.Column(c.Key("align-root")).Fill().Padding(12).Gap(10).Background(p.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, p, m, streamingReq)
-			h.plugin.BuildToolCard(c, p, m, errorReq)
-			h.plugin.BuildToolCard(c, p, m, offerAccReq)
-			h.plugin.BuildToolCard(c, p, m, offerDecReq)
-			h.plugin.BuildToolCard(c, p, m, withdrawnReq)
-			h.plugin.BuildToolCard(c, p, m, dismissibleReq)
+		ui.Column().Key("align-root").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10), s.Background(p.Shell),
+		).Children(func() {
+			h.plugin.BuildToolCard(p, m, streamingReq)
+			h.plugin.BuildToolCard(p, m, errorReq)
+			h.plugin.BuildToolCard(p, m, offerAccReq)
+			h.plugin.BuildToolCard(p, m, offerDecReq)
+			h.plugin.BuildToolCard(p, m, withdrawnReq)
+			h.plugin.BuildToolCard(p, m, dismissibleReq)
 		})
 	}, 760, 560)
 	tester.SetLocale("zh-Hans")
@@ -114,6 +117,7 @@ func TestSpawnCardStreamingErrorOfferWithdrawnAndDismissStates(t *testing.T) {
 	if !h.plugin.Service().Dismissed().Has("call-dismiss-me") {
 		t.Fatal("clicking top-right dismiss X must record call-dismiss-me in Dismissed store")
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestStartedFlowRowNoBorderNoRunningBadgeAndClearsFailedOnRead(t *testing.T) {
@@ -139,13 +143,19 @@ func TestStartedFlowRowNoBorderNoRunningBadgeAndClearsFailedOnRead(t *testing.T)
 		Details: det, Done: true,
 	}
 
-	dark := true
-	reduced := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		p.Reduced = reduced
-		ui.Column(c.Key("started-flow-root")).Fill().Padding(16).Background(p.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, p, m, req)
+	darkSig := ui.NewSignal(true)
+	reducedSig := ui.NewSignal(false)
+	revSig := ui.NewSignal[uint64](0)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			_ = revSig.Get()
+			p := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			p.Reduced = reducedSig.Get()
+			ui.Column().Key("started-flow-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(p.Shell),
+			).Children(func() {
+				h.plugin.BuildToolCard(p, m, req)
+			})
 		})
 	}, 680, 120)
 	tester.SetLocale("zh-Hans")
@@ -170,24 +180,27 @@ func TestStartedFlowRowNoBorderNoRunningBadgeAndClearsFailedOnRead(t *testing.T)
 		h.app.SessionList.Activity = map[string]state.SessionActivity{}
 	}
 	h.app.SessionList.Activity[child.ID] = state.ActivityFailed
-	reduced = true
+	reducedSig.Set(true)
+	revSig.Update(func(v uint64) uint64 { return v + 1 })
 	tester.Frame()
 	if !tester.HasText("没跑完") {
 		t.Fatalf("failed unread spawned session must display 没跑完, got %q", tester.Texts())
 	}
 
 	h.app.SessionList.Activity[child.ID] = state.ActivityNone
+	revSig.Update(func(v uint64) uint64 { return v + 1 })
 	tester.Frame()
 	if tester.HasText("没跑完") {
 		t.Fatalf("once failed session is viewed (ActivityNone), 没跑完 must clear, got %q", tester.Texts())
 	}
 
 	// 3. 浅色主题切换零 panic。
-	dark = false
+	darkSig.Set(false)
 	tester.Frame()
 	if !tester.HasText("新会话") {
 		t.Fatalf("light theme render failed, got %q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestElectronModelDefaultsAndSingleLineEnvRow(t *testing.T) {
@@ -202,11 +215,11 @@ func TestElectronModelDefaultsAndSingleLineEnvRow(t *testing.T) {
 		Title: "默认模型验证", Summary: "未选时显示全局默认模型", Prompt: "run",
 		OriginSessionID: h.origin.ID, CreatedAt: h.plugin.svc.Now().UnixMilli(), Status: string(domain.ProposalPending),
 	})
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		ui.Column(c.Key("def-mdl-root")).Fill().Padding(12).Children(func() {
-			h.plugin.BuildToolCard(c, p, m, stateplugins.ToolCardReq{
+		ui.Column().Key("def-mdl-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			h.plugin.BuildToolCard(p, m, stateplugins.ToolCardReq{
 				SessionID: h.origin.ID, CallID: "call-def-mdl", ToolName: domain.ToolSpawnSession,
 				Details: detPending, Done: true,
 			})
@@ -221,4 +234,5 @@ func TestElectronModelDefaultsAndSingleLineEnvRow(t *testing.T) {
 	if !tester.HasText("关闭") {
 		t.Fatalf("non-thinking default model should clamp displayed effort to 关闭, got %q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }

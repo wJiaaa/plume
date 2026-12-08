@@ -18,7 +18,7 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.app.Prefs.Theme = "dark"
 	h.app.SidebarOpen = true
-	now := h.tester.Now()
+	now := time.Now()
 
 	h.app.Sessions = []session.Summary{
 		{ID: "sc-wait-1", Title: "审批等待卡片示例任务", MessageCount: 4, UpdatedAt: now.UnixMilli()},
@@ -56,18 +56,8 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 		Timestamp: now.Add(-33 * time.Second),
 	})
 
+	h.notifyAll()
 	h.settle()
-	settledNow := h.tester.Now()
-	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
-		Kind:      stateplugins.EventTurnStarted,
-		SessionID: "sc-wait-1",
-		Timestamp: settledNow.Add(-(time.Minute + 43*time.Second)),
-	})
-	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
-		Kind:      stateplugins.EventTurnStarted,
-		SessionID: "sc-run-1",
-		Timestamp: settledNow.Add(-45 * time.Second),
-	})
 	h.tester.Frame()
 
 	// 待审批行展示琥珀色定格胶囊 01:43，已完成行展示绿色耗时胶囊 02:27，运行中行保持原生样式不显示计时胶囊。

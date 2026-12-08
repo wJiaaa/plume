@@ -2,6 +2,7 @@
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -11,7 +12,7 @@ import (
 type BarSegment struct {
 	Key     string
 	Value   float32
-	Color   ui.Color
+	Color   s.Color
 	Opacity float32 // 0 表示默认不透明 (1.0)；(0, 1] 用于悬停聚焦时压暗非目标段
 }
 
@@ -20,7 +21,7 @@ type SegmentedBarSpec struct {
 	Key        string
 	Height     float32
 	Gap        float32
-	TrackColor ui.Color
+	TrackColor s.Color
 	Total      float32
 	Segments   []BarSegment
 }
@@ -28,18 +29,18 @@ type SegmentedBarSpec struct {
 type laidBarSegment struct {
 	key string
 	pct float32
-	col ui.Color
+	col s.Color
 }
 
 type laidBarRect struct {
 	key string
 	x   float32
 	w   float32
-	col ui.Color
+	col s.Color
 }
 
 // computeLaidBarSegments 计算各非零段占比，对极小段施加 0.8% 可见下限，并在总和超 100% 时按比例二次归一化防溢出。
-func computeLaidBarSegments(total float32, segments []BarSegment, fallback ui.Color) []laidBarSegment {
+func computeLaidBarSegments(total float32, segments []BarSegment, fallback s.Color) []laidBarSegment {
 	var sum float32
 	for _, seg := range segments {
 		if seg.Value > 0 {
@@ -63,7 +64,7 @@ func computeLaidBarSegments(total float32, segments []BarSegment, fallback ui.Co
 			pct = 0.8
 		}
 		col := seg.Color
-		if col.A == 0 {
+		if !col.IsSet() || col.A == 0 {
 			col = fallback
 		}
 		if seg.Opacity > 0 && seg.Opacity < 1 {
@@ -129,7 +130,7 @@ func HitTestSegmentedBar(width, gap, total float32, segments []BarSegment, x flo
 	if width <= 0 || x < 0 || x > width {
 		return "", false
 	}
-	laid := computeLaidBarSegments(total, segments, ui.Color{})
+	laid := computeLaidBarSegments(total, segments, s.Color{})
 	rects := layoutBarPixels(width, gap, laid)
 	for i, r := range rects {
 		right := r.x + r.w
@@ -148,19 +149,19 @@ func HitTestSegmentedBar(width, gap, total float32, segments []BarSegment, x flo
 }
 
 // SegmentedBar 渲染一条带圆角裁切的多色连续分段进度条（支持段间缝隙，总和超限时自动归一化防溢出）。
-func SegmentedBar(c *ui.Context, p theme.Palette, spec SegmentedBarSpec) ui.Element {
+func SegmentedBar(p theme.Palette, spec SegmentedBarSpec) ui.Element {
 	h := spec.Height
 	if h <= 0 {
 		h = 6
 	}
 	r := h / 2
 	trackCol := spec.TrackColor
-	if trackCol.A == 0 {
+	if !trackCol.IsSet() || trackCol.A == 0 {
 		trackCol = p.Ink.Alpha(0.10)
 	}
 	laid := computeLaidBarSegments(spec.Total, spec.Segments, p.Accent)
 	gap := spec.Gap
-	bar := ui.Box(c.Key(spec.Key)).FillWidth().Height(h).Radius(r).Background(trackCol).Clip()
+	bar := ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Height(h), s.Radius(r), s.Background(trackCol), s.Overflow(s.Clip))
 	if len(laid) == 0 {
 		return bar
 	}

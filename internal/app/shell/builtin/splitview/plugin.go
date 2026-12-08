@@ -13,6 +13,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	splitdomain "plume/internal/plugin/builtin/splitview"
@@ -34,18 +35,20 @@ type dividerDragState struct {
 	active      bool
 	started     bool
 	dirty       bool
+	startWinX   float32
 	startLeftW  float32
 	startShare  float32
 	deltaX      float32
 	pointerY    float32
 	hasPointerY bool
-	handle      ui.Handle
+	handle      ui.Element
 }
 
 func (d *dividerDragState) reset() {
 	d.active = false
 	d.started = false
 	d.dirty = false
+	d.startWinX = 0
 	d.startLeftW = 0
 	d.startShare = 0
 	d.deltaX = 0
@@ -79,6 +82,26 @@ type Plugin struct {
 	lastStageW float32
 	enabled    atomic.Bool
 	drag       dividerDragState
+	uiRev      *ui.Signal[uint64]
+}
+
+func (p *Plugin) ensureRev() *ui.Signal[uint64] {
+	if p.uiRev == nil {
+		p.uiRev = ui.NewSignal[uint64](0)
+	}
+	return p.uiRev
+}
+
+func (p *Plugin) bumpUI() {
+	if p == nil {
+		return
+	}
+	if p.uiRev != nil {
+		p.uiRev.Set(p.uiRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+	}
 }
 
 // New 构造绑定指定应用状态内核的双会话分屏内置插件实例（比例仅驻留内存，默认 0.5）。
@@ -147,6 +170,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	if host != nil {
 		host.RequestRepaint()
 	}
+	p.bumpUI()
 	return nil
 }
 
@@ -197,17 +221,22 @@ func (p *Plugin) emitEvent(ev stateplugins.SessionEvent) {
 	}
 }
 
-func (p *Plugin) messages(c *ui.Context) locales.Messages {
-	if c != nil {
+func tryCurrentUI() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func (p *Plugin) messages() locales.Messages {
+	if c := tryCurrentUI(); c != nil {
 		return locales.In(c.Locale())
 	}
 	return locales.In(i18n.Locale())
 }
 
-func (p *Plugin) windowWidth(c *ui.Context) float32 {
-	if c != nil {
-		if w, _ := c.Size(); w > 0 {
-			return w
+func (p *Plugin) windowWidth() float32 {
+	if c := tryCurrentUI(); c != nil {
+		if sz := ui.Untrack(c.Size().Get); sz.Width > 0 {
+			return sz.Width
 		}
 	}
 	if p.app != nil {
@@ -236,6 +265,7 @@ func (p *Plugin) setMemoryShare(share float32) float32 {
 	if p.app != nil {
 		p.app.ChatSplit.Share = norm
 	}
+	p.bumpUI()
 	return norm
 }
 

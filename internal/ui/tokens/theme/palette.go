@@ -4,6 +4,7 @@ import (
 	"math"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -19,42 +20,42 @@ type Palette struct {
 	Animating       bool    // 明暗、强调色或对比度处于连续插值期时为 true
 	Reduced         bool    // 应用内三态「减少动态效果」最终生效状态（system/on/off）
 	Epoch           uint64  // 主题稳态世代号：每次主题切换收敛后递增，防止局部 AnimateColor 从旧主题色回闪
-	WindowBg        ui.Color
-	WindowTint      ui.Color
-	Shell           ui.Color
-	Sidebar         ui.Color
-	SidebarSurface  ui.Color
-	Card            ui.Color
-	CardHover       ui.Color
-	Elevated        ui.Color
-	Input           ui.Color
-	Float           ui.Color
-	Line            ui.Color
-	LineSoft        ui.Color
-	LineFloat       ui.Color
-	Ink             ui.Color
-	InkMuted        ui.Color
-	InkFaint        ui.Color
-	Icon            ui.Color // 全局可交互图标统一默认色（更深沉清晰，悬停/按下统一提亮至 Ink）
-	IconMuted       ui.Color // 次级装饰图标与折叠指示箭头默认色
-	Accent          ui.Color
-	AccentDim       ui.Color
-	OnAccent        ui.Color
-	Violet          ui.Color
-	Ok              ui.Color
-	Warning         ui.Color
-	Danger          ui.Color
-	Chart2          ui.Color
-	Chart3          ui.Color
-	Chart5          ui.Color
-	BubbleUserBg    ui.Color
-	ComposerTray    ui.Color
-	CodeBg          ui.Color
-	CodeFg          ui.Color
-	InlineCodeBg    ui.Color
-	InlineCodeFg    ui.Color
-	BackdropFrom    ui.Color
-	BackdropTo      ui.Color
+	WindowBg        s.Color
+	WindowTint      s.Color
+	Shell           s.Color
+	Sidebar         s.Color
+	SidebarSurface  s.Color
+	Card            s.Color
+	CardHover       s.Color
+	Elevated        s.Color
+	Input           s.Color
+	Float           s.Color
+	Line            s.Color
+	LineSoft        s.Color
+	LineFloat       s.Color
+	Ink             s.Color
+	InkMuted        s.Color
+	InkFaint        s.Color
+	Icon            s.Color // 全局可交互图标统一默认色（更深沉清晰，悬停/按下统一提亮至 Ink）
+	IconMuted       s.Color // 次级装饰图标与折叠指示箭头默认色
+	Accent          s.Color
+	AccentDim       s.Color
+	OnAccent        s.Color
+	Violet          s.Color
+	Ok              s.Color
+	Warning         s.Color
+	Danger          s.Color
+	Chart2          s.Color
+	Chart3          s.Color
+	Chart5          s.Color
+	BubbleUserBg    s.Color
+	ComposerTray    s.Color
+	CodeBg          s.Color
+	CodeFg          s.Color
+	InlineCodeBg    s.Color
+	InlineCodeFg    s.Color
+	BackdropFrom    s.Color
+	BackdropTo      s.Color
 	BackdropAlpha   float32
 	HasSkin         bool
 	HasCustomColors bool
@@ -102,16 +103,16 @@ func QuantizedDarkMix(d float32) float32 {
 }
 
 // Compute 计算稳态浅色或深色下的完整语义色板。
-func Compute(dark bool, accent ui.Color, contrast float64) Palette {
+func Compute(dark bool, accent s.Color, contrast float64) Palette {
 	if accent.A == 0 {
-		accent = ui.Hex("#339cff")
+		accent = s.Hex("#339cff")
 	}
 	rXS, rSM, rBtn, rCard, rDialog := ComputeRadii()
 	k := float32(0.5 + contrast)
 	if dark {
-		bg := ui.Hex("#191919")
-		fg := ui.Hex("#eeeeee")
-		windowBg := ui.Hex("#141414")
+		bg := s.Hex("#191919")
+		fg := s.Hex("#eeeeee")
+		windowBg := s.Hex("#141414")
 		sidebarBase := bg.Mix(fg, 0.042*k)
 		sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 		floatCol := bg.Mix(fg, 0.10*k)
@@ -138,17 +139,17 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 			IconMuted:      bg.Mix(fg, 0.64),
 			Accent:         accent,
 			AccentDim:      accent.Alpha(0.14),
-			OnAccent:       ui.Hex("#ffffff"),
-			Violet:         ui.Hex("#b18cf5"),
-			Ok:             ui.Hex("#3ecf8e"),
-			Warning:        ui.Hex("#fbbf24"),
-			Danger:         ui.Hex("#f2555a"),
-			Chart2:         ui.Hex("#34d399"),
-			Chart3:         ui.Hex("#fbbf24"),
-			Chart5:         ui.Hex("#f472b6"),
+			OnAccent:       s.Hex("#ffffff"),
+			Violet:         s.Hex("#b18cf5"),
+			Ok:             s.Hex("#3ecf8e"),
+			Warning:        s.Hex("#fbbf24"),
+			Danger:         s.Hex("#f2555a"),
+			Chart2:         s.Hex("#34d399"),
+			Chart3:         s.Hex("#fbbf24"),
+			Chart5:         s.Hex("#f472b6"),
 			BubbleUserBg:   bg.Mix(fg, 0.03),
 			ComposerTray:   fg.Alpha(0.05),
-			CodeBg:         bg.Mix(ui.RGB(0, 0, 0), 0.18),
+			CodeBg:         bg.Mix(s.RGB(0, 0, 0), 0.18),
 			CodeFg:         fg,
 			InlineCodeBg:   fg.Alpha(0.10),
 			InlineCodeFg:   fg,
@@ -164,9 +165,9 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 		}
 	}
 
-	bg := ui.Hex("#ffffff")
-	fg := ui.Hex("#262626")
-	windowBg := ui.Hex("#f7f7f8")
+	bg := s.Hex("#ffffff")
+	fg := s.Hex("#262626")
+	windowBg := s.Hex("#f7f7f8")
 	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 	return Palette{
@@ -180,8 +181,8 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 		Card:           bg.Mix(fg, 0.06*k*0.45),
 		CardHover:      fg.Alpha(0.05),
 		Elevated:       fg.Alpha(0.10),
-		Input:          ui.Hex("#ffffff"),
-		Float:          ui.Hex("#ffffff"),
+		Input:          s.Hex("#ffffff"),
+		Float:          s.Hex("#ffffff"),
 		Line:           bg.Mix(fg, 0.075*k*1.7),
 		LineSoft:       bg.Mix(fg, 0.05*k*1.7),
 		LineFloat:      fg.Alpha(0.10),
@@ -192,17 +193,17 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 		IconMuted:      bg.Mix(fg, 0.64),
 		Accent:         accent,
 		AccentDim:      accent.Alpha(0.10),
-		OnAccent:       ui.Hex("#ffffff"),
-		Violet:         ui.Hex("#b18cf5"),
-		Ok:             ui.Hex("#3ecf8e"),
-		Warning:        ui.Hex("#d97706"),
-		Danger:         ui.Hex("#c92a30"),
-		Chart2:         ui.Hex("#10b981"),
-		Chart3:         ui.Hex("#f59e0b"),
-		Chart5:         ui.Hex("#ec4899"),
+		OnAccent:       s.Hex("#ffffff"),
+		Violet:         s.Hex("#b18cf5"),
+		Ok:             s.Hex("#3ecf8e"),
+		Warning:        s.Hex("#d97706"),
+		Danger:         s.Hex("#c92a30"),
+		Chart2:         s.Hex("#10b981"),
+		Chart3:         s.Hex("#f59e0b"),
+		Chart5:         s.Hex("#ec4899"),
 		BubbleUserBg:   fg.Alpha(0.05),
 		ComposerTray:   fg.Alpha(0.03),
-		CodeBg:         bg.Mix(ui.RGB(0, 0, 0), 0.04),
+		CodeBg:         bg.Mix(s.RGB(0, 0, 0), 0.04),
 		CodeFg:         fg,
 		InlineCodeBg:   fg.Alpha(0.075),
 		InlineCodeFg:   fg,
@@ -228,7 +229,7 @@ func Mix(from, to Palette, t float32) Palette {
 	}
 	darkMix := Lerp(from.DarkMix, to.DarkMix, t)
 	bdAlpha := Lerp(from.BackdropAlpha, to.BackdropAlpha, t)
-	var bdFrom, bdTo ui.Color
+	var bdFrom, bdTo s.Color
 	switch {
 	case from.BackdropAlpha <= SnapEpsilon && to.BackdropAlpha > SnapEpsilon:
 		bdFrom, bdTo = to.BackdropFrom, to.BackdropTo
@@ -291,7 +292,7 @@ func Mix(from, to Palette, t float32) Palette {
 
 // WindowOuterColor 返回窗口外圈底色：开启 macOS 毛玻璃且处于明暗过渡中时，
 // 用平滑钟形包络柔和缓冲底层 NSVisualEffectView 的瞬时切换，过渡完成后无缝恢复清透毛玻璃。
-func (p Palette) WindowOuterColor(vibrancy bool) ui.Color {
+func (p Palette) WindowOuterColor(vibrancy bool) s.Color {
 	if !vibrancy {
 		return p.WindowBg
 	}
@@ -324,13 +325,13 @@ var (
 )
 
 // DrawFrostedSurface 在支持 GPU 时画实时毛玻璃背景，headless/软件渲染时自动回退到纯色填充。
-func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius float32) {
+func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius float32) {
 	DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, 1)
 }
 
 // DrawFrostedSurfaceOpacity 按固定模糊半径与整层不透明度 opacity（0..1）绘制实时毛玻璃，
 // 用于纯重绘遮罩动画期间还原固定 backdrop-filter 配合整层 opacity 淡入淡出的视觉手感。
-func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius, opacity float32) {
+func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius, opacity float32) {
 	opacity = min(float32(1), max(float32(0), opacity))
 	if opacity <= dialogEffectEpsilon {
 		return

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -30,6 +31,13 @@ func (p *Plugin) reviewDraft(prKey string) *prReviewDraft {
 	return d
 }
 
+func (d *prReviewDraft) ensureBodySig() *ui.Signal[string] {
+	if d.bodySig == nil {
+		d.bodySig = ui.NewSignal(d.body)
+	}
+	return d.bodySig
+}
+
 // DraftBodyFor 返回指定 PR 键对应的当前未提交草稿正文（供状态查验与隔离回归测试使用）。
 func (p *Plugin) DraftBodyFor(prKey string) string {
 	if d, ok := p.draftsByPR[prKey]; ok {
@@ -43,49 +51,63 @@ func (p *Plugin) SetDraftBodyFor(prKey, text string) {
 	d := p.reviewDraft(prKey)
 	d.body = text
 	d.errText = ""
+	if d.bodySig != nil && !p.inBuild {
+		d.bodySig.Set(text)
+	}
 }
 
-func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m locales.Messages, pr forge.PRSummary) {
+func (p *Plugin) buildReviewComposerBar(pal theme.Palette, m locales.Messages, pr forge.PRSummary) {
 	prKey := pr.Key()
 	d := p.reviewDraft(prKey)
 	errText := d.errText
 	submitting := d.submitting
 
 	// 对齐旧版 .plume-pr-review：融合在 pal.Shell 底部，无厚重灰底与顶横线
-	ui.Column(c.Key("pr-review-bar-"+prKey)).Shrink(0).FillWidth().
-		Padding(theme.Space4, theme.Space16, theme.Space12, theme.Space16).Gap(theme.Space6).
-		Background(pal.Shell).Children(func() {
+	ui.Column().Key("pr-review-bar-"+prKey).Style(
+		s.NoShrink(true), s.Width(s.Fill),
+		s.Padding(theme.Space4, theme.Space16, theme.Space12, theme.Space16),
+		s.Gap(theme.Space6), s.Background(pal.Shell),
+	).Children(func() {
 		if errText != "" {
-			ui.Text(c, errText).FontSize(theme.FontCaption).TextColor(pal.Danger).LineHeight(1.4)
+			ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Danger), s.LineHeight(1.4))
 		}
 
 		// 多行评论输入框（key 带 prKey 确保切 PR 时独立绑定草稿槽）
-		box := ui.Box(c.Key("pr-review-ta-box-"+prKey)).FillWidth().Height(66).Radius(pal.RBtn).
-			Background(pal.Card).Padding(theme.Space8, theme.Space12).Clip()
-		borderCol := pal.LineSoft
-		if box.Hovered() {
-			borderCol = pal.Line
-		}
-		pal.HoverWith(box.Border(1, borderCol), motion.FieldFocus())
+		box := ui.Box().Key("pr-review-ta-box-"+prKey).Style(
+			s.Width(s.Fill), s.Height(66), s.Radius(pal.RBtn),
+			s.Background(pal.Card), s.Padding(theme.Space8, theme.Space12), s.Overflow(s.Clip),
+			s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+			s.Hover(s.BorderColor(pal.Line)), s.FocusWithin(s.BorderColor(pal.Line)),
+		)
+		pal.HoverWith(box, motion.FieldFocusSpec())
 		box.Children(func() {
-			ta := ui.TextAreaBase(c.Key("pr-review-ta-"+prKey), &d.body).Fill().
-				FontSize(theme.FontSmall).TextColor(pal.Ink).CaretColor(pal.Ink).
-				Placeholder(m.PrReviewPlaceholder()).PlaceholderColor(pal.InkFaint).
-				Label(m.PrReviewPlaceholder()).ReadOnly(submitting).Disabled(submitting).
+			ta := ui.TextAreaBase(d.ensureBodySig()).
+				Placeholder(m.PrReviewPlaceholder()).
+				ReadOnly(submitting).
+				OnChange(func() {
+					d.body = d.bodySig.Peek()
+				}).
+				OnTextKey(func(key ui.TextKey) bool {
+					if key.Key == ui.KeyEnter && (key.Mods == ui.Cmd || key.Mods == ui.Ctrl) {
+						p.requestReviewConfirm(m, pr, forge.ActionComment)
+						return true
+					}
+					return false
+				})
+			el := ta.Key("pr-review-ta-"+prKey).
+				Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.FontSize(theme.FontSmall),
+					s.TextColor(pal.Ink), s.CaretColor(pal.Ink), s.PlaceholderColor(pal.InkFaint),
+				).
+				Label(m.PrReviewPlaceholder()).
+				Disabled(submitting).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-			ta.OnTextKey(func(key ui.TextKey) bool {
-				if key.Key == ui.KeyEnter && (key.Mods == ui.Cmd || key.Mods == ui.Ctrl) {
-					p.requestReviewConfirm(c, m, pr, forge.ActionComment)
-					return true
-				}
-				return false
-			})
-			layout.ProtectInnerScroll(c, ta)
+			layout.ProtectInnerScroll(el)
 		})
 
 		// 按钮层级对齐旧版 ReviewBar：左「批准」「请求修改」（克制无框 subtle/ghost），右唯一主按钮「发表评论」
-		ui.Row(c.Key("pr-review-actions-" + prKey)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			action.Button(c, pal, action.ButtonSpec{
+		ui.Row().Key("pr-review-actions-"+prKey).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			action.Button(pal, action.ButtonSpec{
 				Key:      "pr-btn-approve-" + prKey,
 				Label:    m.PrActionApprove(),
 				Icon:     icons.Check,
@@ -94,10 +116,10 @@ func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m loca
 				Size:     action.SizeSM,
 				Disabled: submitting,
 				OnClick: func() {
-					p.requestReviewConfirm(c, m, pr, forge.ActionApprove)
+					p.requestReviewConfirm(m, pr, forge.ActionApprove)
 				},
 			})
-			action.Button(c, pal, action.ButtonSpec{
+			action.Button(pal, action.ButtonSpec{
 				Key:      "pr-btn-reqchanges-" + prKey,
 				Label:    m.PrActionRequestChanges(),
 				Tooltip:  m.PrRequestChangesTip(),
@@ -107,11 +129,11 @@ func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m loca
 				Size:     action.SizeSM,
 				Disabled: submitting,
 				OnClick: func() {
-					p.requestReviewConfirm(c, m, pr, forge.ActionRequestChanges)
+					p.requestReviewConfirm(m, pr, forge.ActionRequestChanges)
 				},
 			})
-			ui.Spacer(c)
-			action.Button(c, pal, action.ButtonSpec{
+			ui.Spacer()
+			action.Button(pal, action.ButtonSpec{
 				Key:      "pr-btn-comment-" + prKey,
 				Label:    m.PrActionPostComment(),
 				Icon:     icons.SendPlane,
@@ -120,14 +142,14 @@ func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m loca
 				Size:     action.SizeSM,
 				Disabled: submitting,
 				OnClick: func() {
-					p.requestReviewConfirm(c, m, pr, forge.ActionComment)
+					p.requestReviewConfirm(m, pr, forge.ActionComment)
 				},
 			})
 		})
 	})
 }
 
-func (p *Plugin) requestReviewConfirm(c *ui.Context, m locales.Messages, pr forge.PRSummary, act forge.ReviewAction) {
+func (p *Plugin) requestReviewConfirm(m locales.Messages, pr forge.PRSummary, act forge.ReviewAction) {
 	prKey := pr.Key()
 	d := p.reviewDraft(prKey)
 	sub := domain.ReviewSubmission{
@@ -147,19 +169,15 @@ func (p *Plugin) requestReviewConfirm(c *ui.Context, m locales.Messages, pr forg
 		default:
 			d.errText = err.Error()
 		}
-		if c != nil {
-			c.Invalidate()
-		}
+		p.bumpPage()
 		return
 	}
 	d.errText = ""
 	p.pendingConfirm = &sub
-	if c != nil {
-		c.Invalidate()
-	}
+	p.bumpPage()
 }
 
-func (p *Plugin) buildReviewConfirmDialog(c *ui.Context, pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildReviewConfirmDialog(pal theme.Palette, m locales.Messages) {
 	pending := p.pendingConfirm
 	if pending == nil {
 		return
@@ -184,7 +202,7 @@ func (p *Plugin) buildReviewConfirmDialog(c *ui.Context, pal theme.Palette, m lo
 		bodyPreview = m.PrConfirmBodyEmpty()
 	}
 
-	overlay.ConfirmDialog(c, pal, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
 		BackdropKey:  "pr-confirm-backdrop",
 		DialogKey:    "pr-confirm-dialog",
 		Label:        title,
@@ -197,22 +215,25 @@ func (p *Plugin) buildReviewConfirmDialog(c *ui.Context, pal theme.Palette, m lo
 		ConfirmLabel: m.PrConfirmSubmit(),
 		ConfirmTone:  tone,
 		Body: func() {
-			ui.Box(c.Key("pr-confirm-body-box")).FillWidth().MaxHeight(180).Padding(theme.Space10, theme.Space12).
-				Radius(pal.RSM).Background(pal.Card).Border(1, pal.LineSoft).Clip().Children(func() {
-				ui.Text(c, bodyPreview).FontSize(theme.FontSmall).LineHeight(1.5).TextColor(pal.Ink)
+			ui.Box().Key("pr-confirm-body-box").Style(
+				s.Width(s.Fill), s.MaxHeight(180), s.Padding(theme.Space10, theme.Space12),
+				s.Radius(pal.RSM), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+				s.Overflow(s.Clip),
+			).Children(func() {
+				ui.Text(bodyPreview).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(pal.Ink))
 			})
 		},
 		OnCancel: func() {
 			p.pendingConfirm = nil
-			c.Invalidate()
+			p.bumpPage()
 		},
 		OnConfirm: func() {
-			p.executeReviewSubmission(c, m, sub)
+			p.executeReviewSubmission(m, sub)
 		},
 	})
 }
 
-func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub domain.ReviewSubmission) {
+func (p *Plugin) executeReviewSubmission(m locales.Messages, sub domain.ReviewSubmission) {
 	svc := p.Service()
 	if svc == nil {
 		return
@@ -225,9 +246,7 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 	}
 	d.submitting = true
 	d.errText = ""
-	if c != nil {
-		c.Invalidate()
-	}
+	p.bumpPage()
 
 	submittedBody := sub.Body
 	run := func() {
@@ -242,6 +261,9 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 				// 仅当提交飞行期间草稿未被改写时才清空，避免抹掉用户新敲内容。
 				if draft.body == submittedBody {
 					draft.body = ""
+					if draft.bodySig != nil {
+						draft.bodySig.Set("")
+					}
 				}
 				draft.errText = ""
 				delete(p.details, prKey)

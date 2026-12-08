@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -64,55 +65,86 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 		HasContent: true,
 		Running:    runningCount > 0 || waitingCount > 0,
 		Attention:  txt.envAttention(waitingCount),
-		Render: func(c *ui.Context, pal theme.Palette) {
-			p.renderLinkedSessionsSection(c, pal, m, states)
+		Render: func(pal theme.Palette) {
+			p.renderLinkedSessionsSection(pal, m, states)
 		},
 	}
 	return []environment.SectionSnapshot{snap}
 }
 
-func (p *Plugin) renderLinkedSessionsSection(c *ui.Context, pal theme.Palette, m locales.Messages, states []linkedSessionState) {
-	txt := stringsFor(c, m)
+func (p *Plugin) renderLinkedSessionsSection(pal theme.Palette, m locales.Messages, states []linkedSessionState) {
+	txt := stringsFor(m)
 	ringCol := environment.CardSurfaceColor(pal)
 	anyRunning := false
-	now := p.svc.Now()
-	ui.Column(c.Key("env-started-sessions")).FillWidth().Gap(theme.Space2).Children(func() {
-		for _, item := range states {
-			st := item
-			sid := st.summary.ID
-			title := strings.TrimSpace(st.summary.Title)
-			if title == "" {
-				title = sid
-			}
-			statusLabel := p.linkedStatusWord(st, txt)
-			fact := statusLabel
-			if st.running {
-				anyRunning = true
-				elapsed := formatLinkedDuration(st.summary, true, now)
-				if elapsed == "" {
-					elapsed = st.elapsed
+	for _, st := range states {
+		if st.running {
+			anyRunning = true
+			break
+		}
+	}
+
+	renderRows := func() {
+		now := p.svc.Now()
+		ui.Column().Key("env-started-sessions").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+			for _, item := range states {
+				st := item
+				sid := st.summary.ID
+				title := strings.TrimSpace(st.summary.Title)
+				if title == "" {
+					title = sid
 				}
-				if elapsed != "" {
-					fact = statusLabel + " · " + elapsed
+				statusLabel := p.linkedStatusWord(st, txt)
+				fact := statusLabel
+				if st.running {
+					elapsed := formatLinkedDuration(st.summary, true, now)
+					if elapsed == "" {
+						elapsed = st.elapsed
+					}
+					if elapsed != "" {
+						fact = statusLabel + " · " + elapsed
+					}
 				}
+				table.EnvironmentRow(pal, table.EnvironmentRowSpec{
+					Key:       "env-spawned-" + sid,
+					Icon:      icons.MessageSquarePlus,
+					Title:     title,
+					Fact:      fact,
+					Running:   st.running,
+					RingColor: ringCol,
+					Tip:       txt.cardOpenTip,
+					OnClick: func() {
+						p.openSession(sid)
+					},
+				})
 			}
-			table.EnvironmentRow(c, pal, table.EnvironmentRowSpec{
-				Key:       "env-spawned-" + sid,
-				Icon:      icons.MessageSquarePlus,
-				Title:     title,
-				Fact:      fact,
-				Running:   st.running,
-				RingColor: ringCol,
-				Tip:       txt.cardOpenTip,
-				OnClick: func() {
-					p.openSession(sid)
-				},
+		})
+	}
+
+	if !anyRunning {
+		renderRows()
+		return
+	}
+
+	tickSig := ui.NewSignal[uint64](0)
+	if c := ui.Current(); c != nil {
+		var cancel func()
+		var schedule func()
+		schedule = func() {
+			cancel = c.After(time.Second, func() {
+				tickSig.Update(func(v uint64) uint64 { return v + 1 })
+				schedule()
 			})
 		}
-	})
-	if anyRunning {
-		c.After(time.Second)
+		schedule()
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+			}
+		})
 	}
+	ui.DynamicOn(tickSig.Get, func(uint64) {
+		renderRows()
+	})
 }
 
 func (p *Plugin) hasSessionBackgroundWork(sid string) bool {
@@ -165,23 +197,29 @@ func (*Plugin) linkedStatusWord(st linkedSessionState, txt uiStrings) string {
 // --- GeneralSettingsContributor ---
 
 // BuildGeneralSettingsRows 在「设置 › 常规」行为分组渲染「另开会话前先问我」（offers）持久化开关（对齐 Electron page: "general"）。
-func (p *Plugin) BuildGeneralSettingsRows(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil || !p.enabled.Load() {
+func (p *Plugin) BuildGeneralSettingsRows(pal theme.Palette, m locales.Messages) {
+	if !p.enabled.Load() {
 		return
 	}
-	txt := stringsFor(c, m)
+	txt := stringsFor(m)
 	reduced := pal.Reduced
 	if p.app != nil {
-		reduced = reduced || p.app.ReduceMotion(c)
+		reduced = reduced || p.app.ReduceMotion()
 	}
-	on := p.OffersEnabled()
 	toggleLabel := "开关：" + txt.settingsOffersName
-	if isEnglishContext(c, m) {
+	if isEnglishContext(m) {
 		toggleLabel = "Toggle: " + txt.settingsOffersName
 	}
-	kit.SettingsRow(c, txt.settingsOffersName, txt.settingsOffersDesc, pal, func() {
-		kit.SettingsSwitch(c, "spawnsession-offers-switch", toggleLabel, on, reduced, pal, func(next bool) {
-			p.SetOffersEnabled(next)
+	revSig := p.mountUISignal()
+	ui.Show(func() bool {
+		_ = revSig.Get()
+		return p.enabled.Load()
+	}, func() {
+		checkedSig := ui.NewSignal(p.OffersEnabled())
+		kit.SettingsRow(txt.settingsOffersName, txt.settingsOffersDesc, pal, func() {
+			kit.SettingsSwitch("spawnsession-offers-switch", toggleLabel, checkedSig, reduced, pal, func(next bool) {
+				p.SetOffersEnabled(next)
+			})
 		})
 	})
 }
@@ -204,7 +242,7 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 		Subtitle: txt.cmdLinkedSubtitle(len(children)),
 		Keywords: []string{"spawn", "linked", "sessions", "关联会话", "派生", "移交"},
 		Icon:     icons.GitFork,
-		Run: func(_ *ui.Context) {
+		Run: func() {
 			if len(children) == 0 {
 				p.notifyToast(txt.cmdViewLinkedEmpty, false)
 				return
@@ -243,7 +281,7 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Subtitle: txt.cmdOpenLinkedSub,
 			Keywords: []string{"linked", "spawn", "关联会话", title},
 			Icon:     icons.ArrowUpRight,
-			Run: func(_ *ui.Context) {
+			Run: func() {
 				p.openSession(child.ID)
 			},
 		})
@@ -255,4 +293,4 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 func (*Plugin) SlashCommands(_ locales.Messages) []commands.Entry { return nil }
 
 // HandleGlobalShortcut 本插件不占用全局快捷键。
-func (*Plugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
+func (*Plugin) HandleGlobalShortcut(_ string) bool { return false }

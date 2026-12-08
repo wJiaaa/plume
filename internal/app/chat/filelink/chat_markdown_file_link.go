@@ -24,7 +24,14 @@ func (a *view) workspaceResolveRevision() uint64 {
 }
 
 func (a *view) workspaceResolveRevisionFor(sessionID string) uint64 {
-	rev := MarkdownWorkspaceIndexes.Revision.Load()
+	return a.combineResolveRevision(MarkdownWorkspaceIndexes.Revision.Load(), sessionID)
+}
+
+func (a *view) workspaceResolveRevisionForCtx(sessionID string, ctx *ui.Context) uint64 {
+	return a.combineResolveRevision(MarkdownWorkspaceIndexes.RevisionFor(ctx), sessionID)
+}
+
+func (a *view) combineResolveRevision(rev uint64, sessionID string) uint64 {
 	touched := 0
 	if view := a.sessionViewFor(sessionID); view != nil {
 		touched = len(view.TouchedFiles)
@@ -33,11 +40,11 @@ func (a *view) workspaceResolveRevisionFor(sessionID string) uint64 {
 	return ((rev + 1) << 20) ^ uint64(touched)
 }
 
-func (a *view) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) state.WorkspaceFileRef {
-	return a.resolveWorkspaceFileRefFor(cwd, a.ActiveSessionID(), raw, services)
+func (a *view) resolveWorkspaceFileRef(cwd, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+	return a.resolveWorkspaceFileRefFor(cwd, a.ActiveSessionID(), raw, ctx)
 }
 
-func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, services ui.Services) state.WorkspaceFileRef {
+func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, ctx *ui.Context) state.WorkspaceFileRef {
 	if raw == "" || (cwd == "" && !strings.HasPrefix(raw, LocalLinkScheme)) {
 		return state.WorkspaceFileRef{}
 	}
@@ -49,7 +56,7 @@ func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, services u
 	if cached, ok := a.Composer.FileRefCache.Lookup(cwd, rev, sessionID, touched, raw); ok {
 		return cached
 	}
-	ref, ready := a.resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw, services)
+	ref, ready := a.resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw, ctx)
 	if ready {
 		a.Composer.FileRefCache.Store(cwd, rev, sessionID, touched, raw, ref)
 	}

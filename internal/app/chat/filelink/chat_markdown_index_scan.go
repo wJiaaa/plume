@@ -76,9 +76,9 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 	return snapshot, nil
 }
 
-func (s *WorkspaceIndexStore) LocateWritten(cwd, written string, services ui.Services) ([]state.WorkspacePathMatch, string, bool) {
+func (s *WorkspaceIndexStore) LocateWritten(cwd, written string, ctx *ui.Context) ([]state.WorkspacePathMatch, string, bool) {
 	if query, ok := workspaceRelativePath(cwd, written); ok {
-		matches, ready := s.Locate(cwd, query, services)
+		matches, ready := s.Locate(cwd, query, ctx)
 		return matches, query, ready
 	}
 	path := filepath.FromSlash(written)
@@ -91,7 +91,7 @@ func (s *WorkspaceIndexStore) LocateWritten(cwd, written string, services ui.Ser
 	}
 	root = filepath.Clean(root)
 	key := root + "\x00absolute:" + filepath.Clean(path)
-	matches, ready := s.locatePath(key, services, func() []state.WorkspacePathMatch {
+	matches, ready := s.locatePath(key, ctx, func() []state.WorkspacePathMatch {
 		query, ok := resolveAbsoluteWorkspaceQuery(root, path)
 		if !ok {
 			return nil
@@ -264,4 +264,69 @@ func statWorkspacePath(path, rel string) []state.WorkspacePathMatch {
 		return nil
 	}
 	return []state.WorkspacePathMatch{{AbsPath: filepath.Clean(path), RelPath: rel, Kind: kind}}
+}
+
+func addContextWaiter(waiters *map[*ui.Context]struct{}, ctx *ui.Context) {
+	if ctx == nil {
+		return
+	}
+	if *waiters == nil {
+		*waiters = map[*ui.Context]struct{}{}
+	}
+	(*waiters)[ctx] = struct{}{}
+}
+
+// RevisionFor 返回指定窗口上下文的响应式索引修订号；无上下文时退回原子快照。
+func (s *WorkspaceIndexStore) RevisionFor(ctx *ui.Context) uint64 {
+	if ctx == nil {
+		return s.Revision.Load()
+	}
+	s.Mu.Lock()
+	if s.revSigs == nil {
+		s.revSigs = map[*ui.Context]*ui.Signal[uint64]{}
+	}
+	sig := s.revSigs[ctx]
+	if sig == nil {
+		if len(s.revSigs) >= 64 {
+			clear(s.revSigs)
+		}
+		sig = ui.NewSignal(s.Revision.Load())
+		s.revSigs[ctx] = sig
+	}
+	s.Mu.Unlock()
+	return sig.Get()
+}
+
+func (s *WorkspaceIndexStore) notifyWorkspaceWaiters(waiters map[*ui.Context]struct{}, rev uint64) {
+	type target struct {
+		ctx *ui.Context
+		sig *ui.Signal[uint64]
+	}
+	s.Mu.Lock()
+	var targets []target
+	seen := make(map[*ui.Context]struct{}, len(waiters)+len(s.revSigs))
+	for ctx := range waiters {
+		if ctx == nil {
+			continue
+		}
+		seen[ctx] = struct{}{}
+		targets = append(targets, target{ctx: ctx, sig: s.revSigs[ctx]})
+	}
+	for ctx, sig := range s.revSigs {
+		if ctx == nil {
+			continue
+		}
+		if _, ok := seen[ctx]; !ok {
+			targets = append(targets, target{ctx: ctx, sig: sig})
+		}
+	}
+	s.Mu.Unlock()
+	for _, t := range targets {
+		sig := t.sig
+		t.ctx.Post(func() {
+			if sig != nil {
+				sig.Set(rev)
+			}
+		})
+	}
 }

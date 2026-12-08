@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -11,6 +12,19 @@ import (
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("发现 Untracked 信号读取: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("发现 OwnedWrites 信号写入: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("发现 StaticEffects: %v", got)
+	}
+}
 
 func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 	longLabel := "先写一份名字很长、长到一行放不下、要在按钮里面自己折行的对比说明再决定走哪一条路"
@@ -35,26 +49,30 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-choice": view},
 	}
 	host := &Host{
-		SendChoiceCardMessageFor: func(c *ui.Context, _ string, cardKey, text string) {
+		SendChoiceCardMessageFor: func(_ string, cardKey, text string) {
 			lastCardKey = cardKey
 			// 模拟 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态。
 			app.AgentRuntime.Workflow.EnsureInit()
 			pick := app.AgentRuntime.Workflow.ChoicePicking[cardKey]
 			pick.Send = text
-			pick.StartedAt = c.Now().UnixMilli()
-			if pick.StartedAt <= 0 {
-				pick.StartedAt = 1
+			nowMs := int64(1)
+			if cur := ui.Current(); cur != nil {
+				nowMs = cur.Now().UnixMilli()
 			}
+			if nowMs <= 0 {
+				nowMs = 1
+			}
+			pick.StartedAt = nowMs
 			app.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
 		},
 		DismissChoiceCard: func(_ string, _ string) {},
 	}
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.6)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, host, c, pal, "", "sess-choice", 10, KindReply)
-		ui.Column(c).Width(760).Padding(20).Children(func() {
-			uimd.View(c.Key("choice-md"), choiceMD, opts)
+	tester := ui.NewTester(func() {
+		opts := OptionsForSession(app, host, pal, "", "sess-choice", 10, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(20)).Children(func() {
+			uimd.View(choiceMD, opts).Key("choice-md")
 		})
 	}, 840, 600)
 
@@ -111,6 +129,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 
 	// 3. 排队消息命中某项即进入已选态。
 	view.Queue = []session.QueueItem{{ID: "q1", Text: "用方案 B，改解析器。"}}
+	app.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	if !tester.HasText("方案 B") || tester.HasText("方案 A") {
 		t.Fatalf("排队消息命中选项后卡片应进入已选态，texts=%q", tester.Texts())
@@ -119,8 +138,10 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 	// 4. 用户直接打字回答别的话后，卡片整张移除。
 	view.Queue = nil
 	view.Messages = append(view.Messages, &state.ChatMessage{Id: 11, Seq: 2, Mine: true, Text: "都不要，先放着", Done: true})
+	app.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	if tester.HasText("这次走哪一条？") || tester.HasText("方案 B") {
 		t.Fatalf("用户另行打字后卡片应移除，texts=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }

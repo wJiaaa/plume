@@ -14,12 +14,12 @@ import (
 )
 
 // OpenSplit 在另一侧打开目标会话并同步更新 a.Panes 与右侧面板态；窗口宽 < 760px 时弹警告 Toast 拒绝分屏。
-func (p *Plugin) OpenSplit(c *ui.Context, sessionID string) bool {
+func (p *Plugin) OpenSplit(sessionID string) bool {
 	if !p.enabled.Load() || p.app == nil || sessionID == "" {
 		return false
 	}
 	a := p.app
-	winW := p.windowWidth(c)
+	winW := p.windowWidth()
 	if winW <= 0 {
 		// 非渲染测试尚未记录窗口宽度时，默认按宽屏基线执行；若显式传入或记录窄宽则严格触发 < 760px 拦截。
 		winW = splitdomain.MinSplitStageWidth
@@ -27,7 +27,7 @@ func (p *Plugin) OpenSplit(c *ui.Context, sessionID string) bool {
 
 	res := p.ctrl.OpenSplit(a.CurrentID, sessionID, winW)
 	if errors.Is(res.Err, splitdomain.ErrTooNarrow) {
-		a.PushToast(ui.Toast{Title: p.messages(c).SplitTooNarrow(), Type: "warning"})
+		a.PushToast(ui.Toast{Title: p.messages().SplitTooNarrow(), Type: "warning"})
 		return false
 	}
 	if res.Err != nil {
@@ -38,6 +38,7 @@ func (p *Plugin) OpenSplit(c *ui.Context, sessionID string) bool {
 	switch res.Action {
 	case splitdomain.ActionFocus:
 		p.syncPanesFromController()
+		p.bumpUI()
 		return true
 	case splitdomain.ActionSwapFocus:
 		p.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, false, "")
@@ -62,6 +63,7 @@ func (p *Plugin) OpenSplit(c *ui.Context, sessionID string) bool {
 			snap := p.captureDraftSnapshot()
 			p.syncPanesFromController()
 			p.restoreDraftsAfterTransition(snap)
+			p.bumpUI()
 		}
 		return true
 	default:
@@ -71,7 +73,7 @@ func (p *Plugin) OpenSplit(c *ui.Context, sessionID string) bool {
 
 // FocusPane 将焦点同步切换至目标窗格（接受 "left"/"right" 或 "primary"/"secondary"），
 // 按「保存旧面板态 → 切换 CurrentID 与 ActivePane → 恢复新面板态 → 刷新工作区与广播 pane.focus_changed」顺序执行，绝不销毁后台终端 PTY。
-func (p *Plugin) FocusPane(_ *ui.Context, paneID string) bool {
+func (p *Plugin) FocusPane(paneID string) bool {
 	if !p.enabled.Load() || p.app == nil || !p.ctrl.Active() {
 		return false
 	}
@@ -106,7 +108,7 @@ func (p *Plugin) FocusPane(_ *ui.Context, paneID string) bool {
 }
 
 // CloseScreen 关闭包含 sessionID 的分屏并退回单屏：关非焦点屏保留焦点屏，关焦点屏将另一屏扶正。
-func (p *Plugin) CloseScreen(_ *ui.Context, sessionID string) bool {
+func (p *Plugin) CloseScreen(sessionID string) bool {
 	if !p.enabled.Load() || p.app == nil || !p.ctrl.Active() {
 		return false
 	}
@@ -141,6 +143,7 @@ func (p *Plugin) CloseScreen(_ *ui.Context, sessionID string) bool {
 	p.restoreDraftsAfterTransition(snap)
 	// 对齐 Electron closeScreen：关闭非焦点屏回到单屏后自动把光标交回输入框。
 	a.Composer.ComposerDraftState.PendingFocus = true
+	p.bumpUI()
 	return true
 }
 
@@ -207,6 +210,7 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 		PaneID:    activePaneID,
 		CWD:       a.SessionCWD(nextSessionID),
 	})
+	p.bumpUI()
 }
 
 func (p *Plugin) syncPanesFromController() {

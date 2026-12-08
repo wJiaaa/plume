@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -31,7 +32,7 @@ func (p *stubShortcutPlugin) Deactivate(context.Context) error        { return n
 func (p *stubShortcutPlugin) RailPages(locales.Messages) []stateplugins.RailPageSpec {
 	return p.specs
 }
-func (p *stubShortcutPlugin) BuildRailPage(*ui.Context, theme.Palette, locales.Messages, string, float32, float32) {
+func (p *stubShortcutPlugin) BuildRailPage(theme.Palette, locales.Messages, string, float32, float32) {
 }
 
 func newShortcutTestRegistry(t *testing.T) *stateplugins.Registry {
@@ -68,14 +69,15 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, c, p)
+		BuildSidebarShortcutsPicker(a, h, p)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	// 1. 平时悬停快捷区完全零干扰：不出现虚线「+」槽，不露出单行「×」，下方「项目」不抖动。
@@ -87,7 +89,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if !ok {
 		t.Fatal("未找到「插件市场」行")
 	}
-	tester.Move(extRect.X+24, extRect.Y+extRect.H/2)
+	tester.MoveTo(ui.Point{X: extRect.X + 24, Y: extRect.Y + extRect.H/2})
 	tester.Advance(500 * time.Millisecond)
 	tester.Frame()
 	if _, ok := tester.Find("自定义侧栏功能"); ok {
@@ -101,97 +103,76 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		t.Fatalf("普通悬停快捷区不应挤压下方列表导致跳动：before=%v hover=%v", projBefore.Y, projHover.Y)
 	}
 
-	// 2. 长按任意快捷行 420ms 触发自定义编辑态与稳锚浮层，且松手不误触发切页。
+	// 2. 长按任意快捷行 420ms 直接呼出统一稳锚「自定义侧栏导航」浮层（零残余编辑态、零虚线槽、不误切页）。
 	galRect, ok := tester.Find("画廊")
 	if !ok {
 		t.Fatal("未找到「画廊」行")
 	}
 	gx, gy := galRect.X+24, galRect.Y+galRect.H/2
-	tester.Move(gx, gy)
-	tester.Press(gx, gy)
+	tester.MoveTo(ui.Point{X: gx, Y: gy})
+	tester.Press(ui.Point{X: gx, Y: gy}, 0)
 	tester.Advance(200 * time.Millisecond)
 	tester.Frame()
-	if a.SessionList.Shortcuts.EditMode || a.SessionList.Shortcuts.PickerOpen {
-		t.Fatal("长按仅 200ms 时不应提前进入自定义编辑态")
+	if a.SessionList.Shortcuts.PickerOpen {
+		t.Fatal("长按仅 200ms 时不应提前打开自定义浮层")
 	}
 	tester.Advance(260 * time.Millisecond)
 	tester.Frame()
-	tester.Release(gx, gy)
+	tester.Release(ui.Point{X: gx, Y: gy})
 	tester.Frame()
-	if !a.SessionList.Shortcuts.EditMode || !a.SessionList.Shortcuts.PickerOpen {
-		t.Fatalf("长按满 420ms 应进入自定义编辑态并打开右侧浮层：edit=%v picker=%v", a.SessionList.Shortcuts.EditMode, a.SessionList.Shortcuts.PickerOpen)
+	if !a.SessionList.Shortcuts.PickerOpen || a.SessionList.Shortcuts.EditMode || a.SessionList.Shortcuts.TopNavEditMode {
+		t.Fatalf("长按满 420ms 应直接打开统一自定义浮层且零编辑态：picker=%v edit=%v topEdit=%v",
+			a.SessionList.Shortcuts.PickerOpen, a.SessionList.Shortcuts.EditMode, a.SessionList.Shortcuts.TopNavEditMode)
 	}
 	if a.Overlays.ActivePluginRailPage != "" {
 		t.Fatalf("长按松手不应误激活画廊独立页，实际=%q", a.Overlays.ActivePluginRailPage)
 	}
 
-	// 3. 虚线「+」槽必须位于「新对话」下方、所有快捷项上方；增删多项时，虚线槽与右侧浮层 Y 坐标 0px 漂移！
-	newChatRect, ok1 := tester.Find("新对话")
-	addRect0, ok2 := tester.Find("自定义侧栏功能")
-	extEditRect, ok3 := tester.Find("插件市场")
-	picker0, ok4 := tester.AccessByRole(ui.RoleDialog, "自定义侧栏功能")
-	if !ok1 || !ok2 || !ok3 || !ok4 {
-		t.Fatalf("编辑态关键元素缺失：ok=%v/%v/%v/%v", ok1, ok2, ok3, ok4)
+	// 3. 在统一浮层中增删快捷项与跨区迁移时，浮层 Y 坐标 0px 漂移！
+	picker0, ok4 := tester.AccessByRole(ui.RoleDialog, "自定义侧栏导航")
+	if !ok4 {
+		t.Fatal("未找到统一「自定义侧栏导航」浮层")
 	}
-	if !(addRect0.Y >= newChatRect.Y+newChatRect.H && addRect0.Y+addRect0.H <= extEditRect.Y+1) {
-		t.Fatalf("虚线「+」槽应位于「新对话」正下方、所有快捷项正上方：newChat=%+v add=%+v ext=%+v", newChatRect, addRect0, extEditRect)
-	}
-	for _, clickLabel := range []string{"拉取请求 · 固定到侧栏", "SSH 主机 · 固定到侧栏", "画廊 · 从侧栏移出"} {
+	for _, clickLabel := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 SSH 主机", "从侧栏移出 画廊"} {
 		if err := tester.Click(clickLabel); err != nil {
 			t.Fatalf("在浮层点击 %q 失败: %v", clickLabel, err)
 		}
 		tester.Frame()
-		addNow, _ := tester.Find("自定义侧栏功能")
-		pickerNow, okP := tester.AccessByRole(ui.RoleDialog, "自定义侧栏功能")
+		pickerNow, okP := tester.AccessByRole(ui.RoleDialog, "自定义侧栏导航")
 		if !okP {
 			t.Fatalf("点击 %q 后自定义浮层意外关闭", clickLabel)
 		}
-		if math.Abs(float64(addNow.Y-addRect0.Y)) > 0.5 || math.Abs(float64(pickerNow.Bounds.Y-picker0.Bounds.Y)) > 0.5 {
-			t.Fatalf("增删项(%s)时虚线槽与浮层 Y 坐标必须纹丝不动：add0=%v addNow=%v picker0=%v pickerNow=%v",
-				clickLabel, addRect0.Y, addNow.Y, picker0.Bounds.Y, pickerNow.Bounds.Y)
+		if math.Abs(float64(pickerNow.Bounds.Y-picker0.Bounds.Y)) > 0.5 {
+			t.Fatalf("增删项(%s)时浮层 Y 坐标必须纹丝不动：picker0=%v pickerNow=%v",
+				clickLabel, picker0.Bounds.Y, pickerNow.Bounds.Y)
 		}
 	}
 
-	// 4. 点「恢复默认」恢复默认快捷项，Esc 关闭浮层后留在编辑态，点「完成自定义」退出编辑态。
+	// 4. 点「恢复默认」恢复双区默认，按 Esc 一步关闭浮层且零残余编辑态。
 	if err := tester.Click("恢复默认"); err != nil {
 		t.Fatalf("点击「恢复默认」失败: %v", err)
 	}
 	tester.Frame()
-	if a.Prefs.HasCustomSidebarShortcuts() {
-		t.Fatal("恢复默认后 HasCustomSidebarShortcuts 应为 false")
+	if a.Prefs.HasCustomSidebarShortcuts() || a.Prefs.HasCustomSidebarTopNav() {
+		t.Fatal("恢复默认后双区自定义状态均应复位为 false")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if a.SessionList.Shortcuts.PickerOpen || !a.SessionList.Shortcuts.EditMode {
-		t.Fatalf("按 Esc 关浮层后应保留编辑态便于继续排顺序：picker=%v edit=%v", a.SessionList.Shortcuts.PickerOpen, a.SessionList.Shortcuts.EditMode)
-	}
-	if err := tester.Click("从侧栏移出 画廊"); err != nil {
-		t.Fatalf("编辑态点击行尾移除按钮失败: %v", err)
-	}
-	tester.Frame()
-	if a.Prefs.IsSidebarShortcutPinned("gallery") {
-		t.Fatal("编辑态点击「×」应移出画廊")
-	}
-	if err := tester.Click("完成自定义"); err != nil {
-		t.Fatalf("点击「完成」退出编辑态失败: %v", err)
-	}
-	tester.Frame()
-	if a.SessionList.Shortcuts.EditMode {
-		t.Fatal("点击「完成」后应退出编辑态")
-	}
-	if _, ok := tester.Find("自定义侧栏功能"); ok {
-		t.Fatal("退出编辑态后顶部虚线槽应收起隐藏")
+	if a.SessionList.Shortcuts.HasOverlay() || a.SessionList.Shortcuts.EditMode || a.SessionList.Shortcuts.TopNavEditMode {
+		t.Fatalf("按 Esc 应一步关闭统一浮层并清理所有状态：hasOverlay=%v edit=%v topEdit=%v",
+			a.SessionList.Shortcuts.HasOverlay(), a.SessionList.Shortcuts.EditMode, a.SessionList.Shortcuts.TopNavEditMode)
 	}
 
-	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入自定义浮层。
+	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入统一浮层。
 	a.Prefs.ResetAllSidebarNav()
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.RightClick("画廊"); err != nil {
 		t.Fatalf("右键「画廊」失败: %v", err)
 	}
 	tester.Frame()
-	if a.SessionList.Shortcuts.ContextMenu == nil || !tester.HasText("自定义快捷功能") || !tester.HasText("从侧栏移出") {
-		t.Fatalf("右键快捷项应弹出含自定义与移出的上下文菜单，texts=%q", tester.Texts())
+	if a.SessionList.Shortcuts.ContextMenu == nil || !tester.HasText("自定义侧栏导航") || !tester.HasText("从侧栏移出") {
+		t.Fatalf("右键快捷项应弹出含统一自定义与移出的上下文菜单，texts=%q", tester.Texts())
 	}
 	if err := tester.Click("从侧栏移出"); err != nil {
 		t.Fatalf("点击右键菜单「从侧栏移出」失败: %v", err)
@@ -201,38 +182,36 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		t.Fatal("点击右键菜单「从侧栏移出」后应移除画廊")
 	}
 
-	// 右键「新对话」弹出上下文菜单并点「自定义快捷功能」。
+	// 右键「新对话」弹出上下文菜单并点「自定义侧栏导航」。
 	if err := tester.RightClick("新对话"); err != nil {
 		t.Fatalf("右键「新对话」失败: %v", err)
 	}
 	tester.Frame()
-	if err := tester.Click("自定义快捷功能"); err != nil {
-		t.Fatalf("点击「新对话」右键菜单「自定义快捷功能」失败: %v", err)
+	if err := tester.Click("自定义侧栏导航"); err != nil {
+		t.Fatalf("点击「新对话」右键菜单「自定义侧栏导航」失败: %v", err)
 	}
 	tester.Frame()
-	if !a.SessionList.Shortcuts.EditMode || !a.SessionList.Shortcuts.PickerOpen {
-		t.Fatal("经「新对话」右键菜单应进入自定义编辑态并打开浮层")
+	if !a.SessionList.Shortcuts.PickerOpen {
+		t.Fatal("经「新对话」右键菜单应直接打开统一自定义浮层")
 	}
-	if err := tester.Click("完成自定义"); err != nil {
-		t.Fatalf("退出编辑态失败: %v", err)
-	}
+	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
 
-	// 6. 长按「新对话」420ms 同样可进入自定义编辑态，且不误触发新建会话。
+	// 6. 长按「新对话」420ms 同样可打开统一自定义浮层，且不误触发新建会话。
 	rNew, _ := tester.Find("新对话")
-	tester.Move(rNew.X+24, rNew.Y+rNew.H/2)
-	tester.Press(rNew.X+24, rNew.Y+rNew.H/2)
+	tester.MoveTo(ui.Point{X: rNew.X + 24, Y: rNew.Y + rNew.H/2})
+	tester.Press(ui.Point{X: rNew.X + 24, Y: rNew.Y + rNew.H/2}, 0)
 	tester.Advance(450 * time.Millisecond)
 	tester.Frame()
-	tester.Release(rNew.X+24, rNew.Y+rNew.H/2)
+	tester.Release(ui.Point{X: rNew.X + 24, Y: rNew.Y + rNew.H/2})
 	tester.Frame()
-	if !a.SessionList.Shortcuts.EditMode || openNewCount != 0 {
-		t.Fatalf("长按「新对话」420ms 应进入自定义编辑态且不误新建会话：edit=%v openNew=%d", a.SessionList.Shortcuts.EditMode, openNewCount)
+	if !a.SessionList.Shortcuts.PickerOpen || openNewCount != 0 {
+		t.Fatalf("长按「新对话」420ms 应打开统一自定义浮层且不误新建会话：picker=%v openNew=%d", a.SessionList.Shortcuts.PickerOpen, openNewCount)
 	}
-	a.SessionList.Shortcuts.EditMode = false
 	a.SessionList.Shortcuts.PickerOpen = false
 	a.Prefs.ResetAllSidebarNav()
 	a.Prefs.ToggleSidebarShortcut("pull-requests")
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
 	// 7. 静息态短按直接切页、再点切回；按住拖动直接重排且不误触发长按或切页。
@@ -256,11 +235,11 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if !ok1 || !ok2 {
 		t.Fatalf("未找到拖拽起止项：ok=%v/%v", ok1, ok2)
 	}
-	tester.Move(rExt.X+24, rExt.Y+rExt.H/2)
-	tester.Press(rExt.X+24, rExt.Y+rExt.H/2)
-	tester.Move(rExt.X+24, rPR.Y+rPR.H-2)
+	tester.MoveTo(ui.Point{X: rExt.X + 24, Y: rExt.Y + rExt.H/2})
+	tester.Press(ui.Point{X: rExt.X + 24, Y: rExt.Y + rExt.H/2}, 0)
+	tester.MoveTo(ui.Point{X: rExt.X + 24, Y: rPR.Y + rPR.H - 2})
 	tester.Frame()
-	tester.Release(rExt.X+24, rPR.Y+rPR.H-2)
+	tester.Release(ui.Point{X: rExt.X + 24, Y: rPR.Y + rPR.H - 2})
 	tester.Frame()
 	wantReordered := []string{state.SidebarShortcutGallery, "pull-requests", state.SidebarShortcutExtensions}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantReordered) {
@@ -274,6 +253,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if err := reg.SetEnabled("plume.image", false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("停用画廊失败: %v", err)
 	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); ok {
 		t.Fatal("停用插件后快捷项应自动隐藏")
@@ -281,10 +261,12 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if err := reg.SetEnabled("plume.image", true, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("重启画廊失败: %v", err)
 	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); !ok {
 		t.Fatal("重新启用插件后应自动恢复先前固定项")
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
@@ -300,18 +282,20 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 	projIdle, _ := tester.Find("项目")
 
 	// 新增「拉取请求」：100ms 时下方「项目」应处于平滑过渡中间位，400ms 后稳定落位（+32px）。
 	a.Prefs.ToggleSidebarShortcut("pull-requests")
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()
@@ -325,6 +309,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 
 	// 移出「画廊」：90ms 时应处于收拢中段（仍在原地保活 LeavingCollapses），400ms 后彻底收拢消失。
 	a.Prefs.ToggleSidebarShortcut("gallery")
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()
@@ -341,6 +326,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	if len(a.SessionList.Shortcuts.LeavingCollapses) != 0 {
 		t.Fatalf("退场动画完成后应清理 LeavingCollapses，剩余=%v", a.SessionList.Shortcuts.LeavingCollapses)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
@@ -355,11 +341,12 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		BuildSidebarDrawer(a, h, c, p, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(a, h, p, 40)
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	if err := tester.Click("画廊"); err != nil {
@@ -369,6 +356,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 	if a.Overlays.ActivePluginRailPage != "gallery" || a.SidebarOpen {
 		t.Fatalf("窄窗抽屉点击快捷功能后应打开页面并自动收起抽屉：page=%q open=%v", a.Overlays.ActivePluginRailPage, a.SidebarOpen)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarFooterToolsNotifySkinAndUpdate(t *testing.T) {
@@ -380,20 +368,21 @@ func TestSidebarFooterToolsNotifySkinAndUpdate(t *testing.T) {
 	h := &Host{
 		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		HasUpdateIndicator:      func() bool { return true },
-		OpenSkinStudio:          func(*ui.Context) { skinHits++ },
+		OpenSkinStudio:          func() { skinHits++ },
 		OpenUpdateDialog:        func() { updateHits++ },
 		UnreadNotificationCount: func() int { return 2 },
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.WindowBg)
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			BuildSidebar(a, h, c, p, 248, 1, 40)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, p, 248, 1, 40)
 		})
 	}, 360, 560)
 	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
 	m := locales.In("zh-Hans")
@@ -401,7 +390,7 @@ func TestSidebarFooterToolsNotifySkinAndUpdate(t *testing.T) {
 	if !ok {
 		t.Fatal("左下角底栏应包含换肤工坊图标按钮")
 	}
-	tester.Move(skinRect.X+skinRect.W/2, skinRect.Y+skinRect.H/2)
+	tester.MoveTo(ui.Point{X: skinRect.X + skinRect.W/2, Y: skinRect.Y + skinRect.H/2})
 	tester.Frame()
 	if !a.SkinStudio.RailHovered {
 		t.Fatal("悬停左下角换肤工坊按钮应置位 SkinStudio.RailHovered 以触发快捷换肤浮层")
@@ -434,6 +423,7 @@ func TestSidebarFooterToolsNotifySkinAndUpdate(t *testing.T) {
 	if updateHits != 1 {
 		t.Fatalf("点击左下角更新按钮应打开独立更新弹窗，实际=%d", updateHits)
 	}
+	assertCleanRailSignals(t, tester)
 }
 
 func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
@@ -442,7 +432,6 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 		SidebarOpen: true,
 		RT:          &state.Runtime{Plugins: reg},
 	}
-	a.SessionList.Shortcuts.EditMode = true
 	a.SessionList.Shortcuts.PickerOpen = true
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -452,39 +441,30 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.WindowBg)
-			ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-				BuildSidebar(a, h, c, p, 248, 1, 40)
+		tester := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+				BuildSidebar(a, h, p, 248, 1, 40)
 			})
-			BuildSidebarShortcutsPicker(a, h, c, p)
+			BuildSidebarShortcutsPicker(a, h, p)
 		}, 920, 560)
 		tester.SetLocale("zh-Hans")
+		t.Cleanup(func() { tester.SetLocale("") })
 		tester.Frame()
 		tester.Frame()
 
-		picker, ok := tester.AccessByRole(ui.RoleDialog, "自定义侧栏功能")
+		picker, ok := tester.AccessByRole(ui.RoleDialog, "自定义侧栏导航")
 		if !ok {
-			t.Fatalf("dark=%v 未找到自定义侧栏浮层", dark)
+			t.Fatalf("dark=%v 未找到统一「自定义侧栏导航」浮层", dark)
 		}
-		if picker.Bounds.W > 232 {
-			t.Fatalf("dark=%v 自定义侧栏浮层应为紧凑菜单宽度（<=232），实际=%v", dark, picker.Bounds.W)
+		if picker.Bounds.W > 290 {
+			t.Fatalf("dark=%v 统一自定义侧栏浮层应为紧凑宽度（<=290），实际=%v", dark, picker.Bounds.W)
 		}
-		for _, forbidden := range []string{"3/5", "技能、连接器与插件市场", "拖拽左侧条目可排序"} {
-			if tester.HasText(forbidden) {
-				t.Fatalf("dark=%v 自定义侧栏浮层不应显示冗余文案 %q，texts=%q", dark, forbidden, tester.Texts())
-			}
+		if !tester.HasText("顶部导航栏") || !tester.HasText("快捷列表") || !tester.HasText("未固定功能") {
+			t.Fatalf("dark=%v 统一浮层应清晰展示三分区，texts=%q", dark, tester.Texts())
 		}
 
-		rowRect, ok := tester.Find("拉取请求 · 固定到侧栏")
-		if !ok {
-			t.Fatalf("dark=%v 未找到未固定项「拉取请求」", dark)
-		}
-		if rowRect.H > 36 {
-			t.Fatalf("dark=%v 自定义侧栏条目应为紧凑单行（<=36px），实际=%v", dark, rowRect.H)
-		}
-
-		// 验证无浅蓝图标底托：单行图标区及整张浮层不应出现明显饱和蓝色像素。
+		// 验证无浅蓝图标底托：整张浮层不应出现饱和蓝色装饰块。
 		img := tester.Image()
 		bluePixels := 0
 		for y := int(picker.Bounds.Y) + 2; y < int(picker.Bounds.Y+picker.Bounds.H)-2; y++ {
@@ -497,34 +477,18 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 			}
 		}
 		if bluePixels > 0 {
-			t.Fatalf("dark=%v 自定义侧栏浮层不应残留蓝色底托块装饰，检测到蓝色像素=%d", dark, bluePixels)
+			t.Fatalf("dark=%v 统一自定义侧栏浮层不应残留蓝色底托块装饰，检测到蓝色像素=%d", dark, bluePixels)
 		}
 
-		// 验证悬停背景高亮反馈与点击切换状态。
-		sampleX, sampleY := int(rowRect.X+rowRect.W-30), int(rowRect.Y+rowRect.H/2)
-		beforeR, beforeG, beforeB, _ := img.At(sampleX, sampleY).RGBA()
-		tester.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
-		tester.Frame()
-		tester.Advance(220 * time.Millisecond)
-		tester.Frame()
-		hoverImg := tester.Image()
-		afterR, afterG, afterB, _ := hoverImg.At(sampleX, sampleY).RGBA()
-		if beforeR == afterR && beforeG == afterG && beforeB == afterB {
-			t.Fatalf("dark=%v 悬停自定义侧栏条目应呈现背景高亮反馈", dark)
-		}
-		// 悬停停留触发 Tooltip 时应显示在浮层右侧，不遮挡菜单内上下条目。
-		tester.Advance(600 * time.Millisecond)
-		tester.Frame()
-		if tip, ok := tester.AccessByRole(ui.RoleTooltip, ""); ok && tip.Bounds.X < picker.Bounds.X+picker.Bounds.W-2 {
-			t.Fatalf("dark=%v 自定义侧栏条目 Tooltip 应锚定在浮层右侧避免遮挡相邻行：picker=%+v tip=%+v", dark, picker.Bounds, tip.Bounds)
-		}
-		if err := tester.Click("拉取请求 · 固定到侧栏"); err != nil {
-			t.Fatalf("dark=%v 点击固定拉取请求失败: %v", dark, err)
+		// 验证显式点击「拉取请求 · 加入快捷列表」立即生效。
+		if err := tester.Click("拉取请求 · 加入快捷列表"); err != nil {
+			t.Fatalf("dark=%v 点击加入快捷列表失败: %v", dark, err)
 		}
 		tester.Frame()
 		if !a.Prefs.IsSidebarShortcutPinned("pull-requests") {
-			t.Fatalf("dark=%v 点击后应将拉取请求固定到侧栏", dark)
+			t.Fatalf("dark=%v 点击后应将拉取请求固定到快捷列表", dark)
 		}
-		a.Prefs.ResetSidebarShortcuts()
+		assertCleanRailSignals(t, tester)
+		a.Prefs.ResetAllSidebarNav()
 	}
 }

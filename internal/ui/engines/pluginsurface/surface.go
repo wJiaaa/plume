@@ -7,6 +7,8 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,6 +31,7 @@ type Palette = theme.Palette
 // State 持有主窗口上的原生轻槽位快照索引、本地表单草稿态与零 IPC 工具行规则索引。
 // 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
+	rev               *ui.Signal[uint64]
 	surfaces          []Surface
 	bySlot            map[uischema.SlotKind][]Surface
 	drafts            map[string]*draftState
@@ -46,7 +49,32 @@ type State struct {
 
 // NewState 创建原生轻槽位插件渲染状态。
 func NewState(onAction ActionCallback) *State {
-	return &State{onAction: onAction}
+	return &State{
+		rev:      ui.NewSignal(uint64(0)),
+		onAction: onAction,
+	}
+}
+
+// Rev 返回当前快照版本的响应式读值，在绑定、Effect 或 ui.DynamicOn 中读取时自动订阅 SetSurfaces 更新。
+func (st *State) Rev() uint64 {
+	if st == nil || st.rev == nil {
+		return 0
+	}
+	return st.rev.Get()
+}
+
+// RevPeek 无订阅地读取当前快照版本号。
+func (st *State) RevPeek() uint64 {
+	if st == nil || st.rev == nil {
+		return 0
+	}
+	return st.rev.Peek()
+}
+
+func (st *State) bumpRev() {
+	if st != nil && st.rev != nil {
+		st.rev.Set(st.rev.Peek() + 1)
+	}
 }
 
 // SetActionCallback 更新动作提交回调。
@@ -99,7 +127,8 @@ func (st *State) HasSlot(slot uischema.SlotKind) bool {
 }
 
 // SetSurfaces 在主线程整体替换来自合批器的不可变 UI 快照列表，
-// 按 Document.Priority 升序、Owner 与 Document.ID 重建槽位索引与本地草稿态，并丢弃已退出或换代文档的旧草稿。
+// 按 Document.Priority 升序、Owner 与 Document.ID 重建槽位索引与本地草稿态，
+// 丢弃已退出或换代文档的旧草稿，并递增响应式版本号驱动 Retained 视图增量重绘。
 func (st *State) SetSurfaces(surfaces []Surface) {
 	if st == nil {
 		return
@@ -109,6 +138,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 		st.bySlot = nil
 		st.drafts = nil
 		st.settingsUI = nil
+		st.bumpRev()
 		return
 	}
 	next := make([]Surface, len(surfaces))
@@ -140,18 +170,19 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 	}
 	st.surfaces = next
 	st.bySlot = bySlot
+	st.bumpRev()
 }
 
 func (st *State) settingsUIState(key string) *nativeSettingsUIState {
 	if st == nil {
-		return &nativeSettingsUIState{}
+		return newNativeSettingsUIState()
 	}
 	if st.settingsUI == nil {
 		st.settingsUI = make(map[string]*nativeSettingsUIState)
 	}
 	uiSt := st.settingsUI[key]
 	if uiSt == nil {
-		uiSt = &nativeSettingsUIState{}
+		uiSt = newNativeSettingsUIState()
 		st.settingsUI[key] = uiSt
 	}
 	return uiSt
@@ -203,15 +234,15 @@ func (st *State) PageSidebarSurface(owner, docID string) (Surface, bool) {
 	var fallback *Surface
 	count := 0
 	for i := range src {
-		s := src[i]
-		if s.Owner != owner {
+		surf := src[i]
+		if surf.Owner != owner {
 			continue
 		}
-		if docID != "" && s.Document.ID == docID {
-			return cloneSurface(s), true
+		if docID != "" && surf.Document.ID == docID {
+			return cloneSurface(surf), true
 		}
 		if fallback == nil {
-			cp := s
+			cp := surf
 			fallback = &cp
 		}
 		count++
@@ -238,9 +269,9 @@ func (st *State) envSectionSurfaces(pos uischema.EnvPosition) []Surface {
 		return nil
 	}
 	var out []Surface
-	for _, s := range src {
-		if s.Document.EffectivePosition() == pos {
-			out = append(out, s)
+	for _, surf := range src {
+		if surf.Document.EffectivePosition() == pos {
+			out = append(out, surf)
 		}
 	}
 	return out
@@ -255,9 +286,9 @@ func (st *State) nativeSettingsSurfaces(owner string) []Surface {
 		return nil
 	}
 	var out []Surface
-	for _, s := range src {
-		if s.Owner == owner {
-			out = append(out, s)
+	for _, surf := range src {
+		if surf.Owner == owner {
+			out = append(out, surf)
 		}
 	}
 	return out

@@ -34,31 +34,127 @@ var (
 )
 
 // Text 对任意原始文本执行全套密钥与凭据脱敏，替换为统一占位符 [secret]。
+// 先做单遍零分配 ASCII 特征快筛，纯中文长文与无特征正文 1 遍直返 0 堆分配，彻底消除正则回溯热点。
 func Text(s string) string {
 	if s == "" {
 		return s
 	}
-	out := pemBlockRe.ReplaceAllString(s, Placeholder)
-	out = authHeaderRe.ReplaceAllString(out, "${1}"+Placeholder)
-	out = apiKeyHeaderRe.ReplaceAllString(out, "${1}: "+Placeholder)
-	out = urlCredRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
-	out = knownPrefixRe.ReplaceAllString(out, Placeholder)
-	out = jwtRe.ReplaceAllString(out, Placeholder)
-	out = curlUserRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
-	out = kvSecretRe.ReplaceAllStringFunc(out, func(m string) string {
-		sub := kvSecretRe.FindStringSubmatch(m)
-		if len(sub) < 4 {
-			return m
+	var hasAlpha, hasSep, hasAt, hasDot, hasDash, hasUnder bool
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 0x80 {
+			continue
 		}
-		val := strings.TrimSpace(sub[2])
-		// 跳过明显非密钥的占位词或布尔值。
-		low := strings.ToLower(val)
-		if low == Placeholder || low == "true" || low == "false" || low == "null" || low == "none" || strings.HasPrefix(val, "$") {
-			return m
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
+			hasAlpha = true
+		} else if b == ':' || b == '=' {
+			hasSep = true
+		} else if b == '@' {
+			hasAt = true
+		} else if b == '.' {
+			hasDot = true
+		} else if b == '-' {
+			hasDash = true
+		} else if b == '_' {
+			hasUnder = true
 		}
-		return sub[1] + Placeholder + sub[3]
-	})
+	}
+	// 所有 8 类密钥/凭据正则均必然包含至少一个 ASCII 字母。
+	if !hasAlpha {
+		return s
+	}
+	out := s
+	if hasDash && strings.Contains(out, "PRIVATE KEY") {
+		out = pemBlockRe.ReplaceAllString(out, Placeholder)
+	}
+	if containsFoldASCII(out, "bearer") || containsFoldASCII(out, "basic") || (hasSep && containsFoldASCII(out, "authorization")) {
+		out = authHeaderRe.ReplaceAllString(out, "${1}"+Placeholder)
+	}
+	if hasSep && hasDash && (containsFoldASCII(out, "key") || containsFoldASCII(out, "token")) {
+		out = apiKeyHeaderRe.ReplaceAllString(out, "${1}: "+Placeholder)
+	}
+	if hasAt && hasSep && strings.Contains(out, "://") {
+		out = urlCredRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
+	}
+	if hasKnownSecretPrefixHint(out, hasDash, hasUnder) {
+		out = knownPrefixRe.ReplaceAllString(out, Placeholder)
+	}
+	if hasDot && strings.Contains(out, "eyJ") {
+		out = jwtRe.ReplaceAllString(out, Placeholder)
+	}
+	if hasDash && (containsFoldASCII(out, "-u") || containsFoldASCII(out, "--user")) {
+		out = curlUserRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
+	}
+	if hasSep && hasKVSecretKeyHint(out) {
+		out = kvSecretRe.ReplaceAllStringFunc(out, func(m string) string {
+			sub := kvSecretRe.FindStringSubmatch(m)
+			if len(sub) < 4 {
+				return m
+			}
+			val := strings.TrimSpace(sub[2])
+			// 跳过明显非密钥的占位词或布尔值。
+			low := strings.ToLower(val)
+			if low == Placeholder || low == "true" || low == "false" || low == "null" || low == "none" || strings.HasPrefix(val, "$") {
+				return m
+			}
+			return sub[1] + Placeholder + sub[3]
+		})
+	}
 	return out
+}
+
+// containsFoldASCII 零分配检查 s 是否包含指定全小写 ASCII 子串（忽略 ASCII 大小写）。
+func containsFoldASCII(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 || len(s) < n {
+		return false
+	}
+	firstLo := lowerNeedle[0]
+	firstHi := firstLo
+	if firstLo >= 'a' && firstLo <= 'z' {
+		firstHi = firstLo - ('a' - 'A')
+	}
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c != firstLo && c != firstHi {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func hasKnownSecretPrefixHint(s string, hasDash, hasUnder bool) bool {
+	if hasDash && (strings.Contains(s, "sk-") || strings.Contains(s, "glpat-") || strings.Contains(s, "xox")) {
+		return true
+	}
+	if hasUnder && (strings.Contains(s, "gh") || strings.Contains(s, "github_pat_") || strings.Contains(s, "hf_") || strings.Contains(s, "npm_") || strings.Contains(s, "_live_") || strings.Contains(s, "_test_")) {
+		return true
+	}
+	return strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA") || strings.Contains(s, "AIza")
+}
+
+func hasKVSecretKeyHint(s string) bool {
+	return containsFoldASCII(s, "token") ||
+		containsFoldASCII(s, "secret") ||
+		containsFoldASCII(s, "key") ||
+		containsFoldASCII(s, "pass") ||
+		containsFoldASCII(s, "cookie") ||
+		containsFoldASCII(s, "credential")
 }
 
 // SanitizeDiagnosticMap 递归净化诊断落盘前的任意 JSON 树：

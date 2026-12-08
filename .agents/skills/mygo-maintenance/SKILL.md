@@ -9,36 +9,25 @@ Check the app's pinned MyGo version and existing conventions before changing API
 
 The native UI rules below apply where the app uses package `ui`; preserve a web app's frontend and typed Go/TypeScript bindings.
 
-## UI lifetime and identity
+## UI lifetime, identity, and reactivity (MyGo v1.0.0-beta.4 Retained Mode)
 
-- Views receive a stable `*ui.Context` for their window. `Children(func())` shares it and changes its parent scope during the callback. Keep Context out of app state and workers; capture `c.Services()` for persistent clipboard/URL callbacks and background redraws.
-- Constructors return checked `ui.Element` values. Elements and custom parts expire before the next build pass, including another pass in the same frame. Store app data, widget state and `ui.Handle`, never an element or parts. Zero elements are safe and `Valid()` is a quiet check; stale operations panic in development/Tester and become empty results or no-ops in production. Fix the ownership rather than relying on validity guards or recovery.
-- Bind persistent identity with `.Bind(&handle)`. `handle.Focused(c)` and `FocusWithin(c)` read committed focus independently of construction order. `handle.Focus(c)` requests focus and waits while hidden; `SelectAll(c)` also selects all of a text input's text; `CancelFocus(c)` cancels it. Handles support several windows; select one with its Context, and keep widget state separate per window.
-- Use `.FocusBind(&a.pane, files)` when app data should request focus. The field holds desired focus; `ui.FocusedValue(c, &a.pane)` reads actual focus while a hidden target waits. Use a comparable field, unique target values and its zero value for no focus.
-- Use `handle.Bounds(c)` for committed geometry in input callbacks. `c.Resolve(handle)` returns only the current build's element. Do not capture an element in a later input callback to query its bounds.
-- Give controls stable, unique identity before construction with `c.Key(key)`, including stateful widgets. Container `.Key(key)` must precede children and local state. Configure fluent lists before `.Rows`; use `.ItemKey` for stable item identity and `ui.ListRow.Selected()`/`ListFocused()`/`Hovered()`/`Pressed()`/`PointerPosition()` for row styling, rather than `Hovered()`/`Pressed()` on an element inside the row, which takes the row's click.
+- Views mount once in Retained Mode and react via signals (`ui.Signal`, `ui.Memo`, `ui.Watch`, `ui.Effect`, `ui.Show`, `ui.DynamicOn`, `ui.Each`). Access the active window context via `ui.Current()` during build; never store `*ui.Context` in long-lived workers—capture `c.Services()` or `Window.Update` instead.
+- Elements returned by constructors stay live across frames until their owning reactive scope unmounts. Capture handles with `.Ref(&el)` and read geometry/focus through `el.Bounds()`, `el.Size()`, `el.Focused()`, `el.FocusWithin()`. Bind `sz := el.Size()` once at mount time; never call `el.Size().Get()` repeatedly inside closures.
+- Keep `Signal.Set` out of view build bodies and `ui.Effect` (use `ui.NewMemo` or `ui.Watch` callbacks; enforced by `go tool mygo vet .`). Never read `Signal.Get()` inside `Draw`/`DrawOver` callbacks (read `Peek()` and schedule repaints via `ui.Effect`/`ui.Watch` calling `el.Repaint()`).
+- `ui.Watch` does not fire on initial mount—perform initial synchronization explicitly at mount when needed.
+- `ui.OnFrame` stops the loop whenever the callback returns `false` even if `loop.Start()` was called inside it—create the loop once at mount and return a `needNextFrame` boolean to continue driving frames.
+- Avoid destroying/rebuilding interactive controls via `ui.Dynamic` on click when they have native `.Tooltip(...)` (stable `nodeID` preserves `Tooltip.dismissed` so `KeyEscape` isn't swallowed by a re-opened tooltip).
 
-## Input and actions
+## Plume MyGo v1.0.0-beta.4 Verified Pitfalls (CI-Enforced)
 
-- Bound values update after construction and configuration. `Changed`/`Submitted` notices appear in the following build pass. Bind directly to persistent model fields when possible. A local value recomputed each pass loses the edit before its notice; write derived checkbox or segmented values back in `OnClick`, after that build's bound input updates them.
-- `OnClick`/`OnShortcut` run after construction and bound input; `OnChange`/`OnSubmit` observe the rebuilt view's notices. Prefer deferred actions when changing a collection being built. `Clicked()` and shortcut queries remain supported for local interactions.
-- Declare scoped commands with `handle.OnShortcut(c, mods, key, fn)`, before or after Bind. Only an enabled control present in the current build takes its command. Use `c.OnShortcut` for commands in the current parent scope.
+When editing Plume UI, overlays, terminals, drag lists, or desktop shell code, obey these verified MyGo 1.0 runtime contracts (enforced by `scripts/ci/check-mygo-pitfalls.sh`, `scripts/ci/check-theme-transitions.sh`, and `go tool mygo vet .`):
 
-## State, work, and rendering
-
-- Views may rebuild several times for one event. Trigger external side effects through handled actions or explicit guarded jobs, not unconditional rendering code.
-- Keep slow I/O and expensive computation off the UI thread. Publish results through `Window.Update`; it is asynchronous. `Invalidate` requests redraws without synchronizing model writes. Cancel obsolete jobs or reject stale results after source changes or window closure.
-- Keep drawing callbacks limited to painting; they can run repeatedly. Prefer MyGo widgets/base widgets to preserve keyboard, focus, disabled, and accessibility behavior. Follow the app's theme and sizing conventions.
-
-## Plume MyGo v0.10.0 Verified Pitfalls (CI-Enforced)
-
-When editing Plume UI, overlays, terminals, drag lists, or desktop shell code, obey these verified MyGo v0.10.0 runtime contracts (enforced by `scripts/ci/check-mygo-pitfalls.sh`):
-
-- **Terminal theming**: Never call `term.UseTheme(...)` on a `terminal.View`-backed terminal (`terminal/view.go` overwrites it every frame from `Options.Theme`/`DarkTheme`). Always pass both `Theme` and `DarkTheme` in `terminal.Options` and call `term.SetTheme(light, dark)` during theme transitions.
-- **Reduced motion / instant animations**: A zero `ui.Animation{}` (`Duration == 0` without `Spring`) does **not** jump instantly in MyGo—it falls back to a **500ms default Smooth spring**. Never pass `ui.Animation{}` or `Duration: 0` (without `Spring`) to `AnimateTo`, `AnimatePose`, or `ScrollTo`. Use `theme.AnimateToOrJump`, `theme.AnimatePoseOrInstant` (or root `animateToOrJump`/`animatePoseOrInstant`), and set `ScrollState.Y` directly for instant scroll.
-- **Overlay stacking & Toast safety**: `ui.ToastViewportBase` renders inside `coreOverlay`—never attach `.Tooltip(...)` to controls inside Toast cards. For full-screen modal overlays that already have a `backdrop.Pressed()` handler, never also check `card.PressedOutside()`, or clicking a top-layer Toast will dismiss the modal underneath.
-- **List dragging (`Dragged()` 0px click contract)**: During pointer drag, `rt.hover` stays frozen on the press target, `Dragged()` returns single-frame deltas, and a **0px click immediately yields `Dragged() -> held=true` on press while releasing in place leaves both `DragEnded()` and `PressCanceled()` false**. Always accumulate deltas, collect full-list `frameRects` before hit-testing `(X, Y)` bounds so downward dragging works, clear drag state on the `!held` branch (plus `PressCanceled()` and target-missing guards), and guard `el.Clicked()` synchronously with a local `dragSuppressed` boolean.
-- **Tray menu contract**: `mygo.Tray.OnClick` only fires when `Menu` is omitted; never register `OnClick` on a tray that also configures `Menu:`.
+- **Build & test flags**: Always set `GOWORK=off` and pass `-trimpath=false` to `go test` so MyGo 1.0 call-site identity tracking works deterministically.
+- **Style & theme safety**: Never construct non-zero `style.Color{...}` literals (use `style.RGB`/`RGBA`/`Hex` or `theme.Palette`); never pass negative `s.Px(-...)` to `s.Left/Top/Right/Bottom` (use `s.X`/`s.Y`); never call `c.SetTheme(...)` (let `theme.Resolver` track system appearance). On `terminal.View`, always configure both `Options.Theme` and `Options.DarkTheme` and update with `term.SetTheme(light, dark)`—never call `term.UseTheme(...)`.
+- **Reduced motion & root stability**: Zero `ui.Animation{}` (`Duration == 0` without `Spring`) falls back to a **500ms Smooth spring**; use `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant` (and direct `ScrollState.Y` for instant scroll). Keep `p.Reduced = false` in root `DynamicOn` keys so toggling system ReduceMotion does not destroy `ui.List` scroll state; pass dynamic readers (`CollapseDynamic`, `NativeScrollOptions.ReducedFn`, `a.ReduceMotion()`) to motion-sensitive components.
+- **Nested editor scroll (`Placer` Pass 2)**: `editor.View`/`DiffView` use `Placer`, so scroll dispatch runs in Pass 2 after outer ordinary `box.OnScroll` (Pass 1). Guard nested scroll pass-through with `kit.GuardNestedEditorScroll`.
+- **Overlay stacking, `Modal()`, Popover & Toast safety**: Never attach `.Tooltip(...)` inside Toast cards (`coreOverlay`). Never pair `card.OnPressOutside` with a full-screen `backdrop.OnPress` (clicks on top-layer Toasts would dismiss the modal). Never attach `.Modal()` to invisible prewarm/leaving overlay frames (it makes the entire underlying window inert and breaks Hover/Accessibility). For popovers inside modals, prefer `overlay.Popover` (`ui.AttachTo` + `OnPressOutside`) over `ui.PopoverBase` (whose `layerOutside` lacks `layerSwallow` and leaks clicks to underlying modal backdrops).
+- **Drag & tray contracts**: Stateful drags using `DragEnded()` must pair with `PressCanceled()`; never use single-frame `dx*dx+dy*dy` thresholds. Never register `mygo.Tray.OnClick` when `Menu:` is configured.
 
 ## Verification
 

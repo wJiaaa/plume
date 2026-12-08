@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -26,19 +27,19 @@ const (
 	gitTreeIndentStep float32 = 14
 )
 
-func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state.GitPanelState, staged, unstaged []gitutil.FileChange, plan GitSyncPlan, p theme.Palette) {
-	m := locales.In(c.Locale())
+func (a *view) gitCanSplitWidth(measured float32) bool {
+	if measured <= 0 {
+		measured = a.Panels.PanelRect.W
+	}
+	return measured == 0 || measured >= gitSplitMinWidth
+}
+
+func (a *view) buildGitChangesView(tab *state.PanelTab, st *state.GitPanelState, staged, unstaged []gitutil.FileChange, plan GitSyncPlan, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
 	if len(staged) == 0 && len(unstaged) == 0 && !st.Loading {
-		kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("git-clean-%d", tab.Id),
-			Icon:      icons.Check,
-			IconSize:  30,
-			IconColor: p.InkFaint,
-			Title:     m.GitCleanTitle(),
-			Subtitle:  plan.EmptyBody,
-			SubColor:  p.InkMuted,
-			SubSize:   13,
-			Gap:       8,
+		kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+			Key: fmt.Sprintf("git-clean-%d", tab.Id), Icon: icons.Check, IconSize: 30, IconColor: p.InkFaint,
+			Title: m.GitCleanTitle(), Subtitle: plan.EmptyBody, SubColor: p.InkMuted, SubSize: 13, Gap: 8,
 		})
 		return
 	}
@@ -74,44 +75,49 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 		}
 	}
 
-	host := ui.Column(c.Key(fmt.Sprintf("git-changes-host-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
-	hostW := host.Bounds().W
-	canSplit := hostW == 0 || hostW >= gitSplitMinWidth
-	reduced := a.ReduceMotion(c)
+	host := ui.Column().Key(fmt.Sprintf("git-changes-host-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	hostSize := host.Size()
+	reduced := a.ReduceMotion() || p.Reduced
 
 	host.Children(func() {
-		a.buildGitDiffToolbar(c, tab.Id, totalFiles, totalAdded, totalRemoved, anyExpanded, canSplit, reduced, p, m, func() {
-			a.toggleAllGitChanges(st, staged, unstaged)
-		})
+		ui.DynamicOn(func() bool {
+			return a.gitCanSplitWidth(hostSize.Get().Width)
+		}, func(canSplit bool) {
+			a.buildGitDiffToolbar(tab.Id, totalFiles, totalAdded, totalRemoved, anyExpanded, canSplit, reduced, p, m, func() {
+				a.toggleAllGitChanges(st, staged, unstaged)
+			})
 
-		scrollWrap := ui.Box(c.Key(fmt.Sprintf("git-changes-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
-		scrollWrap.Children(func() {
-			layout.NativeScroll(c, p, fmt.Sprintf("git-changes-scroll-%d", tab.Id), &st.ChangesScroll, layout.NativeScrollOptions{
-				Reduced:     reduced,
-				TopInset:    4,
-				BottomInset: 4,
-			}, func() {
-				ui.Column(c.Key(fmt.Sprintf("git-changes-list-%d", tab.Id))).FillWidth().Padding(0, 0, 12, 0).Children(func() {
-					if len(stagedItems) > 0 {
-						a.buildGitChangeSection(c, tab.Id, st, "staged", m.GitScopeStaged(), staged, stagedItems, stagedAdded, stagedRemoved, true, canSplit, p, m)
-					}
-					if len(unstagedItems) > 0 {
+			sc := kit.EnsureScroll(&st.ChangesScroll)
+			scrollWrap := ui.Box().Key(fmt.Sprintf("git-changes-wrap-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+			wrapSize := scrollWrap.Size()
+			scrollWrap.Children(func() {
+				layout.NativeScroll(p, fmt.Sprintf("git-changes-scroll-%d", tab.Id), sc, layout.NativeScrollOptions{
+					Reduced:     reduced,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
+					ui.Column().Key(fmt.Sprintf("git-changes-list-%d", tab.Id)).Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0)).Children(func() {
 						if len(stagedItems) > 0 {
-							ui.Box(c).FillWidth().Height(8).Shrink(0)
-							ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.LineSoft)
+							a.buildGitChangeSection(tab.Id, st, "staged", m.GitScopeStaged(), staged, stagedItems, stagedAdded, stagedRemoved, true, canSplit, p, m)
 						}
-						a.buildGitChangeSection(c, tab.Id, st, "unstaged", m.GitScopeUnstaged(), unstaged, unstagedItems, unstagedAdded, unstagedRemoved, false, canSplit, p, m)
-					}
-				})
-			}).Fill()
-			// 存在展开文件时停用顶缘渐隐，防止遮挡贴顶的 Sticky 文件头。
-			buildGitScrollFades(c, fmt.Sprintf("git-changes-fade-%d", tab.Id), &st.ChangesScroll, scrollWrap.Bounds().H, p.Shell, !anyExpanded)
+						if len(unstagedItems) > 0 {
+							if len(stagedItems) > 0 {
+								ui.Box().Style(s.Width(s.Fill), s.Height(8), s.NoShrink(true))
+								ui.Box().Style(s.Width(s.Fill), s.Height(1), s.NoShrink(true), s.Background(p.LineSoft))
+							}
+							a.buildGitChangeSection(tab.Id, st, "unstaged", m.GitScopeUnstaged(), unstaged, unstagedItems, unstagedAdded, unstagedRemoved, false, canSplit, p, m)
+						}
+					})
+				}).Style(s.Width(s.Fill), s.Height(s.Fill))
+				// 存在展开文件时停用顶缘渐隐，防止遮挡贴顶的 Sticky 文件头。
+				buildGitScrollFades(fmt.Sprintf("git-changes-fade-%d", tab.Id), sc, wrapSize, p.Shell, !anyExpanded)
+			})
 		})
 
 		if st.Status.Root != "" {
 			if comments := gitDiffComments.List(st.Status.Root); len(comments) > 0 {
 				repoRoot := st.Status.Root
-				diffstream.CommentsBar(c, p, diffstream.CommentsBarSpec{
+				diffstream.CommentsBar(p, diffstream.CommentsBarSpec{
 					Key:        fmt.Sprintf("git-comments-bar-%d", tab.Id),
 					Count:      len(comments),
 					CountLabel: m.GitP8CommentsCount(len(comments)),
@@ -120,7 +126,7 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 					OnClear: func() {
 						gitDiffComments.Clear(repoRoot)
 						a.setDiffDraftFor(repoRoot, nil)
-						c.Invalidate()
+						a.Signals.Notify(kit.DomainPanel)
 					},
 					OnSend: func() {
 						cleaned := make([]diffstream.DiffComment, len(comments))
@@ -136,11 +142,11 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 						if a.host.SendDiffCommentsToAgent != nil {
 							a.host.SendDiffCommentsToAgent(targetSID, prompt, popout)
 						} else {
-							a.draftGitPrompt(c, prompt)
+							a.draftGitPrompt(prompt)
 						}
 						gitDiffComments.Clear(repoRoot)
 						a.setDiffDraftFor(repoRoot, nil)
-						c.Invalidate()
+						a.Signals.Notify(kit.DomainPanel)
 					},
 				})
 			}
@@ -169,25 +175,21 @@ func gitChangeDiffItems(changes []gitutil.FileChange, staged bool) (items []gitu
 		added += add
 		removed += rem
 		items = append(items, gitutil.DiffItem{
-			Key:     GitChangeDiffKey(ch.Path, staged),
-			Path:    ch.Path,
-			OldPath: ch.OldPath,
-			Status:  code,
-			Added:   add,
-			Removed: rem,
+			Key: GitChangeDiffKey(ch.Path, staged), Path: ch.Path, OldPath: ch.OldPath,
+			Status: code, Added: add, Removed: rem,
 		})
 	}
 	return items, added, removed
 }
 
 // buildGitDiffToolbar 复用 diffstream.Toolbar 渲染 34px 固定工具栏，并附加树形/平铺切换按钮。
-func (a *view) buildGitDiffToolbar(c *ui.Context, tabID, files, added, removed int, expanded, canSplit, reduced bool, p theme.Palette, m locales.Messages, onToggleAll func()) {
+func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, canSplit, reduced bool, p theme.Palette, m locales.Messages, onToggleAll func()) {
 	wrapEnabled := a.Prefs.DiffWrapEnabled()
 	wrapTip := m.GitDiffWrap()
 	if wrapEnabled {
 		wrapTip = m.GitDiffUnwrap()
 	}
-	diffstream.Toolbar(c, p, diffstream.ToolbarSpec{
+	diffstream.Toolbar(p, diffstream.ToolbarSpec{
 		Key:            fmt.Sprintf("git-diff-bar-%d", tabID),
 		FileCountText:  m.GitDiffFileCount(files),
 		TotalAdded:     added,
@@ -206,10 +208,12 @@ func (a *view) buildGitDiffToolbar(c *ui.Context, tabID, files, added, removed i
 		OnSplitChange: func(split bool) {
 			a.Prefs.DiffSplit = split
 			a.SavePreferences()
+			a.Signals.Notify(kit.DomainPanel)
 		},
 		OnWrapToggle: func() {
 			a.Prefs.DiffWrap = state.BoolPtr(!wrapEnabled)
 			a.SavePreferences()
+			a.Signals.Notify(kit.DomainPanel)
 		},
 		TailSlot: func() {
 			treeTip := m.GitDiffTreeView()
@@ -218,7 +222,7 @@ func (a *view) buildGitDiffToolbar(c *ui.Context, tabID, files, added, removed i
 				treeTip = m.GitDiffFlatView()
 				treeIcon = icons.List
 			}
-			kit.IconButton(c, p, kit.IconButtonSpec{
+			kit.IconButton(p, kit.IconButtonSpec{
 				Key:        fmt.Sprintf("git-diff-tree-%d", tabID),
 				Icon:       treeIcon,
 				Label:      treeTip,
@@ -231,30 +235,25 @@ func (a *view) buildGitDiffToolbar(c *ui.Context, tabID, files, added, removed i
 				OnClick: func() {
 					a.Prefs.DiffTreeView = !a.Prefs.DiffTreeView
 					a.SavePreferences()
+					a.Signals.Notify(kit.DomainPanel)
 				},
 			})
 		},
 	})
 }
 
-func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPanelState, scopeKey, title string, rawChanges []gitutil.FileChange, items []gitutil.DiffItem, added, removed int, staged, canSplit bool, p theme.Palette, m locales.Messages) {
+func (a *view) buildGitChangeSection(tabID int, st *state.GitPanelState, scopeKey, title string, rawChanges []gitutil.FileChange, items []gitutil.DiffItem, added, removed int, staged, canSplit bool, p theme.Palette, m locales.Messages) {
 	changeByPath := make(map[string]gitutil.FileChange, len(rawChanges))
 	for _, ch := range rawChanges {
 		changeByPath[ch.Path] = ch
 	}
 
-	buildGitSectionBar(c, fmt.Sprintf("git-sec-%s-%d", scopeKey, tabID), title, len(items), added, removed, p, func() {
+	buildGitSectionBar(fmt.Sprintf("git-sec-%s-%d", scopeKey, tabID), title, len(items), added, removed, p, func() {
 		if staged {
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        fmt.Sprintf("git-unstage-all-%d", tabID),
-				Icon:       icons.Minus,
-				Label:      m.GitUnstageAll(),
-				Tooltip:    m.GitUnstageAll(),
-				Size:       22,
-				IconSize:   13,
-				Radius:     p.RBtn,
-				Disabled:   st.Busy,
-				ShrinkZero: true,
+			kit.IconButton(p, kit.IconButtonSpec{
+				Key: fmt.Sprintf("git-unstage-all-%d", tabID), Icon: icons.Minus,
+				Label: m.GitUnstageAll(), Tooltip: m.GitUnstageAll(),
+				Size: 22, IconSize: 13, Radius: p.RBtn, Disabled: st.Busy, ShrinkZero: true,
 				OnClick: func() {
 					a.runGitMutation(st, m.GitUnstage(), func(ctx context.Context, root string) error {
 						return gitutil.Unstage(ctx, root, "")
@@ -263,16 +262,10 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 			})
 			return
 		}
-		kit.IconButton(c, p, kit.IconButtonSpec{
-			Key:        fmt.Sprintf("git-stage-all-%d", tabID),
-			Icon:       icons.Plus,
-			Label:      m.GitStageAll(),
-			Tooltip:    m.GitStageAll(),
-			Size:       22,
-			IconSize:   13,
-			Radius:     p.RBtn,
-			Disabled:   st.Busy,
-			ShrinkZero: true,
+		kit.IconButton(p, kit.IconButtonSpec{
+			Key: fmt.Sprintf("git-stage-all-%d", tabID), Icon: icons.Plus,
+			Label: m.GitStageAll(), Tooltip: m.GitStageAll(),
+			Size: 22, IconSize: 13, Radius: p.RBtn, Disabled: st.Busy, ShrinkZero: true,
 			OnClick: func() {
 				a.runGitMutation(st, m.GitStageAll(), func(ctx context.Context, root string) error {
 					return gitutil.Stage(ctx, root, "")
@@ -300,29 +293,22 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 		rowKey := fmt.Sprintf("git-ch-%d-%s-%s", tabID, scopeKey, item.Path)
 		if st.Status.Root != "" && item.Status != 'D' && !strings.HasSuffix(item.Path, "/") {
 			full := filepath.Join(st.Status.Root, filepath.FromSlash(item.Path))
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        rowKey + "-preview",
-				Icon:       icons.FileSearch,
-				Label:      m.GitDiffPreviewLabel(),
-				Tooltip:    m.GitDiffPreviewTooltip(),
-				Size:       22,
-				IconSize:   12,
-				Radius:     p.RBtn,
-				ShrinkZero: true,
-				OnClick:    func() { a.host.OpenFilePreview(c, full) },
+			kit.IconButton(p, kit.IconButtonSpec{
+				Key: rowKey + "-preview", Icon: icons.FileSearch,
+				Label: m.GitDiffPreviewLabel(), Tooltip: m.GitDiffPreviewTooltip(),
+				Size: 22, IconSize: 12, Radius: p.RBtn, ShrinkZero: true,
+				OnClick: func() {
+					if a.host.OpenFilePreview != nil {
+						a.host.OpenFilePreview(full)
+					}
+				},
 			})
 		}
 		if staged {
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        rowKey + "-unstage",
-				Icon:       icons.Minus,
-				Label:      m.GitUnstage(),
-				Tooltip:    m.GitUnstage(),
-				Size:       22,
-				IconSize:   12,
-				Radius:     p.RBtn,
-				Disabled:   st.Busy,
-				ShrinkZero: true,
+			kit.IconButton(p, kit.IconButtonSpec{
+				Key: rowKey + "-unstage", Icon: icons.Minus,
+				Label: m.GitUnstage(), Tooltip: m.GitUnstage(),
+				Size: 22, IconSize: 12, Radius: p.RBtn, Disabled: st.Busy, ShrinkZero: true,
 				OnClick: func() {
 					a.runGitMutation(st, m.GitUnstage(), func(ctx context.Context, root string) error {
 						return gitutil.Unstage(ctx, root, ch.Path)
@@ -331,32 +317,20 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 			})
 			return
 		}
-		kit.IconButton(c, p, kit.IconButtonSpec{
-			Key:        rowKey + "-discard",
-			Icon:       icons.RotateCcw,
-			Label:      m.GitDiscardChange(),
-			Tooltip:    m.GitDiscardChange(),
-			Size:       22,
-			IconSize:   12,
-			Radius:     p.RBtn,
-			Tone:       kit.IconToneDangerHover,
-			Disabled:   st.Busy,
-			ShrinkZero: true,
+		kit.IconButton(p, kit.IconButtonSpec{
+			Key: rowKey + "-discard", Icon: icons.RotateCcw,
+			Label: m.GitDiscardChange(), Tooltip: m.GitDiscardChange(),
+			Size: 22, IconSize: 12, Radius: p.RBtn, Tone: kit.IconToneDangerHover, Disabled: st.Busy, ShrinkZero: true,
 			OnClick: func() {
 				cp := ch
 				st.DiscardConfirm = &cp
+				a.Signals.Notify(kit.DomainOverlays)
 			},
 		})
-		kit.IconButton(c, p, kit.IconButtonSpec{
-			Key:        rowKey + "-stage",
-			Icon:       icons.Plus,
-			Label:      m.GitStage(),
-			Tooltip:    m.GitStageChange(),
-			Size:       22,
-			IconSize:   12,
-			Radius:     p.RBtn,
-			Disabled:   st.Busy,
-			ShrinkZero: true,
+		kit.IconButton(p, kit.IconButtonSpec{
+			Key: rowKey + "-stage", Icon: icons.Plus,
+			Label: m.GitStage(), Tooltip: m.GitStageChange(),
+			Size: 22, IconSize: 12, Radius: p.RBtn, Disabled: st.Busy, ShrinkZero: true,
 			OnClick: func() {
 				a.runGitMutation(st, m.GitStage(), func(ctx context.Context, root string) error {
 					return gitutil.Stage(ctx, root, ch.Path)
@@ -378,10 +352,11 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 			}
 			tree = st.CachedUnstagedTree
 		}
-		a.buildGitDiffTreeNodes(c, tabID, st, scopeKey, tree.Children, 0, isOpen, onToggle, actionsFor, canSplit, true, p)
+		a.buildGitDiffTreeNodes(tabID, st, scopeKey, tree.Children, 0, isOpen, onToggle, actionsFor, canSplit, true, p)
 		return
 	}
 	for _, item := range items {
-		a.buildGitDiffFileItem(c, tabID, st, item, isOpen(item.Path), 10, true, canSplit, true, func() { onToggle(item) }, func() { actionsFor(item) }, p)
+		it := item
+		a.buildGitDiffFileItem(tabID, st, it, isOpen(it.Path), 10, true, canSplit, true, func() { onToggle(it) }, func() { actionsFor(it) }, p)
 	}
 }

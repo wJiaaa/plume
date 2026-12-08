@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -21,13 +22,16 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 	dir := t.TempDir()
 	app := &state.App{
 		DataDir: dir,
-		Prefs:   state.Preferences{Theme: string(mygo.ThemeLight)},
+		Prefs: state.Preferences{
+			Theme:        string(mygo.ThemeLight),
+			ReduceMotion: "on",
+		},
 	}
 	var appliedTheme mygo.ThemeSource
 	h := &Host{
 		HasModalBackdropOpen: func() bool { return HasSkinStudioDialog(app) },
 		NotifyPopoutWindows:  func() {},
-		ResolvedDarkTarget: func(c *ui.Context) bool {
+		ResolvedDarkTarget: func() bool {
 			return app.Prefs.Theme == string(mygo.ThemeDark)
 		},
 		SetThemeSource: func(src mygo.ThemeSource) {
@@ -37,60 +41,68 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 	}
 	InitSkinStudio(app, h)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := ResolvedThemePalette(app, h, c)
-		p.Reduced = true
-		c.Root().Background(p.WindowBg)
-		m := locales.In(c.Locale())
-		ui.Row(c.Key("test-root")).Fill().AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c.Key("test-rail")).Width(48).Shrink(0).FillHeight().
-				AlignItems(ui.Center).Justify(ui.End).Padding(0, 0, 48, 0).Children(func() {
-				btn := kit.IconButton(c, p, kit.IconButtonSpec{
-					Key:       "rail-skin-studio",
-					Icon:      icons.Palette,
-					Label:     m.SkinStudioTitle(),
-					NoTooltip: true,
-					Size:      32,
-					IconSize:  17,
-					Radius:    p.RBtn,
-					Tone:      kit.IconToneMuted,
-					Active:    app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen,
-					OnClick:   func() { OpenSkinStudio(app, h, c) },
+	tester := ui.NewTesterWith(func() {
+		pal := NewThemeResolver(app, h)
+		c := ui.Current()
+		ui.Dynamic(func() {
+			p := pal.Get()
+			p.Reduced = true
+			c.Root().Style(s.Background(p.WindowBg))
+			m := locales.In(c.Locale())
+			ui.Row().Key("test-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+				ui.Column().Key("test-rail").Style(
+					s.Width(48), s.NoShrink(true), s.Height(s.Fill),
+					s.Align(s.Center), s.Justify(s.End), s.Padding(0, 0, 48, 0),
+				).Children(func() {
+					btn := kit.IconButton(p, kit.IconButtonSpec{
+						Key:       "rail-skin-studio",
+						Icon:      icons.Palette,
+						Label:     m.SkinStudioTitle(),
+						NoTooltip: true,
+						Size:      32,
+						IconSize:  17,
+						Radius:    p.RBtn,
+						Tone:      kit.IconToneMuted,
+						Active:    app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen,
+						OnClick:   func() { OpenSkinStudio(app, h) },
+					})
+					BindQuickPopoverTrigger(app, btn)
 				})
-				btn.Bind(&app.SkinStudio.RailBtnHandle)
-				app.SkinStudio.RailHovered = btn.Hovered() && !btn.Pressed()
+				ui.Column().Key("test-stage").Style(
+					s.Grow(1), s.Height(s.Fill), s.Padding(24),
+					s.Radius(p.RCard), s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineFloat),
+				).Children(func() {
+					ui.Text("主对话舞台预览区").Style(s.FontSize(15), s.TextColor(p.Ink))
+				})
 			})
-			ui.Column(c.Key("test-stage")).Grow(1).FillHeight().Padding(24).
-				Radius(p.RCard).Background(p.Shell).Border(1, p.LineFloat).Children(func() {
-				ui.Text(c, "主对话舞台预览区").FontSize(15).TextColor(p.Ink)
-			})
+			BuildSkinStudioQuickPopover(app, h, p)
+			BuildSkinStudioOverlay(app, h, p)
 		})
-		BuildSkinStudioQuickPopover(app, h, c, p)
-		BuildSkinStudioOverlay(app, h, c, p)
-	}, 900, 620)
+	}, 900, 620, ui.TesterOptions{
+		Preferences:  ui.Preferences{ReduceMotion: true},
+		ReduceMotion: true,
+	})
 	tester.SetLocale("zh-Hans")
-	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
+	assertCleanSkinSignals(t, tester)
 
 	railBtn, ok := tester.Find("换肤工坊")
 	if !ok {
 		t.Fatal("未找到左侧活动栏换肤工坊按钮")
 	}
-	bx, by := railBtn.X+railBtn.W/2, railBtn.Y+railBtn.H/2
+	bpt := ui.Point{X: railBtn.X + railBtn.W/2, Y: railBtn.Y + railBtn.H/2}
 
 	// 1. 移入按钮：未满 120ms 不立即弹出；满 120ms 后弹出快捷切换 Popover。
-	tester.Move(bx, by)
-	tester.Frame()
+	// MyGo 1.0 中 MoveTo/Advance/Click/Key 均自带结尾 Frame（推进 16ms）。
+	tester.MoveTo(bpt)
 	if app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("刚移入按钮 0ms 时不应立即弹出快捷浮层")
 	}
 	tester.Advance(60 * time.Millisecond)
-	tester.Frame()
 	if app.SkinStudio.QuickPopoverOpen {
-		t.Fatal("移入 60ms（未满 120ms）时不应弹出快捷浮层")
+		t.Fatal("移入 ~76ms（未满 120ms）时不应弹出快捷浮层")
 	}
-	tester.Advance(80 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(60 * time.Millisecond)
 	if !app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("移入满 120ms 后应自动弹出快捷切换浮层")
 	}
@@ -102,7 +114,6 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 
 	if dumpDir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dumpDir != "" {
 		tester.Advance(300 * time.Millisecond)
-		tester.Frame()
 		dumpPopoverPNG(t, filepath.Join(dumpDir, "quick_popover_light.png"), tester.Image())
 	}
 
@@ -112,25 +123,20 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 		t.Fatal("未在快捷浮层中找到「应用「晴空」」按钮")
 	}
 	// 先模拟短暂停留于按钮与浮层之间的 8px 空隙
-	tester.Move(railBtn.X+railBtn.W+4, by)
-	tester.Frame()
+	tester.MoveTo(ui.Point{X: railBtn.X + railBtn.W + 4, Y: bpt.Y})
 	tester.Advance(60 * time.Millisecond)
-	tester.Frame()
 	if !app.SkinStudio.QuickPopoverOpen {
-		t.Fatal("鼠标跨过 8px 间隙（60ms < 200ms）时快捷浮层不应提前关闭")
+		t.Fatal("鼠标跨过 8px 间隙（<200ms）时快捷浮层不应提前关闭")
 	}
 	// 落入浮层内部并点击「晴空」
-	tester.Move(skyRect.X+skyRect.W/2, skyRect.Y+skyRect.H/2)
-	tester.Frame()
+	tester.MoveTo(ui.Point{X: skyRect.X + skyRect.W/2, Y: skyRect.Y + skyRect.H/2})
 	tester.Advance(250 * time.Millisecond)
-	tester.Frame()
 	if !app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("鼠标停留在快捷浮层内部时不应自动关闭")
 	}
 	if err := tester.Click("应用「晴空」"); err != nil {
 		t.Fatalf("快捷浮层点击「晴空」失败: %v", err)
 	}
-	tester.Frame()
 	active, ok := ActiveStudioSkin(app)
 	if !ok || active.ID != "light-tone-sky" {
 		t.Fatalf("点击「晴空」后应立即激活 light-tone-sky，got ok=%v id=%q", ok, active.ID)
@@ -140,7 +146,6 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 	}
 	if dumpDir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dumpDir != "" {
 		tester.Advance(300 * time.Millisecond)
-		tester.Frame()
 		dumpPopoverPNG(t, filepath.Join(dumpDir, "quick_popover_sky.png"), tester.Image())
 	}
 
@@ -148,7 +153,6 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 	if err := tester.Click("深色"); err != nil {
 		t.Fatalf("快捷浮层点击「深色」失败: %v", err)
 	}
-	tester.Frame()
 	if _, stillActive := ActiveStudioSkin(app); stillActive {
 		t.Fatal("快捷浮层点击「深色」后应撤下工坊皮肤")
 	}
@@ -157,19 +161,16 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 	}
 	if dumpDir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dumpDir != "" {
 		tester.Advance(300 * time.Millisecond)
-		tester.Frame()
 		dumpPopoverPNG(t, filepath.Join(dumpDir, "quick_popover_dark.png"), tester.Image())
 	}
 
 	// 4. 鼠标移出按钮与浮层超过 200ms 后自动收起。
-	tester.Move(760, 100)
-	tester.Frame()
+	tester.MoveTo(ui.Point{X: 760, Y: 100})
 	tester.Advance(100 * time.Millisecond)
-	tester.Frame()
 	if !app.SkinStudio.QuickPopoverOpen {
-		t.Fatal("移出仅 100ms 时应在宽限期内保持打开")
+		t.Fatal("移出仅 ~116ms 时应在 200ms 宽限期内保持打开")
 	}
-	tester.Advance(130 * time.Millisecond)
+	tester.Advance(120 * time.Millisecond)
 	if app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("移出超过 200ms 后快捷浮层应自动关闭")
 	}
@@ -178,55 +179,46 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 	}
 
 	// 5. 再次悬停打开后，按 Escape 关闭并在鼠标未离开按钮时不再自动复弹。
-	tester.Move(bx, by)
-	tester.Frame()
+	tester.MoveTo(bpt)
 	tester.Advance(140 * time.Millisecond)
-	tester.Frame()
 	if !app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("再次移入满 120ms 后应重新弹出快捷浮层")
 	}
 	tester.Key(0, ui.KeyEscape)
-	tester.Frame()
 	if app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("按 Escape 后快捷浮层应立即关闭")
 	}
 	tester.Advance(200 * time.Millisecond)
-	tester.Frame()
 	if app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("Escape 关闭后鼠标未离开按钮前不应自动重新弹出")
 	}
 
 	// 6. 鼠标离开再移入打开浮层后，点击左侧栏按钮应关闭浮层并打开完整换肤工坊弹窗。
-	tester.Move(760, 100)
-	tester.Frame()
-	tester.Move(bx, by)
-	tester.Frame()
+	tester.MoveTo(ui.Point{X: 760, Y: 100})
+	tester.MoveTo(bpt)
 	tester.Advance(140 * time.Millisecond)
-	tester.Frame()
 	if !app.SkinStudio.QuickPopoverOpen {
 		t.Fatal("重新移入后应再次打开快捷浮层")
 	}
-	tester.ClickAt(bx, by)
-	tester.Frame()
+	tester.ClickAt(bpt)
 	if !app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen {
 		t.Fatalf("悬停浮层展开时点击左侧按钮应关闭浮层并打开完整弹窗：dialog=%v popover=%v", app.SkinStudio.DialogOpen, app.SkinStudio.QuickPopoverOpen)
 	}
 
 	// 7. 关闭弹窗后，从快捷浮层点击「打开换肤工坊」（更多）同样进入完整弹窗。
 	app.SkinStudio.DialogOpen = false
-	tester.Move(760, 100)
+	app.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
-	tester.Move(bx, by)
-	tester.Frame()
+	tester.MoveTo(ui.Point{X: 760, Y: 100})
+	tester.MoveTo(bpt)
 	tester.Advance(140 * time.Millisecond)
-	tester.Frame()
 	if err := tester.Click("打开换肤工坊"); err != nil {
 		t.Fatalf("点击快捷浮层「更多/打开换肤工坊」失败: %v", err)
 	}
-	tester.Frame()
 	if !app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen {
 		t.Fatalf("点击快捷浮层「更多」应关闭浮层并打开完整弹窗：dialog=%v popover=%v", app.SkinStudio.DialogOpen, app.SkinStudio.QuickPopoverOpen)
 	}
+	assertCleanSkinSignals(t, tester)
 }
 
 func dumpPopoverPNG(t *testing.T, path string, img image.Image) {

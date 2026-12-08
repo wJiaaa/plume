@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -61,6 +62,7 @@ func (t *Controller) StartAutoTitleAsync(
 			}
 			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
 				sidebarsess.ReplaceSessionSummary(a, updated)
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
 			}
 		})
 	}()
@@ -145,6 +147,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 		a.History[a.HistoryIdx] = summary.ID
 	}
 	shellbuiltin.PublishSessionOpened(a, summary.ID)
+	a.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainLayout)
 	if a.Host.RefreshTray != nil {
 		a.Host.RefreshTray()
 	}
@@ -159,6 +162,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		reply.Seq = res.ReplySeq
 	}
 	reply.Done = true
+	reply.SyncStream(true)
 	reply.Retry = nil
 	if stored.FinishedAt > 0 {
 		reply.FinishedAt = time.UnixMilli(stored.FinishedAt)
@@ -323,6 +327,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 			}
 		}
 	}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
 	deskwin.NotifyPopoutWindows(a)
 	if a.Host.RefreshTray != nil {
 		a.Host.RefreshTray()
@@ -348,6 +353,7 @@ func (t *Controller) StopSession(sessionID string) {
 	if canceled := turnhost.StopSessionRuntime(a, view.Id); canceled > 0 {
 		turnhost.NotifyStoppedWithWakeups(a, canceled)
 	}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 	deskwin.NotifyPopoutWindows(a)
 	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})

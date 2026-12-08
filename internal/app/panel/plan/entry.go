@@ -2,7 +2,7 @@
 package plan
 
 import (
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
@@ -12,9 +12,9 @@ import (
 
 // Host 定义计划面板所需的最小跨大域回调契约。
 type Host struct {
-	ConfigureDocumentMarkdownOptions   func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string)
+	ConfigureDocumentMarkdownOptions   func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	NotifyPopoutWindows                func()
-	PlumeEditorTheme                   func(p theme.Palette, bg ui.Color) *editor.Theme
+	PlumeEditorTheme                   func(p theme.Palette, bg s.Color) *editor.Theme
 	ReplyMarkdownTheme                 func(p theme.Palette) *markdown.Theme
 	SyncCurrentSessionPanelPersistence func()
 }
@@ -32,11 +32,11 @@ type view struct {
 }
 
 // OpenPlanPanel 打开或复用隐藏的右侧「计划面板」标签页（不列入开始页或「+」面板菜单）。
-func OpenPlanPanel(a *state.App, h *Host, c *ui.Context, sessionID, reqID, title, filePath, md string) {
-	(&view{App: a, host: h.orEmpty()}).openPlanPanel(c, sessionID, reqID, title, filePath, md)
+func OpenPlanPanel(a *state.App, h *Host, sessionID, reqID, title, filePath, md string) {
+	(&view{App: a, host: h.orEmpty()}).openPlanPanel(sessionID, reqID, title, filePath, md)
 }
 
 // BuildPlanPane 渲染右侧「计划面板」顶栏、文档/源码正文及等批态序号评论区。
-func BuildPlanPane(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPlanPane(c, tab, p)
+func BuildPlanPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildPlanPane(tab, p)
 }

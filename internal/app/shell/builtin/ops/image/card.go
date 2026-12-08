@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -21,14 +22,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type cardLocalState struct {
-	Live         bool
-	MountedAt    time.Time
-	FlashStartAt time.Time
-	FlashKey     string
-	LoadedAt     map[int]time.Time
-}
-
 // MatchToolCard 声明接管对话流中 image_generate 工具调用卡片的自绘。
 func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p != nil && p.enabled.Load() && req.ToolName == domain.ToolName
@@ -38,24 +31,21 @@ func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 func (p *Plugin) MatchDeliveryRow(stateplugins.DeliveryRowReq) bool { return false }
 
 // BuildDeliveryRow 为空实现。
-func (p *Plugin) BuildDeliveryRow(*ui.Context, theme.Palette, locales.Messages, stateplugins.DeliveryRowReq) {
-}
+func (p *Plugin) BuildDeliveryRow(theme.Palette, locales.Messages, stateplugins.DeliveryRowReq) {}
 
-// BuildToolCard 根据进行中/错误/完成态渲染对应生图对话卡，共用根节点保持 live 显影连续性。
-func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	reduced := p.app != nil && p.app.ReduceMotion(c)
-	root := ui.Column(c.Key("imggen-card-" + req.CallID)).FillWidth().Gap(8).AlignItems(ui.Start)
-	st := ui.Local(root, "card-state", func() cardLocalState {
-		return cardLocalState{
-			Live:      !req.Done,
-			MountedAt: c.Now(),
-			LoadedAt:  map[int]time.Time{},
-		}
-	})
+// BuildToolCard 根据进行中/错误/完成态渲染对应生图对话卡。
+func (p *Plugin) BuildToolCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
+	c := ui.Current()
+	p.ensureUISignals()
+	p.uiMounted.Store(true)
+	reduced := p.reduceMotion()
+	mountedAt := c.Now()
 
-	root.Children(func() {
+	ui.Column().Key("imggen-card-"+req.CallID).Style(
+		s.Width(s.Fill), s.Gap(8), s.Align(s.Start),
+	).Children(func() {
 		if !req.Done {
-			p.buildGeneratingCard(c, pal, m, req, st, reduced)
+			p.buildGeneratingCard(pal, m, req, mountedAt, reduced)
 			return
 		}
 		var det domain.ToolOutputDetails
@@ -63,53 +53,74 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 			_ = json.Unmarshal(req.Details, &det)
 		}
 		if req.IsError || len(det.Records) == 0 {
-			p.buildErrorOrFallbackCard(c, pal, m, req, det)
+			p.buildErrorOrFallbackCard(pal, m, req, det)
 			return
 		}
-		p.buildCompletedCard(c, pal, m, req, det, st, reduced)
+		p.buildCompletedCard(pal, m, req, det, mountedAt, reduced)
 	})
 }
 
-func (p *Plugin) buildGeneratingCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq, st *cardLocalState, reduced bool) {
-	info := parseRunningProgress(req, st.MountedAt)
-	elapsedMs := max(0.0, float64(c.Now().Sub(info.StartedAt).Milliseconds()))
+func (p *Plugin) buildGeneratingCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq, mountedAt time.Time, reduced bool) {
+	c := ui.Current()
+	info := parseRunningProgress(req, mountedAt)
 	expected := estimateExpectedMs(info.Model, info.Quality, info.Count, info.Edit)
-	progress := estimateProgressAt(elapsedMs, expected)
-	pct := int(math.Round(progress * 100))
 
-	caption := stageLabelForProgress(m, progress)
-	if info.Retrying {
-		caption = m.ImgGenRetrying()
-	}
+	nowSig := ui.NewSignal(c.Now())
 	if !reduced {
 		// 对齐 Electron useNow(running, 400)：百分比是读数而非逐帧节拍。
-		c.After(400 * time.Millisecond)
+		var cancel func()
+		var schedule func()
+		schedule = func() {
+			cancel = c.After(400*time.Millisecond, func() {
+				nowSig.Set(c.Now())
+				schedule()
+			})
+		}
+		schedule()
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+			}
+		})
 	}
 
-	buildCardCaption(c, pal, "imggen-cap-"+req.CallID, caption, reduced)
-	tileW, tileH := cardCanvasDims(info.Ratio, cardRowMaxWidth(req.Width))
+	progressOf := func() float64 {
+		elapsedMs := max(0.0, float64(nowSig.Get().Sub(info.StartedAt).Milliseconds()))
+		return estimateProgressAt(elapsedMs, expected)
+	}
+	captionFn := func() string {
+		if info.Retrying {
+			return m.ImgGenRetrying()
+		}
+		return stageLabelForProgress(m, progressOf())
+	}
+	anim.PlumeRollText("imggen-cap-"+req.CallID, captionFn, captionFn, theme.FontControl, pal.InkMuted, pal.InkMuted, false, reduced)
 
-	ui.Row(c.Key("imggen-row-" + req.CallID)).FillWidth().Wrap().Gap(8).AlignItems(ui.Start).Children(func() {
+	tileW, tileH := cardCanvasDims(info.Ratio, cardRowMaxWidth(req.Width))
+	ui.Row().Key("imggen-row-"+req.CallID).Style(
+		s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Start),
+	).Children(func() {
 		for idx := 0; idx < info.Count; idx++ {
-			box := ui.Box(c.Key("imggen-canvas-" + req.CallID + "-" + strconv.Itoa(idx))).
-				Height(tileH).Radius(pal.RCard).Clip().Label(m.ImgGenGenerating())
-			// 在占位态先落定 glide-w 初始锚点，成图态宽度变化时无缝平滑过渡。
-			box.Width(theme.AnimateToOrJump(box, "glide-w", tileW, ui.Animation{
-				Duration: 300 * time.Millisecond,
-				Ease:     theme.EasePlumeOut,
-			}, true))
+			box := ui.Box().Key("imggen-canvas-"+req.CallID+"-"+strconv.Itoa(idx)).
+				Label(m.ImgGenGenerating()).
+				Style(s.Width(tileW), s.Height(tileH), s.Radius(pal.RCard), s.Overflow(s.Clip))
 			box.Draw(func(painter *ui.Painter, r ui.Rect) {
 				drawDotMatrixCanvas(painter, r, pal, pal.RCard, reduced)
 			})
 			if idx == info.Count-1 {
-				pctText := fmt.Sprintf("%d%%", pct)
 				box.Children(func() {
 					shadowAlpha := float32(0.12 + 0.20*pal.DarkMix)
-					ui.Box(c.Key("imggen-pct-"+req.CallID)).Absolute().Right(10).Bottom(10).
-						Padding(2, 10).Radius(pal.RBtn).Background(pal.Float).
-						Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, shadowAlpha)).PassThrough().Children(func() {
-						ui.Text(c, pctText).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-							TextColor(pal.Ink).FontFeatures("tnum").SingleLine()
+					ui.Box().Key("imggen-pct-"+req.CallID).Style(
+						s.Position(s.Absolute), s.Right(10), s.Bottom(10),
+						s.Padding(2, 10), s.Radius(pal.RBtn), s.Background(pal.Float),
+						s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, shadowAlpha)}),
+					).IgnoreInput(true).Children(func() {
+						ui.Text(func() string {
+							return fmt.Sprintf("%d%%", int(math.Round(progressOf()*100)))
+						}).Style(
+							s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+							s.TextColor(pal.Ink), s.FontFeatures("tnum"), s.SingleLine(true),
+						)
 					})
 				})
 			}
@@ -117,36 +128,60 @@ func (p *Plugin) buildGeneratingCard(c *ui.Context, pal theme.Palette, m locales
 	})
 }
 
-func (p *Plugin) buildCompletedCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq, det domain.ToolOutputDetails, st *cardLocalState, reduced bool) {
-	flashing, needScroll := p.checkCardFlash(c.Now(), req.CallID, det.Records)
-	if flashing {
-		flashKey := p.flashCallID + "|" + p.flashMedia + "|" + strconv.FormatInt(p.flashUntil.UnixNano(), 10)
-		if st.FlashKey != flashKey {
-			st.FlashKey = flashKey
-			st.FlashStartAt = c.Now()
-		}
-	}
-
+func (p *Plugin) buildCompletedCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq, det domain.ToolOutputDetails, mountedAt time.Time, reduced bool) {
+	c := ui.Current()
 	if caption := formatCompletedCaption(m, det); caption != "" {
-		buildCardCaption(c, pal, "imggen-cap-"+req.CallID, caption, reduced)
+		buildCardCaption(pal, "imggen-cap-"+req.CallID, caption, reduced)
 	}
 
-	row := ui.Row(c.Key("imggen-row-" + req.CallID)).FillWidth().Wrap().Gap(8).AlignItems(ui.Start)
-	if needScroll {
-		row.ScrollIntoView()
+	var row ui.Element
+	row = ui.Row().Key("imggen-row-"+req.CallID).Ref(&row).Style(
+		s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Start),
+	)
+
+	var flashStartAt time.Time
+	var flashKey string
+	flashActive := false
+	refreshFlash := func() bool {
+		flashing, needScroll := p.checkCardFlash(c.Now(), req.CallID, det.Records)
+		if flashing {
+			nextKey := p.flashCallID + "|" + p.flashMedia + "|" + strconv.FormatInt(p.flashUntil.UnixNano(), 10)
+			if flashKey != nextKey {
+				flashKey = nextKey
+				flashStartAt = c.Now()
+			}
+		}
+		flashActive = flashing
+		if needScroll && row.Valid() {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		}
+		return flashing
 	}
+	refreshFlash()
 
 	maxW := cardRowMaxWidth(req.Width)
-	fallbackRatio := parseRunningProgress(req, st.MountedAt).Ratio
+	fallbackRatio := parseRunningProgress(req, mountedAt).Ratio
+	tiles := make([]ui.Element, 0, len(det.Records))
 	row.Children(func() {
 		for i, rec := range det.Records {
-			p.buildCompletedShot(c, pal, m, req.PaneID, req.CallID, i, det.Records, rec, fallbackRatio, maxW, st, flashing, reduced)
+			tEl := p.buildCompletedShot(pal, m, req.PaneID, req.CallID, i, det.Records, rec, fallbackRatio, maxW, &flashActive, &flashStartAt, reduced)
+			tiles = append(tiles, tEl)
+		}
+	})
+
+	ui.Effect(func() {
+		_ = p.watchUI()
+		if refreshFlash() {
+			for _, tEl := range tiles {
+				if tEl.Valid() {
+					tEl.Repaint()
+				}
+			}
 		}
 	})
 }
 
 func (p *Plugin) buildCompletedShot(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	paneID, callID string,
@@ -154,9 +189,10 @@ func (p *Plugin) buildCompletedShot(
 	allRecs []domain.Record,
 	rec domain.Record,
 	fallbackRatio, maxW float32,
-	st *cardLocalState,
-	flashing, reduced bool,
-) {
+	flashActive *bool,
+	flashStartAt *time.Time,
+	reduced bool,
+) ui.Element {
 	ratio := recordAspectRatio(rec, fallbackRatio)
 	targetW, targetH := cardCanvasDims(ratio, maxW)
 
@@ -168,16 +204,11 @@ func (p *Plugin) buildCompletedShot(
 	loaded := bmp != nil
 	failed := !loaded && !loading
 
-	tile := ui.Box(c.Key("imggen-canvas-" + callID + "-" + strconv.Itoa(idx))).
-		Height(targetH).Radius(pal.RCard).Clip()
-	shownW := targetW
-	if st.Live {
-		shownW = theme.AnimateToOrJump(tile, "glide-w", targetW, ui.Animation{
-			Duration: 300 * time.Millisecond,
-			Ease:     theme.EasePlumeOut,
-		}, reduced)
-	}
-	tile.Width(shownW)
+	hoveredSig := ui.NewSignal(false)
+	var tile ui.Element
+	tile = ui.Box().Key("imggen-canvas-"+callID+"-"+strconv.Itoa(idx)).Ref(&tile).Style(
+		s.Width(targetW), s.Height(targetH), s.Radius(pal.RCard), s.Overflow(s.Clip),
+	).OnHover(hoveredSig.Set)
 
 	tile.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if !loaded && !failed {
@@ -186,127 +217,89 @@ func (p *Plugin) buildCompletedShot(
 			painter.Fill(r, pal.Ink.Alpha(0.05), pal.RCard)
 		}
 	})
-	if flashing {
-		flashStart := st.FlashStartAt
-		tile.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			elapsed := float64(painter.Now().Sub(flashStart).Milliseconds())
-			drawCardFlashOutline(painter, r, pal, pal.RCard, elapsed, reduced)
-		})
-	}
+	tile.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		if !*flashActive {
+			return
+		}
+		elapsed := float64(painter.Now().Sub(*flashStartAt).Milliseconds())
+		drawCardFlashOutline(painter, r, pal, pal.RCard, elapsed, reduced)
+	})
 
 	// 右键 5 项完整对齐旧版 Electron。
 	tile.ContextMenu(func(menu *ui.Menu) {
-		if menu.Item(m.ImgGenMenuOpenInTab()).Chosen() {
-			p.openCardImageInTab(c, m, rec)
-		}
-		if menu.Item(m.ImgGenMenuAddToChat()).Chosen() {
+		menu.Item(m.ImgGenMenuOpenInTab()).OnClick(func() {
+			p.openCardImageInTab(m, rec)
+		})
+		menu.Item(m.ImgGenMenuAddToChat()).OnClick(func() {
 			p.addCardImageToChat(m, rec)
-		}
-		if menu.Item(m.ImgGenMenuCopy()).Chosen() {
-			p.copyRecordImage(c, m, rec)
-		}
+		})
+		menu.Item(m.ImgGenMenuCopy()).OnClick(func() {
+			p.copyRecordImage(m, rec)
+		})
 		menu.Separator()
-		if menu.Item(cardRevealMenuLabel(m)).Chosen() {
+		menu.Item(cardRevealMenuLabel(m)).OnClick(func() {
 			p.revealCardImageInFileManager(rec)
-		}
-		if menu.Item(m.ImgGenMenuDownload()).Chosen() {
+		})
+		menu.Item(m.ImgGenMenuDownload()).OnClick(func() {
 			p.downloadRecordImage(m, rec)
-		}
+		})
 	})
 
-	tileRect := tile.Bounds()
-	hovered := tile.Hovered() || tile.FocusWithin()
 	tile.Children(func() {
 		if failed {
-			ui.Row(c.Key("imggen-load-err-"+rec.ID)).Absolute().Fill().Center().Gap(8).Padding(0, 16).Children(func() {
-				ui.Icon(c, icons.Image).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
-				ui.Text(c, m.ImgGenLoadFailed()).FontSize(theme.FontControl).TextColor(pal.InkMuted).SingleLine()
+			ui.Row().Key("imggen-load-err-"+rec.ID).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(0, 16),
+			).Children(func() {
+				ui.Icon(icons.Image).Style(s.Width(14), s.Height(14), s.TextColor(pal.InkMuted), s.NoShrink(true))
+				ui.Text(m.ImgGenLoadFailed()).Style(s.FontSize(theme.FontControl), s.TextColor(pal.InkMuted), s.SingleLine(true))
 			})
 			return
 		}
 
-		openBtn := ui.ButtonBase(c.Key("imggen-open-" + rec.ID)).Absolute().Fill().
-			Cursor(ui.CursorPointer).Label(m.ImgGenMenuView())
+		openBtn := ui.ButtonBase().Key("imggen-open-"+rec.ID).
+			Label(m.ImgGenMenuView()).
+			Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.Cursor(s.CursorPointer),
+			)
+		c := ui.Current()
 		openBtn.Children(func() {
-			if !loaded || anim.LightboxOwnsSource(c, rec.MediaPath) {
+			if !loaded {
 				return
 			}
-			if st.LoadedAt == nil {
-				st.LoadedAt = map[int]time.Time{}
-			}
-			firstLoaded, ok := st.LoadedAt[idx]
-			if !ok {
-				firstLoaded = c.Now()
-				st.LoadedAt[idx] = firstLoaded
-			}
-			imgEl := ui.Image(c, bmp).Absolute().Fill().Fit(ui.Cover)
-			elapsed := float64(c.Now().Sub(firstLoaded).Milliseconds())
-			if st.Live {
-				prog, active := revealEaseOut(elapsed, cardRevealDurMs, reduced)
-				if active {
-					imgEl.Opacity(prog)
-					if sigma := 14 * (1 - prog); sigma > 0.2 {
-						imgEl.Blur(sigma)
-					}
-					sc := 1 + 0.025*(1-prog)
-					imgEl.Scale(sc, sc)
-					c.AnimationFrame()
+			ui.Show(func() bool { return !anim.LightboxOwnsSource(c, rec.MediaPath) }, func() {
+				imgEl := ui.Image(bmp).Fit(ui.Cover)
+				attrs := []s.Attr{s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)}
+				if !reduced {
+					reveal := ui.NewAnimated(0, ui.Animation{
+						Duration:  time.Duration(cardFadeDurMs) * time.Millisecond,
+						Ease:      theme.EasePlumeOut,
+						NonMotion: true,
+					})
+					cancelReveal := ui.Current().After(0, func() { reveal.Set(1) })
+					ui.OnCleanup(cancelReveal)
+					attrs = append(attrs, ui.LiveOpacity(reveal))
 				}
-			} else {
-				op, active := revealEaseOut(elapsed, cardFadeDurMs, reduced)
-				if active {
-					imgEl.Opacity(op)
-					c.AnimationFrame()
-				}
-			}
+				imgEl.Style(attrs...)
+			})
 		})
-		openBtn.OnClick(func() { p.openCardLightboxFor(c, paneID, m, allRecs, idx, tileRect, pal.RCard) })
+		openBtn.OnClick(func() { p.openCardLightboxFor(paneID, m, allRecs, idx, tile.Bounds(), pal.RCard) })
 
-		if loaded && hovered {
-			buildCardHoverActionBar(c, pal, m, rec, func() {
+		ui.Show(func() bool {
+			return loaded && (hoveredSig.Get() || tile.FocusWithin())
+		}, func() {
+			buildCardHoverActionBar(pal, m, rec, reduced, func() {
 				p.editCardImageWithAnnotate(m, rec)
 			}, func() {
 				p.downloadRecordImage(m, rec)
 			})
-		}
+		})
 	})
+	return tile
 }
 
-func buildCardHoverActionBar(c *ui.Context, pal theme.Palette, m locales.Messages, rec domain.Record, onEdit, onDownload func()) {
-	ui.Row(c.Key("imggen-hover-acts-" + rec.ID)).Absolute().Left(10).Right(10).Bottom(10).
-		AlignItems(ui.End).Justify(ui.SpaceBetween).PassThrough().Children(func() {
-		editBtn := ui.ButtonBase(c.Key("imggen-h-edit-"+rec.ID)).Height(32).Padding(0, 12).
-			Radius(pal.RBtn).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ImgGenEditBtn())
-		editBg := ui.RGBA(0, 0, 0, 0.42)
-		if editBtn.Hovered() {
-			editBg = ui.RGBA(0, 0, 0, 0.58)
-		}
-		pal.Hover(editBtn.Background(editBg))
-		editBtn.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, icons.Pencil).Size(14, 14).TextColor(ui.RGBA(255, 255, 255, 0.96))
-				ui.Text(c, m.ImgGenEditBtn()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-					TextColor(ui.RGBA(255, 255, 255, 0.96)).SingleLine()
-			})
-		})
-		editBtn.OnClick(onEdit)
-
-		dlBtn := ui.ButtonBase(c.Key("imggen-h-dl-"+rec.ID)).Size(32, 32).
-			Radius(pal.RBtn).Center().Cursor(ui.CursorPointer).
-			Label(m.ImgGenDownloadBtn()).Tooltip(m.ImgGenDownloadBtn())
-		dlBg := ui.RGBA(0, 0, 0, 0.42)
-		if dlBtn.Hovered() {
-			dlBg = ui.RGBA(0, 0, 0, 0.58)
-		}
-		pal.Hover(dlBtn.Background(dlBg))
-		dlBtn.Children(func() {
-			ui.Icon(c, icons.Download).Size(15, 15).TextColor(ui.RGBA(255, 255, 255, 0.96))
-		})
-		dlBtn.OnClick(onDownload)
-	})
-}
-
-func (p *Plugin) buildErrorOrFallbackCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq, det domain.ToolOutputDetails) {
+func (p *Plugin) buildErrorOrFallbackCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq, det domain.ToolOutputDetails) {
 	if det.ErrorInfo == nil && req.BuildFallback != nil {
 		req.BuildFallback()
 		return
@@ -341,16 +334,20 @@ func (p *Plugin) buildErrorOrFallbackCard(c *ui.Context, pal theme.Palette, m lo
 		}
 	}
 
-	ui.Row(c.Key("imggen-err-"+req.CallID)).MaxWidth(420).Padding(10, 12).Gap(10).
-		Radius(pal.RCard).Background(pal.Card.Alpha(0.30)).Border(1, pal.Line).
-		AlignItems(ui.Start).Children(func() {
-		ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-			ui.Icon(c, icons.Image).Size(16, 16).TextColor(pal.InkFaint)
+	ui.Row().Key("imggen-err-"+req.CallID).Style(
+		s.MaxWidth(420), s.Padding(10, 12), s.Gap(10),
+		s.Radius(pal.RCard), s.Background(pal.Card.Alpha(0.30)),
+		s.BorderWidth(1), s.BorderColor(pal.Line), s.Align(s.Start),
+	).Children(func() {
+		ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+			ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(pal.InkFaint))
 		})
-		ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontBody).TextColor(pal.Ink)
+		ui.Column().Style(s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontBody), s.TextColor(pal.Ink))
 			if note != "" {
-				line := ui.Text(c, note).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.InkFaint)
+				line := ui.Text(note).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.InkFaint),
+				)
 				if detail != "" {
 					line.Tooltip(detail)
 				}
@@ -359,11 +356,11 @@ func (p *Plugin) buildErrorOrFallbackCard(c *ui.Context, pal theme.Palette, m lo
 	})
 }
 
-func buildCardCaption(c *ui.Context, pal theme.Palette, key, text string, reduced bool) {
+func buildCardCaption(pal theme.Palette, key, text string, reduced bool) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	anim.PlumeRollText(c, key, text, text, theme.FontControl, pal.InkMuted, pal.InkMuted, pal.Shell, false, reduced)
+	anim.PlumeRollText(key, text, text, theme.FontControl, pal.InkMuted, pal.InkMuted, false, reduced)
 }
 
 func (p *Plugin) checkCardFlash(now time.Time, callID string, recs []domain.Record) (flashing, needScroll bool) {

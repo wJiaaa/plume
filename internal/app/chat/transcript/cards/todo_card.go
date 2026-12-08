@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -30,9 +32,21 @@ const (
 	todoActionHoverDelay            = 1000 * time.Millisecond
 )
 
-type todoRowHoverState struct {
-	ItemKey string
-	Since   time.Time
+type todoFloatSnap struct {
+	visible  bool
+	sid      string
+	top      float32
+	right    float32
+	width    float32
+	listMaxH float32
+}
+
+type todoContentKey struct {
+	sid       string
+	todoSig   string
+	step      todoStepState
+	hasAction bool
+	listMaxH  float32
 }
 
 // HasOpenSessionTodos 报告指定会话是否存在尚未全部完成的待办清单。
@@ -42,162 +56,180 @@ func HasOpenSessionTodos(a *state.App, view *state.SessionView) bool {
 
 // BuildFloatingTodoCard 在对话列宽 >= 772px 且环境卡片未并排停靠时渲染右上角待办浮卡（对齐 Electron top-3 right-4 w-[320px]）：
 // 同会话从无待办首次出现时以右上角为锚点 150ms 柔和弹出；悬浮环境卡开合时 Top/Right/Width 150ms 平滑让位与归位。
-func BuildFloatingTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, colWidth, colHeight float32, p theme.Palette) {
-	if a.Prefs.TodoInTranscript() {
+func BuildFloatingTodoCard(a *state.App, h *Host, view *state.SessionView, colWidth, colHeight float32, p theme.Palette) {
+	if a == nil {
 		return
 	}
-	envState := a.EnvCardStateFor(a.Overlays.RenderPane)
-	if (envState != nil && envState.DockedActive) || colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
-		return
-	}
-	sid := ""
-	if view != nil {
-		sid = view.UiKey()
-	}
-	todos := ExtractSessionTodosCached(a, view)
-	hasOpen := workflow.HasOpenTodos(todos)
-	reduced := a.ReduceMotion(c)
-
-	slot := ui.Box(c.Key("todo-float-slot")).Absolute().Fill().PassThrough().ZIndex(24)
-	mst := ui.Local(slot, "todo-float-motion", func() todoCardMotionState { return todoCardMotionState{} })
-	if !hasOpen {
-		mst.lastSID = sid
-		mst.hadOpen = false
-		mst.positioned = false
-		return
-	}
-	targetW := todoCardFloatWidth
-	targetRight := todoCardFloatRight
-	targetTop := todoCardFloatTop
-	listMaxH := clampTodoListMaxH(colHeight, colHeight-targetTop-todoCardHeadHeight-16)
-	if envState != nil && envState.OverlayVisible {
-		envH := envState.LastCardHeight
-		if envH <= 0 {
-			envH = 210
+	mst := &todoCardMotionState{}
+	snapMemo := ui.NewMemo(func() todoFloatSnap {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		if a.Prefs.TodoInTranscript() {
+			return todoFloatSnap{}
 		}
-		belowTop := todoCardFloatTop + envH + todoCardEnvGap
-		availBelow := colHeight - belowTop - todoCardFloatTop
-		if colHeight > 0 && availBelow < 136 {
-			// 环境卡较高时左移至环境卡左侧并列展示，避免被底边输入框区域裁切。
-			targetW = 260
-			targetRight = todoCardFloatTop + todoCardDockWidth + 10
-			targetTop = todoCardFloatTop
-			listMaxH = clampTodoListMaxH(colHeight, colHeight-72)
-		} else {
-			targetW = todoCardDockWidth
-			targetRight = todoCardFloatTop
-			targetTop = belowTop
-			if colHeight > 0 {
-				listMaxH = clampTodoListMaxH(colHeight, availBelow-todoCardHeadHeight-8)
-			}
+		envState := a.EnvCardStateFor(a.Overlays.RenderPane)
+		if (envState != nil && envState.DockedActive) || colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
+			return todoFloatSnap{}
 		}
-	}
-	enterEffect := syncTodoEnterEffect(c, mst, sid, reduced, 1, 0)
-	instantPos := reduced || !mst.positioned || mst.lastSID != sid
-	posAnim := ui.Animation{Duration: theme.CardEnterDuration, Ease: anim.EasePlumeOut}
-	mst.lastSID = sid
-	mst.hadOpen = true
-	mst.positioned = true
+		sid := ""
+		if view != nil {
+			sid = view.UiKey()
+		}
+		todos := ExtractSessionTodosCached(a, view)
+		if !workflow.HasOpenTodos(todos) {
+			mst.recordEmpty(sid)
+			return todoFloatSnap{}
+		}
+		mst.recordVisible(sid)
+		envVisible, envH := false, float32(0)
+		if envState != nil {
+			envVisible, envH = envState.OverlayVisible, envState.LastCardHeight
+		}
+		return computeFloatingTodoGeom(envVisible, envH, sid, colHeight)
+	})
 
-	slot.Children(func() {
-		anchor := ui.Box(c.Key("todo-float-anchor")).Absolute().ZIndex(24)
-		curTop := anim.AnimateToOrJump(anchor, "todo-pos-top", targetTop, posAnim, instantPos)
-		curRight := anim.AnimateToOrJump(anchor, "todo-pos-right", targetRight, posAnim, instantPos)
-		curW := anim.AnimateToOrJump(anchor, "todo-pos-w", targetW, posAnim, instantPos)
-		anchor.Top(curTop).Right(curRight).Width(curW).Children(func() {
-			buildTodoCardBody(a, h.orEmpty(), c, view, todos, true, listMaxH, enterEffect, p)
+	ui.Box().Key("todo-float-slot").Style(
+		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(24),
+	).PassThrough(true).Children(func() {
+		ui.Show(func() bool { return snapMemo.Get().visible }, func() {
+			posAnim := ui.Animation{Duration: theme.CardEnterDuration, Ease: anim.EasePlumeOut}
+			reducedFn := func() bool { return a.ReduceMotion() }
+			curTop := anim.AnimateToOrJump(func() float32 { return snapMemo.Get().top }, posAnim, reducedFn)
+			curRight := anim.AnimateToOrJump(func() float32 { return snapMemo.Get().right }, posAnim, reducedFn)
+			curW := anim.AnimateToOrJump(func() float32 { return snapMemo.Get().width }, posAnim, reducedFn)
+			ui.Box().Key("todo-float-anchor").Style(
+				s.Position(s.Absolute), s.ZIndex(24),
+				s.Top(func() s.Length { return s.Px(curTop.Get()) }),
+				s.Right(func() s.Length { return s.Px(curRight.Get()) }),
+				s.Width(func() s.Length { return s.Px(curW.Get()) }),
+			).Children(func() {
+				buildTodoCardShell(a, h.orEmpty(), view, mst, true, func() float32 { return snapMemo.Get().listMaxH }, 1, 0, p)
+			})
 		})
 	})
 }
 
 // BuildDockedTodoCard 在宽屏并排环境卡片下方同栏流式渲染待办卡片，避免悬浮遮挡左栏消息流。
-func BuildDockedTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, stageHeight float32, p theme.Palette) {
-	if a.Prefs.TodoInTranscript() {
+func BuildDockedTodoCard(a *state.App, h *Host, view *state.SessionView, stageHeight float32, p theme.Palette) {
+	if a == nil {
 		return
 	}
-	sid := ""
-	if view != nil {
-		sid = view.UiKey()
-	}
-	todos := ExtractSessionTodosCached(a, view)
-	hasOpen := workflow.HasOpenTodos(todos)
-	slot := ui.Box(c.Key("todo-dock-slot")).FillWidth().Shrink(0)
-	mst := ui.Local(slot, "todo-dock-motion", func() todoCardMotionState { return todoCardMotionState{} })
-	if !hasOpen {
-		mst.lastSID = sid
-		mst.hadOpen = false
-		return
-	}
-	enterEffect := syncTodoEnterEffect(c, mst, sid, a.ReduceMotion(c), 1, 0)
-	mst.lastSID = sid
-	mst.hadOpen = true
+	mst := &todoCardMotionState{}
 	listMaxH := clampTodoListMaxH(stageHeight, stageHeight*todoCardListVHFraction-todoCardHeadHeight)
-	slot.Children(func() {
-		buildTodoCardBody(a, h.orEmpty(), c, view, todos, true, listMaxH, enterEffect, p)
-	})
+	buildTodoSlot(a, h, view, mst, "todo-dock-slot", true, 1, 0,
+		func() bool { return !a.Prefs.TodoInTranscript() },
+		func() float32 { return listMaxH }, p)
 }
 
 // BuildInlineTodoCard 在对话列宽 < 772px 时于输入框上方紧凑渲染待办卡片（card 实底、无浮层阴影、底中锚点弹出）。
-func BuildInlineTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, colWidth float32, p theme.Palette) {
-	if a.Prefs.TodoInTranscript() || colWidth <= 0 || colWidth >= TodoFloatMinColumnWidth {
+func BuildInlineTodoCard(a *state.App, h *Host, view *state.SessionView, colWidth float32, p theme.Palette) {
+	if a == nil {
 		return
 	}
-	sid := ""
-	if view != nil {
-		sid = view.UiKey()
-	}
-	todos := ExtractSessionTodosCached(a, view)
-	hasOpen := workflow.HasOpenTodos(todos)
-	slot := ui.Box(c.Key("todo-inline-slot")).FillWidth().Shrink(0)
-	mst := ui.Local(slot, "todo-inline-motion", func() todoCardMotionState { return todoCardMotionState{} })
-	if !hasOpen {
-		mst.lastSID = sid
-		mst.hadOpen = false
-		return
-	}
-	enterEffect := syncTodoEnterEffect(c, mst, sid, a.ReduceMotion(c), 0.5, 1)
-	mst.lastSID = sid
-	mst.hadOpen = true
-	_, winH := c.Size()
-	listMaxH := clampTodoListMaxH(winH, todoCardListMaxHeight)
-	slot.Children(func() {
-		buildTodoCardBody(a, h.orEmpty(), c, view, todos, false, listMaxH, enterEffect, p)
-	})
+	mst := &todoCardMotionState{}
+	winSize := ui.Current().Size()
+	buildTodoSlot(a, h, view, mst, "todo-inline-slot", false, 0.5, 1,
+		func() bool { return !a.Prefs.TodoInTranscript() && colWidth > 0 && colWidth < TodoFloatMinColumnWidth },
+		func() float32 { return clampTodoListMaxH(winSize.Get().Height, todoCardListMaxHeight) }, p)
 }
 
 // BuildTranscriptTodoCard 在「会话末尾」模式下将待办清单直接嵌在消息流最下方（跟随正文列宽与滚动，无浮层阴影）。
-func BuildTranscriptTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, p theme.Palette) {
-	if !a.Prefs.TodoInTranscript() {
+func BuildTranscriptTodoCard(a *state.App, h *Host, view *state.SessionView, p theme.Palette) {
+	if a == nil {
 		return
 	}
-	sid := ""
-	if view != nil {
-		sid = view.UiKey()
-	}
-	todos := ExtractSessionTodosCached(a, view)
-	hasOpen := workflow.HasOpenTodos(todos)
-	slot := ui.Box(c.Key("todo-transcript-slot")).FillWidth().Shrink(0)
-	mst := ui.Local(slot, "todo-transcript-motion", func() todoCardMotionState { return todoCardMotionState{} })
-	if !hasOpen {
-		mst.lastSID = sid
-		mst.hadOpen = false
-		return
-	}
-	enterEffect := syncTodoEnterEffect(c, mst, sid, a.ReduceMotion(c), 0.5, 1)
-	mst.lastSID = sid
-	mst.hadOpen = true
-	slot.Children(func() {
-		buildTodoCardBody(a, h.orEmpty(), c, view, todos, false, todoCardTranscriptMaxH, enterEffect, p)
+	mst := &todoCardMotionState{}
+	buildTodoSlot(a, h, view, mst, "todo-transcript-slot", false, 0.5, 1,
+		func() bool { return a.Prefs.TodoInTranscript() },
+		func() float32 { return todoCardTranscriptMaxH }, p)
+}
+
+func buildTodoSlot(a *state.App, h *Host, view *state.SessionView, mst *todoCardMotionState, slotKey string, floating bool, originX, originY float32, allowed func() bool, listMaxH func() float32, p theme.Palette) {
+	visibleMemo := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainChat)
+		if !allowed() {
+			return false
+		}
+		sid := ""
+		if view != nil {
+			sid = view.UiKey()
+		}
+		if !workflow.HasOpenTodos(ExtractSessionTodosCached(a, view)) {
+			mst.recordEmpty(sid)
+			return false
+		}
+		mst.recordVisible(sid)
+		return true
+	})
+	ui.Box().Key(slotKey).Style(s.Width(s.Fill), s.Shrink(0)).Children(func() {
+		ui.Show(visibleMemo, func() {
+			buildTodoCardShell(a, h.orEmpty(), view, mst, floating, listMaxH, originX, originY, p)
+		})
 	})
 }
 
-func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.SessionView, todos []workflow.TodoItem, floating bool, listMaxH float32, enterEffect ui.Effect, p theme.Palette) {
+func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *todoCardMotionState, floating bool, listMaxHFn func() float32, originX, originY float32, p theme.Palette) {
+	if view == nil {
+		return
+	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	sid := view.UiKey()
-	open, exists := a.AgentRuntime.Workflow.TodoOpen[sid]
+	initialOpen, exists := a.AgentRuntime.Workflow.TodoOpen[sid]
 	if !exists {
-		open = true // 默认展开
+		initialOpen = true // 默认展开
 	}
+	openSig := ui.NewSignal(initialOpen)
+	scrollSt := ui.NewScrollState()
+
+	borderCol := p.LineSoft
+	if floating {
+		borderCol = p.LineFloat
+	}
+	card := ui.Column().Key("todo-card-"+sid).Style(
+		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Float),
+		s.BorderWidth(1), s.BorderColor(borderCol), s.Overflow(s.Clip),
+	)
+	if floating {
+		p.ApplyPopoverShadow(card)
+	}
+	attachTodoEnterEffect(card, mst, a.ReduceMotion(), originX, originY)
+
+	contentKeyFn := func() todoContentKey {
+		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		todos := ExtractSessionTodosCached(a, view)
+		st := resolveTodoStepState(view)
+		hasActive := false
+		for i := range todos {
+			if todos[i].Status == workflow.TodoInProgress {
+				hasActive = true
+				break
+			}
+		}
+		hasAction := hasActive && !st.Blocked && (st.Running || st.Failed || !HasBlockingBackgroundWork(a, view.Id))
+		return todoContentKey{
+			sid:       sid,
+			todoSig:   todoCacheSignature(a, sid),
+			step:      st,
+			hasAction: hasAction,
+			listMaxH:  listMaxHFn(),
+		}
+	}
+
+	card.Children(func() {
+		ui.DynamicOn(contentKeyFn, func(ck todoContentKey) {
+			todos := ExtractSessionTodosCached(a, view)
+			if !workflow.HasOpenTodos(todos) {
+				return
+			}
+			buildTodoCardBody(a, h, view, sid, todos, ck.step, ck.hasAction, ck.listMaxH, openSig, scrollSt, p)
+		})
+	})
+}
+
+func buildTodoCardBody(a *state.App, h *Host, view *state.SessionView, sid string, todos []workflow.TodoItem, st todoStepState, hasAction bool, listMaxH float32, openSig *ui.Signal[bool], scrollSt *ui.ScrollState, p theme.Palette) {
 	doneCount := 0
 	var activeItem *workflow.TodoItem
 	for i := range todos {
@@ -216,148 +248,148 @@ func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.Session
 		pendingCount--
 	}
 
+	c := ui.Current()
 	m := locales.In(c.Locale())
-	reduced := a.ReduceMotion(c)
-	st := resolveTodoStepState(view)
+	reduced := a.ReduceMotion()
 	act := resolveTodoAction(st, m)
-	hasAction := activeItem != nil && !st.Blocked && (st.Running || st.Failed || !HasBlockingBackgroundWork(a, view.Id))
 	headline := formatTodoHeadline(activeItem, st, m)
 	countLabel := fmt.Sprintf("%d/%d", doneCount, len(todos))
-	toggleLabel := headline + " " + countLabel
-	if !open && pendingCount > 0 {
-		toggleLabel += " · " + m.TodoPendingCount(pendingCount)
+	toggleLabelFn := func() string {
+		lbl := headline + " " + countLabel
+		if !openSig.Get() && pendingCount > 0 {
+			lbl += " · " + m.TodoPendingCount(pendingCount)
+		}
+		return lbl
 	}
 
-	surface := p.Float
-	borderCol := p.LineSoft
-	if floating {
-		borderCol = p.LineFloat
-	}
-	card := ui.Column(c.Key("todo-card-"+sid)).FillWidth().Radius(p.RCard).
-		Background(surface).Border(1, borderCol).Clip()
-	if floating {
-		p.ApplyPopoverShadow(card)
-	}
-	if enterEffect != nil {
-		card.Effect(enterEffect)
-	}
-	hoverSt := ui.Local(card, "todo-hover", func() todoRowHoverState { return todoRowHoverState{} })
-	scrollSt := ui.Local(card, "todo-scroll-st", func() ui.ScrollState { return ui.ScrollState{} })
-	now := c.Now()
+	buildTodoCardHead(a, h, sid, view.Id, headline, countLabel, toggleLabelFn, openSig, hasAction, unfinished, act, st, reduced, p)
 
-	card.Children(func() {
-		buildTodoCardHead(a, h, c, sid, view.Id, headline, countLabel, toggleLabel, open, hasAction, unfinished, act, st, reduced, p)
-
-		var hoveredActive string
-		anim.PlumeCollapse(c, "todo-body-"+sid, open, reduced, func() {
-			ui.Box(c).FillWidth().Children(func() {
-				layout.NativeScroll(c, p, "todo-list-scroll-"+sid, scrollSt, layout.NativeScrollOptions{
-					MaxHeight:   listMaxH,
-					GuardNested: true,
-					Reduced:     reduced,
-					TopInset:    2,
-					BottomInset: 2,
-				}, func() {
-					ui.Column(c).FillWidth().Padding(2, 12, 10, 12).Gap(2).Children(func() {
-						for idx, item := range todos {
-							it := item
-							isActive := it.Status == workflow.TodoInProgress
-							itemKey := it.ID
-							if itemKey == "" {
-								itemKey = fmt.Sprintf("#%d", idx)
-							}
-							row := ui.Row(c.Key(fmt.Sprintf("todo-row-%s-%d", sid, idx))).FillWidth().
-								Padding(5, 4).Gap(10).Radius(p.RSM).AlignItems(ui.Center)
-							rowHovered := row.Hovered()
-							showAction := false
-							if rowHovered && isActive && hasAction {
-								hoveredActive = itemKey
-								if hoverSt.ItemKey == itemKey {
-									elapsed := now.Sub(hoverSt.Since)
-									if elapsed >= todoActionHoverDelay {
-										showAction = true
-									} else {
-										c.After(todoActionHoverDelay - elapsed)
-									}
-								}
-							}
-							row.Children(func() {
-								buildTodoLeadingMark(a, h, c, sid, view.Id, idx, it, st, act, hasAction, showAction, unfinished, reduced, p, m)
-								txtCol := p.Ink.Alpha(0.88)
-								weight := theme.WeightRegular
-								if it.Status == workflow.TodoCompleted {
-									txtCol = p.InkFaint
-								} else if isActive {
-									txtCol = p.Ink
-									weight = theme.WeightMedium
-								}
-								anim.PlumeScrollTextStyled(
-									c,
-									fmt.Sprintf("todo-txt-%s-%d", sid, idx),
-									it.Content,
-									theme.FontBody,
-									weight,
-									txtCol,
-									rowHovered,
-									reduced,
-									false,
-									ui.Color{},
-								)
-							})
-						}
-					})
+	anim.PlumeCollapseDynamic("todo-body-"+sid, openSig, a.ReduceMotion, func() {
+		ui.Box().Style(s.Width(s.Fill)).Children(func() {
+			layout.NativeScroll(p, "todo-list-scroll-"+sid, scrollSt, layout.NativeScrollOptions{
+				MaxHeight:   listMaxH,
+				GuardNested: true,
+				Reduced:     reduced,
+				TopInset:    2,
+				BottomInset: 2,
+			}, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(2, 12, 10, 12), s.Gap(2)).Children(func() {
+					for idx, item := range todos {
+						buildTodoItemRow(a, h, c, sid, view.Id, idx, item, st, act, hasAction, unfinished, reduced, p, m)
+					}
 				})
 			})
 		})
-		if hoveredActive != "" {
-			if hoverSt.ItemKey != hoveredActive {
-				hoverSt.ItemKey = hoveredActive
-				hoverSt.Since = now
-				c.After(todoActionHoverDelay)
-			}
-		} else {
-			hoverSt.ItemKey = ""
-			hoverSt.Since = time.Time{}
+	})
+}
+
+func buildTodoItemRow(a *state.App, h *Host, c *ui.Context, sid, sessionID string, idx int, it workflow.TodoItem, st todoStepState, act todoActionSpec, hasAction bool, unfinished int, reduced bool, p theme.Palette, m locales.Messages) {
+	isActive := it.Status == workflow.TodoInProgress
+	hoveredSig := ui.NewSignal(false)
+	showActSig := ui.NewSignal(false)
+	var cancelHover func()
+	stopHover := func() {
+		if cancelHover != nil {
+			cancelHover()
+			cancelHover = nil
 		}
+	}
+	ui.OnCleanup(stopHover)
+
+	row := ui.Row().Key(fmt.Sprintf("todo-row-%s-%d", sid, idx)).Style(
+		s.Width(s.Fill), s.Padding(5, 4), s.Gap(10), s.Radius(p.RSM), s.Align(s.Center),
+	)
+	row.OnHover(func(in bool) {
+		hoveredSig.Set(in)
+		stopHover()
+		if !in {
+			showActSig.Set(false)
+			return
+		}
+		if isActive && hasAction {
+			cancelHover = c.After(todoActionHoverDelay, func() {
+				cancelHover = nil
+				if hoveredSig.Peek() {
+					showActSig.Set(true)
+				}
+			})
+		}
+	})
+	row.Children(func() {
+		buildTodoLeadingMark(a, h, sid, sessionID, idx, it, st, act, hasAction, showActSig, unfinished, reduced, p, m)
+		txtCol := p.Ink.Alpha(0.88)
+		weight := theme.WeightRegular
+		if it.Status == workflow.TodoCompleted {
+			txtCol = p.InkFaint
+		} else if isActive {
+			txtCol = p.Ink
+			weight = theme.WeightMedium
+		}
+		anim.PlumeScrollTextStyled(
+			fmt.Sprintf("todo-txt-%s-%d", sid, idx),
+			it.Content,
+			theme.FontBody,
+			weight,
+			txtCol,
+			hoveredSig,
+			reduced,
+			false,
+			s.Color{},
+		)
 	})
 }
 
 func buildTodoCardHead(
 	a *state.App,
 	h *Host,
-	c *ui.Context,
-	sid, sessionID, headline, countLabel, toggleLabel string,
-	open, hasAction bool,
+	sid, sessionID, headline, countLabel string,
+	toggleLabelFn func() string,
+	openSig *ui.Signal[bool],
+	hasAction bool,
 	unfinished int,
 	act todoActionSpec,
 	st todoStepState,
 	reduced bool,
 	p theme.Palette,
 ) {
-	head := ui.Box(c.Key("todo-hd-row-" + sid)).FillWidth().Height(todoCardHeadHeight)
-	headHovered := head.Hovered()
+	headHovered := ui.NewSignal(false)
+	head := ui.Box().Key("todo-hd-row-"+sid).Style(s.Width(s.Fill), s.Height(todoCardHeadHeight))
+	head.OnHover(headHovered.Set)
 	head.Children(func() {
 		// 整行铺满的收放按钮层；前景控件位于 ZIndex(1) 并用 PassThrough + IgnoreInput 让点击穿透，仅右侧动作钮接住点击。
-		toggleBg := ui.Transparent
-		if headHovered {
-			toggleBg = p.CardHover
-		}
-		toggle := ui.ButtonBase(c.Key("todo-hd-" + sid)).Absolute().Fill().ZIndex(0).
-			Cursor(ui.CursorPointer).Label(toggleLabel).Expanded(open)
-		p.Hover(toggle.Background(toggleBg))
-		toggle.OnClick(func() { a.AgentRuntime.Workflow.TodoOpen[sid] = !open })
+		toggle := ui.ButtonBase().Key("todo-hd-"+sid).Style(
+			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(0),
+			s.Cursor(s.CursorPointer),
+			s.Background(func() s.Color {
+				if headHovered.Get() {
+					return p.CardHover
+				}
+				return s.Transparent
+			}),
+			theme.HoverAttr(p.Animating),
+		).Label(toggleLabelFn).Expanded(openSig)
+		toggle.OnClick(func() {
+			next := !openSig.Peek()
+			a.AgentRuntime.Workflow.TodoOpen[sid] = next
+			openSig.Set(next)
+		})
 
-		ui.Row(c).Absolute().Fill().ZIndex(1).Padding(0, 14).Gap(8).AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-				anim.PlumeScrollText(c, "todo-hd-txt-"+sid, headline, theme.FontCaption, theme.WeightMedium, p.InkMuted, headHovered, reduced)
+		ui.Row().Style(
+			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(1),
+			s.Padding(0, 14), s.Gap(8), s.Align(s.Center),
+		).PassThrough(true).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).IgnoreInput(true).Children(func() {
+				anim.PlumeScrollText("todo-hd-txt-"+sid, headline, theme.FontCaption, theme.WeightMedium, p.InkMuted, headHovered, reduced)
 			})
-			ui.Text(c, countLabel).FontSize(theme.FontLabel).TextColor(p.InkFaint).
-				FontFeatures("tnum").SingleLine().Shrink(0).IgnoreInput(true)
+			ui.Text(countLabel).Style(
+				s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint),
+				s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0),
+			).IgnoreInput(true)
 			if hasAction {
-				buildTodoHeadActionButton(a, h, c, "todo-hd-act-"+sid, sessionID, act, st, unfinished, p)
+				buildTodoHeadActionButton(a, h, "todo-hd-act-"+sid, sessionID, act, st, unfinished, p)
 			}
-			ui.Box(c).Shrink(0).IgnoreInput(true).Children(func() {
-				anim.RotatingDropdownChevron(c, open, 12.5, p.IconMuted, reduced)
+			ui.Box().Style(s.Shrink(0)).IgnoreInput(true).Children(func() {
+				anim.RotatingDropdownChevron(openSig, 12.5, p.IconMuted, reduced)
 			})
 		})
 	})

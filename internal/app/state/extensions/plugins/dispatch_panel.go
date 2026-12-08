@@ -5,8 +5,6 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -71,9 +69,9 @@ func (r *Registry) CleanupPanelTab(tabID int, kind string) {
 }
 
 // PanelConsumesEscape 询问目标面板类型的贡献者当前 Escape 是否应被面板内部消费。
-func (r *Registry) PanelConsumesEscape(c *ui.Context, tabID int, kind string) bool {
+func (r *Registry) PanelConsumesEscape(tabID int, kind string) bool {
 	if pc := r.PanelTabContributorFor(kind, locales.Messages{}); pc != nil {
-		return pc.PanelConsumesEscape(c, tabID, kind)
+		return pc.PanelConsumesEscape(tabID, kind)
 	}
 	return false
 }
@@ -91,20 +89,20 @@ func (r *Registry) PanelTabMeta(tabID int, kind string, m locales.Messages) (Pan
 }
 
 // InterceptClosePanelTab 询问目标面板类型贡献者是否接管顶层标签页关闭动作（如弹出关闭确认框）。
-func (r *Registry) InterceptClosePanelTab(c *ui.Context, tabID int, kind string, confirmClose func(c *ui.Context)) bool {
+func (r *Registry) InterceptClosePanelTab(tabID int, kind string, confirmClose func()) bool {
 	pc := r.PanelTabContributorFor(kind, locales.Messages{})
 	if pc == nil {
 		return false
 	}
 	if guard, ok := pc.(PanelTabCloseGuard); ok {
-		return guard.InterceptClosePanelTab(c, tabID, kind, confirmClose)
+		return guard.InterceptClosePanelTab(tabID, kind, confirmClose)
 	}
 	return false
 }
 
 // BuildPanelTabOverlays 渲染所有已启用 PanelTabCloseGuard 挂起的全局确认浮层（含内置与外部插件的后台标签关闭确认框）。
-func (r *Registry) BuildPanelTabOverlays(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (r *Registry) BuildPanelTabOverlays(p theme.Palette, m locales.Messages) {
 	for _, guard := range collectMergedContributors[PanelTabCloseGuard](r, false) {
-		guard.BuildPanelTabOverlay(c, p, m)
+		guard.BuildPanelTabOverlay(p, m)
 	}
 }

@@ -5,8 +5,6 @@ import (
 	"context"
 	"log"
 
-	"github.com/egoist/mygo/ui"
-
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	deskwin "plume/internal/app/desktop/windows"
@@ -15,6 +13,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -87,6 +86,7 @@ func (s *Controller) focusOtherSplitPane(target *pane.ChatPane, sessionID string
 	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(a, s.ChatModelMenu)
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	s.publishSessionMetaEvent(stateplugins.EventPaneFocusChanged, sessionID, target.ID)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout, kit.DomainPanel)
 }
 
 func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus bool) {
@@ -123,6 +123,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		s.publishSessionMetaEvent(stateplugins.EventSessionClosed, prevID, "")
 		s.publishSessionMetaEvent(stateplugins.EventSessionOpened, sessionID, "")
 	}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout, kit.DomainPanel)
 }
 
 // OpenLooseNewChat 清空当前项目选中态并进入无项目新对话，避免顶部「新对话」与 ⌘N 被先前项目粘住。
@@ -153,6 +154,7 @@ func (s *Controller) OpenLooseNewChat() {
 	s.RestoreDraft("")
 	s.ShowSession("")
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout)
 }
 
 // OpenSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。
@@ -219,8 +221,9 @@ func (s *Controller) ShowSession(sessionID string) {
 	a := s.App
 	if sessionID == "" {
 		a.Composer.WelcomeShown++
-		a.Composer.WelcomeScroll = ui.ScrollState{}
+		a.Composer.WelcomeScroll = nil
 		a.Composer.PendingFocus = true
+		a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 		return
 	}
 	if a.Views[sessionID] != nil || a.RT == nil || a.RT.Store == nil {
@@ -266,6 +269,7 @@ func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionVie
 	if err != nil {
 		delete(a.Views, sessionID)
 		a.ErrorText = err.Error()
+		a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 		return
 	}
 	view.CompactionRuns = ctxRec.Runs
@@ -340,6 +344,7 @@ func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionVie
 	if len(a.Panels.SessionWindows) > 0 {
 		deskwin.NotifyPopoutWindows(a)
 	}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainPanel)
 	if s.OnSessionLoaded != nil {
 		s.OnSessionLoaded(sessionID)
 	}

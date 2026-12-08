@@ -4,8 +4,6 @@ package builtin
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
 	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
@@ -134,7 +132,7 @@ func RestoreSessionWorktreeIfNeeded(a *state.App, sessionID string) (string, err
 }
 
 // BuildComposerChips 按确定性顺序渲染所有已启用 ComposerChipContributor 在输入框工具区贡献的状态小签。
-func BuildComposerChips(a *state.App, c *ui.Context, pal theme.Palette, sessionID string) {
+func BuildComposerChips(a *state.App, pal theme.Palette, sessionID string) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
@@ -142,13 +140,13 @@ func BuildComposerChips(a *state.App, c *ui.Context, pal theme.Palette, sessionI
 		if contrib == nil {
 			continue
 		}
-		contrib.BuildComposerChips(c, pal, sessionID)
+		contrib.BuildComposerChips(pal, sessionID)
 	}
 }
 
 // BuildWorktreeComposerBar 在工作区栏渲染输入框扩展状态签（保持既有签名兼容，底层路由至标准 ComposerChipContributor 槽位）。
-func BuildWorktreeComposerBar(a *state.App, c *ui.Context, pal theme.Palette, sessionID string) {
-	BuildComposerChips(a, c, pal, sessionID)
+func BuildWorktreeComposerBar(a *state.App, pal theme.Palette, sessionID string) {
+	BuildComposerChips(a, pal, sessionID)
 }
 
 // SessionHasWorktree 报告指定会话是否存在活跃工作树记录（不含建树失败记录），供工作区栏互斥隐藏分支签。

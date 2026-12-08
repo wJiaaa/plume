@@ -3,6 +3,7 @@ package windows
 
 import (
 	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
@@ -18,15 +19,15 @@ type Host struct {
 
 	ActiveSkinOverride               func() *theme.SkinOverride
 	ApplySessionProjectForClear      func(sessionID string)
-	BuildBackdropLayer               func(c *ui.Context, p theme.Palette, scope string)
-	BuildChatPaneFor                 func(c *ui.Context, p theme.Palette, cp *state.ChatPane)
-	BuildChatTitleControlFor         func(c *ui.Context, p theme.Palette, sessionID string, cp *state.ChatPane)
-	BuildComposerFor                 func(c *ui.Context, p theme.Palette, cp *state.ChatPane)
-	BuildSinglePanelTabContent       func(c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenTermW float32)
+	BuildBackdropLayer               func(p theme.Palette, scope string)
+	BuildChatPaneFor                 func(p theme.Palette, cp *state.ChatPane)
+	BuildChatTitleControlFor         func(p theme.Palette, sessionID string, cp *state.ChatPane)
+	BuildComposerFor                 func(p theme.Palette, cp *state.ChatPane)
+	BuildSinglePanelTabContent       func(tab *state.PanelTab, p theme.Palette, frozenTermW float32)
 	CleanupPanelTab                  func(tab *state.PanelTab)
 	ClearComposerDraft               func(setText func(string))
 	DisposeSessionView               func(view *state.SessionView)
-	EffectiveDarkTarget              func(c *ui.Context) bool
+	EffectiveDarkTarget              func() bool
 	ExecuteCompactForSession         func(sessionID, note string, clearDraft func(), pushToast func(ui.Toast))
 	ExpandComposerForSessionAsync    func(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
 	LoadFilePreview                  func(st *state.PreviewPanelState)
@@ -45,14 +46,14 @@ type Host struct {
 	RefreshGitPanel                  func(st *state.GitPanelState)
 	RefreshPreviewIfChanged          func(st *state.PreviewPanelState)
 	ResetPanelHeaderTransient        func()
-	ResolvedDarkTarget               func(c *ui.Context) bool
-	ResolvedThemePalette             func(c *ui.Context) theme.Palette
+	ResolvedDarkTarget               func() bool
+	ResolvedThemePalette             func() theme.Palette
 	SaveCurrentDraft                 func()
 	SendMessageToViewWithDelivery    func(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool)
 	SessionTitleByID                 func(id string) string
 	ShowSession                      func(sessionID string)
 	StartTerminal                    func(tab *state.PanelTab)
-	TogglePlanModeFor                func(c *ui.Context, sessionID string)
+	TogglePlanModeFor                func(sessionID string)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -67,12 +68,14 @@ type view struct {
 	host *Host
 }
 
-func BuildPanelWindowView(a *state.App, h *Host, c *ui.Context, pw *state.PanelPopoutWindow) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelWindowView(c, pw)
+// BuildPanelWindowView 在独立工具面板弹出窗的根视图作用域内挂载标题栏、主体、浮层与 Toast 视口。
+func BuildPanelWindowView(a *state.App, h *Host, pw *state.PanelPopoutWindow) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelWindowView(pw)
 }
 
-func BuildSessionWindowView(a *state.App, h *Host, c *ui.Context, sw *state.SessionPopoutWindow) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionWindowView(c, sw)
+// BuildSessionWindowView 在独立会话弹出窗的根视图作用域内挂载标题栏、聊天窗格、浮层与 Toast 视口。
+func BuildSessionWindowView(a *state.App, h *Host, sw *state.SessionPopoutWindow) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionWindowView(sw)
 }
 
 func CleanupSessionPanels(a *state.App, h *Host, sessionID string) {
@@ -127,8 +130,9 @@ func PanelStateForSave(a *state.App, open bool, width float32, tabs []*state.Pan
 	return (&view{App: a}).panelStateForSave(open, width, tabs, activeID)
 }
 
-func PopoutPanelTab(a *state.App, h *Host, c *ui.Context, tabID int) {
-	(&view{App: a, host: h.orEmpty()}).popoutPanelTab(c, tabID)
+// PopoutPanelTab 将指定主窗面板标签脱离为独立弹出窗口。
+func PopoutPanelTab(a *state.App, h *Host, tabID int) {
+	(&view{App: a, host: h.orEmpty()}).popoutPanelTab(tabID)
 }
 
 func PushDraftToSessionWindow(a *state.App, sessionID, text string) {

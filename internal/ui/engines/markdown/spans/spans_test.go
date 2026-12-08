@@ -3,6 +3,7 @@ package spans
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -27,14 +28,14 @@ func TestStripEmojiAndBuilderSourceAlignment(t *testing.T) {
 }
 
 func TestAppendCodeSpanFadeSplit(t *testing.T) {
-	sp := ui.Span{Text: "abcdef", Color: ui.RGB(200, 200, 200)}
+	sp := ui.Span{Text: "abcdef", Style: s.TextColor(s.RGB(200, 200, 200))}
 	fade := func(off int) float32 {
 		if off < 3 {
 			return 1
 		}
 		return 0.4
 	}
-	got, fading := AppendCodeSpan(nil, sp, 0, 0, 0, fade, ui.RGB(255, 255, 255))
+	got, fading := AppendCodeSpan(nil, sp, 0, 0, 0, fade, s.RGB(255, 255, 255))
 	if !fading || len(got) != 2 || got[0].Text != "abc" || got[1].Text != "def" {
 		t.Fatalf("流式代码片段切分异常：fading=%v spans=%+v", fading, got)
 	}

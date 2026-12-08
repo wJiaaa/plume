@@ -9,13 +9,13 @@ import (
 
 func TestIsGitPanelToggleShortcut_WindowsCtrlShiftR(t *testing.T) {
 	var hitWinCtrl, hitWinCmd, hitDarwinCtrl, hitDarwinCmd bool
-	tester := ui.NewTester(func(c *ui.Context) {
-		if isGitPanelToggleShortcut(c, "windows") {
+	tester := ui.NewTester(func() {
+		registerGitPanelToggleShortcut("windows", func() {
 			hitWinCtrl = true
-		}
-		if isGitPanelToggleShortcut(c, "darwin") {
+		})
+		registerGitPanelToggleShortcut("darwin", func() {
 			hitDarwinCtrl = true
-		}
+		})
 	}, 200, 120)
 	tester.Frame()
 	tester.Key(ui.Ctrl|ui.Shift, ui.KeyR)
@@ -27,20 +27,20 @@ func TestIsGitPanelToggleShortcut_WindowsCtrlShiftR(t *testing.T) {
 		t.Fatal("macOS 平台不应把 Ctrl+Shift+R 误判为 Git 面板快捷键")
 	}
 
-	// Cmd+Shift+R 在 macOS 与 Windows 上分别触发时均应命中（c.Shortcut 命中后即消费当前按键）。
-	testerWin := ui.NewTester(func(c *ui.Context) {
-		if isGitPanelToggleShortcut(c, "windows") {
+	// Cmd+Shift+R 在 macOS 与 Windows 上分别触发时均应命中（ui.Shortcut 命中后即消费当前按键）。
+	testerWin := ui.NewTester(func() {
+		registerGitPanelToggleShortcut("windows", func() {
 			hitWinCmd = true
-		}
+		})
 	}, 200, 120)
 	testerWin.Frame()
 	testerWin.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	testerWin.Frame()
 
-	testerMac := ui.NewTester(func(c *ui.Context) {
-		if isGitPanelToggleShortcut(c, "darwin") {
+	testerMac := ui.NewTester(func() {
+		registerGitPanelToggleShortcut("darwin", func() {
 			hitDarwinCmd = true
-		}
+		})
 	}, 200, 120)
 	testerMac.Frame()
 	testerMac.Key(ui.Cmd|ui.Shift, ui.KeyR)

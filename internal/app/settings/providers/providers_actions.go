@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
 	"plume/internal/core/llm/transfer"
@@ -72,6 +73,7 @@ func (a *view) cancelProviderTest(providerID, targetModelID string) {
 	} else {
 		delete(a.Settings.SettingsModels.TestingModels, key)
 	}
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // clearProviderTestResult 在连接参数变更、清密钥或删除/断开供应商时清理过时的测试状态，并取消进行中的旧探测。
@@ -99,6 +101,7 @@ func (a *view) clearProviderTestResult(providerID string) {
 			delete(a.Settings.SettingsModels.ModelTestResults, key)
 		}
 	}
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 func probeTargetDisplayName(p llm.ProviderConfig, targetModelID string) string {
@@ -187,12 +190,8 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 	store := a.testStore()
 	store.nextSeq++
 	seq := store.nextSeq
-	store.runs[key] = &providerTestRun{
-		seq:       seq,
-		cancel:    cancel,
-		startedAt: time.Now(),
-		target:    target,
-	}
+	store.runs[key] = &providerTestRun{seq: seq, cancel: cancel, startedAt: time.Now(), target: target}
+	a.Signals.Notify(kit.DomainSettings)
 
 	rt := a.RT
 	run := func(async bool) {
@@ -224,6 +223,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 			}
 			m := locales.In(i18n.Locale())
 			a.PushToast(formatProviderTestToast(m, snap.Name, target, res))
+			a.Signals.Notify(kit.DomainSettings)
 		}
 		if async {
 			rt.Dispatch(finish)
@@ -243,7 +243,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 			case <-probeCtx.Done():
 				return
 			case <-ticker.C:
-				rt.Dispatch(func() {})
+				rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings) })
 			}
 		}
 	}()
@@ -264,9 +264,8 @@ func (a *view) runProviderFetchModels(providerID string) {
 	}
 	st.FetchingProviders[providerID] = true
 	st.FetchError = ""
-
-	snap := *p
-	client := a.ProviderHTTPClient
+	a.Signals.Notify(kit.DomainSettings)
+	snap, client := *p, a.ProviderHTTPClient
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -279,11 +278,13 @@ func (a *view) runProviderFetchModels(providerID string) {
 				if a.Settings.SettingsModels.SelectedID == providerID {
 					a.Settings.SettingsModels.FetchError = res.Error
 				}
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels && a.Settings.SettingsModels.SelectedID == providerID {
 				a.Settings.SettingsModels.OpenFetchModal(providerID, res.Models)
 			}
+			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 		})
 	}()
 }
@@ -351,6 +352,7 @@ func (a *view) openProviderImportPicker() {
 			}
 			if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels {
 				a.Settings.SettingsModels.OpenImportModal(preview)
+				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			}
 		})
 	}()

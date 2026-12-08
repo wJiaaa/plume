@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
@@ -99,6 +100,7 @@ func (e *Executor) revealInternal(sessionID, tabID string, onUI bool) {
 			if e.host.SyncCurrentSessionPanelPersistence != nil {
 				e.host.SyncCurrentSessionPanelPersistence()
 			}
+			a.Signals.Notify(kit.DomainPanel)
 			return
 		}
 		if a.Panels.SessionPanels == nil {

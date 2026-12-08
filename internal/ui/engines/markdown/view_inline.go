@@ -1,380 +1,388 @@
-// view_inline.go 负责行内对象解析、段落排版、文本片段渲染、链接安全过滤与标题锚点。
+// view_inline.go 负责段落行内排版同步、RichText 片段复用与链接交互构建。
 package markdown
 
 import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// resolvers says which of Resolve and CodeLink are set, as bits.
-func (o *Options) resolvers() uint8 {
-	var r uint8
-	if o.Resolve != nil {
-		r |= 1
-	}
-	if o.CodeLink != nil {
-		r |= 2
-	}
-	return r
+const (
+	pieceLink uint8 = 1 << iota
+	pieceObject
+	pieceIcon
+	pieceFileChoice
+	pieceFileBar
+	piecePending
+	pieceImage
+)
+
+// paraLink 描述一个行内链接/脚注/文件签/行内图片槽位的交互元数据。
+type paraLink struct {
+	dest, tip, note, label, title        string
+	start                                int
+	lineH                                float32
+	live, pending, isImage, hasInlineImg bool
+	color                                Color
+	file                                 *FileLink
 }
 
-// resolveInline asks where an inline goes: Resolve for a mention or a
-// reference, CodeLink for code.
-func (o *Options) resolveInline(in parser.Inline) (string, bool) {
-	switch in.Kind {
-	case parser.Mention, parser.Reference:
-		if o.Resolve != nil {
-			return o.Resolve(in)
-		}
-	case parser.Code:
-		if o.CodeLink != nil {
-			return o.CodeLink(in.Text)
-		}
-	}
-	return "", false
+// pieceRow 是 RichText 中单个稳定行内片段（连续文字 run 或内联对象框）的响应式状态。
+type pieceRow struct {
+	kind  uint8
+	spans *ui.Signal[[]ui.Span]
+	cur   []ui.Span
+	link  paraLink
+	tip   *ui.Signal[string]
+	obj   mathObject
+	size  *ui.Signal[[3]float32]
+	el    ui.Element
+	bar   FileActionPlacement
 }
 
-// sameResolved reports whether the mentions, references and code of block i
-// resolve where they did as p was built, Options.Resolve and CodeLink set
-// or not alike.
-func (st *viewState) sameResolved(i int, p *para) bool {
-	if len(p.Refs) == 0 {
-		return true
+type pieceSpec struct {
+	kind  uint8
+	spans []ui.Span
+	link  paraLink
+	obj   mathObject
+	size  [3]float32
+}
+
+// syncPara 按需重建块 j 的段落 spans，并将变化增量下发到对应 blockRow 的 pieceRow 信号列表。
+func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
+	d := st.doc
+	b := d.Block(j)
+	d.Inlines(j)
+	if st.synced != nil {
+		st.texts = append(st.texts, textRow{r, j})
 	}
-	if st.o.resolvers() != p.Resolvers {
+	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
+	imgRev := st.o.imageRevision.Load()
+	iconRev := st.o.readLinkIconRev()
+	resRev, resScope, resTracked := st.o.readResolveMeta()
+	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.o.resolvers() == r.para.Resolvers
+	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base &&
+		(!r.para.QueriedImage || r.imageRev == imgRev) &&
+		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
+		r.para.Strip == st.o.StripEmoji && !r.para.Fading && !fading && !b.Healed() &&
+		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r)) {
 		return false
 	}
-	if p.Resolvers == 0 {
-		return true
+	r.rev, r.end, r.imageRev, r.linkIconRev = b.Revision(), b.End, imgRev, iconRev
+	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
+	sb := &st.sb
+	sb.Doc, sb.Theme, sb.Block = d, &st.th, j
+	sb.Fade, sb.Notes = st.fade, st.noteNumber
+	sb.Math, sb.LinkIcon, sb.Image = st.o.InlineMath, st.o.LinkIcon, st.inlineImage
+	sb.StripEmoji = st.o.StripEmoji
+	sb.Resolve, sb.Resolvers = nil, st.o.resolvers()
+	if sb.Resolvers != 0 {
+		sb.Resolve = st.o.resolveInline
 	}
-	in := st.doc.Inlines(i)
-	for k, x := range p.Refs {
-		dest, ok := st.o.resolveInline(in[x])
-		if !ok {
-			dest = ""
-		}
-		if dest != p.Resolved[k] {
-			return false
-		}
+	sb.Build(&r.para, base)
+	st.syncPieces(r, j)
+	if r.plain != nil {
+		r.plain.Set(paraPlainText(&r.para))
 	}
 	return true
 }
 
-// paragraph builds the text of block i: a paragraph, a heading or a cell.
-func (st *viewState) paragraph(c *ui.Context, i int, base spanStyle) ui.Element {
-	p := st.para(i, base)
-	ps := p.Pieces
-	var el ui.Element
-	switch {
-	case len(ps) == 0:
-		el = ui.Text(c, "")
-	case len(ps) == 1 && ps[0].Link == -1 && len(p.Objects) == 0 && len(ps[0].Spans) == 1 && isPlainSingleSpan(&ps[0].Spans[0]):
-		// 纯单段段落与标题走 ui.Text（len(spans)==0），命中 MyGo CoreText 的 CTTypesetter 缓存，
-		// 宽度连续变化时无需每帧重建 CFAttributedString 与 Typesetter。
-		el = buildPlainSpanText(c, &ps[0].Spans[0])
-		ps = nil
-	case ps[0].Link == -1:
-		el = ui.RichText(c, ps[0].Spans...)
-		ps = ps[1:]
-	default:
-		el = ui.RichText(c)
+func (st *viewState) syncPieces(r *blockRow, j int) {
+	specs := st.buildPieceSpecs(&r.para, j)
+	var cur []*pieceRow
+	if r.pieces != nil {
+		cur = r.pieces.Peek()
 	}
-	if len(ps) > 0 {
-		el.Children(func() {
-			for k := range ps {
-				st.piece(c, i, &ps[k])
-			}
-		})
+	same := len(cur) == len(specs)
+	for k, sp := range specs {
+		if !same || cur[k].kind != sp.kind {
+			same = false
+			break
+		}
 	}
-	if objects := p.Objects; len(objects) > 0 {
-		el.DrawObjects(func(pa *ui.Painter, at int, r ui.Rect) {
-			if k, ok := slices.BinarySearchFunc(objects, at, func(o mathObject, at int) int { return o.Rune - at }); ok && objects[k].Draw != nil {
-				objects[k].Draw(pa, r)
-			}
-		})
-	}
-	st.note(el.ID(), i, -1)
-	return el
-}
-
-// piece builds a link, or text after one, within a paragraph.
-func (st *viewState) piece(c *ui.Context, block int, pc *piece) {
-	switch {
-	case pc.Link == -1:
-		ui.RichText(c, pc.Spans...)
-	case pc.Link < -1:
-		// A footnote reference: it scrolls to the footnote.
-		in := st.doc.Inlines(block)[-2-pc.Link]
-		l := ui.Link(c, "", "")
-		l.Children(func() { ui.RichText(c, pc.Spans...) })
-		if l.Clicked() {
-			if i, ok := st.doc.Footnote(in.Text); ok {
-				st.scrollTo = i
-			}
-		}
-	default:
-		inlines := st.doc.Inlines(block)
-		in := inlines[pc.Link]
-		if pc.Dest != "" {
-			// A mention or a reference, which Options.Resolve made a link,
-			// or code, which Options.CodeLink did.
-			in.Dest, in.Auto = pc.Dest, true
-		}
-		label := ""
-		first := pc.Link
-		if in.Kind == parser.Link || in.Kind == parser.Image {
-			first++
-		}
-		containsImage := in.Kind == parser.Image || inlineContainsImage(inlines, first, in.Next)
-		if st.o.FileLink != nil || containsImage {
-			if in.Next == first+1 {
-				label = inlines[first].Text
+	rows := cur
+	if !same {
+		rows = make([]*pieceRow, len(specs))
+		for k, sp := range specs {
+			if k < len(cur) && cur[k].kind == sp.kind {
+				rows[k] = cur[k]
 			} else {
-				label = parser.PlainText(inlines[first:in.Next])
+				rows[k] = newPieceRow(sp.kind)
 			}
 		}
-		st.link(c, &in, label, containsImage, pc, func() { ui.RichText(c, pc.Spans...) })
 	}
-}
-
-func isPlainSingleSpan(sp *ui.Span) bool {
-	return sp.Background.A == 0 &&
-		!sp.Underline && !sp.WavyUnderline && !sp.DottedUnderline && !sp.Strikethrough &&
-		sp.BaselineShift == 0 && sp.PaddingX == 0 && sp.PaddingY == 0 && sp.PaddingStart == 0 &&
-		sp.ObjectWidth == 0 && sp.Radius == 0 && sp.Lang == ""
-}
-
-func buildPlainSpanText(c *ui.Context, sp *ui.Span) ui.Element {
-	el := ui.Text(c, sp.Text)
-	if sp.Font != "" {
-		el.Font(sp.Font)
-	}
-	if sp.Size != 0 {
-		el.FontSize(sp.Size)
-	}
-	if sp.Weight != 0 {
-		el.FontWeight(sp.Weight)
-	}
-	if sp.Italic {
-		el.Italic()
-	}
-	if sp.Color.A > 0 {
-		el.TextColor(sp.Color)
-	}
-	if sp.NoLetterSpacing {
-		el.LetterSpacing(0)
-	} else if sp.LetterSpacing != 0 {
-		el.LetterSpacing(sp.LetterSpacing)
-	}
-	if sp.Features != "" {
-		el.FontFeatures(sp.Features)
-	}
-	return el
-}
-
-func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
-	for at := start; at < end && at < len(inlines); at = inlines[at].Next {
-		if inlines[at].Kind == parser.Image {
-			return true
+	for k, sp := range specs {
+		row := rows[k]
+		if sp.kind&pieceLink != 0 {
+			row.link = sp.link
+			row.tip.Set(sp.link.tip)
+		}
+		if sp.kind&pieceObject != 0 {
+			row.obj = sp.obj
+			row.size.Set(sp.size)
+			if row.el.Valid() {
+				row.el.Repaint()
+			}
+		} else if !slices.EqualFunc(sp.spans, row.cur, sameSpan) {
+			cloned := slices.Clone(sp.spans)
+			row.cur = cloned
+			row.spans.Set(cloned)
 		}
 	}
-	return false
+	if r.pieces == nil {
+		r.pieces = ui.NewSignalFunc(rows, slices.Equal).OwnedWrite()
+	} else if !same {
+		r.pieces.Set(rows)
+	}
 }
 
-type fileChoiceMenuStateKey struct{}
+func (st *viewState) buildPieceSpecs(p *para, j int) []pieceSpec {
+	inlines := st.doc.Inlines(j)
+	specs := make([]pieceSpec, 0, len(p.Pieces)+len(p.Objects))
+	objIdx := 0
+	for k := range p.Pieces {
+		pc := &p.Pieces[k]
+		baseKind, link, spanList := st.pieceLinkMeta(inlines, pc)
+		specs, objIdx = appendSplitPieceSpecs(specs, spanList, p.Objects, objIdx, baseKind, link)
+	}
+	return specs
+}
 
-// link builds a link to in.Dest whose text children builds.
-func (st *viewState) link(c *ui.Context, in *parser.Inline, label string, containsImage bool, pc *piece, children func()) {
-	dest := in.Dest
+func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, paraLink, []ui.Span) {
+	spanList := pc.Spans
+	if pc.Link == -1 {
+		return 0, paraLink{}, spanList
+	}
+	if pc.Link < -1 {
+		in := inlines[-2-pc.Link]
+		return pieceLink, paraLink{note: in.Text, start: in.Start, lineH: st.linkLineHeight(spanList)}, spanList
+	}
+	in := inlines[pc.Link]
+	if pc.Dest != "" {
+		in.Dest, in.Auto = pc.Dest, true
+	}
+	first := pc.Link
+	if in.Kind == parser.Link || in.Kind == parser.Image {
+		first++
+	}
+	hasImg := in.Kind == parser.Image || inlineContainsImage(inlines, first, in.Next)
+	label := ""
+	if st.o.FileLink != nil || hasImg {
+		if in.Next == first+1 {
+			label = inlines[first].Text
+		} else {
+			label = parser.PlainText(inlines[first:in.Next])
+		}
+	}
 	var file *FileLink
-	if st.o.FileLink != nil && in.Kind != parser.Image && !in.Pending && dest != "" {
-		if visual, ok := st.o.FileLink(c, dest, label); ok {
+	if st.o.FileLink != nil && in.Kind != parser.Image && !in.Pending && in.Dest != "" {
+		if visual, ok := st.o.FileLink(in.Dest, label); ok {
 			file = &visual
 		}
 	}
-	var l ui.Element
-	var hasChoiceMenu bool
-	var menuOpen *bool
-	switch {
-	case in.Kind == parser.Image && st.o.OpenImage != nil:
-		l = ui.Link(c, "", "").Role(ui.RoleButton).Label(label)
-		if l.Clicked() {
-			st.o.OpenImage(ImageInfo{URL: dest, Alt: label, Title: in.Title, State: ImageReady})
+	if file != nil && file.Label != "" {
+		if pc.FileSpans == nil || pc.FileLabel != file.Label || pc.FileLine != file.Line {
+			pc.FileLabel, pc.FileLine = file.Label, file.Line
+			pc.FileSpans = fileLinkSpans(pc.Spans, file.Label, file.Line)
 		}
-	case in.Pending:
-		l = ui.Link(c, "", "")
-	case file != nil && len(file.Choices) > 1:
-		hasChoiceMenu = true
-		l = ui.Link(c, "", "")
-		menuOpen = ui.Local(l, fileChoiceMenuStateKey{}, func() bool { return false })
-	case file != nil:
-		l = ui.Link(c, "", "")
-		if l.Clicked() && file.OnClick != nil {
-			file.OnClick()
-		}
-	case st.o.OnLink != nil:
-		l = ui.Link(c, "", "")
-		if l.Clicked() {
-			st.o.OnLink(dest)
-		}
-	case strings.HasPrefix(dest, "#"):
-		l = ui.Link(c, "", "")
-		if l.Clicked() {
-			st.scrollTo = st.anchorNamed(dest[1:])
-		}
-	case linkAllowed(dest, c.Router() != nil):
-		l = ui.Link(c, "", dest)
-	default:
-		l = ui.Link(c, "", "")
+		spanList = pc.FileSpans
 	}
-	if st.o.LinkMenu != nil && !in.Pending && dest != "" && !strings.HasPrefix(dest, "#") {
-		l.ContextMenu(func(m *ui.Menu) { st.o.LinkMenu(m, dest) })
-	}
-	l.TextColor(st.th.Link)
-	if !in.Pending && st.th.LinkUnderline > 0 {
-		target := st.th.Link.Alpha(st.th.LinkUnderline)
-		if l.Hovered() {
-			target = st.th.Link
-		}
-		if animate := st.o.AnimateColor; animate != nil {
-			target = animate(l, "markdown-link-underline", target)
-		}
-		l.Underline().DecorationColor(target).DecorationThickness(1).UnderlineOffset(3)
-	}
-	if containsImage && label != "" {
-		// 图片在 RichText 中是对象占位符，没有可供 Tester 或辅助技术
-		// 选择的文字节点；显式设置链接标签保留外层链接的选择和点击行为。
-		l.Label(label)
-	}
-	if file != nil {
-		if file.Label == "" {
-			l.Children(children)
-		} else {
-			if pc.FileSpans == nil || pc.FileLabel != file.Label || pc.FileLine != file.Line {
-				pc.FileLabel = file.Label
-				pc.FileLine = file.Line
-				pc.FileSpans = fileLinkSpans(pc.Spans, file.Label, file.Line)
-			}
-			cached := pc.FileSpans
-			l.Children(func() { ui.RichText(c, cached...) })
-		}
-	} else {
-		l.Children(children)
-	}
-	if hasChoiceMenu {
-		l.PopoverMenuButton(func(menu *ui.Menu) {
-			for _, choice := range file.Choices {
-				if menu.Item(choice.Label).Chosen() && choice.OnClick != nil {
-					choice.OnClick()
-				}
-			}
-		}, ui.PopoverMenuButtonOptions{Open: menuOpen})
-	}
-	// What the tip says, which describes the link to assistive technology.
 	tip := in.Title
 	if file != nil && file.Tooltip != "" {
 		tip = file.Tooltip
 	}
-	if tip == "" && !in.Auto && !in.Pending && dest != "" && !strings.HasPrefix(dest, "#") {
-		tip = dest
+	if tip == "" && !in.Auto && !in.Pending && in.Dest != "" && !strings.HasPrefix(in.Dest, "#") {
+		tip = in.Dest
 	}
-	if file == nil && st.o.Preview != nil && !in.Pending && dest != "" {
-		if fill := st.o.Preview(c, dest); fill != nil {
-			if tip != "" {
-				l.Description(tip)
+	var linkCol Color
+	if !in.Pending && st.o.LinkColor != nil {
+		linkCol = st.o.linkColor(in.Dest)
+	}
+	link := paraLink{
+		dest: in.Dest, tip: tip, label: label, title: in.Title, start: in.Start,
+		lineH: st.linkLineHeight(spanList), live: !in.Pending && in.Dest != "",
+		pending: in.Pending, isImage: in.Kind == parser.Image, hasInlineImg: hasImg,
+		color: linkCol, file: file,
+	}
+	if in.Pending {
+		return piecePending, link, spanList
+	}
+	kind := pieceLink
+	if file != nil && len(file.Choices) > 1 {
+		kind |= pieceFileChoice
+	}
+	if file != nil && len(file.Actions) > 0 && st.o.FileActionBar != nil {
+		kind |= pieceFileBar
+	}
+	if in.Kind == parser.Image && st.o.OpenImage != nil {
+		kind |= pieceImage
+	}
+	return kind, link, spanList
+}
+
+func appendSplitPieceSpecs(specs []pieceSpec, list []ui.Span, objects []mathObject, objIdx int, baseKind uint8, link paraLink) ([]pieceSpec, int) {
+	runStart := 0
+	flush := func(end int) {
+		if end > runStart {
+			specs = append(specs, pieceSpec{kind: baseKind, spans: list[runStart:end], link: link})
+		}
+	}
+	for i := range list {
+		if list[i].ObjectWidth > 0 && objIdx < len(objects) {
+			flush(i)
+			obj := objects[objIdx]
+			objIdx++
+			k := baseKind | pieceObject
+			if obj.Src == obj.End {
+				k |= pieceIcon
 			}
-			ui.TooltipBase(c, l, fill)
+			specs = append(specs, pieceSpec{
+				kind: k, link: link, obj: obj,
+				size: [3]float32{list[i].ObjectWidth, list[i].ObjectHeight, list[i].ObjectDescent},
+			})
+			runStart = i + 1
+		}
+	}
+	flush(len(list))
+	return specs, objIdx
+}
+
+func newPieceRow(kind uint8) *pieceRow {
+	row := &pieceRow{kind: kind}
+	if kind&pieceObject != 0 {
+		row.size = ui.NewSignal([3]float32{}).OwnedWrite()
+	} else {
+		row.spans = ui.NewSignalFunc[[]ui.Span](nil, nil).OwnedWrite()
+	}
+	if kind&pieceLink != 0 {
+		row.tip = ui.NewSignal("").OwnedWrite()
+	}
+	return row
+}
+
+func (st *viewState) piece(r *blockRow, row *pieceRow) {
+	if row.kind&pieceObject == 0 {
+		el := ui.Spans(row.spans)
+		if row.kind&piecePending != 0 {
+			el.Style(style.TextColor(st.th.Link))
 			return
 		}
+		if row.kind&pieceLink != 0 {
+			st.linkOf(el, r, row, false)
+		}
+		return
 	}
-	lineH := st.linkLineHeight(c, pc)
-	var bar FileActionPlacement
-	if file != nil && len(file.Actions) > 0 && st.o.FileActionBar != nil {
-		bar = st.o.FileActionBar(c, l, file.Actions, in.Start, lineH)
+	isLink := row.kind&pieceLink != 0
+	el := ui.Box().Style(style.Dynamic(func() style.Attr {
+		sz := row.size.Get()
+		s := style.Of(style.Width(sz[0]), style.Height(sz[1]+sz[2]), style.NoShrink(true))
+		if sz[2] > 0 {
+			s = style.Of(s, style.BaselineShift(-sz[2]))
+		}
+		if isLink {
+			s = style.Of(s, style.Cursor(style.CursorPointer))
+		}
+		return s
+	})).Draw(func(p *ui.Painter, b ui.Rect) {
+		if d := row.obj.Draw; d != nil {
+			d(p, b)
+		}
+	})
+	row.el = el
+	if row.kind&pieceIcon != 0 {
+		el.AccessHidden(true)
+	} else if row.link.hasInlineImg && row.link.label != "" {
+		if row.kind&pieceImage != 0 {
+			el.Role(ui.RoleButton).Label(row.link.label)
+		} else if isLink {
+			el.Role(ui.RoleLink).Label(row.link.label)
+		}
 	}
-	if tip != "" {
-		showLinkTooltip(c, l, tip, lineH, bar)
+	if isLink {
+		st.linkOf(el, r, row, true)
 	}
 }
 
-// fileLinkSpans changes only the visible path run; source marks and the icon
-// object remain untouched so Copy continues to return the original Markdown.
-func fileLinkSpans(spans []ui.Span, label, line string) []ui.Span {
-	if label == "" {
-		return spans
-	}
-	out := append([]ui.Span(nil), spans...)
-	for i := range out {
-		if out[i].ObjectWidth > 0 || strings.Trim(out[i].Text, string(linkIconJoiner)) == "" {
-			continue
+func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject bool) {
+	if !isObject {
+		linkCol := st.th.Link
+		if row.link.color.IsSet() {
+			linkCol = row.link.color
 		}
-		out[i].Text = label + line
-		for j := i + 1; j < len(out); j++ {
-			if out[j].ObjectWidth == 0 && !strings.Contains(out[j].Text, string(linkIconJoiner)) {
-				out[j].Text = ""
+		attrs := []style.Attr{style.TextColor(linkCol)}
+		if st.th.LinkUnderline > 0 {
+			attrs = append(attrs,
+				style.Underline(true), style.DecorationColor(linkCol.Alpha(st.th.LinkUnderline)),
+				style.DecorationThickness(1), style.UnderlineOffset(3),
+				style.Hover(style.DecorationColor(linkCol)),
+			)
+			if st.o.LinkTransition != nil {
+				attrs = append(attrs, ui.Animate(st.o.LinkTransition))
 			}
+		} else if st.th.LinkUnderline < 0 {
+			attrs = append(attrs, style.Underline(false), style.Hover(style.Underline(false)))
 		}
-		return out
+		el.Style(attrs...)
 	}
-	return spans
-}
-
-// linkAllowed reports whether a link's destination opens without
-// OnLink: one ui.SafeToOpen allows, or, in a router, a path without a
-// scheme, which goes there. Outside a router, a path would open as a file
-// or a program, so it does nothing.
-func linkAllowed(dest string, router bool) bool {
-	if strings.ContainsAny(dest, "\\\x00") || strings.HasPrefix(dest, "//") {
-		return false
-	}
-	if i := strings.IndexAny(dest, ":/?#"); i < 0 || dest[i] != ':' {
-		return router
-	}
-	return ui.SafeToOpen(dest)
-}
-
-// anchorNamed returns the block to scroll to for the anchor name: the one
-// Options.AnchorBlock finds, else the heading of that slug, or -1.
-func (st *viewState) anchorNamed(name string) int {
-	if find := st.o.AnchorBlock; find != nil {
-		d := st.doc
-		if i := find(d, name); i > 0 && i < d.Len() {
-			// A table shows its rows and cells itself.
-			for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
-				i = d.Block(i).Parent
+	if row.kind&pieceFileChoice != 0 {
+		el.Menu(func(m *ui.Menu) {
+			if row.link.file == nil {
+				return
 			}
-			return i
-		}
+			for _, ch := range row.link.file.Choices {
+				choice := ch
+				item := m.Item(choice.Label)
+				if choice.OnClick != nil {
+					item.OnClick(choice.OnClick)
+				}
+			}
+		})
+	} else {
+		el.OnClick(func() { st.follow(&row.link) })
 	}
-	return st.headingNamed(name)
+	if st.o.LinkMenu != nil {
+		el.ContextMenu(func(m *ui.Menu) {
+			if l := &row.link; l.note == "" && l.dest != "" && !strings.HasPrefix(l.dest, "#") {
+				st.o.LinkMenu(m, l.dest)
+			}
+		})
+	}
+	if row.kind&pieceFileBar != 0 && row.link.file != nil && st.o.FileActionBar != nil {
+		row.bar = st.o.FileActionBar(el, row.link.file.Actions, row.link.start, row.link.lineH)
+	}
+	st.bindLinkTooltip(el, r, row)
 }
 
-// headingNamed returns the heading whose slug, as GitHub makes it, is
-// name, or -1.
-func (st *viewState) headingNamed(name string) int {
-	d := st.doc
-	for i := 1; i < d.Len(); i++ {
-		if d.Block(i).Kind == parser.Heading && Slug(parser.PlainText(d.Inlines(i))) == strings.ToLower(name) {
-			return i
-		}
+func (st *viewState) follow(l *paraLink) {
+	switch {
+	case l.note != "":
+		st.scrollToNote(l.note)
+	case l.isImage && st.o.OpenImage != nil:
+		st.o.OpenImage(ImageInfo{URL: l.dest, Alt: l.label, Title: l.title, State: ImageReady})
+	case l.file != nil && l.file.OnClick != nil:
+		l.file.OnClick()
+	case st.o.OnLink != nil:
+		st.o.OnLink(l.dest)
+	case strings.HasPrefix(l.dest, "#"):
+		st.scrollToAnchor(l.dest)
+	case ui.SafeToOpen(l.dest):
+		st.c.OpenURL(l.dest)
 	}
-	return -1
 }
 
-// Slug returns the anchor of a heading of text, as GitHub makes it: in
-// lower case, spaces as hyphens, without punctuation.
-func Slug(text string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(text)) {
-		switch {
-		case r == ' ':
-			b.WriteByte('-')
-		case r == '-' || r == '_' || isAlnum(r):
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
+	el := ui.RichText(func() {
+		ui.Dynamic(func() {
+			for _, row := range r.pieces.Get() {
+				st.piece(r, row)
+			}
+		})
+	}).Style(s)
+	r.textEl = el
+	el.OnPointerMove(func(x, y float32) { r.ptrX, r.ptrY, r.hasPtr = x, y, true })
+	st.note(el, r, nil, -1)
+	return el
 }

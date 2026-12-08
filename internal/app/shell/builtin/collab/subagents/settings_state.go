@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
@@ -18,10 +19,7 @@ import (
 	"plume/internal/ui/atoms/display"
 )
 
-type projectChoice struct {
-	Path string
-	Name string
-}
+type projectChoice struct{ Path, Name string }
 
 type stashedAgentDraft struct {
 	draft domain.AgentDraft
@@ -29,107 +27,144 @@ type stashedAgentDraft struct {
 }
 
 type agentEditorState struct {
-	record           *domain.AgentRecord
-	copy             bool
-	project          string
-	projectName      string
-	draftKey         string
-	initialDraft     domain.AgentDraft
-	initialScope     domain.AgentScope
-	draft            domain.AgentDraft
-	scope            domain.AgentScope
-	errText          string
-	leaving          bool
-	advancedOpen     bool
-	avatarPickerOpen bool
-	scopeOpen        bool
-	focusName        bool
-	avatarBtn        ui.Handle
-	scopeBtn         ui.Handle
-	nameHandle       ui.Handle
-	descHandle       ui.Handle
-	scroll           ui.ScrollState
-	owners           map[string]string
-	taken            []display.Avatar
+	record                                  *domain.AgentRecord
+	copy, leaving, advancedOpen             bool
+	avatarPickerOpen, scopeOpen, focusName  bool
+	project, projectName, draftKey, errText string
+	initialDraft, draft                     domain.AgentDraft
+	initialScope, scope                     domain.AgentScope
+	avatarBtn, scopeBtn                     ui.Element
+	nameHandle, descHandle                  ui.Element
+	scroll                                  *ui.ScrollState
+	owners                                  map[string]string
+	taken                                   []display.Avatar
+	rev                                     *ui.Signal[uint64]
+	nameSig, descSig, promptSig             *ui.Signal[string]
+	avatarSig, errSig                       *ui.Signal[string]
+	scopeSig                                *ui.Signal[domain.AgentScope]
+	toolsSegSig                             *ui.Signal[int]
+	leavingSig, advancedOpenSig             *ui.Signal[bool]
+	avatarPickerOpenSig, scopeOpenSig       *ui.Signal[bool]
+}
+
+func (ed *agentEditorState) ensureScroll() *ui.ScrollState {
+	if ed.scroll == nil {
+		ed.scroll = ui.NewScrollState()
+	}
+	return ed.scroll
+}
+
+func (ed *agentEditorState) bump() {
+	if ed != nil && ed.rev != nil {
+		ed.rev.Update(func(v uint64) uint64 { return v + 1 })
+	}
+}
+
+func (ed *agentEditorState) setErr(text string)            { ed.errText = text; ed.errSig.Set(text) }
+func (ed *agentEditorState) setLeaving(on bool)            { ed.leaving = on; ed.leavingSig.Set(on) }
+func (ed *agentEditorState) clearErrAndLeaving()           { ed.setErr(""); ed.setLeaving(false) }
+func (ed *agentEditorState) setAvatar(av string)           { ed.draft.Avatar = av; ed.avatarSig.Set(av) }
+func (ed *agentEditorState) setScope(sc domain.AgentScope) { ed.scope = sc; ed.scopeSig.Set(sc) }
+func (ed *agentEditorState) setAvatarPickerOpen(on bool) {
+	ed.avatarPickerOpen = on
+	ed.avatarPickerOpenSig.Set(on)
+}
+func (ed *agentEditorState) setScopeOpen(on bool) { ed.scopeOpen = on; ed.scopeOpenSig.Set(on) }
+func (ed *agentEditorState) setAdvancedOpen(on bool) {
+	ed.advancedOpen = on
+	ed.advancedOpenSig.Set(on)
 }
 
 type settingsUIState struct {
-	projectPath       string
-	query             string
-	notice            string
-	errText           string
-	highlightName     string
-	scopeMenuOpen     bool
-	scopeBtn          ui.Handle
-	searchHandle      ui.Handle
-	modelMenuAgent    string
-	modelPicker       modelpicker.State
-	thinkingMenuAgent string
-	modelAnchors      map[string]*ui.Handle
-	thinkingAnchors   map[string]*ui.Handle
-	editor            *agentEditorState
-	deleteTarget      *domain.AgentRecord
-	deleteFromEditor  bool
-	drafts            map[string]stashedAgentDraft
+	projectPath, query, notice, errText, highlightName string
+	modelMenuAgent, thinkingMenuAgent                  string
+	scopeMenuOpen, deleteFromEditor                    bool
+	querySig, activeMenuSig                            *ui.Signal[string]
+	scopeBtn, searchHandle                             ui.Element
+	modelPicker                                        modelpicker.State
+	modelAnchors, thinkingAnchors                      map[string]*ui.Element
+	editor                                             *agentEditorState
+	deleteTarget                                       *domain.AgentRecord
+	drafts                                             map[string]stashedAgentDraft
 }
 
 func newSettingsUIState() *settingsUIState {
 	return &settingsUIState{
-		modelAnchors:    map[string]*ui.Handle{},
-		thinkingAnchors: map[string]*ui.Handle{},
-		drafts:          map[string]stashedAgentDraft{},
+		querySig: ui.NewSignal(""), activeMenuSig: ui.NewSignal(""),
+		modelAnchors: map[string]*ui.Element{}, thinkingAnchors: map[string]*ui.Element{},
+		drafts: map[string]stashedAgentDraft{},
 	}
 }
 
-func (s *settingsUIState) anchorFor(m map[string]*ui.Handle, name string) *ui.Handle {
-	h := m[name]
-	if h == nil {
-		h = &ui.Handle{}
-		m[name] = h
+func (st *settingsUIState) ensureQuerySig() *ui.Signal[string] {
+	if st.querySig == nil {
+		st.querySig = ui.NewSignal(st.query)
 	}
-	return h
+	return st.querySig
 }
 
-func (s *settingsUIState) modelAnchor(name string) *ui.Handle {
-	return s.anchorFor(s.modelAnchors, name)
-}
-
-func (s *settingsUIState) thinkingAnchor(name string) *ui.Handle {
-	return s.anchorFor(s.thinkingAnchors, name)
-}
-
-func (s *settingsUIState) stashEditorDraft() {
-	ed := s.editor
-	if ed == nil {
-		return
+func (st *settingsUIState) ensureMenuSig() *ui.Signal[string] {
+	if st.activeMenuSig == nil {
+		st.activeMenuSig = ui.NewSignal("")
 	}
-	if ed.isDirty() {
-		s.drafts[ed.draftKey] = stashedAgentDraft{draft: cloneAgentDraft(ed.draft), scope: ed.scope}
-	} else {
-		delete(s.drafts, ed.draftKey)
+	return st.activeMenuSig
+}
+
+func (st *settingsUIState) syncMenus() {
+	val := ""
+	switch {
+	case st.scopeMenuOpen:
+		val = "scope"
+	case st.modelMenuAgent != "":
+		val = "model:" + st.modelMenuAgent
+	case st.thinkingMenuAgent != "":
+		val = "think:" + st.thinkingMenuAgent
+	}
+	st.ensureMenuSig().Set(val)
+}
+
+func (st *settingsUIState) setQuery(q string) { st.query = q; st.ensureQuerySig().Set(q) }
+
+func (st *settingsUIState) anchorFor(m map[string]*ui.Element, name string) *ui.Element {
+	el := m[name]
+	if el == nil {
+		el = &ui.Element{}
+		m[name] = el
+	}
+	return el
+}
+
+func (st *settingsUIState) modelAnchor(name string) *ui.Element {
+	return st.anchorFor(st.modelAnchors, name)
+}
+func (st *settingsUIState) thinkingAnchor(name string) *ui.Element {
+	return st.anchorFor(st.thinkingAnchors, name)
+}
+
+func (st *settingsUIState) stashEditorDraft() {
+	if ed := st.editor; ed != nil {
+		if ed.isDirty() {
+			st.drafts[ed.draftKey] = stashedAgentDraft{draft: cloneAgentDraft(ed.draft), scope: ed.scope}
+		} else {
+			delete(st.drafts, ed.draftKey)
+		}
 	}
 }
 
-func (s *settingsUIState) clearEditorDraft(key string) {
-	delete(s.drafts, key)
-}
+func (st *settingsUIState) clearEditorDraft(key string) { delete(st.drafts, key) }
 
 func (ed *agentEditorState) isDirty() bool {
 	if ed == nil {
 		return false
 	}
-	if ed.scope != ed.initialScope {
-		return true
-	}
 	a, b := ed.draft, ed.initialDraft
-	return a.Name != b.Name || a.Description != b.Description || a.Prompt != b.Prompt ||
-		a.AllTools != b.AllTools || a.Avatar != b.Avatar || !slices.Equal(a.Tools, b.Tools)
+	return ed.scope != ed.initialScope || a.Name != b.Name || a.Description != b.Description ||
+		a.Prompt != b.Prompt || a.AllTools != b.AllTools || a.Avatar != b.Avatar || !slices.Equal(a.Tools, b.Tools)
 }
 
 func cloneAgentDraft(d domain.AgentDraft) domain.AgentDraft {
-	cp := d
-	cp.Tools = slices.Clone(d.Tools)
-	return cp
+	d.Tools = slices.Clone(d.Tools)
+	return d
 }
 
 // HasSettingsOverlay 报告设置页当前是否存在打开中的下拉菜单、编辑模态窗或删除确认框。
@@ -138,24 +173,25 @@ func (p *Plugin) HasSettingsOverlay() bool {
 		return false
 	}
 	st := p.settings
-	return st.scopeMenuOpen || st.modelMenuAgent != "" || st.thinkingMenuAgent != "" ||
-		st.editor != nil || st.deleteTarget != nil
+	return st.scopeMenuOpen || st.modelMenuAgent != "" || st.thinkingMenuAgent != "" || st.editor != nil || st.deleteTarget != nil
 }
 
-// ResetSettingsOverlays 关闭设置页全部暂态浮层；若编辑器存在未保存改动则暂存至本次应用退出前。
-func (p *Plugin) ResetSettingsOverlays() {
+func (p *Plugin) resetSettingsOverlaysQuiet() {
 	if p == nil || p.settings == nil {
 		return
 	}
 	st := p.settings
 	st.stashEditorDraft()
-	st.editor = nil
-	st.scopeMenuOpen = false
-	st.modelMenuAgent = ""
+	st.editor, st.scopeMenuOpen, st.modelMenuAgent, st.thinkingMenuAgent = nil, false, "", ""
 	st.modelPicker.Close()
-	st.thinkingMenuAgent = ""
-	st.deleteTarget = nil
-	st.deleteFromEditor = false
+	st.deleteTarget, st.deleteFromEditor = nil, false
+	st.syncMenus()
+}
+
+// ResetSettingsOverlays 关闭设置页全部暂态浮层；若编辑器存在未保存改动则暂存至本次应用退出前。
+func (p *Plugin) ResetSettingsOverlays() {
+	p.resetSettingsOverlaysQuiet()
+	p.bumpUI(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (p *Plugin) trashPath(path string) error {
@@ -206,14 +242,10 @@ func (p *Plugin) activeProject(choices []projectChoice) *projectChoice {
 }
 
 var defaultFallbackTools = []domain.ToolOption{
-	{Name: "read", Kind: prompt.ToolKindView},
-	{Name: "ls", Kind: prompt.ToolKindList},
-	{Name: "glob", Kind: prompt.ToolKindFind},
-	{Name: "grep", Kind: prompt.ToolKindSearch},
-	{Name: "write", Kind: prompt.ToolKindCreate},
-	{Name: "edit", Kind: prompt.ToolKindModify},
-	{Name: "bash", Kind: prompt.ToolKindCommand},
-	{Name: "bash_output", Kind: prompt.ToolKindJob},
+	{Name: "read", Kind: prompt.ToolKindView}, {Name: "ls", Kind: prompt.ToolKindList},
+	{Name: "glob", Kind: prompt.ToolKindFind}, {Name: "grep", Kind: prompt.ToolKindSearch},
+	{Name: "write", Kind: prompt.ToolKindCreate}, {Name: "edit", Kind: prompt.ToolKindModify},
+	{Name: "bash", Kind: prompt.ToolKindCommand}, {Name: "bash_output", Kind: prompt.ToolKindJob},
 }
 
 func (p *Plugin) availableToolOptions() []domain.ToolOption {
@@ -221,8 +253,7 @@ func (p *Plugin) availableToolOptions() []domain.ToolOption {
 		return slices.Clone(defaultFallbackTools)
 	}
 	metas := p.app.RT.Agent.Registry().ToolMetas()
-	out := make([]domain.ToolOption, 0, len(metas))
-	seen := map[string]bool{}
+	out, seen := make([]domain.ToolOption, 0, len(metas)), map[string]bool{}
 	for _, tm := range metas {
 		name := strings.TrimSpace(tm.Name)
 		if name == "" || seen[name] || name == "task" || name == "stop_subagent" ||
@@ -239,55 +270,45 @@ func (p *Plugin) availableToolOptions() []domain.ToolOption {
 }
 
 func (p *Plugin) openAgentEditor(
-	projectPath, projectName string,
-	rec *domain.AgentRecord,
-	copyMode bool,
-	records []domain.AgentRecord,
-	avatars map[string]display.Avatar,
-	tools []domain.ToolOption,
+	projectPath, projectName string, rec *domain.AgentRecord, copyMode bool,
+	records []domain.AgentRecord, avatars map[string]display.Avatar, tools []domain.ToolOption,
 ) {
 	st := p.settings
 	st.scopeMenuOpen, st.modelMenuAgent, st.thinkingMenuAgent = false, "", ""
 	st.modelPicker.Close()
+	st.syncMenus()
 
 	editing := rec != nil && !copyMode
-	taken := make([]display.Avatar, 0, len(records))
-	owners := make(map[string]string, len(records))
+	taken, owners := make([]display.Avatar, 0, len(records)), make(map[string]string, len(records))
 	for _, r := range records {
 		if editing && r.Definition.Name == rec.Definition.Name {
 			continue
 		}
 		av := avatarFor(avatars, r.Definition.Name)
-		taken = append(taken, av)
-		owners[display.FormatAvatar(av)] = r.Definition.Name
+		taken, owners[display.FormatAvatar(av)] = append(taken, av), r.Definition.Name
 	}
-
 	initFace := display.FreshAvatar(taken)
 	if editing {
 		initFace = avatarFor(avatars, rec.Definition.Name)
 	}
 	initScope := domain.AgentScopeUser
-	if rec != nil {
-		if rec.Scope == domain.AgentScopeProject && !copyMode {
-			initScope = domain.AgentScopeProject
-		}
-	} else if projectPath != "" {
+	if rec != nil && rec.Scope == domain.AgentScopeProject && !copyMode {
+		initScope = domain.AgentScopeProject
+	} else if rec == nil && projectPath != "" {
 		initScope = domain.AgentScopeProject
 	}
 
 	initDraft := domain.AgentDraft{Tools: starterToolNames(tools), Avatar: display.FormatAvatar(initFace)}
 	if rec != nil {
-		def := rec.Definition
-		name := def.Name
+		def, name := rec.Definition, rec.Definition.Name
 		if copyMode {
-			name = def.Name + "-copy"
+			name += "-copy"
 		}
 		initDraft = domain.AgentDraft{
 			Name: name, Description: def.Description, Prompt: def.Prompt,
 			AllTools: def.AllTools, Tools: slices.Clone(def.Tools), Avatar: display.FormatAvatar(initFace),
 		}
 	}
-
 	recID := "new"
 	var recCopy *domain.AgentRecord
 	if rec != nil {
@@ -300,23 +321,28 @@ func (p *Plugin) openAgentEditor(
 	if stashed, ok := st.drafts[draftKey]; ok {
 		curDraft, curScope = cloneAgentDraft(stashed.draft), stashed.scope
 	}
-
+	segIdx := 1
+	if curDraft.AllTools {
+		segIdx = 0
+	}
 	st.editor = &agentEditorState{
 		record: recCopy, copy: copyMode, project: projectPath, projectName: projectName,
 		draftKey: draftKey, initialDraft: initDraft, initialScope: initScope,
 		draft: curDraft, scope: curScope, focusName: !editing, owners: owners, taken: taken,
+		scroll: ui.NewScrollState(), rev: ui.NewSignal[uint64](0),
+		nameSig: ui.NewSignal(curDraft.Name), descSig: ui.NewSignal(curDraft.Description),
+		promptSig: ui.NewSignal(curDraft.Prompt), avatarSig: ui.NewSignal(curDraft.Avatar),
+		scopeSig: ui.NewSignal(curScope), toolsSegSig: ui.NewSignal(segIdx),
+		errSig: ui.NewSignal(""), leavingSig: ui.NewSignal(false),
+		advancedOpenSig: ui.NewSignal(false), avatarPickerOpenSig: ui.NewSignal(false), scopeOpenSig: ui.NewSignal(false),
 	}
 }
 
 type modelThinkingState struct {
-	definedModel          *state.ComposerModel
-	inheritedModel        *state.ComposerModel
-	selectedModel         *state.ComposerModel
-	effectiveModel        *state.ComposerModel
-	invalidModel          bool
-	thinkingLevels        []llm.ThinkingOption
-	invalidThinking       bool
-	fallbackThinkingLabel string
+	definedModel, inheritedModel, selectedModel, effectiveModel *state.ComposerModel
+	invalidModel, invalidThinking                               bool
+	thinkingLevels                                              []llm.ThinkingOption
+	fallbackThinkingLabel                                       string
 }
 
 func resolveModelAndThinking(app *state.App, def domain.RoleSpec, ch domain.AgentChoice, m locales.Messages, sm settingsMsg) modelThinkingState {
@@ -330,11 +356,9 @@ func resolveModelAndThinking(app *state.App, def domain.RoleSpec, ch domain.Agen
 		}
 		return nil
 	}
-	res := modelThinkingState{definedModel: findModel(def.Model), selectedModel: findModel(ch.Model)}
-	res.inheritedModel = res.definedModel
+	res := modelThinkingState{definedModel: findModel(def.Model), selectedModel: findModel(ch.Model), inheritedModel: findModel(def.Model)}
 	if res.inheritedModel == nil && app != nil {
-		res.inheritedModel = findModel(app.Prefs.Model)
-		if res.inheritedModel == nil {
+		if res.inheritedModel = findModel(app.Prefs.Model); res.inheritedModel == nil {
 			if active, ok := app.ActiveModel(); ok {
 				cp := active
 				res.inheritedModel = &cp
@@ -342,8 +366,7 @@ func resolveModelAndThinking(app *state.App, def domain.RoleSpec, ch domain.Agen
 		}
 	}
 	if ch.Model != "" {
-		res.effectiveModel = res.selectedModel
-		res.invalidModel = res.selectedModel == nil
+		res.effectiveModel, res.invalidModel = res.selectedModel, res.selectedModel == nil
 	} else {
 		res.effectiveModel = res.inheritedModel
 	}
@@ -355,9 +378,7 @@ func resolveModelAndThinking(app *state.App, def domain.RoleSpec, ch domain.Agen
 		}
 	}
 	if ch.Thinking != "" && len(res.thinkingLevels) > 0 {
-		res.invalidThinking = !slices.ContainsFunc(res.thinkingLevels, func(lv llm.ThinkingOption) bool {
-			return string(lv.ID) == ch.Thinking
-		})
+		res.invalidThinking = !slices.ContainsFunc(res.thinkingLevels, func(lv llm.ThinkingOption) bool { return string(lv.ID) == ch.Thinking })
 	}
 	res.fallbackThinkingLabel = sm.thinkingOff
 	if len(res.thinkingLevels) > 0 {

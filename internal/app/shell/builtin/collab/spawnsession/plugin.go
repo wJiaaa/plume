@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -47,11 +48,25 @@ type cardDraftState struct {
 	useWorktree    bool
 	modelID        string
 	thinkingEffort string
-	modelPicker    bool
 	effortPicker   bool
-	effortAnchor   ui.Handle
+	effortAnchor   ui.Element
+	mp             modelpicker.State
 	starting       bool
 	errText        string
+	rev            *ui.Signal[uint64]
+}
+
+func (d *cardDraftState) ensureRev() *ui.Signal[uint64] {
+	if d.rev == nil {
+		d.rev = ui.NewSignal[uint64](0)
+	}
+	return d.rev
+}
+
+func (d *cardDraftState) bump() {
+	if d != nil && d.rev != nil {
+		d.rev.Update(func(v uint64) uint64 { return v + 1 })
+	}
 }
 
 // Host 定义派生会话插件对主壳层的显式回调依赖。
@@ -80,6 +95,7 @@ type Plugin struct {
 
 	mu            sync.RWMutex
 	host          stateplugins.HostContext
+	uiMounts      []*uiMount
 	clock         func() time.Time
 	enabled       atomic.Bool
 	offersEnabled atomic.Bool
@@ -197,6 +213,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	clear(p.offerOpts)
 	p.collapsedOfferID = ""
 
+	p.notifyUIMounts()
 	if host != nil {
 		host.RequestRepaint()
 	}
@@ -352,6 +369,7 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 }
 
 func (p *Plugin) requestRepaint() {
+	p.notifyUIMounts()
 	p.mu.RLock()
 	host := p.host
 	p.mu.RUnlock()

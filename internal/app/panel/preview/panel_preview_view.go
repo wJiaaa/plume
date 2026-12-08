@@ -5,63 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-func previewRelToRootLex(root, cleanPath string) (string, bool) {
-	cleanRoot := filepath.Clean(strings.TrimSpace(root))
-	if cleanRoot == "" || cleanRoot == "." {
-		return "", false
-	}
-	if rel, err := filepath.Rel(cleanRoot, cleanPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return rel, true
-	}
-	return "", false
-}
-
-func previewRelToRoot(root, cleanPath, canonPath string) (string, bool) {
-	if rel, ok := previewRelToRootLex(root, cleanPath); ok {
-		return rel, true
-	}
-	cleanRoot := filepath.Clean(strings.TrimSpace(root))
-	if cleanRoot == "" || cleanRoot == "." || canonPath == "" {
-		return "", false
-	}
-	if canonRoot := workspace.Canonical(cleanRoot); canonRoot != "" {
-		if rel, err := filepath.Rel(canonRoot, canonPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return rel, true
-		}
-	}
-	return "", false
-}
-
-func (a *view) previewRelPath(clean string) string {
-	return previewRelPathInRoots(clean, a.currentWorkspaceRoots())
-}
-
-func previewRelPathInRoots(clean string, roots []string) string {
-	canonClean := workspace.Canonical(clean)
-	for _, root := range roots {
-		if r, ok := previewRelToRoot(root, clean, canonClean); ok && r != "." {
-			return filepath.ToSlash(r)
-		}
-	}
-	return kit.ShortenHomePath(clean)
-}
 
 func (a *view) workspaceForTab(tab *state.PanelTab) (cwd string, extra []string, roots []string) {
 	sid := a.CurrentID
@@ -92,57 +48,85 @@ func (a *view) currentWorkspaceRoots() []string {
 const (
 	previewRevealHold     = 1400 * time.Millisecond // 跳行高亮停留时长（对齐 Electron .cm-file-reveal 1400ms）
 	previewRevealFade     = 360 * time.Millisecond  // 跳行高亮淡出时长
+	previewRevealStep     = 16 * time.Millisecond   // 跳行淡出定时器步进周期
 	previewRevealMaxAlpha = float32(0.18)           // 跳行强调底色透明度
 )
 
 // applyPreviewRevealHighlight 在只读编辑器上渲染跳行强调高亮（停留 1.4s 后平滑淡出，减弱动效时到期瞬清）。
-func (a *view) applyPreviewRevealHighlight(c *ui.Context, st *state.PreviewPanelState, p theme.Palette) {
+func (a *view) applyPreviewRevealHighlight(st *state.PreviewPanelState, p theme.Palette) {
 	if st == nil || st.Ed == nil {
 		return
 	}
+	ed := st.Ed
 	if st.RevealLine <= 0 || st.TextSlice == state.PreviewSliceTail {
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
-		if len(st.Ed.LineBackgrounds) > 0 {
-			st.Ed.LineBackgrounds = nil
-		}
+		ed.LineBackgrounds = nil
 		return
 	}
 	lineIdx := st.RevealLine - 1
-	if st.Ed.Buffer != nil && lineIdx >= st.Ed.Buffer.LineCount() {
+	if ed.Buffer != nil && lineIdx >= ed.Buffer.LineCount() {
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
-		st.Ed.LineBackgrounds = nil
+		ed.LineBackgrounds = nil
 		return
 	}
-	now := c.Now()
+	cur := ui.Current()
+	now := cur.Now()
 	if st.RevealAt.IsZero() {
 		st.RevealAt = now
 	}
-	elapsed := now.Sub(st.RevealAt)
-	if elapsed < 0 {
-		elapsed = 0
+	reduced := a.ReduceMotion()
+	computeAlpha := func(t time.Time) (alpha float32, wait time.Duration, done bool) {
+		elapsed := max(time.Duration(0), t.Sub(st.RevealAt))
+		if (reduced && elapsed >= previewRevealHold) || (!reduced && elapsed >= previewRevealHold+previewRevealFade) {
+			return 0, 0, true
+		}
+		if elapsed < previewRevealHold {
+			return previewRevealMaxAlpha, previewRevealHold - elapsed, false
+		}
+		progress := float32(elapsed-previewRevealHold) / float32(previewRevealFade)
+		return previewRevealMaxAlpha * max(float32(0), 1-progress), previewRevealStep, false
 	}
-	reduced := a.ReduceMotion(c)
-	if (reduced && elapsed >= previewRevealHold) || (!reduced && elapsed >= previewRevealHold+previewRevealFade) {
+
+	alpha, wait, done := computeAlpha(now)
+	if done {
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
-		st.Ed.LineBackgrounds = nil
+		ed.LineBackgrounds = nil
 		return
 	}
-	alpha := previewRevealMaxAlpha
-	if elapsed < previewRevealHold {
-		c.After(previewRevealHold - elapsed)
-	} else {
-		progress := float32(elapsed-previewRevealHold) / float32(previewRevealFade)
-		alpha = previewRevealMaxAlpha * max(float32(0), 1-progress)
-		c.AnimationFrame()
+	ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: p.Accent.Alpha(alpha)}}
+
+	// 通过定时器异步推进淡出并 Refresh，不在渲染体内同步写入编辑器内部信号。
+	var cancel func()
+	alive := true
+	ui.OnCleanup(func() {
+		alive = false
+		if cancel != nil {
+			cancel()
+		}
+	})
+	var step func(time.Duration)
+	step = func(d time.Duration) {
+		cancel = cur.After(d, func() {
+			if !alive || st.Ed != ed {
+				return
+			}
+			a2, nextWait, finished := computeAlpha(cur.Now())
+			if finished {
+				st.RevealLine = 0
+				st.RevealAt = time.Time{}
+				ed.LineBackgrounds = nil
+				ed.Refresh()
+				return
+			}
+			ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: p.Accent.Alpha(a2)}}
+			ed.Refresh()
+			step(nextWait)
+		})
 	}
-	st.Ed.LineBackgrounds = []editor.LineBackground{{
-		First: lineIdx,
-		Last:  lineIdx,
-		Color: p.Accent.Alpha(alpha),
-	}}
+	step(wait)
 }
 
 // refreshPreviewIfChanged 通过单次轻量 os.Stat 比对磁盘 mtime/size，零常驻 FD 实现外部改动热刷新。
@@ -197,159 +181,190 @@ func (a *view) refreshPreviewIfChangedAt(st *state.PreviewPanelState, targetLine
 	}()
 }
 
-// buildPreviewPane 渲染右侧「文件预览」标签页。
-func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	m := locales.In(c.Locale())
+type previewBodyKey struct {
+	mode          state.PreviewMode
+	contentGen    int
+	showSource    bool
+	wrap          bool
+	textTruncated bool
+	textSlice     state.PreviewTextSlice
+	hasEd         bool
+	revealLine    int
+	pdfFailed     bool
+	docFailed     bool
+	pluginViewer  bool
+	textLen       int
+}
+
+const (
+	previewLargeWrapMinLines = 300
+	previewLargeWrapMinBytes = 16 * 1024
+)
+
+func isLargeSoftWrapPreview(st *state.PreviewPanelState) bool {
+	if st == nil || !st.Wrap || st.Ed == nil || st.Ed.Buffer == nil {
+		return false
+	}
+	return st.Ed.Buffer.LineCount() >= previewLargeWrapMinLines || len(st.Text) >= previewLargeWrapMinBytes
+}
+
+// buildPreviewPane 渲染右侧「文件预览」标签页：头部与正文隔离，正文仅在内容或视图模式变化时重建。
+func (a *view) buildPreviewPane(tab *state.PanelTab, p theme.Palette) {
 	st := tab.Preview
 	if st == nil {
 		return
 	}
-	ui.Column(c.Key(fmt.Sprintf("preview-pane-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		a.buildPreviewHeader(c, tab, st, p)
-
-		// 主体渲染区
-		if st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.tryBuildPluginDocumentViewer(c, tab, st, p) {
-			return
-		}
-		if st.PluginDocViewerMounted {
-			a.cleanupPluginDocumentViewer(tab, st)
-		}
-		switch st.Mode {
-		case state.PreviewLoading:
-			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
-				ui.Text(c, m.PreviewLoading()).FontSize(13).TextColor(p.InkFaint)
-			})
-		case state.PreviewError:
-			kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-				Key:       fmt.Sprintf("prev-err-%d", tab.Id),
-				Icon:      icons.TriangleAlert,
-				IconSize:  24,
-				IconColor: p.Danger,
-				Title:     m.PreviewOpenFailedTitle(),
-				Subtitle:  st.ErrText,
-				Actions: func() {
-					kit.PanelActionButton(c, fmt.Sprintf("prev-err-retry-%d", tab.Id), m.CommonRetry(), p, func() { a.loadFilePreview(st) })
-				},
-			})
-		case state.PreviewCode:
-			if st.TextTruncated {
-				a.buildLargeTextBanner(c, tab, st, p)
+	ui.Column().Key(fmt.Sprintf("preview-pane-%d", tab.Id)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+	).Children(func() {
+		ui.Dynamic(func() {
+			_ = a.Signals.Watch(kit.DomainPanel)
+			a.buildPreviewHeader(tab, st, p)
+		})
+		ui.DynamicOn(func() previewBodyKey {
+			_ = a.Signals.Watch(kit.DomainPanel)
+			_ = a.Signals.Watch(kit.DomainPlugins)
+			return previewBodyKey{
+				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource, wrap: st.Wrap,
+				textTruncated: st.TextTruncated, textSlice: st.TextSlice, hasEd: st.Ed != nil,
+				revealLine: st.RevealLine, pdfFailed: st.PdfWebViewFailed, docFailed: st.DocWebViewFailed,
+				pluginViewer: st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.hasPluginDocumentViewer(st),
+				textLen:      len(st.Text),
 			}
-			if st.Ed != nil {
-				st.Ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
-				st.Ed.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
-				st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
-				st.Ed.SoftWrap = st.Wrap
-				a.applyPreviewRevealHighlight(c, st, p)
-				editor.View(c.Key(fmt.Sprintf("prev-ed-%d-%d", tab.Id, st.ContentGen)), st.Ed).
-					Grow(1).MinHeight(0).FillWidth().Bind(&tab.Handle)
+		}, func(_ previewBodyKey) {
+			m := locales.In(ui.Current().Locale())
+			if st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.tryBuildPluginDocumentViewer(tab, st, p) {
+				return
 			}
-		case state.PreviewMarkdown:
-			if st.ShowSource && st.Ed != nil {
-				st.Ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
-				st.Ed.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
-				st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
-				st.Ed.SoftWrap = st.Wrap
-				a.applyPreviewRevealHighlight(c, st, p)
-				editor.View(c.Key(fmt.Sprintf("prev-md-ed-%d-%d", tab.Id, st.ContentGen)), st.Ed).
-					Grow(1).MinHeight(0).FillWidth().Bind(&tab.Handle)
-			} else {
-				// 复用标签页持久持有的 st.md，使用文档专用配置（不把对话文件签画进普通 Markdown 文件预览）。
-				st.Md.Theme = a.host.ReplyMarkdownTheme(p)
-				st.Md.WrapCode = true
-				st.Md.ShareSelection = true
-				st.Md.Reveal = nil
-				if a.host.ConfigureDocumentMarkdownOptions != nil {
-					a.host.ConfigureDocumentMarkdownOptions(c, &st.Md, p, filepath.Dir(st.Path), st.Text)
+			if st.PluginDocViewerMounted {
+				a.cleanupPluginDocumentViewer(tab, st)
+			}
+			switch st.Mode {
+			case state.PreviewLoading:
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(m.PreviewLoading()).Style(s.FontSize(13), s.TextColor(p.InkFaint))
+				})
+			case state.PreviewError:
+				kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+					Key: fmt.Sprintf("prev-err-%d", tab.Id), Icon: icons.TriangleAlert, IconSize: 24, IconColor: p.Danger,
+					Title: m.PreviewOpenFailedTitle(), Subtitle: st.ErrText,
+					Actions: func() {
+						kit.PanelActionButton(fmt.Sprintf("prev-err-retry-%d", tab.Id), m.CommonRetry(), p, func() { a.loadFilePreview(st) })
+					},
+				})
+			case state.PreviewCode:
+				if st.TextTruncated {
+					a.buildLargeTextBanner(tab, st, p)
 				}
-				layout.NativeScroll(c, p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), &st.ScrollState, layout.NativeScrollOptions{
-					Reduced:     a.ReduceMotion(c),
-					TopInset:    6,
-					BottomInset: 6,
-				}, func() {
-					ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-						ui.Box(c.Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id))).Grow(1).MinWidth(0).MaxWidth(896).
-							Padding(16, 20, 32, 20).Children(func() {
-							markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen)), st.Text, &st.Md)
+				if st.Ed != nil {
+					a.renderPreviewEditor(tab, st, fmt.Sprintf("prev-ed-%d-%d", tab.Id, st.ContentGen), p)
+				}
+			case state.PreviewMarkdown:
+				if st.ShowSource && st.Ed != nil {
+					a.renderPreviewEditor(tab, st, fmt.Sprintf("prev-md-ed-%d-%d", tab.Id, st.ContentGen), p)
+				} else {
+					a.renderPreviewMarkdown(tab, st, p)
+				}
+			case state.PreviewImage:
+				a.buildImagePreviewPane(tab, st, p)
+			case state.PreviewVideo:
+				a.buildVideoPreviewPane(tab, st, p)
+			case state.PreviewAudio:
+				a.buildAudioPreviewPane(tab, st, p)
+			case state.PreviewPDF:
+				a.buildPDFPreviewPane(tab, st, p)
+			case state.PreviewDocument:
+				a.buildDocumentPreviewPane(tab, st, p)
+			default: // previewBinary
+				fallbackIcon, fallbackSubtitle := previewFallbackPresentation(m, st)
+				kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+					Key: fmt.Sprintf("prev-bin-%d", tab.Id), Icon: fallbackIcon, Title: filepath.Base(st.Path), Subtitle: fallbackSubtitle,
+					Actions: func() {
+						ui.Row().Style(s.Gap(8)).Children(func() {
+							kit.PanelActionButton(fmt.Sprintf("prev-bin-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
+								if err := mygo.Shell.OpenPath(st.Path); err != nil {
+									a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+								}
+							})
+							kit.PanelActionButton(fmt.Sprintf("prev-bin-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
+								mygo.Shell.ShowItemInFolder(st.Path)
+							})
 						})
-					})
+					},
 				})
 			}
-		case state.PreviewImage:
-			a.buildImagePreviewPane(c, tab, st, p)
-		case state.PreviewVideo:
-			a.buildVideoPreviewPane(c, tab, st, p)
-		case state.PreviewAudio:
-			a.buildAudioPreviewPane(c, tab, st, p)
-		case state.PreviewPDF:
-			a.buildPDFPreviewPane(c, tab, st, p)
-		case state.PreviewDocument:
-			a.buildDocumentPreviewPane(c, tab, st, p)
-		default: // previewBinary
-			fallbackIcon, fallbackSubtitle := previewFallbackPresentation(m, st)
-			kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-				Key:      fmt.Sprintf("prev-bin-%d", tab.Id),
-				Icon:     fallbackIcon,
-				Title:    filepath.Base(st.Path),
-				Subtitle: fallbackSubtitle,
-				Actions: func() {
-					ui.Row(c).Gap(8).Children(func() {
-						kit.PanelActionButton(c, fmt.Sprintf("prev-bin-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
-							if err := mygo.Shell.OpenPath(st.Path); err != nil {
-								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-							}
-						})
-						kit.PanelActionButton(c, fmt.Sprintf("prev-bin-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
-							mygo.Shell.ShowItemInFolder(st.Path)
-						})
-					})
-				},
-			})
-		}
+		})
 	})
 }
 
-func (a *view) buildLargeTextBanner(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
-	m := locales.In(c.Locale())
-	totalStr := kit.FormatByteSize(st.SizeBytes)
-	shownStr := kit.FormatByteSize(st.TextShownBytes)
-	note := m.PreviewLargeTextHeadNote(totalStr, shownStr)
-	toggleLabel := m.PreviewLargeTextShowTail()
-	nextSlice := state.PreviewSliceTail
-	if st.TextSlice == state.PreviewSliceTail {
-		note = m.PreviewLargeTextTailNote(totalStr, shownStr)
-		toggleLabel = m.PreviewLargeTextShowHead()
-		nextSlice = state.PreviewSliceHead
+func (a *view) renderPreviewEditor(tab *state.PanelTab, st *state.PreviewPanelState, key string, p theme.Palette) {
+	if a.host.PlumeEditorTheme != nil {
+		st.Ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
 	}
-	ui.Row(c.Key(fmt.Sprintf("prev-large-banner-%d", tab.Id))).Shrink(0).FillWidth().Padding(6, 10).Gap(8).
-		AlignItems(ui.Center).Background(p.Card).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Text(c, note).FontSize(11.5).TextColor(p.InkMuted).FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
-		kit.ActionButton(c, p, kit.ActionButtonSpec{
-			Key:   fmt.Sprintf("prev-large-slice-%d", tab.Id),
-			Label: toggleLabel,
-			Tone:  kit.ActionToneCard,
-			Size:  kit.ActionSizeXS,
+	st.Ed.Font = editor.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
+	st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
+	st.Ed.SoftWrap = st.Wrap
+	a.applyPreviewRevealHighlight(st, p)
+	if !isLargeSoftWrapPreview(st) {
+		editor.View(kit.PrepareEditorMount(st.Ed)).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
+		return
+	}
+	// 大软换行代码/文本文件在分屏拖拽期间冻结排版宽度并由外层实时裁切，避免每像素触发全缓冲重折行卡顿，松手后一次性重排。
+	clip := ui.Row().Key(key+"-clip").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip))
+	clipSize := clip.Size()
+	var lastStableW float32
+	ui.Effect(func() {
+		w := clipSize.Get().Width
+		if w > 0 && !a.Panels.PanelResizer.IsDragging() && !a.SidebarResizer.IsDragging() {
+			lastStableW = w
+		}
+	})
+	clip.Children(func() {
+		editor.View(kit.PrepareEditorMount(st.Ed)).Key(key).Style(
+			s.Height(s.Fill),
+			s.Dynamic(func() s.Attr {
+				if a.Panels.PanelResizer.IsDragging() || a.SidebarResizer.IsDragging() {
+					w := lastStableW
+					if w <= 0 {
+						w = a.Panels.PanelLastBodyW
+					}
+					if w > 0 {
+						return s.Of(s.Width(w), s.NoShrink(true))
+					}
+				}
+				return s.Of(s.Grow(1), s.MinWidth(0))
+			}),
+		).Ref(&tab.Handle)
+	})
+}
+
+func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
+	totalStr, shownStr := kit.FormatByteSize(st.SizeBytes), kit.FormatByteSize(st.TextShownBytes)
+	note, toggleLabel, nextSlice := m.PreviewLargeTextHeadNote(totalStr, shownStr), m.PreviewLargeTextShowTail(), state.PreviewSliceTail
+	if st.TextSlice == state.PreviewSliceTail {
+		note, toggleLabel, nextSlice = m.PreviewLargeTextTailNote(totalStr, shownStr), m.PreviewLargeTextShowHead(), state.PreviewSliceHead
+	}
+	ui.Row().Key(fmt.Sprintf("prev-large-banner-%d", tab.Id)).Style(
+		s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 10), s.Gap(8),
+		s.Align(s.Center), s.Background(p.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+	).Children(func() {
+		ui.Text(note).Style(s.FontSize(11.5), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		kit.ActionButton(p, kit.ActionButtonSpec{
+			Key: fmt.Sprintf("prev-large-slice-%d", tab.Id), Label: toggleLabel, Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
 			OnClick: func() {
-				st.TextSlice = nextSlice
-				st.TextForceFull = false
-				st.RevealLine = 0
-				st.RevealAt = time.Time{}
-				st.PendingScrollY = 0
-				st.ScrollState.Y = 0
+				st.TextSlice, st.TextForceFull = nextSlice, false
+				st.RevealLine, st.RevealAt, st.PendingScrollY = 0, time.Time{}, 0
+				kit.EnsureScroll(&st.ScrollState).ScrollTo(0, 0)
 				a.loadFilePreviewWithOptions(st, previewLoadOpts{keepTextSlice: true})
 			},
 		})
 		if st.SizeBytes <= state.MaxPreviewForceFullTextBytes {
-			kit.ActionButton(c, p, kit.ActionButtonSpec{
-				Key:   fmt.Sprintf("prev-large-full-%d", tab.Id),
-				Label: m.PreviewLargeTextLoadFull(),
-				Tone:  kit.ActionToneCard,
-				Size:  kit.ActionSizeXS,
+			kit.ActionButton(p, kit.ActionButtonSpec{
+				Key: fmt.Sprintf("prev-large-full-%d", tab.Id), Label: m.PreviewLargeTextLoadFull(), Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
 				OnClick: func() {
-					st.TextSlice = state.PreviewSliceFull
-					st.TextForceFull = true
-					st.PendingScrollY = 0
-					st.ScrollState.Y = 0
+					st.TextSlice, st.TextForceFull, st.PendingScrollY = state.PreviewSliceFull, true, 0
+					kit.EnsureScroll(&st.ScrollState).ScrollTo(0, 0)
 					a.loadFilePreviewWithOptions(st, previewLoadOpts{keepTextSlice: true})
 				},
 			})

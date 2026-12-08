@@ -3,14 +3,28 @@ package sidechat
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 )
+
+func (p *Plugin) nextTabID(parentID string) string {
+	p.tabSeq++
+	return fmt.Sprintf("sc-%s-%d", strings.TrimSpace(parentID), p.tabSeq)
+}
+
+func (p *Plugin) savePrefs() {
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil && host.Prefs() != nil {
+		_ = host.Prefs().Save(p.prefs)
+	}
+}
 
 // openNewSideBinding 为父会话创建新的侧边聊天绑定与真子会话并写入 bindings.json。
 func (p *Plugin) openNewSideBinding(parentID string) (tabID, sideID string, err error) {
@@ -120,10 +134,11 @@ func (p *Plugin) closeBoundSideTab(panelTabID int, bindingTabID, fallbackSideID 
 		p.deleteSideChatSession(sideID)
 	}
 	p.SyncApprovalClaims()
+	p.notifyDomains(kit.DomainPanel, kit.DomainLayout, kit.DomainChat, kit.DomainOverlays)
 }
 
 // openNewSidePanelTab 在右侧面板顶栏新增一个独立 side-chat 标签页并立即绑定全新真子会话。
-func (p *Plugin) openNewSidePanelTab(c *ui.Context, parentID string, m sideMessages) (*state.PanelTab, string, error) {
+func (p *Plugin) openNewSidePanelTab(parentID string, m sideMessages) (*state.PanelTab, string, error) {
 	a := p.app
 	if a == nil {
 		return nil, "", errors.New("sidechat: app unavailable")
@@ -151,14 +166,12 @@ func (p *Plugin) openNewSidePanelTab(c *ui.Context, parentID string, m sideMessa
 	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
-	if c != nil {
-		c.Invalidate()
-	}
+	p.notifyDomains(kit.DomainPanel, kit.DomainLayout)
 	return tab, sideID, nil
 }
 
 // activateSidePanelTab 聚焦已有的顶层 side-chat 标签页（preferActive=true 优先当前激活标签，否则取最早标签）；不存在时新建。
-func (p *Plugin) activateSidePanelTab(c *ui.Context, parentID string, preferActive, allowReuse bool, m sideMessages) (*state.PanelTab, string, error) {
+func (p *Plugin) activateSidePanelTab(parentID string, preferActive, allowReuse bool, m sideMessages) (*state.PanelTab, string, error) {
 	a := p.app
 	if a == nil {
 		return nil, "", errors.New("sidechat: app unavailable")
@@ -180,7 +193,7 @@ func (p *Plugin) activateSidePanelTab(c *ui.Context, parentID string, preferActi
 		}
 	}
 	if picked == nil {
-		return p.openNewSidePanelTab(c, pid, m)
+		return p.openNewSidePanelTab(pid, m)
 	}
 	_, sideID := p.ensureBindingForPanelTab(picked.Id, pid)
 	a.DropActiveStartTab()
@@ -192,14 +205,12 @@ func (p *Plugin) activateSidePanelTab(c *ui.Context, parentID string, preferActi
 	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
-	if c != nil {
-		c.Invalidate()
-	}
+	p.notifyDomains(kit.DomainPanel, kit.DomainLayout)
 	return picked, sideID, nil
 }
 
 // ToggleSideChatPanel 响应 ⌥⌘S 与 Cmd+K 开关侧边聊天面板；收起时立即释放审批认领退回主输入框上方。
-func (p *Plugin) ToggleSideChatPanel(c *ui.Context, activeSessionID string) {
+func (p *Plugin) ToggleSideChatPanel(activeSessionID string) {
 	a := p.app
 	if a == nil || !p.enabled.Load() {
 		return
@@ -212,9 +223,7 @@ func (p *Plugin) ToggleSideChatPanel(c *ui.Context, activeSessionID string) {
 			if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 				p.shellHost.SyncCurrentSessionPanelPersistence()
 			}
-			if c != nil {
-				c.Invalidate()
-			}
+			p.notifyDomains(kit.DomainPanel, kit.DomainLayout)
 			return
 		}
 	}
@@ -222,10 +231,10 @@ func (p *Plugin) ToggleSideChatPanel(c *ui.Context, activeSessionID string) {
 	if pid == "" && a.FindPanelTabByKind(kind) == nil {
 		return
 	}
-	m := msgFor(c, locales.Messages{})
-	tab, _, err := p.activateSidePanelTab(c, pid, true, true, m)
-	if err == nil && c != nil && tab != nil {
-		p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
+	m := msgFor(locales.Messages{})
+	tab, _, err := p.activateSidePanelTab(pid, true, true, m)
+	if err == nil && tab != nil {
+		p.childPane.FocusComposer(sideChatPaneID(tab.Id))
 	}
 }
 
@@ -281,7 +290,7 @@ func (p *Plugin) pruneOwnPanelTabs() {
 }
 
 // OpenSideSession 在右侧面板激活或恢复打开绑定到指定侧边子会话 ID 的侧边聊天标签页。
-func (p *Plugin) OpenSideSession(c *ui.Context, parentID, sideID string) {
+func (p *Plugin) OpenSideSession(parentID, sideID string) {
 	a := p.app
 	if a == nil || !p.enabled.Load() {
 		return
@@ -301,9 +310,7 @@ func (p *Plugin) OpenSideSession(c *ui.Context, parentID, sideID string) {
 			if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 				p.shellHost.SyncCurrentSessionPanelPersistence()
 			}
-			if c != nil {
-				c.Invalidate()
-			}
+			p.notifyDomains(kit.DomainPanel, kit.DomainLayout)
 			return
 		}
 	}
@@ -326,7 +333,7 @@ func (p *Plugin) OpenSideSession(c *ui.Context, parentID, sideID string) {
 			return
 		}
 	}
-	title := msgFor(c, locales.Messages{}).PanelTitle()
+	title := msgFor(locales.Messages{}).PanelTitle()
 	if sum, ok := a.FindSession(sid); ok && strings.TrimSpace(sum.Title) != "" {
 		title = strings.TrimSpace(sum.Title)
 	}
@@ -343,7 +350,5 @@ func (p *Plugin) OpenSideSession(c *ui.Context, parentID, sideID string) {
 	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
-	if c != nil {
-		c.Invalidate()
-	}
+	p.notifyDomains(kit.DomainPanel, kit.DomainLayout)
 }

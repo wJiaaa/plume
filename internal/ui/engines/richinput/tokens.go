@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -209,15 +210,16 @@ func ApplyTokenSpans(spans []ui.Span, tokens []TokenSpan, codeFont string, p the
 	out := make([]ui.Span, 0, len(spans)+len(normalized)*2)
 	pos := 0
 	ti := 0
-	for _, s := range spans {
+	for _, sp := range spans {
 		sStart := pos
-		sEnd := pos + len(s.Text)
+		sEnd := pos + len(sp.Text)
 		pos = sEnd
 
-		isCode := codeFont != "" && s.Font != "" && s.Font == codeFont
-		isObject := s.ObjectWidth > 0 || s.Text == string(richtext.ObjectReplacement)
-		if len(s.Text) == 0 || isCode || s.Underline || isObject {
-			out = append(out, s)
+		rs := s.Resolve(sp.Style)
+		isCode := codeFont != "" && rs.Font() != "" && rs.Font() == codeFont
+		isObject := sp.ObjectWidth > 0 || sp.Text == string(richtext.ObjectReplacement)
+		if len(sp.Text) == 0 || isCode || rs.Underline() || isObject {
+			out = append(out, sp)
 			continue
 		}
 
@@ -225,7 +227,7 @@ func ApplyTokenSpans(spans []ui.Span, tokens []TokenSpan, codeFont string, p the
 			ti++
 		}
 		if ti >= len(normalized) || normalized[ti].StartByte >= sEnd {
-			out = append(out, s)
+			out = append(out, sp)
 			continue
 		}
 
@@ -236,7 +238,7 @@ func ApplyTokenSpans(spans []ui.Span, tokens []TokenSpan, codeFont string, p the
 			ovEnd := min(sEnd, tok.EndByte)
 			relStart := ovStart - sStart
 			relEnd := ovEnd - sStart
-			if relStart > relEnd || !isUTF8Boundary(s.Text, relStart) || !isUTF8Boundary(s.Text, relEnd) {
+			if relStart > relEnd || !isUTF8Boundary(sp.Text, relStart) || !isUTF8Boundary(sp.Text, relEnd) {
 				if tok.EndByte <= sEnd {
 					ti++
 					continue
@@ -244,13 +246,13 @@ func ApplyTokenSpans(spans []ui.Span, tokens []TokenSpan, codeFont string, p the
 				break
 			}
 			if ovStart > cursor {
-				plain := s
-				plain.Text = s.Text[cursor-sStart : relStart]
+				plain := sp
+				plain.Text = sp.Text[cursor-sStart : relStart]
 				out = append(out, plain)
 			}
 			if ovEnd > ovStart {
-				styled := s
-				styled.Text = s.Text[relStart:relEnd]
+				styled := sp
+				styled.Text = sp.Text[relStart:relEnd]
 				applyTokenStyle(&styled, tok.Kind, p)
 				out = append(out, styled)
 				cursor = ovEnd
@@ -262,8 +264,8 @@ func ApplyTokenSpans(spans []ui.Span, tokens []TokenSpan, codeFont string, p the
 			}
 		}
 		if cursor < sEnd {
-			tail := s
-			tail.Text = s.Text[cursor-sStart:]
+			tail := sp
+			tail.Text = sp.Text[cursor-sStart:]
 			out = append(out, tail)
 		}
 	}
@@ -311,18 +313,22 @@ func isUTF8Boundary(s string, idx int) bool {
 	return idx == 0 || idx == len(s) || (idx > 0 && idx < len(s) && utf8.RuneStart(s[idx]))
 }
 
-func applyTokenStyle(s *ui.Span, kind TokenKind, p theme.Palette) {
+func applyTokenStyle(sp *ui.Span, kind TokenKind, p theme.Palette) {
 	switch kind {
 	case TokenCommand, TokenMention:
-		s.Color = p.Accent
-		s.Background = p.Accent.Alpha(0.09)
-		s.Radius = p.RXS
 		// 显式预留水平内边距，让排版为词元胶囊留出空间，避免相邻词元背景在空格处重叠黏连。
-		s.PaddingX = 2
+		sp.Style = s.Of(sp.Style,
+			s.TextColor(p.Accent),
+			s.Background(p.Accent.Alpha(0.09)),
+			s.Radius(p.RXS),
+			s.Padding(0, 2),
+		)
 	case TokenURL:
-		s.Color = p.Accent
-		s.Weight = 500
+		sp.Style = s.Of(sp.Style,
+			s.TextColor(p.Accent),
+			s.FontWeight(s.Medium),
+		)
 	case TokenSyntax:
-		s.Color = p.InkFaint
+		sp.Style = s.Of(sp.Style, s.TextColor(p.InkFaint))
 	}
 }

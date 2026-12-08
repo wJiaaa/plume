@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent/delivery"
@@ -36,7 +34,7 @@ func (s *stubSubagentPlugin) Manifest() stateplugins.BuiltinManifest {
 }
 func (s *stubSubagentPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (s *stubSubagentPlugin) Deactivate(context.Context) error        { return nil }
-func (s *stubSubagentPlugin) OpenPanelForTask(_ *ui.Context, parentID, taskID string) {
+func (s *stubSubagentPlugin) OpenPanelForTask(parentID, taskID string) {
 	s.openedParent = parentID
 	s.openedTask = taskID
 }
@@ -65,7 +63,7 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 
 	var stoppedSession string
 	v := &view{App: a, host: &Host{StopSession: func(id string) { stoppedSession = id }}}
-	host := v.tasksHost(nil, true)
+	host := v.tasksHost(true)
 	if host.OnOpenURL != nil {
 		t.Fatal("无内置浏览器时 tasksHost 不应同时注入 OnOpenURL 造成双外部打开按钮")
 	}
@@ -143,7 +141,7 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	})
 
 	v := &view{App: a, host: &Host{}}
-	_ = v.traceHost(nil, true, 0)
+	_ = v.traceHost(true, 0)
 	select {
 	case fn := <-uiQueue:
 		fn()
@@ -152,7 +150,7 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	}
 
 	a.Panels.PanelRect.W = 400
-	host := v.traceHost(nil, true, 820)
+	host := v.traceHost(true, 820)
 	if host.PanelWidth != 820 {
 		t.Fatalf("traceHost 应优先采用当帧 bodyW 避免跨阈值滞后 1 帧：got=%.1f want=820", host.PanelWidth)
 	}
@@ -164,7 +162,7 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	}
 	// 再次渲染不应重复查库触发 Update。
 	before := updateCalls.Load()
-	_ = v.traceHost(nil, true, 0)
+	_ = v.traceHost(true, 0)
 	if updateCalls.Load() != before {
 		t.Fatalf("版本未变时 traceHost 应命中缓存，不应重复加载：before=%d after=%d", before, updateCalls.Load())
 	}

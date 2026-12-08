@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -48,23 +49,25 @@ func (p *stubDynamicPanelPlugin) VisibleSessionIDs() []string {
 	}
 	return []string{p.stageSessionID}
 }
-func (p *stubDynamicPanelPlugin) BuildStageBody(*ui.Context, theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubDynamicPanelPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
 func (p *stubDynamicPanelPlugin) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return p.specs
 }
-func (p *stubDynamicPanelPlugin) BuildPanelBody(c *ui.Context, pal theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *stubDynamicPanelPlugin) BuildPanelBody(pal theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
 	p.reqs = append(p.reqs, req)
 	label := fmt.Sprintf("插件面板:%s:%s:%s", req.Kind, req.SessionID, req.CWD)
-	ui.Column(c.Key(fmt.Sprintf("stub-body-%d", req.TabID))).Grow(1).FillWidth().Padding(8).Children(func() {
-		ui.Text(c, label).FontSize(13).TextColor(pal.Ink).SingleLine()
+	ui.Column().Key(fmt.Sprintf("stub-body-%d", req.TabID)).Style(
+		s.Grow(1), s.Width(s.Fill), s.Padding(8),
+	).Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(pal.Ink), s.SingleLine(true))
 	})
 }
 func (p *stubDynamicPanelPlugin) CleanupPanelTab(tabID int, kind string) {
 	p.cleaned = append(p.cleaned, fmt.Sprintf("%d:%s", tabID, kind))
 }
-func (p *stubDynamicPanelPlugin) PanelConsumesEscape(_ *ui.Context, _ int, _ string) bool {
+func (p *stubDynamicPanelPlugin) PanelConsumesEscape(int, string) bool {
 	p.consumeCalls++
 	return p.consumeEsc
 }
@@ -120,37 +123,28 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 	h := &Host{
 		SyncCurrentSessionPanelPersistence: func() {},
-		PopoutPanelTab:                     func(*ui.Context, int) {},
+		PopoutPanelTab:                     func(int) {},
 	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	var escConsumed bool
-	var launchKind state.PanelTabKind
-	var closeTabID int
-	var popoutTab *state.PanelTab
+	popoutTabSig := ui.NewSignal[*state.PanelTab](nil)
+	localeReady := ui.NewSignal(false)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		FlushPendingPanelHeaderActions(a, h, c)
-		if launchKind != "" {
-			k := launchKind
-			launchKind = ""
-			LaunchPanelKind(a, h, c, k)
-		}
-		if closeTabID != 0 {
-			id := closeTabID
-			closeTabID = 0
-			ForceClosePanelTab(a, h, c, id)
-		}
-		escConsumed = PanelConsumesEscape(a, c)
-		ui.Row(c).Fill().Children(func() {
-			if popoutTab != nil {
-				BuildSinglePanelTabContent(a, h, c, popoutTab, p, 0)
-				return
-			}
-			BuildPanel(a, h, c, p, 380, 1, 0, true, false, 10)
+	tester := ui.NewTester(func() {
+		ui.Show(localeReady, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.DynamicOn(popoutTabSig.Get, func(popTab *state.PanelTab) {
+					if popTab != nil {
+						BuildSinglePanelTabContent(a, h, popTab, p, 0)
+						return
+					}
+					BuildPanel(a, h, p, 380, 1, 0, true, false, 10)
+				})
+			})
 		})
 	}, 420, 640)
 	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
 
 	// 1. 开始页自动列出插件注册的动态面板。
 	tester.Frame()
@@ -159,7 +153,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 2. 打开单实例插件面板 subagents：替换开始页，显式收到激活舞台会话 sess-right 及 CWD/尺寸，不隐式误用 a.CurrentID。
-	launchKind = state.PanelTabKind("subagents")
+	LaunchPanelKind(a, h, state.PanelTabKind("subagents"))
 	tester.Frame()
 	tester.Frame()
 	tab := a.ActivePanelTab()
@@ -184,19 +178,20 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 3. 验证 PanelConsumesEscape 派发至插件。
+	escConsumed := PanelConsumesEscape(a)
 	if !escConsumed || plug.consumeCalls == 0 {
 		t.Fatalf("PanelConsumesEscape 应派发至对应插件，consumed=%v calls=%d", escConsumed, plug.consumeCalls)
 	}
 
 	// 4. 多实例面板 side-chat 可打开多个标签；单实例 subagents 再次启动只聚焦不重复新建。
-	launchKind = state.PanelTabKind("subagents")
+	LaunchPanelKind(a, h, state.PanelTabKind("subagents"))
 	tester.Frame()
 	if len(a.Panels.PanelTabs) != 1 {
 		t.Fatalf("单实例插件面板不应重复新建标签，count=%d", len(a.Panels.PanelTabs))
 	}
-	launchKind = state.PanelTabKind("side-chat")
+	LaunchPanelKind(a, h, state.PanelTabKind("side-chat"))
 	tester.Frame()
-	launchKind = state.PanelTabKind("side-chat")
+	LaunchPanelKind(a, h, state.PanelTabKind("side-chat"))
 	tester.Frame()
 	if len(a.Panels.PanelTabs) != 3 {
 		t.Fatalf("多实例插件面板应允许打开多个标签，count=%d", len(a.Panels.PanelTabs))
@@ -204,7 +199,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 
 	// 5. 关闭一个 side-chat 标签时应触发 CleanupPanelTab(tabID, kind)。
 	closingID := a.Panels.PanelTabs[2].Id
-	closeTabID = closingID
+	ForceClosePanelTab(a, h, closingID)
 	tester.Frame()
 	if len(plug.cleaned) != 1 || plug.cleaned[0] != fmt.Sprintf("%d:side-chat", closingID) {
 		t.Fatalf("关闭插件标签应触发 CleanupPanelTab，got=%v", plug.cleaned)
@@ -213,14 +208,15 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	// 6. 验证独立弹出窗（Popout=true）显式透传 OwnerSessionID。
 	pwTab := a.Panels.PanelTabs[0]
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, OwnerSessionID: "sess-left", Tab: pwTab}}
-	popoutTab = pwTab
+	popoutTabSig.Set(pwTab)
 	tester.Frame()
 	popReq := plug.reqs[len(plug.reqs)-1]
 	if !popReq.Popout || popReq.SessionID != "sess-left" || popReq.CWD != "/tmp/left" {
 		t.Fatalf("Popout 面板应传 Popout=true 与 OwnerSessionID，got=%+v", popReq)
 	}
-	popoutTab = nil
+	popoutTabSig.Set(nil)
 	a.Panels.PanelWindows = nil
+	tester.Frame()
 
 	// 7. 内建面板（终端/文件/Git/Trace）零回归验证。
 	termTab := &state.PanelTab{Id: 99, Kind: state.PanelTerminal, Number: 1}
@@ -235,6 +231,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	if err := reg.SetEnabled(plug.id, false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	FlushPendingPanelHeaderActions(a, h)
 	tester.Frame()
 	tester.Frame()
 	if len(a.Panels.PanelTabs) != 0 || a.Panels.PanelOpen {
@@ -246,9 +243,10 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 
 	// 直接调用 BuildSinglePanelTabContent 渲染已停用插件的游离标签也必须零 panic、不启动终端。
 	orphan := &state.PanelTab{Id: 200, Kind: state.PanelTabKind("subagents"), Title: "子智能体"}
-	popoutTab = orphan
+	popoutTabSig.Set(orphan)
 	tester.Frame()
 	if orphan.Term != nil {
 		t.Fatal("已停用插件标签绝不能错误回落为终端面板")
 	}
+	assertNoReactiveIssues(t, tester)
 }

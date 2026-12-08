@@ -107,6 +107,7 @@ func Run() {
 				DisplayName: displayName,
 				RelayNotice: relayNotice,
 			}
+			a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 		})
 	})
 	a.RT.IsStewardActiveFn = func() bool {
@@ -191,6 +192,7 @@ func Run() {
 			TitleBarHeight: int(kit.NativeHeaderHeight),
 			// 打开在上次关掉的位置。
 			StateKey: "main",
+			Hidden:   os.Getenv("PLUME_E2E_HIDDEN") == "1",
 			Content:  ui.View(a.view),
 		}
 		if runtime.GOOS == "darwin" {
@@ -279,6 +281,7 @@ func Run() {
 		go watchGateway(appCtx, dataDir, a.RT, func(gateway magpie.Gateway, readErr error) {
 			if readErr != nil {
 				a.GatewayError = readErr.Error()
+				a.Signals.Notify(kit.DomainSettings, kit.DomainComposer, kit.DomainOverlays)
 				return
 			}
 			a.GatewayError = ""

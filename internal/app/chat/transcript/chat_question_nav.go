@@ -1,36 +1,35 @@
-// chat_question_nav.go 负责对话时间分割线与右侧历史提问快速跳转导航条。
+// chat_question_nav.go 负责对话时间分割线与左侧历史提问快速跳转导航条。
 package transcript
 
 import (
 	"fmt"
-	"plume/internal/app/state/kit"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildConversationTime 对齐旧 Plume QuestionNav.tsx 的 ConversationTime：居中极淡时间分隔线。
-func (a *view) buildConversationTime(c *ui.Context, at, now time.Time, p theme.Palette) {
+func (a *view) buildConversationTime(at, now time.Time, p theme.Palette) {
 	if at.IsZero() {
 		return
 	}
-	m := locales.In(c.Locale())
-	ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.Center).Children(func() {
-		ui.Text(c, FormatConversationTimeFor(m, at, now)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum")
+	m := locales.In(ui.Current().Locale())
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 0), s.Justify(s.Center)).Children(func() {
+		ui.Text(FormatConversationTimeFor(m, at, now)).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"))
 	})
 }
 
-// formatConversationTime 对齐旧 Plume conversationTime：「今天 14:28」「昨天 9:05」「3月2日 9:05」，非今年带年份。
 func formatConversationTime(at, now time.Time) string {
 	return FormatConversationTimeFor(locales.In(i18n.Locale()), at, now)
 }
@@ -40,42 +39,39 @@ func FormatConversationTimeFor(m locales.Messages, at, now time.Time) string {
 		return ""
 	}
 	timePart := fmt.Sprintf("%d:%02d", at.Hour(), at.Minute())
-	if kit.SameCalendarDay(at, now) {
+	switch {
+	case kit.SameCalendarDay(at, now):
 		return m.ChatTimeToday(timePart)
-	}
-	if kit.SameCalendarDay(at, now.AddDate(0, 0, -1)) {
+	case kit.SameCalendarDay(at, now.AddDate(0, 0, -1)):
 		return m.ChatTimeYesterday(timePart)
-	}
-	if at.Year() != now.Year() {
+	case at.Year() != now.Year():
 		return m.ChatDateWithYear(at, timePart)
+	default:
+		return m.ChatDateThisYear(at, timePart)
 	}
-	return m.ChatDateThisYear(at, timePart)
 }
 
 type navQuestion struct {
-	itemIdx  int
-	msgID    int
-	roundIdx int
-	text     string
-	answer   string
+	itemIdx, msgID, roundIdx int
+	text, answer             string
 }
 
 func collectNavQuestions(items []state.TranscriptItem, messages []*state.ChatMessage) []navQuestion {
 	return collectNavQuestionsFor(locales.In(i18n.Locale()), items, messages)
 }
 
-func truncateUTF8Runes(s string, maxRunes int) string {
-	if len(s) <= maxRunes {
-		return s
+func truncateUTF8Runes(str string, maxRunes int) string {
+	if len(str) <= maxRunes {
+		return str
 	}
 	n := 0
-	for i := range s {
+	for i := range str {
 		if n == maxRunes {
-			return s[:i]
+			return str[:i]
 		}
 		n++
 	}
-	return s
+	return str
 }
 
 func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem, messages []*state.ChatMessage) []navQuestion {
@@ -86,14 +82,12 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 		}
 	}
 	var out []navQuestion
-	roundIdx := 0
-	for roundStart := 0; roundStart < len(messages); roundIdx++ {
+	for roundStart, roundIdx := 0, 0; roundStart < len(messages); roundIdx++ {
 		roundEnd := roundStart + 1
 		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
 			roundEnd++
 		}
-		u := messages[roundStart]
-		if isHumanUserMsg(u) {
+		if u := messages[roundStart]; isHumanUserMsg(u) {
 			ans := ""
 			for k := roundStart + 1; k < roundEnd; k++ {
 				if !messages[k].Mine {
@@ -107,11 +101,9 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 				itemIdx = -1
 			}
 			out = append(out, navQuestion{
-				itemIdx:  itemIdx,
-				msgID:    u.Id,
-				roundIdx: roundIdx,
-				text:     kit.MessagePreviewFallback(u.SpokenText(), u.Images, u.FileRefs, msgs),
-				answer:   truncateUTF8Runes(ans, 600),
+				itemIdx: itemIdx, msgID: u.Id, roundIdx: roundIdx,
+				text:   kit.MessagePreviewFallback(u.SpokenText(), u.Images, u.FileRefs, msgs),
+				answer: truncateUTF8Runes(ans, 600),
 			})
 		}
 		roundStart = roundEnd
@@ -119,12 +111,16 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 	return out
 }
 
-func jumpToNavQuestion(c *ui.Context, vp *state.TranscriptViewport, q navQuestion, totalRounds int, roundWeights []int) {
+func jumpToNavQuestion(vp *state.TranscriptViewport, q navQuestion, totalRounds int, roundWeights []int, bumpWindow func()) {
 	vp.Returning = false
-	vp.ListState.HoldPlace()
+	if vp.ListEl != nil {
+		vp.ListEl.HoldPlace()
+	}
 	if q.itemIdx >= 0 {
 		vp.PendingJumpMsgID = 0
-		vp.ListState.ScrollTo(q.itemIdx, ui.Start)
+		if vp.ListEl != nil {
+			vp.ListEl.ScrollTo(q.itemIdx, s.Start)
+		}
 		return
 	}
 	if len(roundWeights) > 0 {
@@ -133,7 +129,9 @@ func jumpToNavQuestion(c *ui.Context, vp *state.TranscriptViewport, q navQuestio
 		vp.Window.Reveal(q.roundIdx, totalRounds)
 	}
 	vp.PendingJumpMsgID = q.msgID
-	c.AnimationFrame()
+	if bumpWindow != nil {
+		bumpWindow()
+	}
 }
 
 func questionWindowBounds(total, center int) (start, end int) {
@@ -142,208 +140,222 @@ func questionWindowBounds(total, center int) (start, end int) {
 	return start, start + size
 }
 
-// buildQuestionNav 对齐旧 Plume QuestionNav.tsx：
-// - 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、垂直居中、宽 28px；
-// - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
-// - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
-func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem, startRound, totalRounds int, roundWeights []int, paneW float32, p theme.Palette) {
-	userCount := 0
-	for _, msg := range view.Messages {
-		if isHumanUserMsg(msg) {
-			userCount++
-			if userCount >= 2 {
-				break
-			}
-		}
-	}
-	if userCount < 2 {
-		return
-	}
-	m := locales.In(c.Locale())
-	questions := collectNavQuestionsFor(m, items, view.Messages)
-	if len(questions) < 2 {
-		return
-	}
-	vp := a.TranscriptViewportFor(cp, view)
-	firstVis, _ := vp.ListState.Visible()
-	visRound := firstVisibleTranscriptRound(items, firstVis)
-	if visRound < 0 {
-		visRound = startRound
-	}
-	activePos := 0
-	for i, q := range questions {
-		if q.roundIdx <= visRound {
-			activePos = i
-		} else {
-			break
-		}
-	}
-	if vp.QnavLastCount != len(questions) {
-		vp.QnavLastCount = len(questions)
-		if !vp.QnavEngaged {
-			vp.QnavCenter = activePos
-		}
-	}
-	if !vp.QnavEngaged {
-		vp.QnavCenter = activePos
-	}
-	start, end := questionWindowBounds(len(questions), vp.QnavCenter)
+type qnavRangeKey struct{ start, end, total int }
 
-	left := float32(0)
-	if paneW >= 520 {
-		left = 12
-	}
-	nav := ui.Box(paneKey(cp, c, "question-nav-rail")).Absolute().Left(left).Top(12).Bottom(12).
-		Width(28).Justify(ui.Center).PassThrough().ZIndex(20).Role(ui.RoleGroup).Label(m.ChatQuestionNavLabel())
-
-	nav.Children(func() {
-		rail := ui.Column(paneKey(cp, c, "qnav-rail")).FillWidth().AlignItems(ui.Start)
-		railHovered := rail.Hovered()
-		railFocus := rail.FocusWithin()
-		if !railFocus {
-			vp.QnavKeyboard = false
-		}
-		keyboardActive := vp.QnavKeyboard && railFocus
-		// 对齐极简参考图：问题导航条默认隐形，仅鼠标靠近左缘热区或键盘聚焦时平滑淡入，不干扰对话流视野。
-		anim.AnimatePoseOrInstant(rail, anim.FadeRevealPose(railHovered || keyboardActive), anim.HoverFadeAnimation(), a.ReduceMotion(c))
-		prevHovered := vp.QnavHovered
-		prevDismissed := vp.QnavDismissed
-		if !railHovered && !keyboardActive {
-			vp.QnavEngaged = false
-			vp.QnavHovered = -1
-			vp.QnavDismissed = false
-		}
-
-		// 键盘导航与窗口上下翻动。
-		if rail.Shortcut(0, ui.KeyUp) {
-			next := max(0, max(vp.QnavHovered, vp.QnavCenter)-1)
-			vp.QnavKeyboard = true
-			keyboardActive = true
-			vp.QnavEngaged = true
-			vp.QnavHovered = next
-			vp.QnavCenter = next
-			vp.QnavDismissed = false
-			jumpToNavQuestion(c, vp, questions[next], totalRounds, roundWeights)
-		}
-		if rail.Shortcut(0, ui.KeyDown) {
-			next := min(len(questions)-1, max(0, vp.QnavHovered)+1)
-			vp.QnavKeyboard = true
-			keyboardActive = true
-			vp.QnavEngaged = true
-			vp.QnavHovered = next
-			vp.QnavCenter = next
-			vp.QnavDismissed = false
-			jumpToNavQuestion(c, vp, questions[next], totalRounds, roundWeights)
-		}
-
-		hoveredThisFrame := -1
-		rail.Children(func() {
-			if start > 0 && (railHovered || keyboardActive) {
-				upBtn := ui.ButtonBase(paneKey(cp, c, "qnav-prev-win")).Size(28, 14).Padding(0, 0, 0, 6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavEarlier())
-				upBtn.Children(func() {
-					ui.Icon(c, icons.ChevronUp).Size(10, 10).TextColor(p.InkFaint)
-				})
-				upBtn.OnClick(func() {
-					vp.QnavEngaged = true
-					vp.QnavCenter = max(0, vp.QnavCenter-3)
-				})
-			}
-
-			for slot := 0; slot < end-start; slot++ {
-				at := start + slot
-				q := questions[at]
-				btn := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("qnav-mark-%d", q.msgID))).Size(28, 12).
-					Padding(0, 0, 0, 6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Label(m.ChatQuestionNavJump(at+1, q.text))
-				if btn.Hovered() {
-					hoveredThisFrame = at
+// buildQuestionNavFor 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、最多 15 道放大镜波浪刻痕 + 悬停单问预览卡。
+func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, readSnap func() transcriptSnap, readPaneW func() float32, scrollSt *ui.ScrollState, bumpWindow func(), p theme.Palette) {
+	vp, m, reduced := a.TranscriptViewportFor(cp, view), locales.In(ui.Current().Locale()), a.ReduceMotion() || p.Reduced
+	questionsMemo := ui.NewMemoFunc(func() []navQuestion {
+		sn := readSnap()
+		userCount := 0
+		for _, msg := range view.Messages {
+			if isHumanUserMsg(msg) {
+				if userCount++; userCount >= 2 {
+					break
 				}
+			}
+		}
+		if userCount < 2 {
+			return nil
+		}
+		if qs := collectNavQuestionsFor(m, sn.items, view.Messages); len(qs) >= 2 {
+			return qs
+		}
+		return nil
+	}, nil)
 
-				dist := 5
-				if vp.QnavHovered >= 0 {
-					dist = at - vp.QnavHovered
-					if dist < 0 {
-						dist = -dist
-					}
-				}
-				targetW := float32(6)
-				if dist < 4 {
-					targetW = float32(24 - dist*5)
-				} else if vp.QnavHovered < 0 && at == activePos {
-					targetW = 12
-				}
-				barCol := p.InkFaint.Alpha(0.40)
-				if dist == 0 {
-					barCol = p.Ink
-				} else if at == activePos {
-					barCol = p.InkMuted
-				}
+	ui.Show(func() bool { return len(questionsMemo.Get()) >= 2 }, func() {
+		railHovered, qnavHovered := ui.NewSignal(false), ui.NewSignal(-1)
+		qnavCenter, qnavEngaged := ui.NewSignal(vp.QnavCenter), ui.NewSignal(vp.QnavEngaged)
+		qnavDismissed, qnavKeyboard := ui.NewSignal(vp.QnavDismissed), ui.NewSignal(vp.QnavKeyboard)
+		setState := func(kb, eng, dis bool, hov, ctr int) {
+			vp.QnavKeyboard, vp.QnavEngaged, vp.QnavDismissed, vp.QnavHovered, vp.QnavCenter = kb, eng, dis, hov, ctr
+			qnavKeyboard.Set(kb)
+			qnavEngaged.Set(eng)
+			qnavDismissed.Set(dis)
+			qnavHovered.Set(hov)
+			qnavCenter.Set(ctr)
+		}
 
-				btn.Children(func() {
-					navAnim := ui.Animation{Duration: 150 * time.Millisecond, Ease: anim.EasePlumeOut}
-					bar := ui.Box(paneKey(cp, c, fmt.Sprintf("qnav-bar-%d", q.msgID))).Height(2).Radius(1).Background(barCol)
-					w := anim.AnimateToOrJump(bar, "qnav-w", targetW, navAnim, a.ReduceMotion(c) || vp.QnavDismissed)
-					bar.Width(w)
-				})
-				targetQ := q
-				btn.OnClick(func() {
-					vp.QnavKeyboard = false
-					vp.QnavEngaged = true
-					vp.QnavDismissed = true
-					jumpToNavQuestion(c, vp, targetQ, totalRounds, roundWeights)
-				})
+		activePosMemo := ui.NewMemo(func() int {
+			qs, sn := questionsMemo.Get(), readSnap()
+			_ = scrollSt.Y()
+			if len(qs) == 0 {
+				return 0
+			}
+			firstVis := 0
+			if vp.ListEl != nil {
+				firstVis, _ = vp.ListEl.Visible()
+			}
+			visRound := firstVisibleTranscriptRound(sn.items, firstVis)
+			if visRound < 0 {
+				visRound = sn.startRound
+			}
+			pos := 0
+			for i, q := range qs {
+				if q.roundIdx > visRound {
+					break
+				}
+				pos = i
+			}
+			return pos
+		})
+		ui.Watch(func() [2]int { return [2]int{len(questionsMemo.Get()), activePosMemo.Get()} }, func(v, _ [2]int) {
+			vp.QnavLastCount = v[0]
+			if !qnavEngaged.Peek() {
+				vp.QnavCenter = v[1]
+				qnavCenter.Set(v[1])
+			}
+		})
+
+		nav := ui.Box().Key(paneScopedKey(cp, "question-nav-rail")).Style(
+			s.Position(s.Absolute), s.Top(12), s.Bottom(12), s.Width(28), s.Justify(s.Center), s.ZIndex(20),
+			s.Left(func() s.Length {
+				if readPaneW() >= 520 {
+					return s.Px(12)
+				}
+				return s.Px(0)
+			}),
+		).PassThrough(true).Role(ui.RoleGroup).Label(m.ChatQuestionNavLabel())
+
+		nav.Children(func() {
+			var rail ui.Element
+			railVis := func() bool { return railHovered.Get() || (qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()) }
+			railAlpha := anim.AnimateToOrJump(func() float32 {
+				hov := railHovered.Get()
+				kb := qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()
+				return anim.FadeRevealOpacity(hov || kb)
+			}, anim.HoverFadeAnimation(), func() bool { return reduced })
+			rail = ui.Column().Key(paneScopedKey(cp, "qnav-rail")).Style(
+				s.Width(s.Fill), s.Align(s.Start), ui.LiveOpacity(railAlpha),
+			).OnHover(func(in bool) {
+				railHovered.Set(in)
+				if !in && !(qnavKeyboard.Peek() && rail.FocusWithin()) {
+					setState(false, false, false, -1, qnavCenter.Peek())
+				}
+			})
+
+			jumpKey := func(delta int) {
+				qs := ui.Untrack(questionsMemo.Get)
+				if len(qs) == 0 {
+					return
+				}
+				sn := ui.Untrack(readSnap)
+				next := min(len(qs)-1, max(0, qnavHovered.Peek())+1)
+				if delta < 0 {
+					next = max(0, max(qnavHovered.Peek(), qnavCenter.Peek())-1)
+				}
+				setState(true, true, false, next, next)
+				jumpToNavQuestion(vp, qs[next], sn.totalRounds, sn.roundWeights, bumpWindow)
+			}
+			rail.OnShortcut(0, ui.KeyUp, func() { jumpKey(-1) }).OnShortcut(0, ui.KeyDown, func() { jumpKey(+1) })
+
+			rangeMemo := ui.NewMemo(func() qnavRangeKey {
+				qs := questionsMemo.Get()
+				st, ed := questionWindowBounds(len(qs), qnavCenter.Get())
+				return qnavRangeKey{st, ed, len(qs)}
+			})
+			winStepBtn := func(key string, icon *ui.SVG, label string, delta int) {
+				ui.ButtonBase().Key(paneScopedKey(cp, key)).Style(
+					s.Width(28), s.Height(14), s.Padding(0, 0, 0, 6), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				).Label(label).OnClick(func() {
+					rk := rangeMemo.Peek()
+					next := min(rk.total-1, max(0, qnavCenter.Peek()+delta))
+					vp.QnavEngaged, vp.QnavCenter = true, next
+					qnavEngaged.Set(true)
+					qnavCenter.Set(next)
+				}).Children(func() { ui.Icon(icon).Style(s.Width(10), s.Height(10), s.TextColor(p.InkFaint)) })
 			}
 
-			if end < len(questions) && (railHovered || keyboardActive) {
-				dnBtn := ui.ButtonBase(paneKey(cp, c, "qnav-next-win")).Size(28, 14).Padding(0, 0, 0, 6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatQuestionNavLater())
-				dnBtn.Children(func() {
-					ui.Icon(c, icons.ChevronDown).Size(10, 10).TextColor(p.InkFaint)
+			rail.Children(func() {
+				ui.Show(func() bool { return rangeMemo.Get().start > 0 && railVis() }, func() {
+					winStepBtn("qnav-prev-win", icons.ChevronUp, m.ChatQuestionNavEarlier(), -3)
 				})
-				dnBtn.OnClick(func() {
-					vp.QnavEngaged = true
-					vp.QnavCenter = min(len(questions)-1, vp.QnavCenter+3)
-				})
-			}
-
-			if hoveredThisFrame >= 0 {
-				vp.QnavKeyboard = false
-				if hoveredThisFrame != vp.QnavHovered {
-					vp.QnavDismissed = false
-				}
-				vp.QnavEngaged = true
-				vp.QnavHovered = hoveredThisFrame
-			} else if !railHovered && !keyboardActive {
-				vp.QnavHovered = -1
-			}
-			if vp.QnavHovered != prevHovered || vp.QnavDismissed != prevDismissed {
-				c.AnimationFrame()
-			}
-
-			// 悬停某道刻痕时在右侧浮出单问预览卡片（对齐 .plume-question-preview）。
-			if vp.QnavHovered >= start && vp.QnavHovered < end && !vp.QnavDismissed {
-				pq := questions[vp.QnavHovered]
-				slot := vp.QnavHovered - start
-				previewY := max(float32(-24), min(float32((end-start)*12-80), float32(slot*12-24)))
-				cardW := min(float32(320), max(float32(180), paneW-60))
-				card := ui.Column(paneKey(cp, c, "qnav-preview")).Absolute().Left(36).Top(previewY).Width(cardW).
-					Padding(12).Gap(4).Radius(p.RCard).Background(p.Float).Border(1, p.Line).
-					IgnoreInput(true).ZIndex(30)
-				p.Motion(card, motion.Popover())
-				kit.ApplyDialogShadow(card, p)
-				card.Children(func() {
-					ui.Text(c, pq.text).FontSize(13.5).FontWeight(500).LineHeight(1.45).TextColor(p.Ink).MaxLines(2)
-					if excerpt := markdownExcerpt(pq.answer); excerpt != "" {
-						ui.Text(c, excerpt).FontSize(13).LineHeight(1.5).TextColor(p.InkMuted).MaxLines(3)
+				ui.DynamicOn(rangeMemo.Get, func(rk qnavRangeKey) {
+					qs := ui.Untrack(questionsMemo.Get)
+					for slot := 0; slot < rk.end-rk.start && rk.start+slot < len(qs); slot++ {
+						at := rk.start + slot
+						q := qs[at]
+						btn := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("qnav-mark-%d", q.msgID))).Style(
+							s.Width(28), s.Height(12), s.Padding(0, 0, 0, 6), s.Align(s.Center), s.Cursor(s.CursorPointer),
+						).Label(m.ChatQuestionNavJump(at+1, q.text)).OnHover(func(in bool) {
+							if in {
+								dis := qnavDismissed.Peek()
+								if at != qnavHovered.Peek() {
+									dis = false
+								}
+								setState(false, true, dis, at, qnavCenter.Peek())
+							}
+						}).OnClick(func() {
+							sn, curQs := ui.Untrack(readSnap), ui.Untrack(questionsMemo.Get)
+							targetQ := q
+							if at < len(curQs) {
+								targetQ = curQs[at]
+							}
+							setState(false, true, true, qnavHovered.Peek(), qnavCenter.Peek())
+							jumpToNavQuestion(vp, targetQ, sn.totalRounds, sn.roundWeights, bumpWindow)
+						})
+						barW := anim.AnimateToOrJump(func() float32 {
+							hov := qnavHovered.Get()
+							if hov >= 0 {
+								if d := max(at-hov, hov-at); d < 4 {
+									return float32(24 - d*5)
+								}
+							} else if at == activePosMemo.Get() {
+								return 12
+							}
+							return 6
+						}, ui.Animation{Duration: 150 * time.Millisecond, Ease: anim.EasePlumeOut}, func() bool { return reduced || qnavDismissed.Get() })
+						btn.Children(func() {
+							ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("qnav-bar-%d", q.msgID))).Style(
+								s.Height(2), s.Radius(1), s.Width(func() s.Length { return s.Px(barW.Get()) }),
+								s.Background(func() s.Color {
+									if qnavHovered.Get() == at {
+										return p.Ink
+									}
+									if at == activePosMemo.Get() {
+										return p.InkMuted
+									}
+									return p.InkFaint.Alpha(0.40)
+								}),
+							)
+						})
 					}
 				})
-			}
+				ui.Show(func() bool { rk := rangeMemo.Get(); return rk.end < rk.total && railVis() }, func() {
+					winStepBtn("qnav-next-win", icons.ChevronDown, m.ChatQuestionNavLater(), +3)
+				})
+				ui.Show(func() bool {
+					rk, hov := rangeMemo.Get(), qnavHovered.Get()
+					return hov >= rk.start && hov < rk.end && !qnavDismissed.Get()
+				}, func() {
+					ui.Dynamic(func() {
+						rk, hov, qs := rangeMemo.Get(), qnavHovered.Get(), questionsMemo.Get()
+						if hov < rk.start || hov >= rk.end || hov >= len(qs) {
+							return
+						}
+						pq, slot := qs[hov], hov-rk.start
+						previewY := max(float32(-24), min(float32((rk.end-rk.start)*12-80), float32(slot*12-24)))
+						cardW := min(float32(320), max(float32(180), readPaneW()-60))
+						card := ui.Column().Key(paneScopedKey(cp, "qnav-preview")).Style(
+							s.Position(s.Absolute), s.Left(36), s.Top(s.Offset(previewY)), s.Width(cardW),
+							s.Padding(12), s.Gap(4), s.Radius(p.RCard), s.Background(p.Float),
+							s.BorderWidth(1), s.BorderColor(p.Line), s.ZIndex(30), theme.MotionAttr(motion.PopoverSpec()),
+						).IgnoreInput(true)
+						kit.ApplyDialogShadow(card, p)
+						card.Children(func() {
+							ui.Text(pq.text).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.LineHeight(1.45), s.TextColor(p.Ink), s.MaxLines(2))
+							if excerpt := markdownExcerpt(pq.answer); excerpt != "" {
+								ui.Text(excerpt).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(p.InkMuted), s.MaxLines(3))
+							}
+						})
+					})
+				})
+			})
 		})
 	})
 }
 
-// markdownExcerpt 剥离常见 Markdown 语法符号，供左侧问题导航预览卡显示干净的回答前几行（对齐旧 Plume markdownExcerpt）。
 func markdownExcerpt(src string) string {
 	if src == "" {
 		return ""
@@ -359,10 +371,8 @@ func markdownExcerpt(src string) string {
 		if line == "" || inFence {
 			continue
 		}
-		// 跳过 Markdown 表格分隔线（如 | --- | --- |）并把表格单元格竖线转为空格。
 		if strings.HasPrefix(line, "|") {
-			trimmedCols := strings.Trim(line, "|:- \t")
-			if trimmedCols == "" {
+			if strings.Trim(line, "|:- \t") == "" {
 				continue
 			}
 			line = strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " ")), " ")
@@ -376,11 +386,8 @@ func markdownExcerpt(src string) string {
 				break
 			}
 		}
-		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-			if len(out) >= 4 {
+		if line = strings.TrimSpace(strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)); line != "" {
+			if out = append(out, line); len(out) >= 4 {
 				break
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/frame/startpane"
@@ -116,15 +117,15 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 
 	h := &Host{
 		SyncCurrentSessionPanelPersistence: func() {},
-		PopoutPanelTab:                     func(*ui.Context, int) {},
-		OpenFilePreview:                    func(_ *ui.Context, p string) { openedFile = p },
+		PopoutPanelTab:                     func(int) {},
+		OpenFilePreview:                    func(p string) { openedFile = p },
 		OpenURL:                            func(u, _ string, _ bool) error { openedURL = u; return nil },
-		OpenPlanPanel:                      func(_ *ui.Context, _, _, title, _, _ string) { openedPlan = title },
-		OpenImagesLightbox:                 func(_ *ui.Context, imgs []llm.Content, _ int) { openedImages = len(imgs) },
-		OpenPullRequest:                    func(_ *ui.Context, key string) { openedPR = key },
-		OpenSubagentTask:                   func(_ *ui.Context, _, tid string) { openedSub = tid },
-		OpenSideChatSession:                func(_ *ui.Context, _, sid string) { openedSide = sid },
-		OpenPreviewArtifact:                func(_ *ui.Context, _, id string) { openedPrev = id },
+		OpenPlanPanel:                      func(_, _, title, _, _ string) { openedPlan = title },
+		OpenImagesLightbox:                 func(imgs []llm.Content, _ int) { openedImages = len(imgs) },
+		OpenPullRequest:                    func(key string) { openedPR = key },
+		OpenSubagentTask:                   func(_, tid string) { openedSub = tid },
+		OpenSideChatSession:                func(_, sid string) { openedSide = sid },
+		OpenPreviewArtifact:                func(_, id string) { openedPrev = id },
 		CollectStartPanePlugins: func(_, _ string, _ locales.Messages) state.StartPanePluginSnapshot {
 			return state.StartPanePluginSnapshot{
 				PullRequests:     []state.StartPanePRItem{{Key: "acc::org/plume#12", Number: 12, Title: "Center start pane", Repo: "org/plume", State: "open", CheckState: "success", SameRepo: true}},
@@ -139,13 +140,17 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	const winW, winH = 760, 1520
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(p.Shell).Children(func() {
-			BuildPanel(a, h, c, p, winW, 1, 0, true, false, 10)
-			BuildStartPaneOverlays(a, h, c, p)
+	localeReady := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Show(localeReady, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				BuildPanel(a, h, p, winW, 1, 0, true, false, 10)
+				BuildStartPaneOverlays(a, h, p)
+			})
 		})
 	}, winW, winH)
 	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
 	tester.Frame()
 	tester.Frame()
 
@@ -220,10 +225,11 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
+	tester.Frame()
 	if !a.Panels.StartPane.CustomizeMenuOpen {
 		t.Fatal("点击 ⋮ 后自定义分区菜单应展开")
 	}
-	if !PanelConsumesEscape(a, nil) {
+	if !PanelConsumesEscape(a) {
 		t.Fatal("自定义分区菜单展开时 PanelConsumesEscape 应返回 true")
 	}
 	lbl := startpane.LabelsFor("zh-Hans")
@@ -237,4 +243,72 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	if tester.HasText("unslop") {
 		t.Fatal("隐藏「使用过的技能」后对应条目应立即消失")
 	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
+	a := &state.App{
+		CurrentID: "sess-menu",
+		Prefs:     state.Preferences{PanelWidth: 420},
+		Sessions:  []session.Summary{{ID: "sess-menu", Title: "菜单测试"}},
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+			ActivePanelTabID: 1,
+			NextPanelTabID:   1,
+		},
+		RT: &state.Runtime{},
+	}
+	h := &Host{
+		SyncCurrentSessionPanelPersistence: func() {},
+		PopoutPanelTab:                     func(int) {},
+	}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	localeReady := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Show(localeReady, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				BuildPanel(a, h, p, 420, 1, 0, true, false, 10)
+			})
+			BuildPanelAddMenu(a, h, p)
+		})
+	}, 420, 620)
+	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
+	tester.Frame()
+	tester.Frame()
+
+	m := locales.In("zh-Hans")
+	if err := tester.Click(m.PanelAddLabel()); err != nil {
+		t.Fatalf("点击添加面板按钮失败: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if !a.Panels.PanelAddMenuOpen {
+		t.Fatal("点击 + 按钮后 PanelAddMenuOpen 应为 true")
+	}
+	if _, ok := tester.AccessNamed(m.PanelAddMenuLabel()); !ok {
+		t.Fatalf("添加面板菜单浮层应可见，access=%+v", tester.AccessAll())
+	}
+
+	// 验证菜单快捷键尾键 J 直达后台任务面板并自动关闭添加菜单。
+	tester.Key(0, ui.KeyJ)
+	tester.Frame()
+	if a.Panels.PanelAddMenuOpen {
+		t.Fatal("尾键启动面板后添加菜单应自动关闭")
+	}
+	if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelTasks {
+		t.Fatalf("尾键 J 应打开后台任务面板，实际=%+v", cur)
+	}
+
+	// 验证 HandlePanelTabScrollInput 过滤 Ctrl/Shift 滚轮。
+	if HandlePanelTabScrollInput(a, ui.ScrollEvent{DY: 90, Mods: ui.Ctrl}, false) {
+		t.Fatal("Ctrl+滚轮应放行缩放，不应被标签条消费")
+	}
+	if HandlePanelTabScrollInput(a, ui.ScrollEvent{DY: 90, Mods: ui.Shift}, false) {
+		t.Fatal("Shift+滚轮应放行原生横滚，不应重复消费")
+	}
+	assertNoReactiveIssues(t, tester)
 }

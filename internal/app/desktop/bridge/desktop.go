@@ -89,6 +89,7 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
+			a.Signals.Notify(kit.DomainOverlays)
 		})
 		win.Invalidate()
 	})
@@ -99,6 +100,7 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
+			a.Signals.Notify(kit.DomainOverlays)
 		})
 		win.Invalidate()
 	})
@@ -177,6 +179,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				a.Settings.SettingsOpen = false
 				a.Overlays.CmdKOpen = false
 				a.CloseTransientPopovers()
+				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				host.OpenSession(sid)
 				showMain()
 			})
@@ -215,6 +218,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				a.Settings.SettingsOpen = false
 				a.Overlays.CmdKOpen = false
 				a.CloseTransientPopovers()
+				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				host.OpenSession(sessionID)
 				showMain()
 			})
@@ -287,6 +291,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		if b.tray != nil {
 			b.tray.SetMenu(b.BuildTrayMenuFor(m, showMain))
 		}
+		window.Update(func() { a.Signals.Notify(kit.DomainAll) })
 		host.NotifyPopoutWindows()
 	})
 

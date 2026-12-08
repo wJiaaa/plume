@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -159,12 +160,41 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 	}
 }
 
+func assertCleanWorktreeSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
+
 func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
+	uiQ := make(chan func(), 64)
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQ:
+				fn()
+			default:
+				return
+			}
+		}
+	}
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "s-err",
 		RT: state.NewRuntime(state.RuntimeOptions{
-			Dispatch: func(fn func()) { fn() },
+			Dispatch: func(fn func()) {
+				select {
+				case uiQ <- fn:
+				default:
+				}
+			},
 		}),
 	}
 	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
@@ -182,21 +212,24 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		pl.BuildWorktreeComposerBar(c, p, "s-err")
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		pl.BuildWorktreeComposerBar(p, "s-err")
 	}, 640, 480)
+	drainUI()
 	tester.Frame()
 
 	// 点击建树失败琥珀图标按钮应展开轻量 Popover 并展示说明与完整 git 原话。
 	if err := tester.Click(locales.WtFailedTitle()); err != nil {
 		t.Fatalf("应展示建树失败常驻琥珀图标按钮：%v (texts=%v)", err, tester.Texts())
 	}
+	drainUI()
 	tester.Frame()
 	failTexts := strings.Join(tester.Texts(), "\n")
 	if !strings.Contains(failTexts, locales.WtFailedDetail()) || !strings.Contains(failTexts, "invalid reference: broken-branch") {
 		t.Fatalf("失败详情 Popover 应展示说明与完整 git 原话，实际=%v", tester.Texts())
 	}
+	assertCleanWorktreeSignals(t, tester)
 
 	// 验证工作树签（↑↓ 距离标）与菜单状态摘要、禁用原因、冲突区块与底部归档结果。
 	// 占位 s-1 正在探测中，避免异步后台对虚构路径 /tmp/wt-1 覆盖预置 UI 探测快照。
@@ -211,10 +244,11 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 		UnmergedCount: 2,
 		BehindCount:   1,
 	})
-	chipTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		pl.BuildWorktreeComposerBar(c, p, "s-1")
+	chipTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		pl.BuildWorktreeComposerBar(p, "s-1")
 	}, 640, 480)
+	drainUI()
 	chipTester.Frame()
 	chipJoined := strings.Join(chipTester.Texts(), "\n")
 	if !strings.Contains(chipJoined, "plume/session-11112222") || !strings.Contains(chipJoined, "↑2") || !strings.Contains(chipJoined, "↓1") {
@@ -223,6 +257,7 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	if err := chipTester.Click("plume/session-11112222"); err != nil {
 		t.Fatalf("点击工作树签打开菜单失败：%v", err)
 	}
+	drainUI()
 	chipTester.Frame()
 	menuJoined := strings.Join(chipTester.Texts(), "\n")
 	if !strings.Contains(menuJoined, locales.WtStatusCutFrom("main")) || !strings.Contains(menuJoined, locales.WtWhyUncommitted(1)) {
@@ -243,6 +278,8 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 		text:      locales.WtNoteMerged(2, "main"),
 		archive:   true,
 	}
+	pl.notifyMenuUI()
+	drainUI()
 	chipTester.Frame()
 	conflictJoined := strings.Join(chipTester.Texts(), "\n")
 	if !strings.Contains(conflictJoined, locales.WtMenuConflicts("main")) || !strings.Contains(conflictJoined, locales.WtMenuMoreFiles(1)) {
@@ -254,6 +291,7 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	if !strings.Contains(conflictJoined, locales.WtMenuArchive()) {
 		t.Fatalf("合并结果底部应附带「归档这个对话」，实际=%v", chipTester.Texts())
 	}
+	assertCleanWorktreeSignals(t, chipTester)
 
 	// 验证设置页与删除确认浮层（写入 sessions.json 走真实 ListManaged 路径）。
 	managed := []wt.ManagedWorktree{{
@@ -265,16 +303,18 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	pl.settings.initialized = true
 	pl.settings.keepDraft = "15"
 
-	setTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		m := locales.In(c.Locale())
-		pl.BuildSettingsBody(c, p, m)
-		pl.BuildSettingsOverlays(c, p, m)
+	setTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		m := locales.In(ui.Current().Locale())
+		pl.BuildSettingsBody(p, m)
+		pl.BuildSettingsOverlays(p, m)
 	}, 720, 680)
+	drainUI()
 	setTester.Frame()
 	if err := setTester.Click(locales.WtSettingsDeleteConfirmTitle()); err != nil {
 		t.Fatalf("设置页列表应渲染删除按钮：%v (texts=%v)", err, setTester.Texts())
 	}
+	drainUI()
 	setTester.Frame()
 	if !pl.HasSettingsOverlay() {
 		t.Fatal("点击删除按钮后 HasSettingsOverlay 应为 true")
@@ -283,6 +323,7 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	if !strings.Contains(joined, "plume/session-11112222") {
 		t.Fatalf("删除确认弹窗应展示分支名，实际=%s", joined)
 	}
+	assertCleanWorktreeSignals(t, setTester)
 }
 
 func TestPlugin_ConcurrentLifecycleZeroRace(t *testing.T) {
@@ -405,11 +446,27 @@ func TestPlugin_RunAbortSyncBlockedWhileRunning(t *testing.T) {
 }
 
 func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
+	uiQ := make(chan func(), 64)
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQ:
+				fn()
+			default:
+				return
+			}
+		}
+	}
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "s-left",
 		RT: state.NewRuntime(state.RuntimeOptions{
-			Dispatch: func(fn func()) { fn() },
+			Dispatch: func(fn func()) {
+				select {
+				case uiQ <- fn:
+				default:
+				}
+			},
 		}),
 	}
 	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
@@ -429,16 +486,17 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 	leftPane := &state.ChatPane{ID: "primary", SessionID: "s-left"}
 	rightPane := &state.ChatPane{ID: "secondary", SessionID: "s-right"}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Row(c).FillWidth().Gap(20).Children(func() {
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 			a.Overlays.RenderPane = leftPane
-			pl.BuildWorktreeComposerBar(c, p, "s-left")
+			pl.BuildWorktreeComposerBar(p, "s-left")
 			a.Overlays.RenderPane = rightPane
-			pl.BuildWorktreeComposerBar(c, p, "s-right")
+			pl.BuildWorktreeComposerBar(p, "s-right")
 			a.Overlays.RenderPane = nil
 		})
 	}, 800, 320)
+	drainUI()
 	tester.Frame()
 
 	joined := strings.Join(tester.Texts(), "\n")
@@ -455,12 +513,14 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 	if err := tester.Click("plume/left-branch"); err != nil {
 		t.Fatalf("点击左屏分支签失败：%v", err)
 	}
+	drainUI()
 	tester.Frame()
 	openSID := pl.composer.menuSessionID
 	openSlot := pl.composer.menuSlotKey
 	if openSID != "s-left" || openSlot != "primary:s-left" {
 		t.Fatalf("菜单应仅绑定左屏槽位，got sid=%q slot=%q", openSID, openSlot)
 	}
+	assertCleanWorktreeSignals(t, tester)
 }
 
 func TestPlugin_SendDiffCommentsUsesApplyComposerDraft(t *testing.T) {

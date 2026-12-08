@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -45,7 +46,7 @@ type Host struct {
 	AttachFilePaths                    func(paths []string)
 	ChildChat                          *childchat.Host
 	ContinueSession                    func(sessionID string)
-	CopyImageToClipboard               func(svc ui.Services, path string) error
+	CopyImageToClipboard               func(path string) error
 	HasAnyWindowFocused                func() bool
 	HasAnnotateOpen                    func() bool
 	HasPendingApprovalForSession       func(sessionID string) bool
@@ -57,11 +58,11 @@ type Host struct {
 	OnWorkspaceChanged                 func()
 	OpenAnnotateWithCallback           func(srcPath, sessionID string, onAttach func(rawPNG []byte))
 	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
-	OpenFilePreview                    func(c *ui.Context, path string)
+	OpenFilePreview                    func(path string)
 	OpenSession                        func(sessionID string)
 	OpenSessionWindow                  func(sessionID string)
 	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error
-	PlumeEditorTheme                   func(pal theme.Palette, bg ui.Color) *editor.Theme
+	PlumeEditorTheme                   func(pal theme.Palette, bg s.Color) *editor.Theme
 	PumpIdleQueueHead                  func(v *state.SessionView) (string, bool)
 	PushDraftToSessionWindow           func(sessionID, text string)
 	RefreshGitStatusFor                func(cwd string, force bool)
@@ -69,6 +70,7 @@ type Host struct {
 	ReplaceSessionSummary              func(sum session.Summary)
 	RestoreDraft                       func(sessionID string)
 	RestoreSessionPanelState           func(sessionID string)
+	RevealPath                         func(path string)
 	RunWorktreeInit                    func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
 	SendQueueItemNow                   func(v *state.SessionView, itemID string)
@@ -82,7 +84,7 @@ type Host struct {
 	SyncCurrentSessionPanelPersistence func()
 	SyncOpenPanelsWorkspace            func(force bool)
 	SyncSessionModelAndEffortOnSwitch  func()
-	TogglePanelKindShortcut            func(c *ui.Context, kind state.PanelTabKind)
+	TogglePanelKindShortcut            func(kind state.PanelTabKind)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -211,6 +213,7 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			OpenAnnotateWithCallback:      sh.OpenAnnotateWithCallback,
 			OpenFilePreview:               sh.OpenFilePreview,
 			OpenSession:                   sh.OpenSession,
+			RevealPath:                    sh.RevealPath,
 			SendMessageToViewWithDelivery: sendWithDelivery,
 			StopSession:                   sh.StopSession,
 		}),

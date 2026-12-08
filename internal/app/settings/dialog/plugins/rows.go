@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -18,86 +19,74 @@ import (
 
 const maxCapabilityBadges = 4
 
-func buildBuiltinPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
-	entry := ui.Column(c.Key("plugin-item-" + item.ID)).FillWidth()
+func pluginEntryAttrs(p theme.Palette, topDivider bool) []s.Attr {
+	attrs := []s.Attr{s.Width(s.Fill)}
 	if topDivider {
-		entry.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 	}
-	entry.Children(func() {
-		row := ui.Row(c.Key("plugin-row-"+item.ID)).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
-			AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space8)
-		bg := ui.Transparent
-		if row.Hovered() {
-			bg = p.CardHover.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
-		}
-		p.Hover(row.Background(bg))
-
-		row.Children(func() {
-			ui.Row(c).Grow(1).Basis(220).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(theme.Space12).Children(func() {
-				buildPluginLeadingIcon(c, p, item.Icon)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-					buildPluginTitleLine(c, p, m, item)
-					if desc := strings.TrimSpace(item.Desc); desc != "" {
-						ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
-					}
-					if reason := strings.TrimSpace(item.Reason); reason != "" {
-						ui.Text(c, reason).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
-					}
-				})
-			})
-
-			ui.Row(c.Key("plugin-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space8).Shrink(0).Children(func() {
-				if item.HasSettings && host.BuildSettingsBody != nil {
-					buildPluginConfigButton(c, p, m, st, host, item)
-				}
-				if item.CanDisable {
-					buildPluginToggleSwitch(c, p, m, st, host, item)
-				} else {
-					display.Badge(c, p, display.BadgeSpec{
-						Text: m.SettingsPluginsAlwaysOn(),
-						Tone: display.BadgeNeutral,
-					})
-				}
-			})
-		})
-	})
+	return attrs
 }
 
-func buildExternalPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
-	entry := ui.Column(c.Key("plugin-ext-item-" + item.ID)).FillWidth()
-	if topDivider {
-		entry.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+func pluginRowAttrs(p theme.Palette) []s.Attr {
+	hoverBg := p.CardHover.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
+	return []s.Attr{
+		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
+		s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(hoverBg)),
+		theme.HoverAttr(p.Animating),
 	}
-	entry.Children(func() {
-		row := ui.Row(c.Key("plugin-ext-row-"+item.ID)).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
-			AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space8)
-		bg := ui.Transparent
-		if row.Hovered() {
-			bg = p.CardHover.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
-		}
-		p.Hover(row.Background(bg))
+}
 
-		row.Children(func() {
-			ui.Row(c).Grow(1).Basis(220).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Start).Gap(theme.Space12).Children(func() {
-				buildPluginLeadingIcon(c, p, item.Icon)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-					buildPluginTitleLine(c, p, m, item)
+func buildBuiltinPluginRow(p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+	buildPluginItemShell(p, m, st, host, item, topDivider, "plugin-", s.Center, func() {
+		if reason := strings.TrimSpace(item.Reason); reason != "" {
+			ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
+		}
+	}, true)
+}
+
+func buildExternalPluginRow(p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+	buildPluginItemShell(p, m, st, host, item, topDivider, "plugin-ext-", s.Start, func() {
+		buildCapabilityBadges(p, item.ID, item.Capabilities, maxCapabilityBadges)
+		buildExternalDiagnosticLine(p, m, item)
+	}, false)
+}
+
+func buildPluginItemShell(
+	p theme.Palette, m locales.Messages, st *State, host Host,
+	item stateplugins.PluginOverview, topDivider bool,
+	keyPrefix string, infoAlign s.Alignment, extraDetails func(), showAlwaysOn bool,
+) {
+	hasSettings := item.HasSettings && host.BuildSettingsBody != nil
+
+	ui.Column().Key(keyPrefix + "item-" + item.ID).Style(pluginEntryAttrs(p, topDivider)...).Children(func() {
+		ui.Row().Key(keyPrefix + "row-" + item.ID).Style(pluginRowAttrs(p)...).Children(func() {
+			ui.Row().Style(s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(infoAlign), s.Gap(theme.Space12)).Children(func() {
+				buildPluginLeadingIcon(p, item.Icon)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+					buildPluginTitleLine(p, m, item)
 					if desc := strings.TrimSpace(item.Desc); desc != "" {
-						ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+						ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 					}
-					buildCapabilityBadges(c, p, item.ID, item.Capabilities, maxCapabilityBadges)
-					buildExternalDiagnosticLine(c, p, m, item)
+					if extraDetails != nil {
+						extraDetails()
+					}
 				})
 			})
 
-			hasSettings := item.HasSettings && host.BuildSettingsBody != nil
-			if hasSettings || item.CanDisable {
-				ui.Row(c.Key("plugin-ext-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space8).Shrink(0).Children(func() {
+			if hasSettings || item.CanDisable || showAlwaysOn {
+				ui.Row().Key(keyPrefix+"acts-"+item.ID).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 					if hasSettings {
-						buildPluginConfigButton(c, p, m, st, host, item)
+						buildPluginConfigButton(p, m, st, host, item)
 					}
 					if item.CanDisable {
-						buildPluginToggleSwitch(c, p, m, st, host, item)
+						buildPluginToggleSwitch(p, m, st, host, item)
+					} else if showAlwaysOn {
+						display.Badge(p, display.BadgeSpec{
+							Text: m.SettingsPluginsAlwaysOn(),
+							Tone: display.BadgeNeutral,
+						})
 					}
 				})
 			}
@@ -105,9 +94,9 @@ func buildExternalPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, 
 	})
 }
 
-func buildPluginConfigButton(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
+func buildPluginConfigButton(p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
 	id := item.ID
-	action.Button(c, p, action.ButtonSpec{
+	action.Button(p, action.ButtonSpec{
 		Key:          "plugin-cfg-" + id,
 		Label:        m.SettingsPluginsConfigure(),
 		TrailingIcon: icons.Chevron,
@@ -122,59 +111,68 @@ func buildPluginConfigButton(c *ui.Context, p theme.Palette, m locales.Messages,
 	})
 }
 
-func buildPluginToggleSwitch(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
+func buildPluginToggleSwitch(p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
 	id := item.ID
-	form.Switch(c, p, "plugin-toggle-"+id, m.SettingsPluginsToggleLabel(item.Name), item.Status == stateplugins.StatusEnabled, host.Reduced, func(on bool) {
-		st.Error = ""
+	checked := ui.NewSignal(item.Status == stateplugins.StatusEnabled)
+	reduced := host.Reduced || p.Reduced
+	form.Switch(p, "plugin-toggle-"+id, m.SettingsPluginsToggleLabel(item.Name), checked, reduced, func(on bool) {
+		st.setError("")
 		if host.SetEnabled == nil {
+			checked.Set(!on)
 			return
 		}
 		if err := host.SetEnabled(id, on); err != nil {
-			st.Error = m.SettingsPluginsToggleFailed(err.Error())
+			checked.Set(!on)
+			st.setError(m.SettingsPluginsToggleFailed(err.Error()))
+			return
 		}
+		st.notifyPage()
 	})
 }
 
-func buildPluginLeadingIcon(c *ui.Context, p theme.Palette, icon *ui.SVG) {
+func buildPluginLeadingIcon(p theme.Palette, icon *ui.SVG) {
 	if icon == nil {
 		icon = icons.Box
 	}
-	ui.Box(c).Size(30, 30).Radius(p.RBtn).Background(p.Elevated).Border(1, p.LineSoft).
-		Center().Shrink(0).Children(func() {
-		ui.Icon(c, icon).Size(15, 15).TextColor(p.InkMuted)
+	ui.Box().Style(
+		s.Width(30), s.Height(30), s.Radius(p.RBtn), s.Background(p.Elevated),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(p.InkMuted))
 	})
 }
 
-func buildPluginTitleLine(c *ui.Context, p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
-		ui.Text(c, item.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+func buildPluginTitleLine(p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+		ui.Text(item.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
 			}
-			ui.Text(c, ver).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkFaint)
+			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
 		}
 		statusLabel, statusTone := pluginStatusBadge(item.Status, m)
-		display.Badge(c, p, display.BadgeSpec{Text: statusLabel, Tone: statusTone, Dot: true})
+		display.Badge(p, display.BadgeSpec{Text: statusLabel, Tone: statusTone, Dot: true})
 		if item.Source == stateplugins.SourceBuiltin {
 			if cat := pluginCategoryLabel(item.Category, m); cat != "" {
-				display.Badge(c, p, display.BadgeSpec{Text: cat, Tone: display.BadgeNeutral})
+				display.Badge(p, display.BadgeSpec{Text: cat, Tone: display.BadgeNeutral})
 			}
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
-				display.Badge(c, p, display.BadgeSpec{Key: "plugin-runtime-" + item.ID, Text: rtLabel, Tone: display.BadgeNeutral})
+				display.Badge(p, display.BadgeSpec{Key: "plugin-runtime-" + item.ID, Text: rtLabel, Tone: display.BadgeNeutral})
 			}
 			if originLabel := externalOriginLabel(item.Origin); originLabel != "" {
-				display.Badge(c, p, display.BadgeSpec{Key: "plugin-origin-" + item.ID, Text: originLabel, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(p, display.BadgeSpec{Key: "plugin-origin-" + item.ID, Text: originLabel, Tone: display.BadgeNeutral, Outlined: true})
 			}
 		}
 		if item.ToolCount > 0 {
-			display.Badge(c, p, display.BadgeSpec{Text: m.SettingsPluginsToolCount(item.ToolCount), Tone: display.BadgeNeutral})
+			display.Badge(p, display.BadgeSpec{Text: m.SettingsPluginsToolCount(item.ToolCount), Tone: display.BadgeNeutral})
 		}
 	})
 }
 
-func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps []string, maxCount int) {
+func buildCapabilityBadges(p theme.Palette, pluginID string, caps []string, maxCount int) {
 	valid := make([]string, 0, len(caps))
 	for _, raw := range caps {
 		if capName := strings.TrimSpace(raw); capName != "" {
@@ -190,9 +188,9 @@ func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps
 		shown = valid[:maxCount]
 		extra = len(valid) - maxCount
 	}
-	ui.Row(c.Key("plugin-caps-" + pluginID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Wrap().Children(func() {
+	ui.Row().Key("plugin-caps-"+pluginID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4), s.Wrap(true)).Children(func() {
 		for idx, capName := range shown {
-			display.Badge(c, p, display.BadgeSpec{
+			display.Badge(p, display.BadgeSpec{
 				Key:      "plugin-cap-" + pluginID + "-" + strconv.Itoa(idx),
 				Text:     capName,
 				Tone:     display.BadgeNeutral,
@@ -201,7 +199,7 @@ func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps
 			})
 		}
 		if extra > 0 {
-			display.Badge(c, p, display.BadgeSpec{
+			display.Badge(p, display.BadgeSpec{
 				Key:      "plugin-cap-more-" + pluginID,
 				Text:     "+" + strconv.Itoa(extra),
 				Tone:     display.BadgeNeutral,
@@ -211,7 +209,7 @@ func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps
 	})
 }
 
-func buildExternalDiagnosticLine(c *ui.Context, p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
+func buildExternalDiagnosticLine(p theme.Palette, m locales.Messages, item stateplugins.PluginOverview) {
 	reason := strings.TrimSpace(item.Reason)
 	if reason == "" && !item.LocalTrustPending {
 		return
@@ -220,16 +218,16 @@ func buildExternalDiagnosticLine(c *ui.Context, p theme.Palette, m locales.Messa
 	if code == "" && explanation == "" {
 		return
 	}
-	ui.Row(c.Key("plugin-diag-" + item.ID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
+	ui.Row().Key("plugin-diag-"+item.ID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 		if code != "" {
-			display.Badge(c, p, display.BadgeSpec{
+			display.Badge(p, display.BadgeSpec{
 				Key:  "plugin-reason-code-" + item.ID,
 				Text: code,
 				Tone: externalDiagnosticTone(item, code),
 			})
 		}
 		if explanation != "" {
-			ui.Text(c, explanation).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
+			ui.Text(explanation).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
 		}
 	})
 }

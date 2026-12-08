@@ -10,17 +10,32 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/prefs"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tt.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
 
 type stubSessionToolbarPlugin struct {
 	clickedSID string
@@ -36,10 +51,12 @@ func (p *stubSessionToolbarPlugin) Manifest() stateplugins.BuiltinManifest {
 }
 func (p *stubSessionToolbarPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (p *stubSessionToolbarPlugin) Deactivate(context.Context) error        { return nil }
-func (p *stubSessionToolbarPlugin) BuildSessionToolbar(c *ui.Context, pal theme.Palette, _ locales.Messages, sessionID string) {
-	btn := ui.ButtonBase(c.Key("stub-toolbar-"+sessionID)).Size(26, 26).Center().Label("插件工具按钮")
+func (p *stubSessionToolbarPlugin) BuildSessionToolbar(pal theme.Palette, _ locales.Messages, sessionID string) {
+	btn := ui.ButtonBase().Key("stub-toolbar-"+sessionID).Style(
+		s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center),
+	).Label("插件工具按钮")
 	btn.Children(func() {
-		ui.Icon(c, icons.Sparkles).Size(13, 13).TextColor(pal.Ink)
+		ui.Icon(icons.Sparkles).Style(s.Width(13), s.Height(13), s.TextColor(pal.Ink))
 	})
 	btn.OnClick(func() { p.clickedSID = sessionID })
 }
@@ -131,27 +148,23 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 		RT: &state.Runtime{Plugins: reg},
 	}
 	h := &Host{
-		ResolvedDarkTarget:  func(*ui.Context) bool { return darkTarget },
-		EffectiveDarkTarget: func(*ui.Context) bool { return darkTarget },
+		ResolvedDarkTarget:  func() bool { return darkTarget },
+		EffectiveDarkTarget: func() bool { return darkTarget },
 		ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
 		SessionTitleByID:    func(string) string { return "独立窗会话" },
 	}
 
 	sw := &state.SessionPopoutWindow{SessionID: "s-pop"}
 	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"s-pop": sw}
-	var lightPal, darkPal theme.Palette
-	var lightFont, darkFont string
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal, font := (&view{App: a, host: h}).resolvedWindowPaletteAndFont(c)
-		if !darkTarget {
-			lightPal, lightFont = pal, font
-		} else {
-			darkPal, darkFont = pal, font
-		}
-		BuildSessionWindowView(a, h, c, sw)
+	v := &view{App: a, host: h}
+	lightPal, lightFont := v.resolvedWindowPaletteAndFont()
+
+	tester := ui.NewTester(func() {
+		BuildSessionWindowView(a, h, sw)
 	}, 780, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	// 1. 独立会话窗口标题栏渲染插件会话工具栏扩展按钮与环境卡片开关。
 	if _, ok := tester.Find("插件工具按钮"); !ok {
@@ -169,11 +182,14 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 
 	// 2. 切换深色模式验证浅/深独立外观访问器（强调色、UI 字体、对比度）均独立生效。
 	darkTarget = true
+	a.Signals.Notify(kit.DomainTheme)
 	tester.Frame()
+	assertReactiveClean(t, tester)
+	darkPal, darkFont := v.resolvedWindowPaletteAndFont()
 	if lightFont != "SF Pro Text" || darkFont != "JetBrains Sans" {
 		t.Fatalf("独立会话窗应分别消费浅/深独立 UI 字体栈：light=%q dark=%q", lightFont, darkFont)
 	}
-	if lightPal.Accent != ui.Hex("#1F9D6B") || darkPal.Accent != ui.Hex("#3ECF8E") {
+	if lightPal.Accent != s.Hex("#1F9D6B") || darkPal.Accent != s.Hex("#3ECF8E") {
 		t.Fatalf("独立会话窗应分别消费浅/深独立强调色：light=%v dark=%v", lightPal.Accent, darkPal.Accent)
 	}
 }
@@ -214,25 +230,27 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "README.md" },
 		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
 		CleanupPanelTab:      func(*state.PanelTab) {},
-		BuildSinglePanelTabContent: func(c *ui.Context, _ *state.PanelTab, _ theme.Palette, _ float32) {
-			btn := ui.ButtonBase(c.Key("preview-md-img")).Size(80, 40).Label("预览图")
+		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ theme.Palette, _ float32) {
+			btn := ui.ButtonBase().Key("preview-md-img").Style(s.Width(80), s.Height(40)).Label("预览图")
 			btn.OnClick(func() {
-				overlays.OpenSingleMarkdownImageLightbox(a, c, docDir, imgPath, "预览图")
+				overlays.OpenSingleMarkdownImageLightbox(a, docDir, imgPath, "预览图")
 			})
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildPanelWindowView(a, h, c, pw)
+	tester := ui.NewTester(func() {
+		BuildPanelWindowView(a, h, pw)
 	}, 720, 560)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	// 1. 在独立面板窗内点击预览图：灯箱必须归属该面板窗的 popout:panel:7，且主窗 IsPopoutPaneID 为 true 避免落到主窗。
 	if err := tester.Click("预览图"); err != nil {
 		t.Fatalf("点击独立面板窗内图片失败：%v", err)
 	}
 	tester.Frame()
+	assertReactiveClean(t, tester)
 	if a.Overlays.Lightbox == nil {
 		t.Fatal("独立面板窗点击图片应打开灯箱")
 	}

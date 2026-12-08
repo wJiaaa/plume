@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -127,27 +128,31 @@ func TestPRVisualRenderParity(t *testing.T) {
 	p.Service().RefreshAll(context.Background())
 
 	msg := locales.In("zh-Hans")
-	darkMode := false
-	showSidebar := true
-	winW, winH := 1200, 780
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(darkMode, theme.AccentBlue, 0.5)
-		c.Root().Background(pal.WindowBg)
-		ui.Row(c).Fill().Children(func() {
-			sideW := float32(0)
-			if showSidebar {
-				sideW = 248
-				ui.Column(c).Width(sideW).Shrink(0).FillHeight().Background(pal.WindowBg).Children(func() {
-					p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
-						PageID: domain.RailPageID, Width: sideW, StickyBg: pal.WindowBg,
+	type viewCfg struct {
+		dark, showSidebar bool
+		w, h              float32
+	}
+	cfgSig := ui.NewSignal(viewCfg{dark: false, showSidebar: true, w: 1200, h: 780})
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(cfgSig.Get, func(cfg viewCfg) {
+			pal := theme.Compute(cfg.dark, theme.AccentBlue, 0.5)
+			ui.Current().Root().Style(s.Background(pal.WindowBg))
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				sideW := float32(0)
+				if cfg.showSidebar {
+					sideW = 248
+					ui.Column().Style(s.Width(sideW), s.NoShrink(true), s.Height(s.Fill), s.Background(pal.WindowBg)).Children(func() {
+						p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
+							PageID: domain.RailPageID, Width: sideW, StickyBg: pal.WindowBg,
+						})
 					})
+				}
+				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+					p.BuildRailPage(pal, msg, domain.RailPageID, cfg.w-sideW, cfg.h)
 				})
-			}
-			ui.Box(c).Grow(1).MinWidth(0).FillHeight().Background(pal.Shell).Children(func() {
-				p.BuildRailPage(c, pal, msg, domain.RailPageID, float32(winW)-sideW, float32(winH))
 			})
 		})
-	}, winW, winH)
+	}, 1200, 780)
 
 	stepFrames := func(n int) {
 		for range n {
@@ -171,7 +176,7 @@ func TestPRVisualRenderParity(t *testing.T) {
 	}
 
 	// 2. 深色宽屏摘要
-	darkMode = true
+	cfgSig.Set(viewCfg{dark: true, showSidebar: true, w: 1200, h: 780})
 	tester.SetDark(true)
 	stepFrames(6)
 	darkImg := tester.Image()
@@ -181,13 +186,15 @@ func TestPRVisualRenderParity(t *testing.T) {
 	}
 
 	// 3. 浅色展开活动区（并展开首条评论查看 Markdown 渲染）
-	darkMode = false
+	cfgSig.Set(viewCfg{dark: false, showSidebar: true, w: 1200, h: 780})
 	tester.SetDark(false)
+	stepFrames(2)
 	if err := tester.Click(msg.PrSectionActivity()); err != nil {
 		t.Fatalf("click activity failed: %v", err)
 	}
 	stepFrames(20)
 	p.activityItemExp["c-1"] = true
+	p.bumpPage()
 	stepFrames(16)
 	maybeWritePRShot(t, "03-light-activity-open", tester.Image())
 	if !tester.HasText("b3201ea") || !tester.HasText("nanxun_app_secret_cipher") {
@@ -206,12 +213,13 @@ func TestPRVisualRenderParity(t *testing.T) {
 
 	// 5. 窄屏主舞台模式（520px，隐藏常驻侧栏由宿主抽屉承载列表）
 	p.detailTab = "summary"
-	showSidebar = false
-	winW, winH = 520, 760
-	tester.SetSize(winW, winH)
+	cfgSig.Set(viewCfg{dark: false, showSidebar: false, w: 520, h: 760})
+	tester.Resize(520, 760)
+	p.bumpPage()
 	stepFrames(8)
 	maybeWritePRShot(t, "05-narrow-detail", tester.Image())
 	if !tester.HasText("feat(commerce):提供修改商城会员积分接口-南讯") || tester.HasText(msg.PrSearchPlaceholder()) {
 		t.Fatalf("窄屏主舞台应全宽展示 PR 详情且不自绘二级列表栏，texts=%q", tester.Texts())
 	}
+	assertCleanPRSignals(t, tester)
 }

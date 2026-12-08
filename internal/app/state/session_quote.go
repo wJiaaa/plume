@@ -27,7 +27,8 @@ func (vp *TranscriptViewport) RecordUnreadIfAway() {
 	if vp == nil {
 		return
 	}
-	if vp.Window.HasLater(vp.WindowTotalTurns) || (!vp.ListState.AtEnd() && vp.ScrollState.MaxY-vp.ScrollState.Y > 8) {
+	atEnd := vp.ListEl != nil && vp.ListEl.AtEnd()
+	if vp.Window.HasLater(vp.WindowTotalTurns) || (!atEnd && kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 8) {
 		vp.UnreadWhileAway++
 	}
 }
@@ -42,13 +43,11 @@ func (vp *TranscriptViewport) ResetToLatest() {
 		vp.Window.End = 0
 		vp.Window.Size = 0
 	}
-	vp.PendingJumpMsgID = 0
-	vp.PendingAnchorKey = ""
-	vp.Returning = false
-	vp.UnreadWhileAway = 0
-	vp.Slack = 0
-	vp.HoldUntil = time.Time{}
-	vp.ListState.ScrollToEnd()
+	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", true
+	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.HoldUntil = false, 0, 0, time.Time{}
+	if vp.ListEl != nil {
+		vp.ListEl.ScrollToEnd()
+	}
 }
 
 // HoldTranscript 在读者点开、收起转录里的一段时调用：接下来 TranscriptHoldDuration 内暂停贴底跟随，
@@ -57,14 +56,34 @@ func (vp *TranscriptViewport) HoldTranscript(now time.Time, shrinking float32) {
 	if vp == nil {
 		return
 	}
-	vp.ListState.HoldPlace()
+	if vp.ListEl != nil {
+		vp.ListEl.HoldPlace()
+	}
 	vp.HoldUntil = now.Add(TranscriptHoldDuration)
-	if shrinking <= 0 || vp.ScrollState.Y <= 0.5 {
+	if shrinking <= 0 || kit.ScrollY(vp.ScrollState) <= 0.5 {
 		return
 	}
 	vp.Slack += shrinking
 	if viewH := vp.SelQuote.ListRect.H; viewH > 0 && vp.Slack > viewH {
 		vp.Slack = viewH
+	}
+}
+
+// EnsureStream 惰性初始化并返回本消息的流式热路径信号组。
+func (m *ChatMessage) EnsureStream() *kit.StreamSignals {
+	if m == nil {
+		return nil
+	}
+	if m.Stream == nil {
+		m.Stream = kit.NewStreamSignals(m.Text, m.Thinking, m.Done)
+	}
+	return m.Stream
+}
+
+// SyncStream 将消息当前文本、思考与完成态推送到已挂载的流式信号（无挂载时零分配无开销）。
+func (m *ChatMessage) SyncStream(bumpProgress bool) {
+	if m != nil && m.Stream != nil {
+		m.Stream.Sync(m.Text, m.Thinking, m.Done, bumpProgress)
 	}
 }
 
@@ -226,69 +245,61 @@ func (m *ChatMessage) SettledReplyDocFor(src string) *markdown.PreparedDocument 
 // selectionQuoteSnapshot 用于在根观察器先收起、浮条自身观察器紧接着命中时同步恢复锚点，
 // 避免浮条首次渲染当帧 Bounds 尚未提交时被误判为点击外部。
 type SelectionQuoteSnapshot struct {
-	HasAnchor     bool
-	AnchorLocalX  float32
-	AnchorTopDocY float32
-	AnchorSpanH   float32
-	ReadyAt       time.Time
-	Dismissed     bool
+	HasAnchor, Dismissed                     bool
+	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
+	ReadyAt                                  time.Time
 }
 
-// selectionQuoteState 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐生命周期。
-// MyGo v0.10.0 的 SelectedTexts 仅提供文本范围不含屏幕矩形，因此用指针起止点加滚动内容坐标
-// 锚定选区位置，并通过 Overlay + AttachTo 在顶边空间不足时自动翻到选区下方。
+// SelectionQuoteState 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐生命周期。
 type SelectionQuoteState struct {
-	ListRect        ui.Rect
-	CardWidth       float32
-	ClickingCard    bool
-	PrevSnapshot    SelectionQuoteSnapshot
-	Pressing        bool
-	Clicks          int
-	DownMods        ui.Modifiers
-	DownLocalX      float32
-	DownDocY        float32
-	HasAnchor       bool
-	AnchorLocalX    float32
-	AnchorTopDocY   float32
-	AnchorSpanH     float32
-	ReadyAt         time.Time
-	Dismissed       bool
-	KeyboardPending bool
-	LastQuote       string
+	ListRect                                 ui.Rect
+	CardWidth                                float32
+	ClickingCard, Pressing, HasAnchor        bool
+	Dismissed, KeyboardPending               bool
+	PrevSnapshot                             SelectionQuoteSnapshot
+	Clicks                                   int
+	DownMods                                 ui.Modifiers
+	DownLocalX, DownDocY                     float32
+	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
+	ReadyAt                                  time.Time
+	LastQuote                                string
+	Tick                                     *ui.Signal[uint64]
+}
+
+// EnsureTick 惰性返回局部划词状态变化信号，避免每次鼠标按下/松手轰炸全局 DomainOverlays。
+func (s *SelectionQuoteState) EnsureTick() *ui.Signal[uint64] {
+	if s.Tick == nil {
+		s.Tick = ui.NewSignal[uint64](0)
+	}
+	return s.Tick
+}
+
+// Bump 递增局部划词状态版本号，仅通知本会话划词浮条。
+func (s *SelectionQuoteState) Bump() {
+	if s != nil && s.Tick != nil {
+		s.Tick.Set(s.Tick.Peek() + 1)
+	}
 }
 
 func (s *SelectionQuoteState) Dismiss() {
-	s.Pressing = false
-	s.ClickingCard = false
-	s.HasAnchor = false
-	s.KeyboardPending = false
+	s.Pressing, s.ClickingCard, s.HasAnchor, s.KeyboardPending, s.Dismissed = false, false, false, false, true
 	s.ReadyAt = time.Time{}
-	s.Dismissed = true
 }
 
 func (s *SelectionQuoteState) Reset() {
 	s.Dismiss()
-	s.Dismissed = false
-	s.LastQuote = ""
+	s.Dismissed, s.LastQuote = false, ""
 }
 
-func (s *SelectionQuoteState) ObserveRootInput(ev ui.InputEvent, scrollY, lineH float32) {
+func (s *SelectionQuoteState) ObserveRootInput(ev ui.InputEvent, now time.Time, scrollY, lineH float32) {
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		s.PrevSnapshot = SelectionQuoteSnapshot{
-			HasAnchor:     s.HasAnchor,
-			AnchorLocalX:  s.AnchorLocalX,
-			AnchorTopDocY: s.AnchorTopDocY,
-			AnchorSpanH:   s.AnchorSpanH,
-			ReadyAt:       s.ReadyAt,
-			Dismissed:     s.Dismissed,
+			HasAnchor: s.HasAnchor, AnchorLocalX: s.AnchorLocalX, AnchorTopDocY: s.AnchorTopDocY,
+			AnchorSpanH: s.AnchorSpanH, ReadyAt: s.ReadyAt, Dismissed: s.Dismissed,
 		}
-		s.ClickingCard = false
-		s.Pressing = false
-		s.HasAnchor = false
-		s.KeyboardPending = false
-		s.ReadyAt = time.Time{}
-		s.Dismissed = true
+		s.ClickingCard, s.Pressing, s.HasAnchor, s.KeyboardPending = false, false, false, false
+		s.ReadyAt, s.Dismissed = time.Time{}, true
 	case ui.InputPointerUp:
 		if s.ClickingCard {
 			s.ClickingCard = false
@@ -329,7 +340,7 @@ func (s *SelectionQuoteState) ObserveRootInput(ev ui.InputEvent, scrollY, lineH 
 		s.HasAnchor = true
 		s.Dismissed = false
 		if s.Clicks == 2 && !dragged {
-			s.ReadyAt = ev.Time.Add(SelectionDoubleClickWait)
+			s.ReadyAt = now.Add(SelectionDoubleClickWait)
 		} else {
 			s.ReadyAt = time.Time{}
 		}
@@ -340,15 +351,8 @@ func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button == 0 && !s.ClickingCard {
-			s.Pressing = true
-			s.Dismissed = false
-			s.KeyboardPending = false
-			s.Clicks = ev.Clicks
-			s.DownMods = ev.Mods
-			s.DownLocalX = ev.X
-			s.DownDocY = ev.Y + scrollY
-			s.HasAnchor = false
-			s.ReadyAt = time.Time{}
+			s.Pressing, s.Dismissed, s.KeyboardPending, s.HasAnchor = true, false, false, false
+			s.Clicks, s.DownMods, s.DownLocalX, s.DownDocY, s.ReadyAt = ev.Clicks, ev.Mods, ev.X, ev.Y+scrollY, time.Time{}
 		}
 	case ui.InputKeyDown:
 		if ev.Mods&ui.Shift != 0 || (ev.Mods == ui.Cmd && ev.Key == ui.KeyA) {
@@ -363,13 +367,8 @@ func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32
 
 func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-		s.HasAnchor = s.PrevSnapshot.HasAnchor
-		s.AnchorLocalX = s.PrevSnapshot.AnchorLocalX
-		s.AnchorTopDocY = s.PrevSnapshot.AnchorTopDocY
-		s.AnchorSpanH = s.PrevSnapshot.AnchorSpanH
-		s.ReadyAt = s.PrevSnapshot.ReadyAt
-		s.Dismissed = s.PrevSnapshot.Dismissed
-		s.ClickingCard = true
+		s.HasAnchor, s.AnchorLocalX, s.AnchorTopDocY, s.AnchorSpanH = s.PrevSnapshot.HasAnchor, s.PrevSnapshot.AnchorLocalX, s.PrevSnapshot.AnchorTopDocY, s.PrevSnapshot.AnchorSpanH
+		s.ReadyAt, s.Dismissed, s.ClickingCard = s.PrevSnapshot.ReadyAt, s.PrevSnapshot.Dismissed, true
 	}
 }
 

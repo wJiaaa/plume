@@ -14,6 +14,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -190,6 +191,7 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		Status:   "running",
 	})
 	deskwin.NotifyPopoutWindows(d.App)
+	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 	var parentCtx context.Context
 	var store *session.Store
 	if d.App.RT != nil {
@@ -285,6 +287,7 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 		emitCompactToast(d, ui.Toast{Title: locales.CompactNothingToCompact()})
 	}
 	deskwin.NotifyPopoutWindows(d.App)
+	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 }
 
 // ShouldScheduleIdleCompaction 判断指定窗口与已用 token 是否达到空闲热缓存预压水位（≥75% 有效输入）。
@@ -346,6 +349,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 				d.View.ContextEstimate = &cp
 			}
 			deskwin.NotifyPopoutWindows(d.App)
+			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 		}
 		if d.Update == nil {
 			defer release()

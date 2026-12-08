@@ -7,13 +7,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -28,6 +31,7 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 	if q == "" {
 		st.Searching = false
 		st.SearchHits = nil
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	roots := a.allowedFilesRoots(st)
@@ -37,14 +41,22 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 	if len(roots) == 0 {
 		st.Searching = false
 		st.SearchHits = nil
+		a.Signals.Notify(kit.DomainPanel)
+		return
+	}
+	if a.RT == nil {
+		st.Searching = false
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	update := a.RT.DispatchFn()
 	if update == nil {
 		st.Searching = false
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	st.Searching = true
+	a.Signals.Notify(kit.DomainPanel)
 	ctx, cancel := context.WithCancel(context.Background())
 	st.SearchCancel = cancel
 	// 80ms 防抖 + context 取消旧搜索，大仓库快速打字不堆积并发全量 WalkDir。
@@ -106,6 +118,7 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 			}
 			st.Searching = false
 			st.SearchHits = hits
+			a.Signals.Notify(kit.DomainPanel)
 			if a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -113,7 +126,7 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 	})
 }
 
-func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelState) {
+func (a *view) createNewFileInFilesPanel(st *state.FilesPanelState) {
 	if st == nil || (st.RootPath == "" && st.CreateBaseDir == "") {
 		return
 	}
@@ -121,6 +134,7 @@ func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelStat
 	if rel == "" {
 		st.CreatingFile = false
 		st.CreatingDir = false
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	baseDir := st.CreateBaseDir
@@ -165,7 +179,10 @@ func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelStat
 		st.CreatingDir = false
 		st.CreateBaseDir = ""
 		st.NewFileDraft = ""
-		a.host.OpenFilePreview(c, cleanTarget)
+		a.Signals.Notify(kit.DomainPanel)
+		if a.host.OpenFilePreview != nil {
+			a.host.OpenFilePreview(cleanTarget)
+		}
 		return
 	}
 	if err := os.WriteFile(cleanTarget, nil, 0o644); err != nil {
@@ -178,7 +195,9 @@ func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelStat
 	st.NewFileDraft = ""
 	st.SelectedPath = cleanTarget
 	a.refreshFilesPanel(st)
-	a.host.OpenFilePreview(c, cleanTarget)
+	if a.host.OpenFilePreview != nil {
+		a.host.OpenFilePreview(cleanTarget)
+	}
 }
 
 func (a *view) selectedFilesBaseDir(st *state.FilesPanelState) string {
@@ -210,57 +229,91 @@ func findFileTreeNode(nodes []*state.FileTreeNode, path string) *state.FileTreeN
 	return nil
 }
 
-func (a *view) buildFilesSearchResults(c *ui.Context, tab *state.PanelTab, st *state.FilesPanelState, p theme.Palette) {
-	m := locales.In(c.Locale())
-	if st.Searching {
-		ui.Box(c.Key(fmt.Sprintf("files-searching-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Children(func() {
-			ui.Text(c, m.FilesSearching()).FontSize(12.5).TextColor(p.InkFaint).Padding(12, 8)
-		})
-		return
-	}
-	if len(st.SearchHits) == 0 {
-		ui.Box(c.Key(fmt.Sprintf("files-nomatch-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Children(func() {
-			ui.Text(c, m.FilesNoMatch()).FontSize(12.5).TextColor(p.InkFaint).Padding(12, 8)
-		})
-		return
-	}
-	hits := st.SearchHits
-	st.SearchListState.Key = func(i int) any {
-		if i >= 0 && i < len(hits) {
-			return hits[i].Path
+type searchViewMode uint8
+
+const (
+	searchModeSearching searchViewMode = iota
+	searchModeEmpty
+	searchModeHits
+)
+
+func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
+	modeFn := func() searchViewMode {
+		_ = panelRev.Get()
+		if st.Searching {
+			return searchModeSearching
 		}
-		return i
+		if len(st.SearchHits) == 0 {
+			return searchModeEmpty
+		}
+		return searchModeHits
 	}
-	searchWrap := ui.Box(c.Key(fmt.Sprintf("files-search-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Clip()
-	searchWrap.Children(func() {
-		listEl := ui.List(c.Key(fmt.Sprintf("files-search-list-%d", tab.Id)), &st.SearchListState, len(hits), func(i int) {
-			hit := hits[i]
-			row := ui.ButtonBase(c.Key(fmt.Sprintf("fhit-%d-%s", tab.Id, hit.Path))).FillWidth().Height(28).
-				Padding(0, 8).Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.Rel)
-			bg := ui.Transparent
-			if st.SelectedPath == hit.Path {
-				bg = p.CardHover
-			} else if row.Hovered() {
-				bg = p.CardHover.Alpha(0.7)
-			}
-			p.Hover(row.Background(bg)).Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					look := icons.FileLookFor(hit.Rel, false, false)
-					ui.Icon(c, look.Icon).Size(13, 13).TextColor(look.Color(p.DarkMix)).Shrink(0)
-					ui.Text(c, hit.Rel).FontSize(12.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+
+	ui.DynamicOn(modeFn, func(mode searchViewMode) {
+		switch mode {
+		case searchModeSearching:
+			ui.Box().Key(fmt.Sprintf("files-searching-%d", tab.Id)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
+			).Children(func() {
+				ui.Text(m.FilesSearching()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint), s.Padding(12, 8))
+			})
+		case searchModeEmpty:
+			ui.Box().Key(fmt.Sprintf("files-nomatch-%d", tab.Id)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
+			).Children(func() {
+				ui.Text(m.FilesNoMatch()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint), s.Padding(12, 8))
+			})
+		case searchModeHits:
+			hitsMemo := ui.NewMemoFunc(func() []state.FileSearchHit {
+				_ = panelRev.Get()
+				return st.SearchHits
+			}, slices.Equal)
+			scrollSt := kit.EnsureScroll(&st.SearchScroll)
+			searchWrap := ui.Box().Key(fmt.Sprintf("files-search-wrap-%d", tab.Id)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
+			)
+			searchWrap.Children(func() {
+				listEl := ui.List(hitsMemo, func(hit state.FileSearchHit) string { return hit.Path }, func(hit state.FileSearchHit, _ ui.ListRow) {
+					row := ui.ButtonBase().Key(fmt.Sprintf("fhit-%d-%s", tab.Id, hit.Path)).Label(hit.Rel).Style(
+						s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(p.RSM),
+						s.Align(s.Center), s.Cursor(s.CursorPointer),
+						s.Dynamic(func() s.Attr {
+							_ = panelRev.Get()
+							if st.SelectedPath == hit.Path {
+								return s.Background(p.CardHover)
+							}
+							return s.Background(s.Transparent)
+						}),
+						s.Hover(s.Background(p.CardHover.Alpha(0.7))),
+						theme.HoverAttr(p.Animating),
+					)
+					row.Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+							look := icons.FileLookFor(hit.Rel, false, false)
+							ui.Icon(look.Icon).Style(s.Width(13), s.Height(13), s.TextColor(look.Color(p.DarkMix)), s.NoShrink(true))
+							ui.Text(hit.Rel).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						})
+					})
+					row.OnClick(func() {
+						st.SelectedPath = hit.Path
+						a.Signals.Notify(kit.DomainPanel)
+						if a.host.OpenFilePreview != nil {
+							a.host.OpenFilePreview(hit.Path)
+						}
+					})
+				})
+				listEl.Key(fmt.Sprintf("files-search-list-%d", tab.Id))
+				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 6, 12, 6), s.Gap(2))
+				listEl.TrackScroll(scrollSt).Scrollbars(false)
+				st.SearchScrollTo = func(i int) { listEl.ScrollTo(i, s.Center) }
+				ui.OnCleanup(func() { st.SearchScrollTo = nil })
+				anim.AttachNativeListPhysics(p, fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+					Reduced:     a.ReduceMotion(),
+					TopInset:    4,
+					BottomInset: 4,
 				})
 			})
-			row.OnClick(func() {
-				st.SelectedPath = hit.Path
-				if a.host.OpenFilePreview != nil {
-					a.host.OpenFilePreview(c, hit.Path)
-				}
-			})
-		}).Fill().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.SearchScroll).Scrollbars(false)
-		anim.AttachNativeListPhysics(c, p, fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl, &st.SearchScroll, anim.NativeScrollOptions{
-			Reduced:     a.ReduceMotion(c),
-			TopInset:    4,
-			BottomInset: 4,
-		})
+		}
 	})
 }

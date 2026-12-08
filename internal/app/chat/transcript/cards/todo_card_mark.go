@@ -4,11 +4,12 @@ package cards
 import (
 	"fmt"
 	"math"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -121,9 +122,9 @@ func resolveTodoCarryOnPrompt(st todoStepState, unfinished int) string {
 	}
 }
 
-func triggerTodoAction(a *state.App, h *Host, c *ui.Context, sessionID string, st todoStepState, unfinished int) {
+func triggerTodoAction(a *state.App, h *Host, sessionID string, st todoStepState, unfinished int) {
 	host := h.orEmpty()
-	popoutPane := activePopoutPane(c)
+	popoutPane := a.WindowPopoutPane()
 	if st.Running {
 		if sessionID != "" && host.StopSession != nil {
 			host.StopSession(sessionID)
@@ -139,7 +140,7 @@ func triggerTodoAction(a *state.App, h *Host, c *ui.Context, sessionID string, s
 	}
 	if st.Failed && host.RetryTurnFromTodo != nil {
 		markConfirmTargetForPane(a, popoutPane, sessionID)
-		host.RetryTurnFromTodo(c)
+		host.RetryTurnFromTodo()
 		return
 	}
 	if sessionID != "" && host.ContinueSession != nil {
@@ -151,110 +152,104 @@ func triggerTodoAction(a *state.App, h *Host, c *ui.Context, sessionID string, s
 
 // buildTodoHeadActionButton 渲染对齐 Electron IconButton(size="xs") 的安静透明动作钮：
 // 平时无底色 + ink-faint，悬停出 card-hover + ink，按下升至 elevated。
-func buildTodoHeadActionButton(a *state.App, h *Host, c *ui.Context, key, sessionID string, act todoActionSpec, st todoStepState, unfinished int, p theme.Palette) {
-	btn := ui.ButtonBase(c.Key(key)).Size(todoHeadActSize, todoHeadActSize).Radius(p.RSM).Shrink(0).
-		Center().Cursor(ui.CursorPointer).Label(act.Tip).Tooltip(act.Tip)
-	bg := ui.Transparent
-	fg := p.InkFaint
-	switch {
-	case btn.Pressed():
-		bg = p.Elevated
-		fg = p.Ink
-	case btn.Hovered():
-		bg = p.CardHover
-		fg = p.Ink
-	}
-	p.Hover(btn.Background(bg))
+func buildTodoHeadActionButton(a *state.App, h *Host, key, sessionID string, act todoActionSpec, st todoStepState, unfinished int, p theme.Palette) {
+	btn := ui.ButtonBase().Key(key).Style(
+		s.Width(todoHeadActSize), s.Height(todoHeadActSize), s.Radius(p.RSM), s.Shrink(0),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent), s.TextColor(p.InkFaint),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+		theme.HoverAttr(p.Animating),
+	).Label(act.Tip).Tooltip(act.Tip)
 	btn.Children(func() {
-		p.Hover(ui.Icon(c, act.Icon).Size(todoHeadIconSize, todoHeadIconSize).TextColor(fg))
+		ui.Icon(act.Icon).Style(s.Width(todoHeadIconSize), s.Height(todoHeadIconSize), theme.HoverAttr(p.Animating))
 	})
-	btn.OnClick(func() { triggerTodoAction(a, h, c, sessionID, st, unfinished) })
+	btn.OnClick(func() { triggerTodoAction(a, h, sessionID, st, unfinished) })
 }
 
-// buildTodoLeadingMark 在固定 13×13 格子里渲染 6 态行记号；
-// 对进行中且可操作的条目始终挂载 13×13 透明按钮，悬停 1000ms 后原地切换为动作图标，零排版跳动。
+// buildTodoLeadingMark 在固定 15×15 格子里渲染 6 态行记号；
+// 对进行中且可操作的条目始终挂载 15×15 透明按钮，悬停 1000ms 后原地切换为动作图标，零排版跳动。
 func buildTodoLeadingMark(
 	a *state.App,
 	h *Host,
-	c *ui.Context,
 	sid, sessionID string,
 	idx int,
 	it workflow.TodoItem,
 	st todoStepState,
 	act todoActionSpec,
-	hasAction, showAction bool,
+	hasAction bool,
+	showAction *ui.Signal[bool],
 	unfinished int,
 	reduced bool,
 	p theme.Palette,
 	m locales.Messages,
 ) {
 	if it.Status == workflow.TodoInProgress && hasAction {
-		btn := ui.ButtonBase(c.Key(fmt.Sprintf("todo-act-%s-%d", sid, idx))).
-			Size(todoMarkBoxSize, todoMarkBoxSize).Center().Shrink(0).
-			Cursor(ui.CursorPointer).Label(act.Tip).Tooltip(act.Tip)
+		btn := ui.ButtonBase().Key(fmt.Sprintf("todo-act-%s-%d", sid, idx)).Style(
+			s.Width(todoMarkBoxSize), s.Height(todoMarkBoxSize),
+			s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
+			s.TextColor(p.InkFaint),
+			s.Hover(s.TextColor(p.Ink)),
+			s.Pressed(s.TextColor(p.Ink)),
+			theme.HoverAttr(p.Animating),
+		).Label(act.Tip).Tooltip(act.Tip)
 		btn.Children(func() {
-			if showAction {
-				fg := p.InkFaint
-				if btn.Hovered() || btn.Pressed() {
-					fg = p.Ink
-				}
-				p.Hover(ui.Icon(c, act.Icon).Size(todoRowIconSize, todoRowIconSize).TextColor(fg))
-				return
-			}
-			renderTodoMarkGlyph(c, it, st, reduced, p, m)
+			ui.Show(showAction, func() {
+				ui.Icon(act.Icon).Style(s.Width(todoRowIconSize), s.Height(todoRowIconSize), theme.HoverAttr(p.Animating))
+			}, func() {
+				renderTodoMarkGlyph(it, st, reduced, p, m)
+			})
 		})
-		btn.OnClick(func() { triggerTodoAction(a, h, c, sessionID, st, unfinished) })
+		btn.OnClick(func() { triggerTodoAction(a, h, sessionID, st, unfinished) })
 		return
 	}
 
-	ui.Box(c).Size(todoMarkBoxSize, todoMarkBoxSize).Center().Shrink(0).Children(func() {
-		renderTodoMarkGlyph(c, it, st, reduced, p, m)
+	ui.Box().Style(s.Width(todoMarkBoxSize), s.Height(todoMarkBoxSize), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
+		renderTodoMarkGlyph(it, st, reduced, p, m)
 	})
 }
 
-func renderTodoMarkGlyph(c *ui.Context, it workflow.TodoItem, st todoStepState, reduced bool, p theme.Palette, m locales.Messages) {
+func renderTodoMarkGlyph(it workflow.TodoItem, st todoStepState, reduced bool, p theme.Palette, m locales.Messages) {
 	switch {
 	case it.Status == workflow.TodoCompleted:
-		drawTodoCompletedGlyph(c, p.IconMuted)
+		drawTodoCompletedGlyph(p.IconMuted)
 	case it.Status == workflow.TodoInProgress && st.Failed:
-		ui.Box(c).Size(todoDotSize, todoDotSize).Radius(todoDotSize / 2).
-			Background(p.Danger).Label(m.TodoFailed())
+		ui.Box().Style(s.Width(todoDotSize), s.Height(todoDotSize), s.Radius(todoDotSize/2), s.Background(p.Danger)).Label(m.TodoFailed())
 	case it.Status == workflow.TodoInProgress && st.Paused:
-		ui.Row(c).Gap(2).Center().Label(m.TodoPaused()).Children(func() {
-			ui.Box(c).Size(2, 8).Radius(1).Background(p.Icon)
-			ui.Box(c).Size(2, 8).Radius(1).Background(p.Icon)
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Justify(s.Center)).Label(m.TodoPaused()).Children(func() {
+			ui.Box().Style(s.Width(2), s.Height(8), s.Radius(1), s.Background(p.Icon))
+			ui.Box().Style(s.Width(2), s.Height(8), s.Radius(1), s.Background(p.Icon))
 		})
 	case it.Status == workflow.TodoInProgress && st.Idle:
-		drawTodoPulseMatrix(c, p.Ink, true)
+		drawTodoPulseMatrix(p.Ink, true)
 	case it.Status == workflow.TodoInProgress:
-		drawTodoPulseMatrix(c, p.Ink, reduced)
+		drawTodoPulseMatrix(p.Ink, reduced)
 	default:
-		drawTodoPendingGlyph(c, p.IconMuted)
+		drawTodoPendingGlyph(p.IconMuted)
 	}
 }
 
-func drawTodoCompletedGlyph(c *ui.Context, col ui.Color) {
-	ui.Icon(c, icons.CheckCircle).Size(15, 15).TextColor(col).Shrink(0)
+func drawTodoCompletedGlyph(col s.Color) {
+	ui.Icon(icons.CheckCircle).Style(s.Width(15), s.Height(15), s.TextColor(col), s.Shrink(0))
 }
 
-func drawTodoPendingGlyph(c *ui.Context, col ui.Color) {
-	ui.Box(c).Size(15, 15).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+func drawTodoPendingGlyph(col s.Color) {
+	ui.Box().Style(s.Width(15), s.Height(15), s.Shrink(0)).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		dia := float32(13.5)
-		painter.Stroke(ui.Rect{X: cx - dia/2, Y: cy - dia/2, W: dia, H: dia}, col, dia/2, 1.25)
+		painter.Border(ui.Rect{X: cx - dia/2, Y: cy - dia/2, W: dia, H: dia}, col, 1.25, dia/2)
 	})
 }
 
 // drawTodoPulseMatrix 绘制对齐任务列表参考图的 3×2 横向六点呼吸脉冲点阵动画（每颗清晰可见且与竖排拖拽手柄明确区分）。
-func drawTodoPulseMatrix(c *ui.Context, col ui.Color, static bool) {
-	el := ui.Box(c).Size(15, 15).Shrink(0)
-	var phase float64
-	if !static {
-		const periodMs = 1200.0
-		phase = float64(c.Now().UnixMilli()%int64(periodMs)) / periodMs * 2 * math.Pi
-		c.After(33 * time.Millisecond)
-	}
-	el.Draw(func(painter *ui.Painter, r ui.Rect) {
+func drawTodoPulseMatrix(col s.Color, static bool) {
+	ui.Box().Style(s.Width(15), s.Height(15), s.Shrink(0)).Draw(func(painter *ui.Painter, r ui.Rect) {
+		var phase float64
+		if !static {
+			painter.AnimationFrameRate(anim.DecorativeFrameRate)
+			const periodMs = 1200.0
+			phase = float64(painter.Now().UnixMilli()%int64(periodMs)) / periodMs * 2 * math.Pi
+		}
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		const dx, dy = float32(4.2), float32(4.2)
 		// 顺时针 3×2 六点拓扑：上排左中右 → 下排右中左，波浪流转且最低亮度保持清晰不隐形。

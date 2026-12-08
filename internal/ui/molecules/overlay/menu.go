@@ -2,6 +2,7 @@
 package overlay
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
@@ -20,9 +21,9 @@ type MenuItemSpec struct {
 	Icon                  *ui.SVG
 	IconSize              float32
 	IconSlotWidth         float32 // 0 时单行默认 18，负值表示直接贴合图标宽度
-	IconColor             ui.Color
+	IconColor             s.Color
 	TitleSize             float32
-	TitleWeight           int
+	TitleWeight           s.Weight
 	Monospace             bool
 	Selected              bool
 	Active                bool
@@ -32,16 +33,16 @@ type MenuItemSpec struct {
 	Disabled              bool
 	TrailingIcon          *ui.SVG
 	TrailingSize          float32
-	TrailingColor         ui.Color
+	TrailingColor         s.Color
 	TrailingText          string
 	Badge                 string
-	Anchor                *ui.Handle
+	Ref                   *ui.Element // 可选元素引用捕获（替代 0.x 的 Anchor *ui.Handle）
 	OnHover               func()
 	OnClick               func()
 }
 
 // MenuItem 渲染浮层菜单项，自动处理同心圆角、悬停/按下/激活/危险/禁用五态与勾选标记。
-func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
+func MenuItem(p theme.Palette, spec MenuItemSpec) ui.Element {
 	rowRadius := PopoverRowRadius(p)
 	label := spec.Label
 	if label == "" {
@@ -49,65 +50,100 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 	}
 	twoLine := spec.Subtitle != ""
 
-	btn := ui.ButtonBase(c.Key(spec.Key)).FillWidth().Radius(rowRadius).
-		Role(ui.RoleMenuItem).Label(label).Disabled(spec.Disabled)
+	baseBg := s.Transparent
+	hoverBg := s.Color{}
+	pressBg := s.Color{}
+	textCol := p.Ink
+	baseIconCol := p.Icon
+	hoverIconCol := p.Ink
+	pressIconCol := p.Ink
+
+	switch {
+	case spec.Disabled:
+		textCol = p.InkMuted
+		baseIconCol = p.InkFaint
+		hoverIconCol = p.InkFaint
+		pressIconCol = p.InkFaint
+	case spec.Danger:
+		textCol = p.Danger
+		baseIconCol = p.Danger
+		hoverIconCol = p.Danger
+		pressIconCol = p.Danger
+		if spec.Active {
+			baseBg = p.Danger.Alpha(0.12)
+		}
+		if !spec.DisableHoverHighlight {
+			hoverBg = p.Danger.Alpha(0.12)
+		}
+		pressBg = p.Danger.Alpha(0.16)
+	default:
+		if spec.Active {
+			baseBg = p.CardHover
+			if spec.AccentIconActive {
+				baseIconCol = p.Accent
+			} else {
+				baseIconCol = p.Ink
+			}
+		}
+		if !spec.DisableHoverHighlight {
+			hoverBg = p.CardHover
+			if spec.AccentIconActive {
+				hoverIconCol = p.Accent
+			}
+		} else {
+			hoverIconCol = baseIconCol
+		}
+		pressBg = p.Elevated
+	}
+	if spec.IconColor.IsSet() && !spec.Disabled {
+		baseIconCol = spec.IconColor
+		hoverIconCol = spec.IconColor
+		pressIconCol = spec.IconColor
+	}
+
+	attrs := []s.Attr{
+		s.Width(s.Fill),
+		s.Radius(rowRadius),
+		s.Background(baseBg),
+		theme.HoverAttr(p.Animating),
+	}
 	if twoLine {
 		if spec.MultilineSubtitle {
-			btn.Padding(7, 10)
+			attrs = append(attrs, s.Padding(7, 10))
 		} else {
-			btn.Padding(5, 8)
+			attrs = append(attrs, s.Padding(5, 8))
 		}
 	} else {
-		btn.Height(PopoverMenuRowH).Padding(0, 8)
+		attrs = append(attrs, s.Height(PopoverMenuRowH), s.Padding(0, 8))
 	}
+	if spec.Disabled {
+		attrs = append(attrs, s.Opacity(0.45))
+	} else {
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
+		if hoverBg.IsSet() {
+			attrs = append(attrs, s.Hover(s.Background(hoverBg)))
+		}
+		if pressBg.IsSet() {
+			attrs = append(attrs, s.Pressed(s.Background(pressBg)))
+		}
+	}
+
+	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Role(ui.RoleMenuItem).Label(label).Disabled(spec.Disabled)
 	if !spec.Disabled {
-		btn.Cursor(ui.CursorPointer)
+		btn.Group()
 		if spec.Tooltip != "" {
 			btn.Tooltip(spec.Tooltip)
 		}
-	}
-	if spec.Anchor != nil {
-		btn.Bind(spec.Anchor)
-	}
-
-	hovered := !spec.Disabled && btn.Hovered()
-	pressed := !spec.Disabled && btn.Pressed()
-	if hovered && spec.OnHover != nil {
-		spec.OnHover()
-	}
-	isActive := spec.Active || (!spec.DisableHoverHighlight && hovered)
-
-	bg := ui.Transparent
-	textCol := p.Ink
-	iconCol := p.Icon
-	switch {
-	case spec.Disabled:
-		btn.Opacity(0.45)
-		textCol = p.InkMuted
-		iconCol = p.InkFaint
-	case spec.Danger:
-		textCol = p.Danger
-		iconCol = p.Danger
-		if pressed {
-			bg = p.Danger.Alpha(0.16)
-		} else if isActive {
-			bg = p.Danger.Alpha(0.12)
-		}
-	default:
-		if pressed {
-			bg = p.Elevated
-			iconCol = p.Ink
-		} else if isActive {
-			bg = p.CardHover
-			if spec.AccentIconActive {
-				iconCol = p.Accent
-			} else {
-				iconCol = p.Ink
-			}
+		if spec.OnHover != nil {
+			btn.OnHover(func(in bool) {
+				if in {
+					spec.OnHover()
+				}
+			})
 		}
 	}
-	if spec.IconColor != (ui.Color{}) && !spec.Disabled {
-		iconCol = spec.IconColor
+	if spec.Ref != nil {
+		btn.Ref(spec.Ref)
 	}
 
 	titleSize := spec.TitleSize
@@ -147,7 +183,7 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 				trailingSize = 13.5
 			}
 		}
-		if trailingCol == (ui.Color{}) {
+		if !trailingCol.IsSet() || trailingCol.A == 0 {
 			trailingCol = p.Accent
 		}
 	}
@@ -155,34 +191,47 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 		if trailingSize <= 0 {
 			trailingSize = 13
 		}
-		if trailingCol == (ui.Color{}) {
+		if !trailingCol.IsSet() || trailingCol.A == 0 {
 			trailingCol = p.InkFaint
 		}
 	}
 
-	p.Hover(btn.Background(bg))
 	btn.Children(func() {
-		align := ui.Center
+		align := s.Center
 		if spec.MultilineSubtitle {
-			align = ui.Start
+			align = s.Start
 		}
-		ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(align).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(align)).Children(func() {
 			if spec.Icon != nil {
 				iconKey := spec.Key
 				if iconKey == "" {
 					iconKey = spec.Title
 				}
-				if slotW > 0 {
-					ui.Box(c).Width(slotW).Shrink(0).Center().Children(func() {
-						action.AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, iconCol, hovered, p.Reduced)
-					})
-				} else if spec.MultilineSubtitle {
-					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-						action.AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, iconCol, hovered, p.Reduced)
-					})
-				} else {
-					action.AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, iconCol, hovered, p.Reduced)
+				iconBoxAttrs := []s.Attr{s.NoShrink(true), s.TextColor(baseIconCol)}
+				if !spec.Disabled {
+					if hoverIconCol != baseIconCol {
+						iconBoxAttrs = append(iconBoxAttrs, s.GroupHover(s.TextColor(hoverIconCol)))
+					}
+					if pressIconCol != baseIconCol {
+						iconBoxAttrs = append(iconBoxAttrs, s.GroupPressed(s.TextColor(pressIconCol)))
+					}
 				}
+				if slotW > 0 {
+					iconBoxAttrs = append(iconBoxAttrs, s.Width(slotW), s.Align(s.Center), s.Justify(s.Center))
+				} else if spec.MultilineSubtitle {
+					iconBoxAttrs = append(iconBoxAttrs, s.Padding(2, 0, 0, 0))
+				}
+				ui.Box().Style(iconBoxAttrs...).Children(func() {
+					action.AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{}, p.Reduced || spec.Disabled)
+				})
+			}
+
+			titleAttrs := []s.Attr{s.FontSize(titleSize), s.TextColor(textCol), s.SingleLine(true)}
+			if titleWeight > 0 {
+				titleAttrs = append(titleAttrs, s.FontWeight(titleWeight))
+			}
+			if spec.Monospace {
+				titleAttrs = append(titleAttrs, s.Font("monospace"))
 			}
 
 			if twoLine {
@@ -190,46 +239,36 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 				if spec.MultilineSubtitle {
 					gap = 2
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(gap).Children(func() {
-					t := ui.Text(c, spec.Title).FontSize(titleSize).TextColor(textCol).SingleLine()
-					if titleWeight > 0 {
-						t.FontWeight(titleWeight)
-					}
-					if spec.Monospace {
-						t.Font("monospace")
-					}
-					sub := ui.Text(c, spec.Subtitle).TextColor(p.InkFaint)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(gap)).Children(func() {
+					ui.Text(spec.Title).Style(titleAttrs...)
+					subAttrs := []s.Attr{s.TextColor(p.InkFaint)}
 					if spec.MultilineSubtitle {
-						sub.FontSize(theme.FontCaption).LineHeight(1.4)
+						subAttrs = append(subAttrs, s.FontSize(theme.FontCaption), s.LineHeight(1.4))
 					} else {
-						sub.FontSize(theme.FontLabel).SingleLine()
+						subAttrs = append(subAttrs, s.FontSize(theme.FontLabel), s.SingleLine(true))
 					}
+					ui.Text(spec.Subtitle).Style(subAttrs...)
 				})
 			} else {
-				t := ui.Text(c, spec.Title).FontSize(titleSize).TextColor(textCol).SingleLine().Grow(1).MinWidth(0)
-				if titleWeight > 0 {
-					t.FontWeight(titleWeight)
-				}
-				if spec.Monospace {
-					t.Font("monospace")
-				}
+				titleAttrs = append(titleAttrs, s.Grow(1), s.MinWidth(0))
+				ui.Text(spec.Title).Style(titleAttrs...)
 			}
 
 			if spec.TrailingText != "" {
-				ui.Text(c, spec.TrailingText).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine().Shrink(0)
+				ui.Text(spec.TrailingText).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
 			}
 			if spec.Badge != "" {
-				ui.Box(c).Shrink(0).Padding(1, 5).Radius(p.RSM).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-					ui.Text(c, spec.Badge).FontSize(theme.FontMicro).TextColor(p.InkFaint).SingleLine()
+				ui.Box().Style(s.NoShrink(true), s.Padding(1, 5), s.Radius(p.RSM), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
+					ui.Text(spec.Badge).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true))
 				})
 			}
 			if trailingIcon != nil {
 				if spec.MultilineSubtitle {
-					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-						ui.Icon(c, trailingIcon).Size(trailingSize, trailingSize).TextColor(trailingCol)
+					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+						ui.Icon(trailingIcon).Style(s.Width(trailingSize), s.Height(trailingSize), s.TextColor(trailingCol))
 					})
 				} else {
-					ui.Icon(c, trailingIcon).Size(trailingSize, trailingSize).TextColor(trailingCol).Shrink(0)
+					ui.Icon(trailingIcon).Style(s.Width(trailingSize), s.Height(trailingSize), s.TextColor(trailingCol), s.NoShrink(true))
 				}
 			}
 		})
@@ -241,29 +280,27 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 }
 
 // MenuSeparator 渲染菜单分组间的 1px 细分隔线。
-func MenuSeparator(c *ui.Context, p theme.Palette) {
-	ui.Box(c).FillWidth().Height(1).Margin(5, 8).Background(p.LineFloat.Alpha(0.60))
+func MenuSeparator(p theme.Palette) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(5, 8), s.Background(p.LineFloat.Alpha(0.60)))
 }
 
 // MenuSection 渲染菜单分组小标题。
-func MenuSection(c *ui.Context, p theme.Palette, key, title string, topPad float32) {
+func MenuSection(p theme.Palette, key, title string, topPad float32) {
 	if topPad <= 0 {
 		topPad = theme.Space4
 	}
-	var box ui.Element
+	box := ui.Row()
 	if key != "" {
-		box = ui.Row(c.Key(key))
-	} else {
-		box = ui.Row(c)
+		box = box.Key(key)
 	}
-	box.FillWidth().Padding(topPad, theme.Space8, theme.Space2, theme.Space8).Children(func() {
-		ui.Text(c, title).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(p.InkFaint).SingleLine()
+	box.Style(s.Width(s.Fill), s.Padding(topPad, theme.Space8, theme.Space2, theme.Space8)).Children(func() {
+		ui.Text(title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
 	})
 }
 
 // MenuEmpty 渲染浮层列表无数据或无匹配项时的居中提示。
-func MenuEmpty(c *ui.Context, p theme.Palette, text string) {
-	ui.Box(c).FillWidth().Padding(theme.Space20, theme.Space10).Center().Children(func() {
-		ui.Text(c, text).FontSize(theme.FontControl).TextColor(p.InkFaint)
+func MenuEmpty(p theme.Palette, text string) {
+	ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(text).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkFaint))
 	})
 }

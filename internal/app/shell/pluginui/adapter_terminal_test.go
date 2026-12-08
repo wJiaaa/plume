@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -91,12 +92,20 @@ func TestExternalUIAdapterTerminalOpenerAndRunnerRPC(t *testing.T) {
 		t.Fatal("expected HasConversationCards true")
 	}
 	fbCalled := false
-	if adapter.BuildConversationCards(nil, theme.Palette{}, stateplugins.ConversationCardReq{SessionID: "s1", BuildFallback: func() { fbCalled = true }}) {
-		t.Fatal("expected BuildConversationCards false when ui.Context is nil")
+	rendered := true
+	pal := theme.Compute(false, s.Color{}, 0.5)
+	pal.Reduced = true
+	ttConv := ui.NewTester(func() {
+		rendered = adapter.BuildConversationCards(pal, stateplugins.ConversationCardReq{SessionID: "s1", BuildFallback: func() { fbCalled = true }})
+	}, 480, 320)
+	ttConv.Frame()
+	if rendered {
+		t.Fatal("expected BuildConversationCards false when native WebView is unavailable")
 	}
 	if !fbCalled {
 		t.Fatal("expected BuildConversationCards to call BuildFallback when unable to render")
 	}
+	assertNoReactiveIssues(t, ttConv)
 }
 
 func TestExternalUIAdapterTerminalLatestEnabledWinsAndFallback(t *testing.T) {
@@ -294,9 +303,9 @@ func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
-	testerEmpty := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			adapter.BuildRailPageSidebar(c, pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
+	testerEmpty := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			adapter.BuildRailPageSidebar(pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
 				PageID: pageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 			})
 		})
@@ -307,6 +316,7 @@ func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
 		t.Fatalf("未发布快照时应展示占位标题与提示，got=%v", testerEmpty.Texts())
 	}
 
+	// 发布 page_sidebar 后，已挂载的 Retained 视图无需重建即可响应式原地切换至自定义节点。
 	surfaces.SetSurfaces([]pluginsurface.Surface{{
 		Owner: "com.acme.ops", OwnerName: "Ops Console", Generation: "g1", Revision: 4,
 		Document: uischema.Document{
@@ -321,26 +331,19 @@ func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
 			},
 		},
 	}})
-	testerLive := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			adapter.BuildRailPageSidebar(c, pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
-				PageID: pageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
-			})
-		})
-	}, 248, 520)
-	testerLive.SetLocale("zh-Hans")
-	testerLive.Frame()
-	if !testerLive.HasText("生产节点") || !testerLive.HasText("连接 prod-01") || !testerLive.HasText("ap-east-1") {
-		t.Fatalf("发布 page_sidebar 后应渲染自定义节点，got=%v", testerLive.Texts())
+	testerEmpty.Frame()
+	if !testerEmpty.HasText("生产节点") || !testerEmpty.HasText("连接 prod-01") || !testerEmpty.HasText("ap-east-1") {
+		t.Fatalf("发布 page_sidebar 后已挂载视图应响应式渲染自定义节点，got=%v", testerEmpty.Texts())
 	}
-	if err := testerLive.Click("连接 prod-01"); err != nil {
+	if err := testerEmpty.Click("连接 prod-01"); err != nil {
 		t.Fatalf("点击 page_sidebar 按钮失败: %v", err)
 	}
-	testerLive.Frame()
+	testerEmpty.Frame()
 	if gotOwner != "com.acme.ops" || gotGen != "g1" || gotDocID != "ops-sidebar" || gotRev != 4 || gotAction != "connect-prod" {
 		t.Fatalf("unexpected page_sidebar action dispatch: owner=%q gen=%q doc=%q rev=%d act=%q",
 			gotOwner, gotGen, gotDocID, gotRev, gotAction)
 	}
+	assertNoReactiveIssues(t, testerEmpty)
 }
 
 func TestRailMetersDeduplicatedAutoMountAndRemount(t *testing.T) {
@@ -436,9 +439,9 @@ func TestExternalUIAdapterRailMeterPopoverRendersArbitraryPluginNodes(t *testing
 
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(280).Children(func() {
-			items[0].RenderPopover(c, pal)
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(280)).Children(func() {
+			items[0].RenderPopover(pal)
 		})
 	}, 300, 320)
 	tester.SetLocale("zh-Hans")

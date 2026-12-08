@@ -4,6 +4,7 @@ package subagents
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace/project"
@@ -18,16 +19,18 @@ func rectsOverlap(a, b ui.Rect) bool {
 func TestSettingsAgentRowsNoOverlapOnNarrowWidth(t *testing.T) {
 	for _, width := range []int{400, 520, 640} {
 		h := newUITestHarness(t)
-		tester := ui.NewTester(func(c *ui.Context) {
+		tester := ui.NewTester(func() {
 			pal := theme.Compute(true, theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			m := locales.In(c.Locale())
-			ui.Scroll(c.Key("narrow-subagents-scroll")).FillWidth().FillHeight().Background(pal.Shell).Children(func() {
-				ui.Column(c).FillWidth().Padding(16).Children(func() {
-					h.plugin.BuildSettingsBody(c, pal, m)
+			m := locales.In(ui.Current().Locale())
+			ui.ScrollView().Key("narrow-subagents-scroll").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
+			).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+					h.plugin.BuildSettingsBody(pal, m)
 				})
 			})
-		}, width, 720)
+		}, float32(width), 720)
 		tester.SetLocale("zh-Hans")
 		tester.Frame()
 		tester.Frame()
@@ -59,6 +62,7 @@ func TestSettingsAgentRowsNoOverlapOnNarrowWidth(t *testing.T) {
 				t.Fatalf("width=%d 智能体行控件 %s 溢出容器右边界：ctrl=%#v maxRight=%.1f", width, name, r, maxRight)
 			}
 		}
+		assertCleanReactive(t, tester)
 	}
 
 	t.Run("en_long_project_400", func(t *testing.T) {
@@ -67,13 +71,15 @@ func TestSettingsAgentRowsNoOverlapOnNarrowWidth(t *testing.T) {
 			{ID: "p1", Name: "Very Long Multi-Word Enterprise Workspace Name", Path: h.wsDir},
 		}
 		h.plugin.settings.projectPath = h.wsDir
-		tester := ui.NewTester(func(c *ui.Context) {
+		tester := ui.NewTester(func() {
 			pal := theme.Compute(true, theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			m := locales.In(c.Locale())
-			ui.Scroll(c.Key("narrow-subagents-en-scroll")).FillWidth().FillHeight().Background(pal.Shell).Children(func() {
-				ui.Column(c).FillWidth().Padding(16).Children(func() {
-					h.plugin.BuildSettingsBody(c, pal, m)
+			m := locales.In(ui.Current().Locale())
+			ui.ScrollView().Key("narrow-subagents-en-scroll").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
+			).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+					h.plugin.BuildSettingsBody(pal, m)
 				})
 			})
 		}, 400, 720)
@@ -90,5 +96,6 @@ func TestSettingsAgentRowsNoOverlapOnNarrowWidth(t *testing.T) {
 		if rectsOverlap(editBtn.Bounds, copyBtn.Bounds) || copyBtn.Bounds.X+copyBtn.Bounds.W > maxRight {
 			t.Fatalf("en 400px row overlap or overflow: edit=%#v copy=%#v maxRight=%.1f", editBtn.Bounds, copyBtn.Bounds, maxRight)
 		}
+		assertCleanReactive(t, tester)
 	})
 }

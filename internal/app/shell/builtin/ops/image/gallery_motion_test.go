@@ -89,10 +89,10 @@ func TestGalleryTileClickAnimatesOpenAndCloseFlight(t *testing.T) {
 	}
 
 	m := locales.In("zh-Hans")
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
-		pal.Reduced = app.ReduceMotion(c)
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, 1100, 720)
+		pal.Reduced = app.ReduceMotion()
+		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -16,32 +17,54 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildTopRightMeterOverflowButton(c *ui.Context, p theme.Palette, keyPrefix string, hidden []state.RailMeterItem, handle *ui.Handle) ui.Element {
+func (a *view) buildTopRightMeterOverflowButton(p theme.Palette, keyPrefix string, hidden []state.RailMeterItem) ui.Element {
 	rm := &a.SessionList.RailMeter
-	active := rm.ShownID == OverflowID
-	m := locales.In(c.Locale())
+	m := locales.In(ui.Current().Locale())
 	label := fmt.Sprintf(m.RailMeterMoreStatusCount(), len(hidden))
-
-	btn := ui.ButtonBase(c.Key(keyPrefix+"top-meters-more")).Size(topMeterSlotSize, topMeterSlotSize).
-		Radius(p.RBtn).Center().Shrink(0).Cursor(ui.CursorPointer).Label(label).Bind(handle)
-
-	hovered := btn.Hovered()
-	pressed := btn.Pressed()
-	bg, fg := ui.Transparent, p.Icon
-	switch {
-	case pressed:
-		bg, fg = p.Elevated, p.Ink
-	case active || hovered:
-		bg, fg = p.CardHover, p.Ink
+	isActive := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return rm.ShownID == OverflowID
 	}
-	p.Hover(btn.Background(bg)).TextColor(fg)
-	theme.ApplyPressMotion(btn, pressed, a.ReduceMotion(c))
+
+	btn := ui.ButtonBase().Key(keyPrefix+"top-meters-more").Style(
+		s.Width(topMeterSlotSize), s.Height(topMeterSlotSize), s.Radius(p.RBtn),
+		s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			if isActive() {
+				return p.CardHover
+			}
+			return s.Transparent
+		}),
+		s.TextColor(func() s.Color {
+			if isActive() {
+				return p.Ink
+			}
+			return p.Icon
+		}),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+		theme.HoverAttr(p.Animating),
+	).Label(label)
+	theme.ApplyPressMotion(btn, a.ReduceMotion() || p.Reduced)
+
+	btn.OnHover(func(in bool) {
+		if in {
+			a.enterRailMeterHover(OverflowID)
+			return
+		}
+		a.leaveRailMeterHover(OverflowID)
+	})
+	btn.OnPress(func(down bool) {
+		if down {
+			a.leaveRailMeterHover(OverflowID)
+		}
+	})
 
 	alertCol, hasAlert := overflowMeterAlertColor(hidden, p)
 	btn.Children(func() {
-		ui.Icon(c, icons.MoreHorizontal).Size(14, 14).TextColor(fg)
+		ui.Icon(icons.MoreHorizontal).Style(s.Width(14), s.Height(14))
 		if hasAlert {
-			kit.StatusDot(c, 5, alertCol, false).Absolute().Right(3).Top(3)
+			kit.StatusDot(5, alertCol, false).Style(s.Position(s.Absolute), s.Right(3), s.Top(3))
 		}
 	})
 	btn.OnClick(func() {
@@ -50,6 +73,7 @@ func (a *view) buildTopRightMeterOverflowButton(c *ui.Context, p theme.Palette, 
 			rm.Suppressed = OverflowID
 			rm.HoverSince = time.Time{}
 			rm.LeaveSince = time.Time{}
+			a.Signals.Notify(kit.DomainOverlays)
 			return
 		}
 		a.CloseTransientPopovers()
@@ -57,12 +81,13 @@ func (a *view) buildTopRightMeterOverflowButton(c *ui.Context, p theme.Palette, 
 		rm.ShownID = OverflowID
 		rm.HoverSince = time.Time{}
 		rm.LeaveSince = time.Time{}
+		a.Signals.Notify(kit.DomainOverlays)
 	})
 	return btn
 }
 
 // overflowMeterAlertColor 检查被折叠的用量环是否存在低余量预警（<=25%）或降级告警，用于 `···` 右上角微状态点提示。
-func overflowMeterAlertColor(items []state.RailMeterItem, p theme.Palette) (ui.Color, bool) {
+func overflowMeterAlertColor(items []state.RailMeterItem, p theme.Palette) (s.Color, bool) {
 	lowest := 101.0
 	hasWarningNotice := false
 	for _, it := range items {
@@ -84,27 +109,23 @@ func overflowMeterAlertColor(items []state.RailMeterItem, p theme.Palette) (ui.C
 	if hasWarningNotice {
 		return p.Warning, true
 	}
-	return ui.Transparent, false
+	return s.Transparent, false
 }
 
 func (a *view) buildRailMeterOverflowPopover(
-	c *ui.Context,
 	p theme.Palette,
 	items []state.RailMeterItem,
-	now time.Time,
 	placement kit.PopoverPlacement,
 	align kit.PopoverAlign,
 ) {
 	rm := &a.SessionList.RailMeter
 	start := rm.VisibleCount
 	if start < 0 || start >= len(items) {
-		rm.ShownID = ""
 		return
 	}
 	hidden := items[start:]
 	handle := rm.Handles[OverflowID]
-	if !c.Resolve(handle).Valid() {
-		rm.ShownID = ""
+	if !handle.Valid() {
 		return
 	}
 
@@ -115,35 +136,41 @@ func (a *view) buildRailMeterOverflowPopover(
 		rm.ShownID = ""
 		rm.HoverSince = time.Time{}
 		rm.LeaveSince = time.Time{}
-		c.Invalidate()
+		a.Signals.Notify(kit.DomainOverlays)
 	}
 
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          "rail-meter-popover-overflow",
-		AnchorHandle: handle,
-		Placement:    placement,
-		Align:        align,
-		Width:        288,
-		MaxHeight:    420,
-		Surface:      kit.PopoverSurfacePanel,
-		NoScroll:     true,
-		Role:         ui.RoleDialog,
-		Label:        locales.In(c.Locale()).RailMeterMoreStatus(),
-		OnClose:      dismiss,
+	kit.Popover(p, kit.PopoverSpec{
+		Key:       "rail-meter-popover-overflow",
+		Anchor:    handle,
+		Placement: placement,
+		Align:     align,
+		Width:     288,
+		MaxHeight: 420,
+		Surface:   kit.PopoverSurfacePanel,
+		NoScroll:  true,
+		Role:      ui.RoleDialog,
+		Label:     locales.In(ui.Current().Locale()).RailMeterMoreStatus(),
+		OnClose:   dismiss,
 		OnCard: func(card ui.Element) {
-			a.trackRailMeterCardLeave(c, rm, card, now)
+			card.OnHover(func(in bool) {
+				if in {
+					rm.LeaveSince = time.Time{}
+					return
+				}
+				a.scheduleRailMeterClose()
+			})
 		},
 		Header: func() {
-			a.buildOverflowMeterHeader(c, p, hidden)
+			a.buildOverflowMeterHeader(p, hidden)
 		},
 		Body: func(_ ui.Element) {
-			a.buildOverflowMeterBody(c, p, hidden)
+			a.buildOverflowMeterBody(p, hidden)
 		},
 	})
 }
 
-func (a *view) buildOverflowMeterHeader(c *ui.Context, p theme.Palette, hidden []state.RailMeterItem) {
-	m := locales.In(c.Locale())
+func (a *view) buildOverflowMeterHeader(p theme.Palette, hidden []state.RailMeterItem) {
+	m := locales.In(ui.Current().Locale())
 	hasAnyRefresh := false
 	for _, it := range hidden {
 		if it.OnRefresh != nil {
@@ -151,14 +178,23 @@ func (a *view) buildOverflowMeterHeader(c *ui.Context, p theme.Palette, hidden [
 			break
 		}
 	}
-	ui.Row(c.Key("rail-meter-ovf-hdr")).FillWidth().Padding(10, 10, 8, 12).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, m.RailMeterMoreStatus()).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
-		ui.Box(c).Padding(1, 6).Radius(p.RSM).Background(p.Sidebar).Border(1, p.LineSoft).Shrink(0).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d", len(hidden))).FontSize(theme.FontMicro).TextColor(p.InkMuted).FontFeatures("tnum").SingleLine()
+	ui.Row().Key("rail-meter-ovf-hdr").Style(
+		s.Width(s.Fill), s.Padding(10, 10, 8, 12), s.Align(s.Center), s.Gap(6),
+	).Children(func() {
+		ui.Text(m.RailMeterMoreStatus()).Style(
+			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink), s.SingleLine(true),
+		)
+		ui.Box().Style(
+			s.Padding(1, 6), s.Radius(p.RSM), s.Background(p.Sidebar),
+			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.NoShrink(true),
+		).Children(func() {
+			ui.Text(fmt.Sprintf("%d", len(hidden))).Style(
+				s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.SingleLine(true),
+			)
 		})
-		ui.Spacer(c)
+		ui.Spacer()
 		if hasAnyRefresh {
-			a.buildRailMeterHeaderIconBtn(c, p, "rail-meter-ovf-refresh-all", m.RailMeterRefreshAll(), icons.RefreshCw, func() {
+			a.buildRailMeterHeaderIconBtn(p, "rail-meter-ovf-refresh-all", m.RailMeterRefreshAll(), icons.RefreshCw, func() {
 				for _, it := range hidden {
 					if it.OnRefresh != nil {
 						it.OnRefresh()
@@ -169,103 +205,105 @@ func (a *view) buildOverflowMeterHeader(c *ui.Context, p theme.Palette, hidden [
 	})
 }
 
-func (a *view) buildOverflowMeterBody(c *ui.Context, p theme.Palette, hidden []state.RailMeterItem) {
+func (a *view) buildOverflowMeterBody(p theme.Palette, hidden []state.RailMeterItem) {
 	rowRadius := kit.PopoverRowRadius(p)
-	ui.Column(c.Key("rail-meter-ovf-body")).FillWidth().Padding(6, 6, 8, 6).Gap(4).Children(func() {
+	ui.Column().Key("rail-meter-ovf-body").Style(
+		s.Width(s.Fill), s.Padding(6, 6, 8, 6), s.Gap(4),
+	).Children(func() {
 		for _, item := range hidden {
-			a.buildOverflowMeterRow(c, p, item, rowRadius)
+			a.buildOverflowMeterRow(p, item, rowRadius)
 		}
 	})
 }
 
-func (a *view) buildOverflowMeterRow(c *ui.Context, p theme.Palette, item state.RailMeterItem, rowRadius float32) {
+func (a *view) buildOverflowMeterRow(p theme.Palette, item state.RailMeterItem, rowRadius float32) {
 	key := "rail-meter-ovf-row-" + item.ID
-	row := ui.Row(c.Key(key)).FillWidth().Padding(6, 6, 6, 8).Radius(rowRadius).AlignItems(ui.Center).Gap(8).
-		Cursor(ui.CursorPointer).Label(item.Title)
-
-	hovered := row.Hovered()
-	pressed := row.Pressed()
-	bg := ui.Transparent
-	if pressed {
-		bg = p.Elevated
-	} else if hovered {
-		bg = p.CardHover
-	}
-	p.Hover(row.Background(bg))
-
 	trackCol := p.Ink.Alpha(theme.Lerp(0.12, 0.16, p.DarkMix))
-	refreshClicked := false
-	row.Children(func() {
-		// 左侧迷你 24×24 同心环 + 品牌图标。
-		glyph := ui.Box(c.Key(key+"-glyph")).Size(24, 24).Center().Shrink(0)
-		glyph.Draw(func(painter *ui.Painter, r ui.Rect) {
-			drawMeterRingGlyph(painter, r, item, trackCol, p, true)
-		})
-		glyph.Children(func() {
-			svg, mono := resolveRailMeterVisualIcon(item.IconName, item.Icon)
-			iconSz := float32(9.5)
-			if !item.Disabled && len(item.Rings) >= 2 {
-				iconSz = 8
-			}
-			img := ui.Image(c, svg).Size(iconSz, iconSz).Shrink(0)
-			if mono {
-				img.TextColor(p.Ink)
-			}
-			if item.Disabled {
-				img.Opacity(0.45)
-			}
-		})
 
-		// 中间：标题 + 套餐胶囊 + 剩余百分比明细行。
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
-				ui.Text(c, item.Title).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-					TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-				if plan := strings.TrimSpace(item.Subtitle); plan != "" {
-					ui.Box(c).Padding(1, 5).Radius(p.RSM).Background(p.Sidebar).Border(1, p.LineSoft).Shrink(0).Children(func() {
-						ui.Text(c, plan).FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
-					})
-				}
+	ui.Row().Key(key).Style(
+		s.Width(s.Fill), s.Padding(6, 6, 6, 8), s.Radius(rowRadius), s.Align(s.Center), s.Gap(6),
+		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+	).Children(func() {
+		mainBtn := ui.ButtonBase().Key(key+"-main").Style(
+			s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer),
+		).Label(item.Title)
+		mainBtn.Children(func() {
+			// 左侧迷你 24×24 同心环 + 品牌图标。
+			glyph := ui.Box().Key(key+"-glyph").Style(
+				s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
+			)
+			glyph.Draw(func(painter *ui.Painter, r ui.Rect) {
+				drawMeterRingGlyph(painter, r, item, trackCol, p, true)
 			})
-			buildOverflowMeterSummaryLine(c, p, item)
+			glyph.Children(func() {
+				svg, mono := resolveRailMeterVisualIcon(item.IconName, item.Icon)
+				iconSz := float32(9.5)
+				if !item.Disabled && len(item.Rings) >= 2 {
+					iconSz = 8
+				}
+				attrs := []s.Attr{s.Width(iconSz), s.Height(iconSz), s.NoShrink(true)}
+				if mono {
+					attrs = append(attrs, s.TextColor(p.Ink))
+				}
+				if item.Disabled {
+					attrs = append(attrs, s.Opacity(0.45))
+				}
+				ui.Image(svg).Fit(ui.Contain).Style(attrs...)
+			})
+
+			// 中间：标题 + 套餐胶囊 + 剩余百分比明细行。
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
+					ui.Text(item.Title).Style(
+						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+						s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					)
+					if plan := strings.TrimSpace(item.Subtitle); plan != "" {
+						ui.Box().Style(
+							s.Padding(1, 5), s.Radius(p.RSM), s.Background(p.Sidebar),
+							s.BorderWidth(1), s.BorderColor(p.LineSoft), s.NoShrink(true),
+						).Children(func() {
+							ui.Text(plan).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted), s.SingleLine(true))
+						})
+					}
+				})
+				buildOverflowMeterSummaryLine(p, item)
+			})
+		})
+		mainBtn.OnClick(func() {
+			a.CloseTransientPopovers()
+			a.SessionList.RailMeter.Suppressed = OverflowID
+			a.Overlays.CmdKOpen = false
+			a.SkinStudio.DialogOpen = false
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			if a.host.OpenPluginSettings != nil && item.PluginID != "" {
+				a.host.OpenPluginSettings(item.PluginID)
+			}
 		})
 
 		// 右侧：独立刷新小图标按钮（不冒泡触发整行打开设置）。
 		if item.OnRefresh != nil {
-			m := locales.In(c.Locale())
-			btn := ui.ButtonBase(c.Key(key+"-refresh")).Size(24, 24).Radius(p.RSM).Center().Shrink(0).
-				Cursor(ui.CursorPointer).Label(fmt.Sprintf(m.RailMeterRefreshItem(), item.Title))
-			rBg, rFg := ui.Transparent, p.InkMuted
-			if btn.Pressed() {
-				rBg, rFg = p.Elevated, p.Ink
-			} else if btn.Hovered() {
-				rBg, rFg = p.Ink.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix)), p.Ink
-			}
-			p.Hover(btn.Background(rBg))
+			m := locales.In(ui.Current().Locale())
+			rHoverBg := p.Ink.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix))
+			btn := ui.ButtonBase().Key(key+"-refresh").Style(
+				s.Width(24), s.Height(24), s.Radius(p.RSM), s.Justify(s.Center), s.Align(s.Center),
+				s.NoShrink(true), s.Cursor(s.CursorPointer),
+				s.Background(s.Transparent), s.TextColor(p.InkMuted),
+				s.Hover(s.Background(rHoverBg), s.TextColor(p.Ink)),
+				s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+				theme.HoverAttr(p.Animating),
+			).Label(fmt.Sprintf(m.RailMeterRefreshItem(), item.Title))
 			btn.Children(func() {
-				ui.Icon(c, icons.RefreshCw).Size(11.5, 11.5).TextColor(rFg)
+				ui.Icon(icons.RefreshCw).Style(s.Width(11.5), s.Height(11.5))
 			})
-			if btn.Clicked() {
-				refreshClicked = true
-				item.OnRefresh()
-			}
+			btn.OnClick(item.OnRefresh)
 		}
 	})
-
-	if row.Clicked() && !refreshClicked {
-		a.CloseTransientPopovers()
-		a.SessionList.RailMeter.Suppressed = OverflowID
-		a.Overlays.CmdKOpen = false
-		a.SkinStudio.DialogOpen = false
-		if a.host.OpenPluginSettings != nil && item.PluginID != "" {
-			a.host.OpenPluginSettings(item.PluginID)
-		}
-	}
 }
 
-func buildOverflowMeterSummaryLine(c *ui.Context, p theme.Palette, item state.RailMeterItem) {
+func buildOverflowMeterSummaryLine(p theme.Palette, item state.RailMeterItem) {
 	if len(item.Rings) > 0 {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			for i, r := range item.Rings {
 				if i >= 2 {
 					break
@@ -273,10 +311,12 @@ func buildOverflowMeterSummaryLine(c *ui.Context, p theme.Palette, item state.Ra
 				pct := int(math.Round(math.Min(100, math.Max(0, r.RemainingPercent))))
 				col := railMeterColor(r.RemainingPercent, p)
 				lbl := compactMeterRingLabel(r.Label, i)
-				ui.Row(c).AlignItems(ui.Center).Gap(3).Shrink(1).MinWidth(0).Children(func() {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(col).Shrink(0)
-					ui.Text(c, fmt.Sprintf("%s %d%%", lbl, pct)).FontSize(theme.FontMicro).
-						TextColor(p.InkMuted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Shrink(1), s.MinWidth(0)).Children(func() {
+					ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(col), s.NoShrink(true))
+					ui.Text(fmt.Sprintf("%s %d%%", lbl, pct)).Style(
+						s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted),
+						s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					)
 				})
 			}
 		})
@@ -287,14 +327,14 @@ func buildOverflowMeterSummaryLine(c *ui.Context, p theme.Palette, item state.Ra
 		msg = strings.TrimSpace(item.Badge)
 	}
 	if msg == "" {
-		msg = locales.In(c.Locale()).RailMeterClickOpenSettings()
+		msg = locales.In(ui.Current().Locale()).RailMeterClickOpenSettings()
 	}
-	ui.Text(c, msg).FontSize(theme.FontMicro).TextColor(p.InkFaint).SingleLine()
+	ui.Text(msg).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true))
 }
 
 func compactMeterRingLabel(raw string, idx int) string {
-	if s := strings.TrimSpace(raw); s != "" {
-		return s
+	if trimmed := strings.TrimSpace(raw); trimmed != "" {
+		return trimmed
 	}
 	return fmt.Sprintf("#%d", idx+1)
 }

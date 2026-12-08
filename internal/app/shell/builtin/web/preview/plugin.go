@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	agentext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands"
@@ -69,6 +70,14 @@ type Plugin struct {
 	enabled       atomic.Bool
 	panelSnapMap  sync.Map                                      // sessionID -> 当前移入右侧面板的 snapshotID
 	sessionStates atomic.Pointer[map[string]sessionAccessState] // 主线程维护的会话存在性与只读态快照
+	uiNotif       previewUINotifier
+
+	// 以下均为 UI 主线程独占状态（零锁）。
+	inBuild        bool
+	uiRev          *ui.Signal[uint64]
+	tweakBoolSigs  map[string]*ui.Signal[bool]
+	tweakFloatSigs map[string]*ui.Signal[float64]
+	tweakTextSigs  map[string]*ui.Signal[string]
 }
 
 // New 构造绑定指定共享应用内核与最小显式宿主回调的 plume.preview 插件实例。
@@ -84,9 +93,13 @@ func New(a *state.App, h *Host) *Plugin {
 	}
 	st := domain.NewStore(dataDir)
 	p := &Plugin{
-		app:       a,
-		shellHost: sh,
-		store:     st,
+		app:            a,
+		shellHost:      sh,
+		store:          st,
+		uiRev:          ui.NewSignal[uint64](0),
+		tweakBoolSigs:  map[string]*ui.Signal[bool]{},
+		tweakFloatSigs: map[string]*ui.Signal[float64]{},
+		tweakTextSigs:  map[string]*ui.Signal[string]{},
 	}
 	emptyStates := map[string]sessionAccessState{}
 	p.sessionStates.Store(&emptyStates)
@@ -157,6 +170,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		SetBridgeReceiver(nil)
 	}
 	p.hostMgr.DisposeAll()
+	p.uiNotif.Clear()
 	old := p.host.Swap(nil)
 	p.panelSnapMap.Range(func(k, _ any) bool {
 		p.panelSnapMap.Delete(k)
@@ -164,6 +178,9 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	})
 	emptyStates := map[string]sessionAccessState{}
 	p.sessionStates.Store(&emptyStates)
+	clear(p.tweakBoolSigs)
+	clear(p.tweakFloatSigs)
+	clear(p.tweakTextSigs)
 	if old != nil && old.host != nil {
 		old.host.RequestRepaint()
 	}
@@ -255,9 +272,11 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		}
 		p.hostMgr.DisposeSnapshots(ids...)
 		p.hostMgr.ClearSessionFactory(sid)
+		p.clearTweakSignalsForSnapshots(ids...)
 		_ = p.store.DeleteSession(sid)
 		p.panelSnapMap.Delete(sid)
 		p.deleteSessionState(sid)
+		p.bumpUI()
 	case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed, stateplugins.EventSessionArchived:
 		p.RefreshSessionStatesOnMain()
 	}
@@ -292,12 +311,15 @@ func (p *Plugin) dispatchUI(fn func()) {
 }
 
 func (p *Plugin) requestRepaint() {
+	p.uiNotif.Notify()
 	if h := p.currentHost(); h != nil {
 		h.RequestRepaint()
 		return
 	}
-	if p.app != nil {
-		p.app.RT.PostUI(func() {})
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+		p.app.RT.PostUI(func() {
+			p.app.Signals.Notify(kit.DomainPanel, kit.DomainChat, kit.DomainPlugins)
+		})
 	}
 }
 

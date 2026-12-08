@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -54,43 +55,43 @@ func formatWelcomeUserName(displayName, username string) string {
 }
 
 func cleanWelcomeName(raw string, isUsername bool) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
+	str := strings.TrimSpace(raw)
+	if str == "" {
 		return ""
 	}
-	if i := strings.IndexByte(s, ','); i >= 0 {
-		s = strings.TrimSpace(s[:i])
+	if i := strings.IndexByte(str, ','); i >= 0 {
+		str = strings.TrimSpace(str[:i])
 	}
-	if i := strings.LastIndexByte(s, '\\'); i >= 0 {
-		s = strings.TrimSpace(s[i+1:])
+	if i := strings.LastIndexByte(str, '\\'); i >= 0 {
+		str = strings.TrimSpace(str[i+1:])
 	}
-	if s == "" {
+	if str == "" {
 		return ""
 	}
-	if parts := strings.Fields(s); len(parts) > 1 {
-		s = parts[0]
+	if parts := strings.Fields(str); len(parts) > 1 {
+		str = parts[0]
 	}
-	if isUsername && isAllLowerASCII(s) {
-		r, size := utf8.DecodeRuneInString(s)
+	if isUsername && isAllLowerASCII(str) {
+		r, size := utf8.DecodeRuneInString(str)
 		if r != utf8.RuneError && size > 0 {
-			s = string(unicode.ToUpper(r)) + s[size:]
+			str = string(unicode.ToUpper(r)) + str[size:]
 		}
 	}
-	return s
+	return str
 }
 
-func isAllLowerASCII(s string) bool {
-	if s == "" {
+func isAllLowerASCII(str string) bool {
+	if str == "" {
 		return false
 	}
 	hasLetter := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'a' && c <= 'z' {
+	for i := 0; i < len(str); i++ {
+		ch := str[i]
+		if ch >= 'a' && ch <= 'z' {
 			hasLetter = true
 			continue
 		}
-		if c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' {
+		if ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '.' {
 			continue
 		}
 		return false
@@ -140,109 +141,151 @@ func greetingFor(m locales.Messages, now time.Time) string {
 	return GreetingFor(m, resolveWelcomeUserName(), now)
 }
 
+type welcomeLayout struct {
+	logoSize, heroGap, textGroupGap, composerGap float32
+	heroSize, heroLH, heroTracking               float32
+	subSize, subLH, subTracking                  float32
+}
+
 // buildWelcomeFor 渲染极简新对话欢迎页：
 // 柔灰渐变 Plume 双瓣羽毛 Logo、个性化问候语、可选居中欢迎页扩展行与极简单层输入框整体光学垂直居中；
 // 矮窗或多行草稿超出视口时由外层 NativeScroll 接管平滑纵向滚动。
-func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, buildComposer func()) {
-	m := locales.In(c.Locale())
-	lineState := a.resolveWelcomeLine(c)
-	hasWelcomeLine := lineState.loading || lineState.text != ""
+func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildComposer func()) {
+	c := ui.Current()
+	loc := c.Locale()
+	m, reduced := locales.In(loc), a.ReduceMotion() || p.Reduced
+	lineMemo := ui.NewMemo(func() welcomeLineState {
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		return a.resolveWelcomeLine(loc)
+	})
 
-	winW, _ := c.Size()
-	compact := winW > 0 && winW < kit.CompactWindowWidth
-	if a.Composer.Panes.IsSplit() && cp != nil {
-		paneW := cp.StageW
-		if paneW <= 0 {
-			paneW = cp.PaneHandle.Bounds(c).W
-		}
-		if paneW > 0 && paneW < kit.CompactWindowWidth {
-			compact = true
-		}
+	winSize := c.Size()
+	var paneSize ui.Reader[ui.Size]
+	if cp != nil && cp.PaneHandle != (ui.Element{}) {
+		paneSize = cp.PaneHandle.Size()
 	}
-	reduced := a.ReduceMotion(c)
-
-	fontScale := a.Prefs.FontSizeValue() / 14.0
-	logoSize := float32(70)
-	heroGap := float32(16)
-	textGroupGap := float32(8)
-	composerGap := float32(28)
-	if hasWelcomeLine {
-		composerGap = 24
-	}
-	heroSize, heroLH, heroTracking := float32(24)*fontScale, float32(1.3), float32(-0.35)*fontScale
-	subSize, subLH, subTracking := float32(14)*fontScale, float32(1.45), float32(-0.05)*fontScale
-	if compact {
-		logoSize = 56
-		heroGap = 12
-		textGroupGap = 6
-		composerGap = 20
+	layoutMemo := ui.NewMemo(func() welcomeLayout {
+		st := lineMemo.Get()
+		hasWelcomeLine := st.loading || st.text != ""
+		winW := winSize.Get().Width
+		compact := winW > 0 && winW < kit.CompactWindowWidth
+		if a.Composer.Panes.IsSplit() && cp != nil {
+			paneW := cp.StageW
+			if paneW <= 0 && paneSize != nil {
+				paneW = paneSize.Get().Width
+			}
+			if paneW > 0 && paneW < kit.CompactWindowWidth {
+				compact = true
+			}
+		}
+		fs := a.Prefs.FontSizeValue() / 14.0
+		if compact {
+			cg := float32(20)
+			if hasWelcomeLine {
+				cg = 18
+			}
+			return welcomeLayout{56, 12, 6, cg, 19 * fs, 1.3, -0.25 * fs, 13 * fs, 1.45, 0}
+		}
+		cg := float32(28)
 		if hasWelcomeLine {
-			composerGap = 18
+			cg = 24
 		}
-		heroSize, heroLH, heroTracking = 19*fontScale, 1.3, -0.25*fontScale
-		subSize, subLH, subTracking = 13*fontScale, 1.45, 0
-	}
+		return welcomeLayout{70, 16, 8, cg, 24 * fs, 1.3, -0.35 * fs, 14 * fs, 1.45, -0.05 * fs}
+	})
 
-	welcomeShown := a.Composer.WelcomeShown
-	welcomeScroll := &a.Composer.WelcomeScroll
+	draft := &a.Composer.ComposerDraftState
 	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		welcomeShown = cp.Composer.WelcomeShown
-		welcomeScroll = &cp.Composer.WelcomeScroll
+		draft = &cp.Composer.ComposerDraftState
 	}
-	fallbackH := a.resolveWelcomeViewportHeight(c, cp)
+	welcomeShown := draft.WelcomeShown
+	welcomeScroll := draft.EnsureWelcomeScroll()
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
-	var viewportH float32
-	anim.NativeScroll(c, p, paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
+	var scSize ui.Reader[ui.Size]
+	anim.NativeScroll(p, paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
 		Reduced:         reduced,
 		TopInset:        6,
 		BottomInset:     6,
-		OnScrollElement: func(sc ui.Element) { viewportH = sc.Bounds().H },
+		OnScrollElement: func(sc ui.Element) { scSize = sc.Size() },
 	}, func() {
-		if viewportH <= 0 {
-			viewportH = fallbackH
-		}
-		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(0, 24, 24, 24).Children(func() {
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.MinHeight(func() s.Length {
+				if scSize != nil {
+					if h := scSize.Get().Height; h > 0 {
+						draft.WelcomeLastH = h
+						return s.Px(h)
+					}
+				}
+				if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
+					draft.WelcomeLastH = h
+					return s.Px(h)
+				}
+				if draft.WelcomeLastH > 0 {
+					return s.Px(draft.WelcomeLastH)
+				}
+				return s.Px(0)
+			}),
+			s.Align(s.Center),
+			s.Padding(0, 24, 24, 24),
+		).Children(func() {
 			// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
-			ui.Box(c).FillWidth().MinHeight(24).Grow(9)
+			ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(9))
 
-			hero := ui.Column(paneKey(cp, c, "welcome-hero")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).
-				AlignItems(ui.Center).Gap(heroGap)
-			if !reduced {
-				anim.AnimateFrom(c, hero, ui.Pose{Y: 10, Scale: 0.96, Fade: 1}, ui.Pose{}, ui.Animation{
+			hero := ui.Column().Key(paneScopedKey(cp, "welcome-hero")).Style(
+				s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
+				s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
+			)
+			if !reduced && !p.Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
+				draft.WelcomeAnimatedShown = welcomeShown + 1
+				anim.AnimateFrom(hero, s.Transform{Y: 10, Scale: 0.96}, s.Transform{}, 0, 1, ui.Animation{
 					Duration: anim.PlumeDurationReveal,
 					Ease:     anim.EasePlumeOut,
 				})
 			}
 			hero.Children(func() {
-				buildWelcomeBrandMark(c, p, cp, logoSize)
-				ui.Column(paneKey(cp, c, "welcome-copy")).FillWidth().AlignItems(ui.Center).Gap(textGroupGap).Children(func() {
-					ui.Text(paneKey(cp, c, "welcome-greeting"), greetingFor(m, c.Now())).
-						FontSize(heroSize).FontWeight(theme.WeightRegular).
-						LineHeight(heroLH).LetterSpacing(heroTracking).
-						TextColor(p.Ink).TextAlign(ui.Center)
-					a.buildWelcomeLine(c, p, cp, lineState, subSize, subLH, subTracking, reduced)
+				buildWelcomeBrandMark(p, cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+				ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
+					s.Width(s.Fill), s.Align(s.Center),
+					s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),
+				).Children(func() {
+					ui.Text(greetingFor(m, c.Now())).Key(paneScopedKey(cp, "welcome-greeting")).Style(
+						s.FontSize(func() float32 { return layoutMemo.Get().heroSize }),
+						s.FontWeight(theme.WeightRegular),
+						s.LineHeight(func() float32 { return layoutMemo.Get().heroLH }),
+						s.LetterSpacing(func() float32 { return layoutMemo.Get().heroTracking }),
+						s.TextColor(p.Ink),
+						s.TextAlign(s.Center),
+					)
+					a.buildWelcomeLine(p, cp, lineMemo,
+						func() float32 { return layoutMemo.Get().subSize },
+						func() float32 { return layoutMemo.Get().subLH },
+						func() float32 { return layoutMemo.Get().subTracking },
+						reduced,
+					)
 				})
 			})
 
-			ui.Box(c).Height(composerGap).Shrink(0)
+			ui.Box().Style(s.Height(func() s.Length { return s.Px(layoutMemo.Get().composerGap) }), s.NoShrink(true))
 
 			// 紧随问候语下方的垂直居中极简输入框；发送首条消息后通过非线性 FLIP 弹簧飞落到底部。
-			ui.Box(paneKey(cp, c, "welcome-composer-wrap")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).Children(func() {
+			ui.Box().Key(paneScopedKey(cp, "welcome-composer-wrap")).Style(
+				s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true),
+			).Children(func() {
 				if buildComposer != nil {
 					buildComposer()
 				} else if a.host.BuildComposer != nil {
-					a.host.BuildComposer(c, p, true)
+					a.host.BuildComposer(p, true)
 				}
 			})
 
-			ui.Box(c).FillWidth().MinHeight(24).Grow(11)
+			ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(11))
 		})
 	})
 }
 
-// resolveWelcomeViewportHeight 在新挂载首帧 sc.Bounds().H 尚未提交（为 0）时，
-// 按「当前帧舞台净高 → 同窗格历史高度 → 窗口高度」优先级提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
-func (a *view) resolveWelcomeViewportHeight(c *ui.Context, cp *state.ChatPane) float32 {
+// resolveWelcomeViewportHeight 在新挂载首帧 sc.Size().Height 尚未提交（为 0）时，
+// 按「当前帧舞台净高 → 同窗格历史高度 → 窗口净高」优先级提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
+func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reader[ui.Size]) float32 {
 	if cp != nil && cp.StageH > 0 {
 		return cp.StageH
 	}
@@ -252,13 +295,20 @@ func (a *view) resolveWelcomeViewportHeight(c *ui.Context, cp *state.ChatPane) f
 	if cp != nil && cp.PaneRect.H > 0 {
 		return cp.PaneRect.H
 	}
-	if cp != nil {
-		if h := cp.PaneHandle.Bounds(c).H; h > 0 {
+	if cp != nil && cp.PaneHandle.Valid() {
+		if h := cp.PaneHandle.Bounds().H; h > 0 {
 			return h
 		}
 	}
-	if _, winH := c.Size(); winH > 0 {
-		return winH
+	if a.ChatPaneHandle.Valid() {
+		if h := a.ChatPaneHandle.Bounds().H; h > 0 {
+			return h
+		}
+	}
+	if winSize != nil {
+		if wh := winSize.Get().Height - kit.MainToolbarHeight - kit.CardInset - 2; wh > 0 {
+			return wh
+		}
 	}
 	return 0
 }

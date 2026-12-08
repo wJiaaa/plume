@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -133,8 +132,8 @@ func (p *Plugin) MatchRequestCard(req stateplugins.RequestCardReq) bool {
 }
 
 // BuildRequestCard 在宿主统一审批队列位置渲染磨砂 OfferCard，携带 +N 排队计数与倒计时。
-func (p *Plugin) BuildRequestCard(c *ui.Context, pal theme.Palette, req stateplugins.RequestCardReq) bool {
-	if c == nil || !p.enabled.Load() {
+func (p *Plugin) BuildRequestCard(pal theme.Palette, req stateplugins.RequestCardReq) bool {
+	if !p.enabled.Load() {
 		return false
 	}
 	offer, ok := p.svc.PendingOfferByID(req.RequestID)
@@ -144,7 +143,7 @@ func (p *Plugin) BuildRequestCard(c *ui.Context, pal theme.Palette, req stateplu
 	if !ok {
 		return false
 	}
-	p.buildOfferCard(c, pal, locales.In(c.Locale()), req.PaneID, offer, req.ExtraCount)
+	p.buildOfferCard(pal, locales.In(currentUILocale()), req.PaneID, offer, req.ExtraCount)
 	return true
 }
 

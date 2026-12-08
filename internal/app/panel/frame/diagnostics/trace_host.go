@@ -1,10 +1,11 @@
-// trace_host.go 定义右侧「调用轨迹」面板（⌘L）的宿主契约 TraceHost、主入口 BuildTracePanel 与顶部筛选工具栏（含 FocusBind 搜索框）。
+// trace_host.go 定义右侧「调用轨迹」面板（⌘L）的宿主契约 TraceHost、1.0 响应式主入口 BuildTracePanel 与顶部筛选工具栏（含 FocusBind 搜索框）。
 package diagnostics
 
 import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -20,7 +21,7 @@ import (
 type TraceHost struct {
 	SessionID    string
 	SessionTitle string
-	PanelWidth   float32 // 面板可用宽度（用于 >=700px 并排 / <700px 替换自适应）；0 时读取容器 Bounds
+	PanelWidth   float32 // 面板可用宽度（用于 >=700px 并排 / <700px 替换自适应）；0 时读取容器 Size
 	Shown        bool
 	Reduced      bool
 	Labels       Labels
@@ -30,6 +31,13 @@ type TraceHost struct {
 	Version   string
 	Loading   bool
 	LoadError string
+
+	// 可选 1.0 响应式读源与外部修订信号：非空时优先于静态快照字段使用。
+	EntriesFunc    func() []corediag.Entry
+	LoadingFunc    func() bool
+	LoadErrorFunc  func() string
+	PanelWidthFunc func() float32
+	Revision       *ui.Signal[uint64]
 
 	// OnRefresh 点击刷新按钮时触发，由宿主从 diagnostics.Store 重拉当前会话轨迹。
 	OnRefresh func(sessionID string)
@@ -41,281 +49,307 @@ type TraceHost struct {
 	OnCopyText func(text string)
 }
 
+func (h TraceHost) currentEntries(st *statediag.TracePanelState) []corediag.Entry {
+	if h.EntriesFunc != nil {
+		return h.EntriesFunc()
+	}
+	if st != nil {
+		if entries := st.SessionCache(h.SessionID).Entries; len(entries) > 0 {
+			return entries
+		}
+	}
+	return h.Entries
+}
+
+func (h TraceHost) currentLoading(st *statediag.TracePanelState) bool {
+	if h.LoadingFunc != nil {
+		return h.LoadingFunc()
+	}
+	if st != nil {
+		return st.SessionCache(h.SessionID).Loading
+	}
+	return h.Loading
+}
+
+func (h TraceHost) currentLoadError(st *statediag.TracePanelState) string {
+	if h.LoadErrorFunc != nil {
+		return strings.TrimSpace(h.LoadErrorFunc())
+	}
+	if st != nil {
+		return strings.TrimSpace(st.SessionCache(h.SessionID).Error)
+	}
+	return strings.TrimSpace(h.LoadError)
+}
+
 // BuildTracePanel 渲染右侧「调用轨迹」面板主体（顶部筛选栏、40px 框选时间线、按轮折叠列表与 360–720px 详情抽屉）。
-func BuildTracePanel(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, host TraceHost) {
+func BuildTracePanel(p theme.Palette, st *statediag.TracePanelState, host TraceHost) {
 	if st == nil {
 		return
 	}
+	c := ui.Current()
 	st.SwitchSession(host.SessionID)
-	lbl := host.Labels.Resolve()
-	ic := host.Icons.Resolve()
+	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
 
-	// 同步当前会话轨迹条目至按会话缓存。
+	initEntries := host.Entries
+	if host.EntriesFunc != nil {
+		initEntries = host.EntriesFunc()
+	}
 	cache := st.SessionCache(host.SessionID)
-	if host.Entries != nil || host.Version != "" || host.LoadError != "" {
-		if host.Version == "" || host.Version != cache.Version || len(host.Entries) != len(cache.Entries) || host.LoadError != cache.Error {
-			st.SetSessionEntries(host.SessionID, host.Version, host.Entries, host.LoadError)
+	if initEntries != nil || host.Version != "" || host.LoadError != "" {
+		if host.Version == "" || host.Version != cache.Version || len(initEntries) != len(cache.Entries) || host.LoadError != cache.Error {
+			st.SetSessionEntries(host.SessionID, host.Version, initEntries, host.LoadError)
 			cache = st.SessionCache(host.SessionID)
 		}
 	}
 	cache.Loading = host.Loading
-	all := cache.Entries
-	filtered := st.FilterEntries(all)
-	totals := statediag.SummarizeTotals(all)
 
-	var picked *corediag.Entry
-	pickedIdx := -1
-	if st.SelectedEntryID != "" {
-		for i := range all {
-			if all[i].ID == st.SelectedEntryID {
-				ent := all[i]
-				picked = &ent
-				break
-			}
-		}
-		for i := range filtered {
-			if filtered[i].ID == st.SelectedEntryID {
-				pickedIdx = i
-				break
-			}
-		}
+	bridge, _ := acquireTraceBridge(st)
+	bridge.sessionID = host.SessionID
+	bridge.onReadRequest = host.OnReadRequest
+	bridge.entriesFn = func() []corediag.Entry { return host.currentEntries(st) }
+	bridge.loadRequestForSelected()
+	watchExternalRevision(host.Revision, bridge.syncFromState)
+
+	// FocusBind 写入焦点信号时同步写回 st.FocusField，保持普通状态字段一致。
+	ui.Watch(bridge.focusField.Get, func(cur, _ string) { st.FocusField = cur })
+
+	allEntries := func() []corediag.Entry { _ = bridge.rev.Get(); return host.currentEntries(st) }
+	filteredEntries := func() []corediag.Entry {
+		_ = bridge.rev.Get()
+		_ = bridge.query.Get()
+		return st.FilterEntries(host.currentEntries(st))
 	}
 
-	root := ui.Column(c.Key("diag-trace-panel")).Fill().MinHeight(0).MinWidth(0)
-	panelW := host.PanelWidth
-	if panelW <= 0 {
-		panelW = root.Bounds().W
+	root := ui.Column().Key("diag-trace-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0))
+	rootSize, winSize := root.Size(), c.Size()
+	panelWFn := func() float32 {
+		if host.PanelWidthFunc != nil {
+			if w := host.PanelWidthFunc(); w > 0 {
+				return w
+			}
+		}
+		if host.PanelWidth > 0 {
+			return host.PanelWidth
+		}
+		if w := rootSize.Get().Width; w > 0 {
+			return w
+		}
+		return winSize.Get().Width
 	}
-	if panelW <= 0 && c != nil {
-		panelW, _ = c.Size()
-	}
-	narrow := panelW > 0 && panelW < statediag.TraceSplitThreshold
+	narrowMemo := ui.NewMemo(func() bool { w := panelWFn(); return w > 0 && w < statediag.TraceSplitThreshold })
 
 	// 未聚焦搜索框时按 Escape 关闭详情抽屉。
-	if picked != nil && !st.SearchHandle.Focused(c) {
-		root.OnShortcut(0, ui.KeyEscape, func() {
-			st.ClearSelection()
-		})
-	}
+	root.OnShortcut(0, ui.KeyEscape, func() {
+		if bridge.selectedID.Peek() == "" || (st.SearchHandle.Valid() && st.SearchHandle.Focused()) {
+			return
+		}
+		bridge.clearSelection()
+	})
 
 	root.Children(func() {
-		buildTraceToolbar(c, p, st, host, all, lbl, ic)
-		buildTraceTimeline(c, p, st, all, lbl)
-		buildTraceTotalsBar(c, p, st, len(filtered), len(all), totals, lbl, ic)
+		buildTraceToolbar(p, st, host, bridge, lbl, ic)
+		buildTraceTimeline(p, st, bridge, allEntries, lbl)
+		buildTraceTotalsBar(p, st, bridge, allEntries, filteredEntries, lbl, ic)
 
-		if cache.Error != "" {
-			ui.Box(c.Key("diag-trace-err")).FillWidth().Padding(0, theme.Space10, theme.Space6, theme.Space10).Children(func() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key:    "diag-trace-err-banner",
-					Tone:   feedback.BannerDanger,
-					Icon:   ic.Alert,
-					Detail: cache.Error,
-				})
-			})
-		}
-		if st.Export.LastError != "" {
-			ui.Box(c.Key("diag-trace-export-err")).FillWidth().Padding(0, theme.Space10, theme.Space6, theme.Space10).Children(func() {
-				feedback.Banner(c, p, feedback.BannerSpec{
-					Key:    "diag-trace-export-err-banner",
-					Tone:   feedback.BannerDanger,
-					Icon:   ic.Alert,
-					Detail: st.Export.LastError,
-				})
-			})
-		}
+		errPad := s.Padding(0, theme.Space10, theme.Space6, theme.Space10)
+		buildReactiveBanner(p, "diag-trace-err", feedback.BannerDanger, ic.Alert, errPad,
+			func() string { _ = bridge.rev.Get(); return host.currentLoadError(st) })
+		buildReactiveBanner(p, "diag-trace-export-err", feedback.BannerDanger, ic.Alert, errPad,
+			func() string { _ = bridge.rev.Get(); return st.Export.LastError })
 
-		if cache.Loading && len(all) == 0 {
-			ui.Box(c.Key("diag-trace-loading")).FillWidth().Padding(theme.Space16).Center().Children(func() {
-				ui.Text(c, lbl.Loading).FontSize(theme.FontCaption).TextColor(p.InkFaint)
-			})
-			return
-		}
-		if len(filtered) == 0 {
-			sub := lbl.TraceEmpty
-			if len(all) > 0 {
-				sub = lbl.TraceNoMatch
+		// 主体四态：0=列表与抽屉，1=空加载态，2=无记录，3=无筛选匹配。
+		bodyMode := ui.NewMemo(func() int {
+			all := allEntries()
+			if host.currentLoading(st) && len(all) == 0 {
+				return 1
 			}
-			feedback.EmptyState(c, p, feedback.EmptySpec{
-				Key:      "diag-trace-empty",
-				Icon:     ic.Trace,
-				Title:    lbl.TraceTitle,
-				Subtitle: sub,
-			})
-			return
-		}
-
-		body := ui.Row(c.Key("diag-trace-body")).FillWidth().Grow(1).MinHeight(0).MinWidth(0).AlignItems(ui.Stretch)
-		body.Children(func() {
-			if !(narrow && picked != nil) {
-				buildTraceList(c, p, st, filtered, lbl, ic)
+			if len(filteredEntries()) == 0 {
+				if len(all) > 0 {
+					return 3
+				}
+				return 2
 			}
-			if picked != nil {
-				var prevEnt, nextEnt *corediag.Entry
-				if pickedIdx > 0 {
-					v := filtered[pickedIdx-1]
-					prevEnt = &v
+			return 0
+		})
+
+		ui.DynamicOn(bodyMode.Get, func(mode int) {
+			switch mode {
+			case 1:
+				ui.Box().Key("diag-trace-loading").Style(
+					s.Width(s.Fill), s.Padding(theme.Space16), s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Text(lbl.Loading).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+				})
+			case 2, 3:
+				sub := lbl.TraceEmpty
+				if mode == 3 {
+					sub = lbl.TraceNoMatch
 				}
-				if pickedIdx >= 0 && pickedIdx+1 < len(filtered) {
-					v := filtered[pickedIdx+1]
-					nextEnt = &v
-				}
-				buildTraceDetailDrawer(c, p, st, host, *picked, all, prevEnt, nextEnt, narrow, panelW, lbl, ic)
+				feedback.EmptyState(p, feedback.EmptySpec{
+					Key: "diag-trace-empty", Icon: ic.Trace, Title: lbl.TraceTitle, Subtitle: sub,
+				})
+			default:
+				ui.Row().Key("diag-trace-body").Style(
+					s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Align(s.Stretch),
+				).Children(func() {
+					ui.Show(func() bool { return !(narrowMemo.Get() && bridge.selectedID.Get() != "") }, func() {
+						buildTraceList(p, st, bridge, filteredEntries, lbl, ic)
+					})
+					ui.Show(func() bool { return bridge.selectedID.Get() != "" }, func() {
+						buildTraceDetailDrawer(p, st, host, bridge, allEntries, filteredEntries, narrowMemo, panelWFn, lbl, ic)
+					})
+				})
 			}
 		})
 	})
 }
 
-func buildTraceToolbar(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, host TraceHost, all []corediag.Entry, lbl Labels, ic Icons) {
-	ui.Row(c.Key("diag-trace-toolbar")).FillWidth().Shrink(0).
-		Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space8).
-		Gap(theme.Space4).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		// 搜索输入框：严格使用 FocusBind，按 Esc 真正置空 rt.focused 退出编辑。
-		buildTraceSearchInput(c, p, st, lbl)
+func buildTraceToolbar(p theme.Palette, st *statediag.TracePanelState, host TraceHost, bridge *traceBridge, lbl Labels, ic Icons) {
+	ui.Row().Key("diag-trace-toolbar").Style(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space8),
+		s.Gap(theme.Space4), s.Align(s.Center),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+	).Children(func() {
+		buildTraceSearchInput(p, st, bridge, lbl)
 
-		action.IconButton(c, p, action.IconSpec{
-			Key:         "diag-trace-filter-btn",
-			Icon:        ic.Filter,
-			Label:       lbl.Filter,
-			Tooltip:     lbl.Filter,
-			Size:        theme.HeightMD,
-			IconSize:    14,
-			Radius:      p.RBtn,
-			Active:      st.FilterMenuOpen || len(st.SelectedSources) > 0 || st.SelectedStatus != "",
-			HasExpanded: true,
-			Expanded:    st.FilterMenuOpen,
-			Handle:      &st.FilterMenuAnchor,
+		activeStyle := s.Of(s.Background(p.CardHover), s.TextColor(p.Ink))
+		filterBtn := action.IconButton(p, action.IconSpec{
+			Key: "diag-trace-filter-btn", Icon: ic.Filter, Label: lbl.Filter, Tooltip: lbl.Filter,
+			Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn, HasExpanded: true, Ref: &st.FilterMenuAnchor,
 			OnClick: func() {
 				st.Export.MenuOpen = false
 				st.FilterMenuOpen = !st.FilterMenuOpen
+				bridge.exportMenuOpen.Set(false)
+				bridge.filterMenuOpen.Set(st.FilterMenuOpen)
 			},
 		})
+		filterBtn.Expanded(bridge.filterMenuOpen).Style(s.When(func() bool {
+			_ = bridge.rev.Get()
+			return bridge.filterMenuOpen.Get() || len(st.SelectedSources) > 0 || st.SelectedStatus != ""
+		}, activeStyle))
+
 		if host.OnRefresh != nil {
-			action.IconButton(c, p, action.IconSpec{
-				Key:      "diag-trace-refresh-btn",
-				Icon:     ic.Refresh,
-				Label:    lbl.Refresh,
-				Tooltip:  lbl.Refresh,
-				Size:     theme.HeightMD,
-				IconSize: 14,
-				Radius:   p.RBtn,
-				OnClick:  func() { host.OnRefresh(host.SessionID) },
+			action.IconButton(p, action.IconSpec{
+				Key: "diag-trace-refresh-btn", Icon: ic.Refresh, Label: lbl.Refresh, Tooltip: lbl.Refresh,
+				Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn,
+				OnClick: func() { host.OnRefresh(host.SessionID) },
 			})
 		}
-		collapseIcon := ic.CollapseAll
-		collapseLabel := lbl.CollapseAll
-		if len(st.CollapsedTurns) > 0 {
-			collapseIcon = ic.ExpandAll
-			collapseLabel = lbl.ExpandAll
+
+		toggleCollapse := func() {
+			st.ToggleCollapseAll(host.currentEntries(st))
+			bridge.bump()
 		}
-		action.IconButton(c, p, action.IconSpec{
-			Key:      "diag-trace-collapse-btn",
-			Icon:     collapseIcon,
-			Label:    collapseLabel,
-			Tooltip:  collapseLabel,
-			Size:     theme.HeightMD,
-			IconSize: 14,
-			Radius:   p.RBtn,
-			OnClick:  func() { st.ToggleCollapseAll(all) },
+		ui.Show(func() bool { _ = bridge.rev.Get(); return len(st.CollapsedTurns) > 0 }, func() {
+			action.IconButton(p, action.IconSpec{
+				Key: "diag-trace-collapse-btn", Icon: ic.ExpandAll, Label: lbl.ExpandAll, Tooltip: lbl.ExpandAll,
+				Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn, OnClick: toggleCollapse,
+			})
+		}, func() {
+			action.IconButton(p, action.IconSpec{
+				Key: "diag-trace-collapse-btn", Icon: ic.CollapseAll, Label: lbl.CollapseAll, Tooltip: lbl.CollapseAll,
+				Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn, OnClick: toggleCollapse,
+			})
 		})
-		action.IconButton(c, p, action.IconSpec{
-			Key:      "diag-trace-follow-btn",
-			Icon:     ic.Follow,
-			Label:    lbl.FollowLatest,
-			Tooltip:  lbl.FollowLatest,
-			Size:     theme.HeightMD,
-			IconSize: 14,
-			Radius:   p.RBtn,
-			Active:   st.FollowLatest,
-			OnClick:  func() { st.FollowLatest = !st.FollowLatest },
+
+		followBtn := action.IconButton(p, action.IconSpec{
+			Key: "diag-trace-follow-btn", Icon: ic.Follow, Label: lbl.FollowLatest, Tooltip: lbl.FollowLatest,
+			Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn,
+			OnClick: func() {
+				st.FollowLatest = !st.FollowLatest
+				bridge.followLatest.Set(st.FollowLatest)
+			},
 		})
-		action.IconButton(c, p, action.IconSpec{
-			Key:         "diag-trace-export-btn",
-			Icon:        ic.Export,
-			Label:       lbl.Export,
-			Tooltip:     lbl.Export,
-			Size:        theme.HeightMD,
-			IconSize:    14,
-			Radius:      p.RBtn,
-			Active:      st.Export.MenuOpen,
-			HasExpanded: true,
-			Expanded:    st.Export.MenuOpen,
-			Handle:      &st.Export.MenuAnchor,
+		followBtn.Style(s.When(bridge.followLatest, activeStyle))
+
+		exportBtn := action.IconButton(p, action.IconSpec{
+			Key: "diag-trace-export-btn", Icon: ic.Export, Label: lbl.Export, Tooltip: lbl.Export,
+			Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn, HasExpanded: true, Ref: &st.Export.MenuAnchor,
 			OnClick: func() {
 				st.FilterMenuOpen = false
 				st.Export.MenuOpen = !st.Export.MenuOpen
+				bridge.filterMenuOpen.Set(false)
+				bridge.exportMenuOpen.Set(st.Export.MenuOpen)
 			},
 		})
+		exportBtn.Expanded(bridge.exportMenuOpen).Style(s.When(bridge.exportMenuOpen, activeStyle))
 	})
 }
 
-func buildTraceSearchInput(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, lbl Labels) {
-	box := ui.Row(c.Key("diag-trace-search-box")).Grow(1).MinWidth(0).Height(theme.HeightMD).
-		Padding(0, theme.Space8).Gap(theme.Space6).Radius(p.RBtn).Background(p.Card).AlignItems(ui.Center)
-	border := p.LineSoft
-	if st.SearchHandle.Focused(c) {
-		border = p.Accent.Alpha(0.55)
-	} else if box.Hovered() {
-		border = p.InkFaint.Alpha(0.55)
-	}
-	p.HoverWith(box.Border(1, border), motion.FieldFocus())
-	box.Children(func() {
-		ui.Icon(c, icons.Search).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key("diag-trace-search-in"), &st.Query).
-			Bind(&st.SearchHandle).
-			FocusBind(&st.FocusField, "trace-search").
-			Label(lbl.TraceSearch).Placeholder(lbl.TraceSearch).PlaceholderColor(p.InkFaint).
-			FontSize(theme.FontSmall).TextColor(p.Ink).Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-		in.OnTextKey(func(k ui.TextKey) bool {
+func buildTraceSearchInput(p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {
+	ui.Row().Key("diag-trace-search-box").Style(
+		s.Grow(1), s.MinWidth(0), s.Height(theme.HeightMD),
+		s.Padding(0, theme.Space8), s.Gap(theme.Space6),
+		s.Radius(p.RBtn), s.Background(p.Card), s.Align(s.Center),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		s.FocusWithin(s.BorderColor(p.Accent.Alpha(0.55))),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+	).Children(func() {
+		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ti := ui.TextInputBase(bridge.query).Placeholder(lbl.TraceSearch)
+		ti.OnChange(func() { st.Query = bridge.query.Peek() })
+		ti.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				// 经 FocusBind 置零真正清空 rt.focused 退出搜索输入态。
 				st.FocusField = ""
+				bridge.focusField.Set("")
 				return true
 			}
 			return false
 		})
-		if st.Query != "" {
-			action.IconButton(c, p, action.IconSpec{
-				Key:      "diag-trace-search-clear",
-				Icon:     icons.Close,
-				Label:    lbl.ClearSearch,
-				Size:     18,
-				IconSize: 11,
-				Radius:   p.RSM,
+		ti.Key("diag-trace-search-in").Ref(&st.SearchHandle).FocusBind(bridge.focusField, "trace-search").
+			Label(lbl.TraceSearch).
+			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontSmall), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+
+		ui.Show(func() bool { return bridge.query.Get() != "" }, func() {
+			action.IconButton(p, action.IconSpec{
+				Key: "diag-trace-search-clear", Icon: icons.Close, Label: lbl.ClearSearch,
+				Size: 18, IconSize: 11, Radius: p.RSM,
 				OnClick: func() {
 					st.Query = ""
+					bridge.query.Set("")
 					st.FocusField = "trace-search"
+					bridge.focusField.Set("trace-search")
 				},
 			})
-		}
+		})
 	})
 }
 
-func buildTraceTotalsBar(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, shownCount, totalCount int, totals statediag.TraceTotals, lbl Labels, ic Icons) {
-	ui.Row(c.Key("diag-trace-totals")).FillWidth().Shrink(0).
-		Padding(theme.Space4, theme.Space12, theme.Space6, theme.Space12).
-		Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d/%d", shownCount, totalCount)).FontSize(theme.FontCaption).
-			FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
+func buildTraceTotalsBar(
+	p theme.Palette, st *statediag.TracePanelState, bridge *traceBridge,
+	allEntries, filteredEntries func() []corediag.Entry, lbl Labels, ic Icons,
+) {
+	totalsMemo := ui.NewMemo(func() statediag.TraceTotals { return statediag.SummarizeTotals(allEntries()) })
+	metaText := s.Of(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true))
+	ui.Row().Key("diag-trace-totals").Style(
+		s.Width(s.Fill), s.NoShrink(true),
+		s.Padding(theme.Space4, theme.Space12, theme.Space6, theme.Space12),
+		s.Gap(theme.Space8), s.Align(s.Center),
+	).Children(func() {
+		ui.Text(func() string { return fmt.Sprintf("%d/%d", len(filteredEntries()), len(allEntries())) }).Style(metaText)
 
-		if st.Export.LastFormat != "" && st.Export.LastError == "" {
-			ui.Text(c, lbl.ExportedOK(strings.ToUpper(st.Export.LastFormat), st.Export.LastCount)).
-				FontSize(theme.FontCaption).TextColor(p.Ok).SingleLine()
-		}
-
-		ui.Spacer(c)
-
-		ui.Row(c).AlignItems(ui.Center).Gap(3).Tooltip(lbl.ToolsLabel).Children(func() {
-			ui.Icon(c, ic.Terminal).Size(11, 11).TextColor(p.InkFaint)
-			ui.Text(c, fmt.Sprintf("%d", totals.Tools)).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
+		ui.Show(func() bool { _ = bridge.rev.Get(); return st.Export.LastFormat != "" && st.Export.LastError == "" }, func() {
+			ui.Text(func() string {
+				_ = bridge.rev.Get()
+				return lbl.ExportedOK(strings.ToUpper(st.Export.LastFormat), st.Export.LastCount)
+			}).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ok), s.SingleLine(true))
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(3).Tooltip(lbl.TokensLabel).Children(func() {
-			ui.Icon(c, ic.Tokens).Size(11, 11).TextColor(p.InkFaint)
-			ui.Text(c, fmt.Sprintf("%d", totals.Tokens)).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
+
+		ui.Spacer()
+
+		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Tooltip(lbl.ToolsLabel).Children(func() {
+			ui.Icon(ic.Terminal).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint))
+			ui.Text(func() string { return fmt.Sprintf("%d", totalsMemo.Get().Tools) }).Style(metaText)
 		})
-		if totals.Cost > 0 {
-			ui.Text(c, fmt.Sprintf("$%.2f", totals.Cost)).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine()
-		}
+		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Tooltip(lbl.TokensLabel).Children(func() {
+			ui.Icon(ic.Tokens).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint))
+			ui.Text(func() string { return fmt.Sprintf("%d", totalsMemo.Get().Tokens) }).Style(metaText)
+		})
+		ui.Show(func() bool { return totalsMemo.Get().Cost > 0 }, func() {
+			ui.Text(func() string { return fmt.Sprintf("$%.2f", totalsMemo.Get().Cost) }).Style(metaText)
+		})
 	})
 }

@@ -89,6 +89,7 @@ def main() -> int:
     root = sys.argv[1]
     re_transition_dot = re.compile(r"\.Transition\(")
     re_transition_line = re.compile(r"^\s*Transition\(")
+    re_style_transition = re.compile(r"\b(?:s|style)\.Transition\(")
     re_cache_dot = re.compile(r"\.Cache\(\)")
     re_cache_line = re.compile(r"^\s*Cache\(\)")
     # 仅放行 theme.Palette 封装方法 p.AnimateColor(...) / b.P.AnimateColor(...) / pal.AnimateColor(...) / palette.AnimateColor(...)，
@@ -119,9 +120,9 @@ def main() -> int:
         raw_lines = raw.splitlines()
         for lineno, line in enumerate(stripped.splitlines(), start=1):
             raw_line = raw_lines[lineno - 1].strip() if lineno - 1 < len(raw_lines) else ""
-            if re_transition_dot.search(line) or re_transition_line.search(line):
+            if re_transition_dot.search(line) or re_transition_line.search(line) or re_style_transition.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止裸调 Element.Transition(...)，请改用 p.Hover / p.HoverWith / p.Motion 或 theme.ApplyMotion | {raw_line}"
+                    f"{rel}:{lineno}: 禁止裸调 Transition(...)，请改用 theme.HoverAttr / theme.MotionAttr / p.Hover / p.Motion | {raw_line}"
                 )
             if re_cache_dot.search(line) or re_cache_line.search(line):
                 violations.append(

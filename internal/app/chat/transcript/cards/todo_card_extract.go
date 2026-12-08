@@ -14,10 +14,24 @@ import (
 )
 
 type todoCardMotionState struct {
-	lastSID    string
-	hadOpen    bool
-	positioned bool
-	enterTrack theme.DialogMotionTrack
+	lastSID       string
+	hadOpen       bool
+	pendingAppear bool
+	enterTrack    theme.DialogMotionTrack
+}
+
+func (m *todoCardMotionState) recordEmpty(sid string) {
+	m.lastSID = sid
+	m.hadOpen = false
+	m.pendingAppear = false
+}
+
+func (m *todoCardMotionState) recordVisible(sid string) {
+	if !m.hadOpen {
+		m.pendingAppear = m.lastSID == sid
+	}
+	m.lastSID = sid
+	m.hadOpen = true
 }
 
 // ExtractSessionTodos 从当前会话消息流逆序提取最新一次成功 todo_write 写入的任务清单。
@@ -43,7 +57,7 @@ func ExtractSessionTodos(view *state.SessionView) []workflow.TodoItem {
 	return nil
 }
 
-// ExtractSessionTodosCached 带消息签名缓存提取待办清单，避免 60fps 渲染热路径每帧重复 json.Unmarshal。
+// ExtractSessionTodosCached 带消息签名缓存提取待办清单，避免渲染热路径重复 json.Unmarshal。
 func ExtractSessionTodosCached(a *state.App, view *state.SessionView) []workflow.TodoItem {
 	if view == nil {
 		return nil
@@ -93,6 +107,16 @@ func ExtractSessionTodosCached(a *state.App, view *state.SessionView) []workflow
 	return items
 }
 
+func todoCacheSignature(a *state.App, sid string) string {
+	if a == nil {
+		return ""
+	}
+	if cached, ok := a.AgentRuntime.Workflow.TodoCache[sid]; ok {
+		return cached.Signature
+	}
+	return ""
+}
+
 func decodeTodoToolCall(tc *state.ToolCallEntry) []workflow.TodoItem {
 	if len(tc.Details) > 0 {
 		var det workflow.TodoDetails
@@ -111,23 +135,30 @@ func decodeTodoToolCall(tc *state.ToolCallEntry) []workflow.TodoItem {
 	return nil
 }
 
-// syncTodoEnterEffect 仅在同一会话从无待办变为有待办时播放 150ms 微缩放淡入，
+// attachTodoEnterEffect 仅在同一会话从无待办变为有待办时播放 150ms 微缩放淡入，
 // 切入已有待办的会话或减少动态效果时直接进入稳态零离屏开销。
-func syncTodoEnterEffect(c *ui.Context, mst *todoCardMotionState, sid string, reduced bool, originX, originY float32) ui.Effect {
-	liveAppear := mst.lastSID == sid && !mst.hadOpen && !reduced
-	if liveAppear {
-		// 先重置到闭合起点，再启动 150ms 入场轨迹。
-		mst.enterTrack.SyncWithDuration(c.Now(), false, true, theme.CardEnterDuration, theme.CardExitDuration)
+func attachTodoEnterEffect(card ui.Element, mst *todoCardMotionState, reduced bool, originX, originY float32) {
+	if mst == nil || !mst.pendingAppear || reduced {
+		if mst != nil {
+			mst.pendingAppear = false
+		}
+		return
 	}
-	instant := reduced || (mst.lastSID != sid && !mst.hadOpen)
-	progress, moving, rem := mst.enterTrack.SyncWithDuration(c.Now(), true, instant, theme.CardEnterDuration, theme.CardExitDuration)
-	if moving && rem > 0 {
-		c.After(rem)
+	mst.pendingAppear = false
+	c := ui.Current()
+	now := c.Now()
+	mst.enterTrack.SyncWithDuration(now, false, true, theme.CardEnterDuration, theme.CardExitDuration)
+	_, moving, rem := mst.enterTrack.SyncWithDuration(now, true, false, theme.CardEnterDuration, theme.CardExitDuration)
+	if !moving || rem <= 0 {
+		return
 	}
-	if !moving && progress >= 0.999 {
-		return nil
-	}
-	return theme.DialogScaleFadeEffectAt(&mst.enterTrack, originX, originY, ui.Point{X: 16, Y: 16})
+	card.Effect(theme.DialogScaleFadeEffectAt(&mst.enterTrack, originX, originY, ui.Point{X: 16, Y: 16}))
+	cancel := c.After(rem, func() {
+		if card.Valid() {
+			card.Effect(nil)
+		}
+	})
+	ui.OnCleanup(cancel)
 }
 
 func clampTodoListMaxH(viewportH, availH float32) float32 {
@@ -139,4 +170,27 @@ func clampTodoListMaxH(viewportH, availH float32) float32 {
 		}
 	}
 	return capH
+}
+
+func computeFloatingTodoGeom(envVisible bool, envH float32, sid string, colHeight float32) todoFloatSnap {
+	targetW, targetRight, targetTop := todoCardFloatWidth, todoCardFloatRight, todoCardFloatTop
+	listMaxH := clampTodoListMaxH(colHeight, colHeight-targetTop-todoCardHeadHeight-16)
+	if envVisible {
+		if envH <= 0 {
+			envH = 210
+		}
+		belowTop := todoCardFloatTop + envH + todoCardEnvGap
+		availBelow := colHeight - belowTop - todoCardFloatTop
+		if colHeight > 0 && availBelow < 136 {
+			// 环境卡较高时左移至环境卡左侧并列展示，避免被底边输入框区域裁切。
+			targetW, targetRight, targetTop = 260, todoCardFloatTop+todoCardDockWidth+10, todoCardFloatTop
+			listMaxH = clampTodoListMaxH(colHeight, colHeight-72)
+		} else {
+			targetW, targetRight, targetTop = todoCardDockWidth, todoCardFloatTop, belowTop
+			if colHeight > 0 {
+				listMaxH = clampTodoListMaxH(colHeight, availBelow-todoCardHeadHeight-8)
+			}
+		}
+	}
+	return todoFloatSnap{visible: true, sid: sid, top: targetTop, right: targetRight, width: targetW, listMaxH: listMaxH}
 }

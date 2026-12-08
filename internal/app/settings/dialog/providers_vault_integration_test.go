@@ -82,6 +82,7 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	if err != nil || len(reloaded) != 1 || reloaded[0].APIKey != "" {
 		t.Fatalf("清除后 Vault 密文应已删除：%+v err=%v", reloaded, err)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestRootChatGPTPlanReadOnlyUsageLinkAndAutoPause(t *testing.T) {
@@ -152,6 +153,7 @@ func TestRootChatGPTPlanReadOnlyUsageLinkAndAutoPause(t *testing.T) {
 	if err != nil || !connected || st.Enabled {
 		t.Fatalf("暂停状态应持久化落盘：st=%+v connected=%v err=%v", st, connected, err)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestRootMagpieToggleWritebackAndDisconnectRestoresOriginalDefault(t *testing.T) {

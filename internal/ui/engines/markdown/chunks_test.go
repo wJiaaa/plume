@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -70,48 +71,42 @@ func TestViewChunkMatchesUnsplitLayoutLinksFootnotesAndRevealed(t *testing.T) {
 		},
 	}
 
-	var fullH, chunkedH float32
-	var allRevealed, anyStreaming bool
-	allRevealed = true
+	var fullCol, chunkCol ui.Element
+	var chunkViews []*ViewElement
+	anyStreaming := false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			fullCol := ui.Column(c.Key("full-col")).Width(600).Shrink(0)
-			fullCol.Children(func() {
-				View(c.Key("full-md"), src, opts)
+	tester := ui.NewTester(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			fullCol = ui.Column().Style(style.Width(600), style.NoShrink(true)).Children(func() {
+				View(src, opts)
 			})
-			fullH = fullCol.Bounds().H
 
-			chunkCol := ui.Column(c.Key("chunk-col")).Width(600).Shrink(0).Selectable()
-			chunkCol.Children(func() {
+			chunkCol = ui.Column().Style(style.Width(600), style.NoShrink(true)).Selectable().Children(func() {
 				for idx := 0; idx < prep.ChunkCount(); idx++ {
-					gap := prep.ChunkTopGap(c, idx, opts.Theme)
-					row := ui.Column(c.Key(fmt.Sprintf("chunk-row-%d", idx))).FillWidth()
-					if gap > 0 {
-						row.Margin(gap, 0, 0, 0)
-					}
+					gap := prep.ChunkTopGap(idx, opts.Theme)
+					row := ui.Column().Style(style.Width(style.Fill), optAttr(gap > 0, style.Margin(gap, 0, 0, 0)))
 					row.Children(func() {
-						el := ViewChunk(c.Key(fmt.Sprintf("chunk-md-%d", idx)), prep, idx, opts)
-						if !Revealed(el) {
-							allRevealed = false
-						}
-						if StreamingActive(c) {
+						v := ViewChunk(prep, idx, opts)
+						chunkViews = append(chunkViews, v)
+						if StreamingActive() {
 							anyStreaming = true
 						}
 					})
 				}
 			})
-			chunkedH = chunkCol.Bounds().H
 		})
 	}, 1280, 4000)
 	tester.Frame()
 
-	if !allRevealed {
-		t.Fatal("所有静态 ViewChunk 的 Revealed() 应为 true")
+	for idx, v := range chunkViews {
+		if !v.Revealed().Peek() {
+			t.Fatalf("静态 ViewChunk[%d] 的 Revealed() 应为 true", idx)
+		}
 	}
 	if anyStreaming {
 		t.Fatal("静态 ViewChunk 的 StreamingActive() 应为 false")
 	}
+	fullH, chunkedH := fullCol.Bounds().H, chunkCol.Bounds().H
 	if fullH <= 0 || chunkedH <= 0 {
 		t.Fatalf("布局高度应为正值：fullH=%.2f chunkedH=%.2f", fullH, chunkedH)
 	}
@@ -128,20 +123,19 @@ func TestViewChunkMatchesUnsplitLayoutLinksFootnotesAndRevealed(t *testing.T) {
 		t.Fatalf("末尾分块的表格应正常渲染")
 	}
 	// 点击跨块引用链接（[参考文档][ref-doc] 定义在文末，引用在首块与后续块）。
-	if err := tester.Click("参考文档"); err != nil {
-		t.Fatalf("点击引用链接失败：%v", err)
-	}
-	tester.Frame()
+	clickLink(t, tester, "参考文档")
 	if len(clicked) == 0 || clicked[0] != "https://example.com/spec" {
 		t.Fatalf("跨块引用链接应解析到文末定义 URL，实际 clicked=%v", clicked)
 	}
+	assertCleanTester(t, tester)
 }
 
 func TestResolveRevisionSkipsSteadyFrameCodeLinkChecks(t *testing.T) {
 	calls := 0
+	rev := ui.NewSignal(uint64(1))
 	opts := &Options{
-		ResolveScope:    "/ws",
-		ResolveRevision: 1,
+		ResolveScope:    func() string { return "/ws" },
+		ResolveRevision: rev.Get,
 		CodeLink: func(code string) (string, bool) {
 			calls++
 			if code == "app.go" {
@@ -150,8 +144,8 @@ func TestResolveRevisionSkipsSteadyFrameCodeLinkChecks(t *testing.T) {
 			return "", false
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c.Key("rev-md"), "查看 `app.go` 与 `other.go` 的实现。", opts)
+	tt := ui.NewTester(func() {
+		View("查看 `app.go` 与 `other.go` 的实现。", opts)
 	}, 600, 120)
 	initialCalls := calls
 	if initialCalls == 0 {
@@ -164,9 +158,10 @@ func TestResolveRevisionSkipsSteadyFrameCodeLinkChecks(t *testing.T) {
 		t.Fatalf("稳定帧不应重复调用 CodeLink：initial=%d after=%d", initialCalls, calls)
 	}
 	// 修订号递增后，下一帧应立刻重新解析。
-	opts.ResolveRevision = 2
+	rev.Set(2)
 	tt.Frame()
 	if calls <= initialCalls {
 		t.Fatalf("ResolveRevision 变化后应重新调用 CodeLink：initial=%d after=%d", initialCalls, calls)
 	}
+	assertCleanTester(t, tt)
 }

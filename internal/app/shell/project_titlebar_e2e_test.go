@@ -50,7 +50,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
-	h.tester.SetSize(1280, 820)
+	h.tester.Resize(1280, 820)
 	shotDir := os.Getenv("PLUME_PROJECT_TITLEBAR_SHOTS")
 
 	now := time.Now().UnixMilli()
@@ -95,7 +95,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到侧栏项目行 %q，texts=%q", projGrid.Name, h.tester.Texts())
 	}
-	h.tester.Move(projRow.X+24, projRow.Y+projRow.H/2)
+	h.tester.MoveTo(ui.Point{X: projRow.X + 24, Y: projRow.Y + projRow.H/2})
 	h.settle()
 	if err := h.tester.Click(m.SidebarProjectNewSessionLabel(projGrid.Name)); err != nil {
 		t.Fatalf("点击项目新建会话按钮失败: %v", err)
@@ -121,11 +121,11 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatal("未落库的项目新建对话不应显示「⋯」会话操作按钮")
 	}
 	// 移开指针收起侧栏悬停卡片后拍默认态，再悬停顶栏项目名拍悬停与路径 Tooltip 态。
-	h.tester.Move(700, 400)
+	h.tester.MoveTo(ui.Point{X: 700, Y: 400})
 	h.settle()
 	saveTitlebarShot(t, h, shotDir, "01-new-project-chat-light.png")
 
-	h.tester.Move(projRect.X+projRect.W/2, projRect.Y+projRect.H/2)
+	h.tester.MoveTo(ui.Point{X: projRect.X + projRect.W/2, Y: projRect.Y + projRect.H/2})
 	h.tester.Advance(600 * time.Millisecond)
 	h.settle()
 	saveTitlebarShot(t, h, shotDir, "02-new-project-chat-hover-light.png")
@@ -161,7 +161,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if !foundPlumeItem {
 		t.Fatalf("项目选择器浮层中找不到 %q 菜单项，picker=%v", projPlume.Name, pickerRect)
 	}
-	h.tester.ClickAt(plumeItem.X+plumeItem.W/2, plumeItem.Y+plumeItem.H/2)
+	h.tester.ClickAt(ui.Point{X: plumeItem.X + plumeItem.W/2, Y: plumeItem.Y + plumeItem.H/2})
 	h.settle()
 	if h.app.Workspace.ProjectPickerOpen || h.app.Prefs.SelectedProjectID != projPlume.ID {
 		t.Fatalf("选择 plume 后应关闭选择器并切换项目：open=%v selected=%q", h.app.Workspace.ProjectPickerOpen, h.app.Prefs.SelectedProjectID)
@@ -246,7 +246,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	h.app.Sessions = append(h.app.Sessions, longSess)
 	h.app.Views[longSess.ID] = &state.SessionView{Id: longSess.ID}
 	h.app.sessions.OpenSession(longSess.ID)
-	h.tester.SetSize(460, 760)
+	h.tester.Resize(460, 760)
 	h.settle()
 
 	longTitleRect, okLT := findTopBarText(h, longSess.Title)
@@ -275,7 +275,7 @@ func TestTopRightMetersPlacedLeftOfEnvironmentToggle(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
-	h.tester.SetSize(1280, 820)
+	h.tester.Resize(1280, 820)
 
 	reg := h.app.RT.Plugins
 	if reg == nil {
@@ -305,6 +305,7 @@ func TestTopRightMetersPlacedLeftOfEnvironmentToggle(t *testing.T) {
 			},
 		},
 	})
+	h.notifyAll()
 
 	sess := seedTestSession(t, h, "顶栏环位置校验", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli()},

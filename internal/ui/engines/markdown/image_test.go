@@ -58,20 +58,21 @@ func TestPendingImageDoesNotTriggerLoadImage(t *testing.T) {
 			t.Fatalf("LoadImage 调用次数 = %d, want %d", got, want)
 		}
 	}
-	src := "![preview](pic.sv"
-	tt := ui.NewTester(func(c *ui.Context) { View(c, src, opts) }, 400, 300)
+	src := ui.NewSignal("![preview](pic.sv")
+	tt := ui.NewTester(func() { View(src, opts) }, 400, 300)
 	tt.Frame()
 	if calls.Load() != 0 {
 		t.Fatalf("流式未闭合图片语法不应触发 LoadImage，实际调用 %d 次", calls.Load())
 	}
 
-	src = "![preview](pic.svg)"
+	src.Set("![preview](pic.svg)")
 	tt.Frame()
 	waitCall(1)
 
 	opts.ClearImages()
 	tt.Frame()
 	waitCall(2)
+	assertCleanTester(t, tt)
 }
 
 func TestFileImagesDirCreatedLaterAndRevealClockRollback(t *testing.T) {
@@ -92,9 +93,10 @@ func TestFileImagesDirCreatedLaterAndRevealClockRollback(t *testing.T) {
 
 	// 验证时钟回拨（now 早于 last）不会导致负下标 Panic。
 	rs := &revealState{}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		rs.Last = c.Now().Add(5 * time.Second)
-		shown, _ := rs.Step(c, "hello world", true, &Reveal{Unit: ByCharacter})
+		shown, _ := rs.Step("hello world", true, &Reveal{Unit: ByCharacter})
 		if shown < 0 || shown > 11 {
 			t.Errorf("时钟回拨后 shown 越界：%d", shown)
 		}
@@ -145,8 +147,8 @@ func TestLocalFileImagesAndRemotePolicySwitch(t *testing.T) {
 			return ui.ParseSVG([]byte(tinySVG))
 		},
 	}
-	ttReply := ui.NewTester(func(c *ui.Context) {
-		View(c, "![远程图](https://example.com/a.svg)", opts)
+	ttReply := ui.NewTester(func() {
+		View("![远程图](https://example.com/a.svg)", opts)
 	}, 400, 200)
 	ttReply.Frame()
 	if remoteCalls.Load() != 0 {
@@ -155,10 +157,11 @@ func TestLocalFileImagesAndRemotePolicySwitch(t *testing.T) {
 	if !ttReply.HasText("远程图") {
 		t.Fatalf("回复态远程图应渲染链接胶囊文本，画面=%q", ttReply.Texts())
 	}
+	assertCleanTester(t, ttReply)
 
 	opts.SetAllowRemoteImages(true)
-	ttDoc := ui.NewTester(func(c *ui.Context) {
-		View(c, "![文档远图](https://example.com/b.svg)", opts)
+	ttDoc := ui.NewTester(func() {
+		View("![文档远图](https://example.com/b.svg)", opts)
 	}, 400, 200)
 	ttDoc.Frame()
 	select {
@@ -166,4 +169,5 @@ func TestLocalFileImagesAndRemotePolicySwitch(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("开启 AllowRemoteImages 后 HTTPS 图片应触发 LoadImage")
 	}
+	assertCleanTester(t, ttDoc)
 }

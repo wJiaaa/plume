@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -233,17 +234,37 @@ func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
 		AvatarMoodStopped,
 	}
 	for _, dark := range []bool{false, true} {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Row(c).Padding(12).Gap(8).Children(func() {
+		p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
 				for i, mood := range moods {
 					av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
 					size := float32(16 + i*4)
-					AgentAvatar(c, av, size, mood)
+					AgentAvatar(av, size, mood)
 				}
 			})
 		}, 480, 120)
 		tester.Frame()
+		assertCleanReactive(t, tester)
+	}
+}
+
+func TestUI08DistinctAvatarVariantAvoidsColorCollision(t *testing.T) {
+	base := Avatar{Shape: "squircle", Color: "blue"}
+	if got := DistinctAvatarVariant(base, 0); got != base {
+		t.Fatalf("slot=0 应保持角色默认头像，want=%+v got=%+v", base, got)
+	}
+	seenColors := map[AvatarColor]bool{}
+	for slot := 0; slot < len(AvatarColors); slot++ {
+		got := DistinctAvatarVariant(base, slot)
+		if got.Shape != base.Shape {
+			t.Fatalf("slot=%d 应保留同角色家族形状 %q，got=%q", slot, base.Shape, got.Shape)
+		}
+		if seenColors[got.Color] {
+			t.Fatalf("slot=%d 颜料色撞色：%q（已用=%v）", slot, got.Color, seenColors)
+		}
+		seenColors[got.Color] = true
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -325,6 +326,7 @@ func (a *view) selectSettingsProvider(id string) {
 	st.SelectedID, st.Renaming, st.SaveError, st.FetchError = id, false, "", ""
 	st.SelectingModels, st.SelectedModels, st.RowMenuModelID = false, nil, ""
 	st.SyncEditorDraft(a.findDisplayProvider(id))
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 func ParseModelRefString(fullID string) providers.ModelRef {

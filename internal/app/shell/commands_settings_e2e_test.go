@@ -45,7 +45,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	h.settle()
 
 	// 1. 输入框键入 /commands 回车 -> 清空输入、打开设置页并定位到 secCommands，渲染空态与内置命令。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("点击消息输入框失败：%v", err)
 	}
 	h.tester.Type("/commands")
@@ -261,9 +261,9 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("删除确认框打开期间子浮层与模态遮罩守卫应为 true：child=%v modal=%v", setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog), deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge))
 	}
 	// 点击设置卡片外侧暗幕 (10, 10)：仅关闭子确认框，绝不误关主设置弹窗。
-	h.tester.Press(10, 10)
+	h.tester.Press(ui.Point{X: 10, Y: 10}, 0)
 	h.tester.Frame()
-	h.tester.Release(10, 10)
+	h.tester.Release(ui.Point{X: 10, Y: 10})
 	h.tester.Frame()
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("删除确认框打开时点击设置外侧背景不得误关主设置页")
@@ -334,7 +334,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsCommandsActive)
 	}
 
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("回到聊天输入框失败：%v", err)
 	}
 	h.tester.Type("/")
@@ -393,6 +393,7 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "off"
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecCommands
+	h.notifyAll()
 	h.settle()
 	h.applyUntil("初始命令扫描完成", func() bool {
 		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
@@ -507,6 +508,7 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecCommands
 	setdialog.CommandsState(&h.app.App).ShownProject = proj.Path
+	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("初始扫描完成", func() bool {
 		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading &&
@@ -519,8 +521,10 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	setdialog.CommandsState(&h.app.App).CreateError = "err"
 	h.tester.Frame()
 	h.app.Settings.SettingsOpen = false
+	h.notifyAll()
 	h.settle()
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("重开命令页扫描完成", func() bool {
 		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
@@ -563,6 +567,7 @@ func TestCommandsSettingsE2ERelativeProjectIgnored(t *testing.T) {
 	setdialog.CommandsState(&h.app.App).ShownProject = "rel-proj"
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecCommands
+	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("忽略相对路径项目并加载个人命令完成", func() bool {
 		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading

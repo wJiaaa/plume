@@ -10,18 +10,22 @@ import (
 	"plume/internal/core/llm"
 )
 
-// MediaBitmapEntry 保存 LRU 媒体位图缓存中的单个键值条目。
+// MediaBitmapEntry 保存 LRU 媒体位图缓存中的单个键值条目及其估算 RGBA 像素字节占用。
 type MediaBitmapEntry struct {
-	Key string
-	Bmp *ui.Bitmap
+	Key   string
+	Bmp   *ui.Bitmap
+	Bytes int64
 }
 
-// MediaBitmapCache 以固定容量 LRU 缓存已解码的会话图片，并记录异步加载中与失败项。
+// MediaBitmapCache 以张数 + 像素字节双重预算 LRU 缓存已解码的会话图片，并记录异步加载/生成中与失败项。
 type MediaBitmapCache struct {
-	Order   *list.List
-	Entries map[string]*list.Element
-	Loading map[string]bool
-	Failed  map[string]bool
+	Order      *list.List
+	Entries    map[string]*list.Element
+	TotalBytes int64
+	Loading    map[string]bool
+	Generating map[string]bool
+	Failed     map[string]bool
+	Version    *ui.Signal[uint64]
 }
 
 // Init 惰性初始化位图缓存内部容器。
@@ -35,9 +39,38 @@ func (c *MediaBitmapCache) Init() {
 	if c.Loading == nil {
 		c.Loading = map[string]bool{}
 	}
+	if c.Generating == nil {
+		c.Generating = map[string]bool{}
+	}
 	if c.Failed == nil {
 		c.Failed = map[string]bool{}
 	}
+}
+
+// EnsureVersion 惰性返回媒体位图局部变更版本号信号，供缩略图格局部响应而不轰炸全局 DomainOverlays。
+func (c *MediaBitmapCache) EnsureVersion() *ui.Signal[uint64] {
+	if c.Version == nil {
+		c.Version = ui.NewSignal[uint64](0)
+	}
+	return c.Version
+}
+
+// Bump 在主线程递增媒体位图版本号信号，驱动等待中的局部缩略图格就地刷新。
+func (c *MediaBitmapCache) Bump() {
+	if c.Version != nil {
+		c.Version.Set(c.Version.Peek() + 1)
+	}
+}
+
+func estimateBitmapBytes(bmp *ui.Bitmap) int64 {
+	if bmp == nil {
+		return 0
+	}
+	w, h := bmp.Size()
+	if w <= 0 || h <= 0 {
+		return 64 * 1024
+	}
+	return int64(w) * int64(h) * 4
 }
 
 // Get 查找已缓存位图并刷新其在 LRU 链表中的热度顺序。
@@ -53,25 +86,40 @@ func (c *MediaBitmapCache) Get(key string) (*ui.Bitmap, bool) {
 	return el.Value.(*MediaBitmapEntry).Bmp, true
 }
 
-// Put 写入或更新已解码位图，并在超出 limit 时按 LRU 淘汰最久未用条目。
+// Put 写入或更新已解码位图，并在超出张数或默认 96 MiB 像素预算时按 LRU 淘汰最久未用条目。
 func (c *MediaBitmapCache) Put(key string, bmp *ui.Bitmap, limit int) {
+	c.PutWithBudget(key, bmp, limit, 96<<20)
+}
+
+// PutWithBudget 按张数上限与总 RGBA 字节预算写入并淘汰最久未用位图。
+func (c *MediaBitmapCache) PutWithBudget(key string, bmp *ui.Bitmap, maxCount int, maxBytes int64) {
 	c.Init()
 	delete(c.Loading, key)
 	delete(c.Failed, key)
+	sizeBytes := estimateBitmapBytes(bmp)
 	if el, ok := c.Entries[key]; ok {
-		el.Value.(*MediaBitmapEntry).Bmp = bmp
+		ent := el.Value.(*MediaBitmapEntry)
+		c.TotalBytes -= ent.Bytes
+		ent.Bmp, ent.Bytes = bmp, sizeBytes
+		c.TotalBytes += sizeBytes
 		c.Order.MoveToFront(el)
-		return
+	} else {
+		el := c.Order.PushFront(&MediaBitmapEntry{Key: key, Bmp: bmp, Bytes: sizeBytes})
+		c.Entries[key] = el
+		c.TotalBytes += sizeBytes
 	}
-	el := c.Order.PushFront(&MediaBitmapEntry{Key: key, Bmp: bmp})
-	c.Entries[key] = el
-	for limit > 0 && c.Order.Len() > limit {
+	for c.Order.Len() > 1 && ((maxCount > 0 && c.Order.Len() > maxCount) || (maxBytes > 0 && c.TotalBytes > maxBytes)) {
 		tail := c.Order.Back()
 		if tail == nil {
 			break
 		}
+		ent := tail.Value.(*MediaBitmapEntry)
 		c.Order.Remove(tail)
-		delete(c.Entries, tail.Value.(*MediaBitmapEntry).Key)
+		delete(c.Entries, ent.Key)
+		c.TotalBytes -= ent.Bytes
+	}
+	if c.TotalBytes < 0 {
+		c.TotalBytes = 0
 	}
 }
 

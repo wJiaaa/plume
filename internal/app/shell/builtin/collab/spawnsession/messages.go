@@ -65,25 +65,33 @@ type uiStrings struct {
 	modelDefault       string
 }
 
-func isEnglishContext(c *ui.Context, m locales.Messages) bool {
-	if c != nil {
-		loc := strings.ToLower(strings.TrimSpace(c.Locale()))
-		if loc != "" {
-			return strings.HasPrefix(loc, "en")
-		}
+func currentUILocale() (loc string) {
+	defer func() { _ = recover() }()
+	if c := ui.Current(); c != nil {
+		return strings.TrimSpace(c.Locale())
+	}
+	return ""
+}
+
+func isEnglishContext(m locales.Messages) bool {
+	if loc := strings.ToLower(currentUILocale()); loc != "" {
+		return strings.HasPrefix(loc, "en")
 	}
 	return strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
 }
 
-func stringsFor(c *ui.Context, m locales.Messages) uiStrings {
-	if isEnglishContext(c, m) {
+func stringsFor(m locales.Messages) uiStrings {
+	if isEnglishContext(m) {
 		return enStrings
 	}
 	return zhStrings
 }
 
 func stringsForMessages(m locales.Messages) uiStrings {
-	return stringsFor(nil, m)
+	if strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings") {
+		return enStrings
+	}
+	return zhStrings
 }
 
 func (s uiStrings) envAttention(waiting int) string {

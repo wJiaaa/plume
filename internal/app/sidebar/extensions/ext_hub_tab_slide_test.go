@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -76,10 +77,10 @@ func newHubSlideTester(hub *stateext.HubState, host HubHost, reduced bool, w, h 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = reduced
 	host.Reduced = reduced
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
-	}, w, h)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
+	}, float32(w), float32(h))
 	tester.Frame()
 	tester.Frame()
 	return tester
@@ -324,8 +325,8 @@ func TestHubTabSlideTallToShortNoVerticalChopAndPopoverIsolation(t *testing.T) {
 
 	row4Col3Mid := hubMustFind(t, tester, "Alpha Plugin 12")
 	hubAssertVisibleShiftedLeft(t, "高切矮中段第 4 行卡片", row4Col3Mid, row4Col3Rest)
-	if fx.hub.HubScroll.MaxY > 1 {
-		t.Fatalf("切到矮页过渡期间不应产生多余滚动条，got MaxY=%.1f", fx.hub.HubScroll.MaxY)
+	if fx.hub.HubScrollState().MaxY() > 1 {
+		t.Fatalf("切到矮页过渡期间不应产生多余滚动条，got MaxY=%.1f", fx.hub.HubScrollState().MaxY())
 	}
 
 	hubStepFrame(tester, 450*time.Millisecond)

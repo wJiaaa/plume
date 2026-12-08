@@ -12,12 +12,13 @@ import (
 
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) openSingletonDiagTab(c *ui.Context, kind state.PanelTabKind) {
+func (a *view) openSingletonDiagTab(kind state.PanelTabKind) {
 	a.ClosePanelAddMenu()
 	a.DropActiveStartTab()
 	a.Panels.PanelOpen = true
@@ -27,22 +28,18 @@ func (a *view) openSingletonDiagTab(c *ui.Context, kind state.PanelTabKind) {
 		a.Panels.NextPanelTabID++
 		a.InsertPanelTab(&state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: kind})
 	}
-	if a.host.SyncCurrentSessionPanelPersistence != nil {
-		a.host.SyncCurrentSessionPanelPersistence()
-	}
-	if c != nil {
-		c.Invalidate()
-	}
+	a.syncPanelPersistence()
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
 }
 
-func (a *view) openTasksPanel(c *ui.Context, locateJobID string) {
+func (a *view) openTasksPanel(locateJobID string) {
 	if id := strings.TrimSpace(locateJobID); id != "" {
 		a.AgentRuntime.JobsPanel.RequestLocate(id)
 	}
-	a.openSingletonDiagTab(c, state.PanelTasks)
+	a.openSingletonDiagTab(state.PanelTasks)
 }
 
-func (a *view) openTracePanel(c *ui.Context, sessionID string) {
+func (a *view) openTracePanel(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = a.CurrentID
@@ -51,67 +48,60 @@ func (a *view) openTracePanel(c *ui.Context, sessionID string) {
 		a.AgentRuntime.TracePanel.SwitchSession(sid)
 		a.refreshTraceEntriesAsync(sid)
 	}
-	a.openSingletonDiagTab(c, state.PanelTrace)
+	a.openSingletonDiagTab(state.PanelTrace)
 }
 
-func (a *view) copyDiagText(c *ui.Context, text string) {
-	if c != nil {
+func (a *view) copyDiagText(text string) {
+	if c := currentUIContext(); c != nil {
 		c.WriteClipboard(text)
 	} else if a.Host.WriteClipboardText != nil {
 		a.Host.WriteClipboardText(text)
 	}
 }
 
-func runOnDiagUI(update func(func()), fn func()) {
-	if update != nil {
-		update(fn)
+func (a *view) dispatchDiagUI(fn func()) {
+	if a != nil && a.RT != nil && a.RT.HasDispatch() {
+		a.RT.Dispatch(fn)
 		return
 	}
 	fn()
 }
 
-func (a *view) tasksHost(c *ui.Context, shown bool) diagpanel.TasksHost {
-	sid := a.CurrentID
-	var jobs []bgjobs.JobSnapshot
-	if mgr := a.RT.BgJobs; mgr != nil && sid != "" {
-		jobs = mgr.List(sid)
-	}
-	scratchRoot := ""
+func (a *view) tasksHost(shown bool) diagpanel.TasksHost {
+	sid, scratchRoot := a.CurrentID, ""
 	if a.RT != nil && a.RT.ScratchMgr != nil {
 		scratchRoot = a.RT.ScratchMgr.Root()
 	}
+	listJobs := func() []bgjobs.JobSnapshot {
+		if a.RT != nil && a.RT.BgJobs != nil && sid != "" {
+			return a.RT.BgJobs.List(sid)
+		}
+		return nil
+	}
+	openFile := mygo.Shell.OpenPath
+	if a.Host.OpenPathFn != nil {
+		openFile = a.Host.OpenPathFn
+	}
 	return diagpanel.TasksHost{
-		SessionID:           sid,
-		Shown:               shown,
-		Reduced:             a.ReduceMotion(c),
-		ScratchRoot:         scratchRoot,
-		Jobs:                jobs,
-		Subagents:           a.collectSubagentItems(sid),
-		OnDiscoverEndpoints: a.discoverJobEndpointsAsync,
+		SessionID: sid, Shown: shown, Reduced: a.ReduceMotion(), ScratchRoot: scratchRoot,
+		Jobs: listJobs(), Subagents: a.collectSubagentItems(sid),
+		JobsFunc: listJobs, SubagentsFunc: func() []diagpanel.SubagentItem { return a.collectSubagentItems(sid) },
+		Revision: a.Signals.Signal(kit.DomainPanel), OnDiscoverEndpoints: a.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
 			if a.RT == nil || a.RT.BgJobs == nil {
 				return nil
 			}
 			err := a.RT.BgJobs.Kill(jobID, force)
-			if a.RT.HasDispatch() {
-				a.RT.Dispatch(func() {})
-			}
+			a.dispatchDiagUI(func() { a.Signals.Notify(kit.DomainPanel) })
 			return err
 		},
-		OnOpenSubagent: func(sessionID, taskID string) { a.openSubagentFromTasks(c, sessionID, taskID) },
-		OnStopSubagent: a.stopSubagentFromTasks,
+		OnOpenSubagent: a.openSubagentFromTasks, OnStopSubagent: a.stopSubagentFromTasks,
 		OnOpenExternal: func(rawURL string) {
 			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		},
-		OnOpenFile: func(path string) error {
-			if a.Host.OpenPathFn != nil {
-				return a.Host.OpenPathFn(path)
-			}
-			return mygo.Shell.OpenPath(path)
-		},
-		OnCopyText: func(text string) { a.copyDiagText(c, text) },
+		OnOpenFile: openFile, OnCopyText: a.copyDiagText,
 	}
 }
 
@@ -121,8 +111,8 @@ func (a *view) collectSubagentItems(parentID string) []diagpanel.SubagentItem {
 		return nil
 	}
 	var tasks []diagpanel.ChildTaskSnapshot
-	if tracker := a.RT.ChildTasks; tracker != nil {
-		for _, tk := range tracker.ListForParent(sid) {
+	if a.RT != nil && a.RT.ChildTasks != nil {
+		for _, tk := range a.RT.ChildTasks.ListForParent(sid) {
 			tasks = append(tasks, diagpanel.ChildTaskSnapshot{
 				ID: tk.ID, ChildID: tk.ChildID, Title: tk.Title,
 				Instruction: tk.Instruction, Status: string(tk.Status), UpdatedAt: tk.UpdatedAt,
@@ -131,33 +121,27 @@ func (a *view) collectSubagentItems(parentID string) []diagpanel.SubagentItem {
 	}
 	var hist []diagpanel.SubagentSessionSnapshot
 	for _, s := range a.Sessions {
-		if s.ID == "" || (s.ParentSessionID != sid && s.ParentID() != sid) {
-			continue
-		}
-		if s.Kind != "subagent" && s.Owner != "plume.subagents" {
+		if s.ID == "" || (s.ParentSessionID != sid && s.ParentID() != sid) || (s.Kind != "subagent" && s.Owner != "plume.subagents") {
 			continue
 		}
 		v := a.Views[s.ID]
 		hist = append(hist, diagpanel.SubagentSessionSnapshot{
-			ID: s.ID, Title: s.Title, Running: v != nil && v.Cancel != nil,
-			CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+			ID: s.ID, Title: s.Title, Running: v != nil && v.Cancel != nil, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 		})
 	}
 	return diagpanel.BuildSubagentItems(tasks, hist)
 }
 
-func (a *view) openSubagentFromTasks(c *ui.Context, sessionID, taskID string) {
+func (a *view) openSubagentFromTasks(sessionID, taskID string) {
 	if a.RT != nil && a.RT.Plugins != nil {
 		if plug, ok := a.RT.Plugins.Plugin("plume.subagents"); ok {
-			if opener, ok := plug.(interface {
-				OpenPanelForTask(*ui.Context, string, string)
-			}); ok {
-				opener.OpenPanelForTask(c, sessionID, taskID)
+			if opener, ok := plug.(interface{ OpenPanelForTask(string, string) }); ok {
+				opener.OpenPanelForTask(sessionID, taskID)
 				return
 			}
 		}
 	}
-	a.launchPluginPanelKind(c, state.PanelTabKind("subagents"))
+	a.launchPluginPanelKind(state.PanelTabKind("subagents"))
 }
 
 func (a *view) stopSubagentFromTasks(taskID string) error {
@@ -166,11 +150,11 @@ func (a *view) stopSubagentFromTasks(taskID string) error {
 		return nil
 	}
 	var childID string
-	if tracker := a.RT.ChildTasks; tracker != nil {
-		if tk, ok := tracker.Get(id); ok {
+	if a.RT != nil && a.RT.ChildTasks != nil {
+		if tk, ok := a.RT.ChildTasks.Get(id); ok {
 			childID = tk.ChildID
 		}
-		tracker.Cancel(id, "user_stop")
+		a.RT.ChildTasks.Cancel(id, "user_stop")
 	}
 	if a.host.StopSession != nil {
 		if childID != "" {
@@ -179,25 +163,22 @@ func (a *view) stopSubagentFromTasks(taskID string) error {
 			a.host.StopSession(id)
 		}
 	}
-	if a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
-	}
+	a.dispatchDiagUI(func() { a.Signals.Notify(kit.DomainPanel) })
 	return nil
 }
 
 // TriggerEndpointDiscoveryForSession 按需触发指定会话后台任务的端口发现（供环境卡片打开等外部入口一行调用）。
 func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
-	if a == nil {
+	if a == nil || a.RT == nil || a.RT.BgJobs == nil {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = a.CurrentID
 	}
-	if sid == "" || (a.RT == nil || a.RT.BgJobs == nil) {
-		return
+	if sid != "" {
+		(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.BgJobs.List(sid))
 	}
-	(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.BgJobs.List(sid))
 }
 
 func (a *view) lifeCtx() context.Context {
@@ -210,6 +191,11 @@ func (a *view) lifeCtx() context.Context {
 func (a *view) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.JobSnapshot) {
 	if len(jobs) == 0 {
 		a.AgentRuntime.JobsPanel.SetEndpoints(sessionID, map[string][]bgjobs.ServiceEndpoint{}, "", time.Now())
+		if c := currentUIContext(); c != nil {
+			c.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+			return
+		}
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	baseCtx := a.lifeCtx()
@@ -217,17 +203,16 @@ func (a *view) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.JobSnap
 		return
 	}
 	copied := append([]bgjobs.JobSnapshot(nil), jobs...)
-	update := a.RT.Dispatch
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 		defer cancel()
 		found := bgjobs.DiscoverEndpoints(ctx, copied)
-		if baseCtx.Err() != nil {
-			return
+		if baseCtx.Err() == nil {
+			a.dispatchDiagUI(func() {
+				a.AgentRuntime.JobsPanel.SetEndpoints(sessionID, found, "", time.Now())
+				a.Signals.Notify(kit.DomainPanel)
+			})
 		}
-		runOnDiagUI(update, func() {
-			a.AgentRuntime.JobsPanel.SetEndpoints(sessionID, found, "", time.Now())
-		})
 	}()
 }
 
@@ -291,10 +276,10 @@ func (a *view) loadHistoryTraceObservations(ctx context.Context, sessionID strin
 }
 
 func (a *view) refreshTraceEntriesAsync(sessionID string) {
-	store := a.RT.Diagnostics
-	if (store == nil && (a.RT == nil || a.RT.Store == nil)) || strings.TrimSpace(sessionID) == "" {
+	if a.RT == nil || (a.RT.Diagnostics == nil && a.RT.Store == nil) || strings.TrimSpace(sessionID) == "" {
 		return
 	}
+	store := a.RT.Diagnostics
 	baseCtx := a.lifeCtx()
 	if baseCtx.Err() != nil {
 		return
@@ -305,13 +290,14 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 		return
 	}
 	cache.Loading = true
-	update := a.RT.Dispatch
 	go func() {
 		if baseCtx.Err() != nil {
 			return
 		}
-		var obs []corediag.Observation
-		var err error
+		var (
+			obs []corediag.Observation
+			err error
+		)
 		if store != nil {
 			obs, err = store.List(sessionID)
 		}
@@ -328,13 +314,16 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 		} else {
 			entries = corediag.BuildEntries(obs)
 		}
-		runOnDiagUI(update, func() { a.AgentRuntime.TracePanel.SetSessionEntries(sessionID, ver, entries, errText) })
+		a.dispatchDiagUI(func() {
+			a.AgentRuntime.TracePanel.SetSessionEntries(sessionID, ver, entries, errText)
+			a.Signals.Notify(kit.DomainPanel)
+		})
 	}()
 }
 
-func (a *view) traceHost(c *ui.Context, shown bool, panelW float32) diagpanel.TraceHost {
+func (a *view) traceHost(shown bool, panelW float32) diagpanel.TraceHost {
 	sid := a.traceSessionID()
-	if shown && sid != "" && (a.RT != nil && a.RT.Diagnostics != nil || a.RT != nil && a.RT.Store != nil) {
+	if shown && sid != "" && a.RT != nil && (a.RT.Diagnostics != nil || a.RT.Store != nil) {
 		if cache := a.AgentRuntime.TracePanel.SessionCache(sid); !cache.Loading && cache.Version != a.traceCacheVersion(sid) {
 			a.refreshTraceEntriesAsync(sid)
 		}
@@ -343,14 +332,24 @@ func (a *view) traceHost(c *ui.Context, shown bool, panelW float32) diagpanel.Tr
 	if sid != "" && a.host.SessionTitleByID != nil {
 		title = a.host.SessionTitleByID(sid)
 	}
-	if panelW <= 0 {
-		panelW = a.Panels.PanelRect.W
+	effectiveW := panelW
+	if effectiveW <= 0 {
+		effectiveW = a.Panels.PanelRect.W
 	}
 	cache := a.AgentRuntime.TracePanel.SessionCache(sid)
+	panelWidthFn := func() float32 {
+		if panelW > 0 {
+			return panelW
+		}
+		return a.Panels.PanelRect.W
+	}
 	return diagpanel.TraceHost{
-		SessionID: sid, SessionTitle: title, PanelWidth: panelW,
-		Shown: shown, Reduced: a.ReduceMotion(c),
+		SessionID: sid, SessionTitle: title, PanelWidth: effectiveW, Shown: shown, Reduced: a.ReduceMotion(),
 		Entries: cache.Entries, Version: cache.Version, Loading: cache.Loading, LoadError: cache.Error,
+		EntriesFunc:    func() []corediag.Entry { return a.AgentRuntime.TracePanel.SessionCache(sid).Entries },
+		LoadingFunc:    func() bool { return a.AgentRuntime.TracePanel.SessionCache(sid).Loading },
+		LoadErrorFunc:  func() string { return a.AgentRuntime.TracePanel.SessionCache(sid).Error },
+		PanelWidthFunc: panelWidthFn, Revision: a.Signals.Signal(kit.DomainPanel),
 		OnRefresh: func(targetSID string) {
 			if targetSID != "" {
 				a.AgentRuntime.TracePanel.SessionCache(targetSID).Version = ""
@@ -366,34 +365,33 @@ func (a *view) traceHost(c *ui.Context, shown bool, panelW float32) diagpanel.Tr
 		OnExport: func(format, filename string, data []byte) error {
 			return diagpanel.SaveTraceExport(a.Host.SaveFileDialog, format, filename, data)
 		},
-		OnCopyText: func(text string) { a.copyDiagText(c, text) },
+		OnCopyText: a.copyDiagText,
 	}
 }
 
-func (a *view) buildTasksPane(c *ui.Context, p theme.Palette) {
-	diagpanel.BuildTasksPanel(c, p, &a.AgentRuntime.JobsPanel, a.tasksHost(c, true))
+func (a *view) buildTasksPane(p theme.Palette) {
+	diagpanel.BuildTasksPanel(p, &a.AgentRuntime.JobsPanel, a.tasksHost(true))
+}
+func (a *view) buildTracePane(p theme.Palette, bodyW func() float32) {
+	w := float32(0)
+	if bodyW != nil {
+		w = ui.Untrack(bodyW)
+	}
+	host := a.traceHost(true, w)
+	if bodyW != nil {
+		host.PanelWidthFunc = func() float32 { return max(bodyW(), a.Panels.PanelRect.W) }
+	}
+	diagpanel.BuildTracePanel(p, &a.AgentRuntime.TracePanel, host)
 }
 
-func (a *view) buildTracePane(c *ui.Context, p theme.Palette, bodyW float32) {
-	diagpanel.BuildTracePanel(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true, bodyW))
-}
-
-// HasDiagnosticsModalOpen 报告右侧诊断面板（后台任务强杀二次确认弹窗或完整日志抽屉）当前是否打开全屏模态暗幕。
 func HasDiagnosticsModalOpen(s *state.App) bool {
 	return s != nil && (s.AgentRuntime.JobsPanel.ConfirmForceKill != nil || s.AgentRuntime.JobsPanel.FullLogDrawerOpen)
 }
-
-// HasDiagnosticsPopoverOpen 报告右侧诊断面板（调用轨迹筛选或导出下拉浮层）当前是否处于打开态。
 func HasDiagnosticsPopoverOpen(s *state.App) bool {
 	return s != nil && (s.AgentRuntime.TracePanel.FilterMenuOpen || s.AgentRuntime.TracePanel.Export.MenuOpen)
 }
-
-func (a *view) buildDiagnosticsOverlays(c *ui.Context, p theme.Palette) {
-	if HasDiagnosticsModalOpen(a.App) {
-		diagpanel.BuildTasksOverlays(c, p, &a.AgentRuntime.JobsPanel, a.tasksHost(c, true))
-	}
-	if HasDiagnosticsPopoverOpen(a.App) {
-		diagpanel.BuildTraceOverlays(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true, 0))
-	}
-	a.buildPluginPanelOverlays(c, p)
+func (a *view) buildDiagnosticsOverlays(p theme.Palette) {
+	diagpanel.BuildTasksOverlays(p, &a.AgentRuntime.JobsPanel, a.tasksHost(true))
+	diagpanel.BuildTraceOverlays(p, &a.AgentRuntime.TracePanel, a.traceHost(true, 0))
+	a.buildPluginPanelOverlays(p)
 }

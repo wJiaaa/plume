@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -79,10 +80,10 @@ func (a *app) wireCollabHub() {
 				})
 			},
 			OnLetterHeld: func(_ string, _ []delivery.PeerLetter) {
-				rt.Dispatch(func() {})
+				rt.Dispatch(func() { a.Signals.Notify(kit.DomainChat) })
 			},
 			OnLetterClosed: func(_ string, _ []delivery.PeerLetter) {
-				rt.Dispatch(func() {})
+				rt.Dispatch(func() { a.Signals.Notify(kit.DomainChat) })
 			},
 		})
 	}

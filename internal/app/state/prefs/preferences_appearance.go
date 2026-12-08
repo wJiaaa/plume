@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/infra/locales"
@@ -27,7 +27,7 @@ const (
 // AccentPreset 描述系统内置的强调色预设项。
 type AccentPreset struct {
 	Name  func(locales.Messages) string
-	Color ui.Color
+	Color style.Color
 }
 
 // AccentPresets 列出系统内置的 5 组默认强调色预设。
@@ -188,9 +188,9 @@ func (p Preferences) CodeStyle() CodeStyle {
 }
 
 // ResolvedAccentColor 返回最终生效强调色：优先合法自定义 AccentColor，否则回退历史 Accent 预设下标。
-func (p Preferences) ResolvedAccentColor() ui.Color {
+func (p Preferences) ResolvedAccentColor() style.Color {
 	if norm, ok := form.CanonicalHex(p.AccentColor); ok {
-		return ui.Hex(norm)
+		return style.Hex(norm)
 	}
 	idx := p.Accent
 	if idx < 0 || idx >= len(AccentPresets) {
@@ -200,14 +200,14 @@ func (p Preferences) ResolvedAccentColor() ui.Color {
 }
 
 // ResolvedAccentColorFor 返回指定明暗模式下的强调色：优先模式独立字段，未设置时无缝回退旧字段。
-func (p Preferences) ResolvedAccentColorFor(dark bool) ui.Color {
+func (p Preferences) ResolvedAccentColorFor(dark bool) style.Color {
 	if dark {
 		if norm, ok := form.CanonicalHex(p.DarkAccentColor); ok {
-			return ui.Hex(norm)
+			return style.Hex(norm)
 		}
 	} else {
 		if norm, ok := form.CanonicalHex(p.LightAccentColor); ok {
-			return ui.Hex(norm)
+			return style.Hex(norm)
 		}
 	}
 	return p.ResolvedAccentColor()
@@ -265,16 +265,16 @@ func (p Preferences) DarkFgHex() string {
 func (p Preferences) CustomBaseColors() theme.BaseColors {
 	var base theme.BaseColors
 	if norm, ok := form.CanonicalHex(p.LightBackground); ok {
-		base.LightBg = ui.Hex(norm)
+		base.LightBg = style.Hex(norm)
 	}
 	if norm, ok := form.CanonicalHex(p.LightForeground); ok {
-		base.LightFg = ui.Hex(norm)
+		base.LightFg = style.Hex(norm)
 	}
 	if norm, ok := form.CanonicalHex(p.DarkBackground); ok {
-		base.DarkBg = ui.Hex(norm)
+		base.DarkBg = style.Hex(norm)
 	}
 	if norm, ok := form.CanonicalHex(p.DarkForeground); ok {
-		base.DarkFg = ui.Hex(norm)
+		base.DarkFg = style.Hex(norm)
 	}
 	return base
 }

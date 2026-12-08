@@ -1,11 +1,11 @@
-// render_layout.go 提供 ```ui 渲染总入口、流式占位卡片及 8 类布局组件渲染（Card/Stack/Row/Grid/Tabs/Tab/Divider）。
+// render_layout.go 提供 ```ui Retained 渲染总入口、流式占位卡片及 8 类布局组件渲染（Card/Stack/Row/Grid/Tabs/Tab/Divider）。
 package nativeui
 
 import (
 	"fmt"
-	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -13,11 +13,12 @@ import (
 )
 
 type renderCtx struct {
-	p      theme.Palette
-	state  *BlockState
-	opts   RenderOptions
-	labels Labels
-	seq    int
+	p           theme.Palette
+	state       *BlockState
+	opts        RenderOptions
+	interactive bool
+	labels      Labels
+	seq         int
 }
 
 func (r *renderCtx) nextKey(tag string) string {
@@ -38,27 +39,33 @@ func (r *renderCtx) persist() {
 }
 
 // RenderStreamingPlaceholder 在 ```ui 流式围栏尚未闭合时展示带动画指示的安静占位卡片，闭合后自动展开。
-func RenderStreamingPlaceholder(c *ui.Context, p theme.Palette, key string, labels Labels, reduced bool) ui.Element {
+func RenderStreamingPlaceholder(p theme.Palette, key string, labels Labels, reduced bool) ui.Element {
 	lbl := labels.withDefaults()
-	card := ui.Row(c.Key(key+"-streaming")).FillWidth().MaxWidth(560).Margin(8, 0).
-		Padding(theme.Space12, theme.Space16).Gap(theme.Space10).AlignItems(ui.Center).
-		Radius(p.RCard).Background(p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))).Border(1, p.LineSoft)
+	card := ui.Row().Key(key+"-streaming").Style(
+		s.Width(s.Fill), s.MaxWidth(560), s.Margin(8, 0),
+		s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10), s.Align(s.Center),
+		s.Radius(p.RCard), s.Background(p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+	)
 	card.Children(func() {
-		alpha := float32(0.75)
-		if !reduced {
-			phase := float64(c.Now().UnixMilli()%1200) / 1200.0
-			alpha = 0.35 + 0.55*float32(0.5-0.5*math.Cos(phase*2*math.Pi))
-			c.After(60 * time.Millisecond)
+		dotAttrs := []s.Attr{s.Width(8), s.Height(8), s.Radius(4), s.Background(p.Accent), s.NoShrink(true)}
+		if reduced || p.Reduced {
+			dotAttrs = append(dotAttrs, s.Opacity(0.75))
+		} else {
+			pulse := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
+			dotAttrs = append(dotAttrs, ui.LiveOpacity(func() float32 {
+				return 0.35 + 0.55*pulse.Get()
+			}))
 		}
-		ui.Box(c).Size(8, 8).Radius(4).Background(p.Accent.Alpha(alpha)).Shrink(0)
-		ui.Icon(c, icons.Sparkles).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-		ui.Text(c, lbl.Streaming).FontSize(theme.FontControl).TextColor(p.InkMuted).SingleLine()
+		ui.Box().Style(dotAttrs...)
+		ui.Icon(icons.Sparkles).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
+		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true))
 	})
 	return card
 }
 
 // Render 解析、校验并渲染完整的 ```ui 原生界面块；解析或硬门限越界时返回诊断与 error，由上层整块退源码。
-func Render(c *ui.Context, p theme.Palette, src string, state *BlockState, opts RenderOptions) (*Diagnostic, error) {
+func Render(p theme.Palette, src string, state *BlockState, opts RenderOptions) (*Diagnostic, error) {
 	if state == nil {
 		state = NewBlockState()
 	}
@@ -70,12 +77,12 @@ func Render(c *ui.Context, p theme.Palette, src string, state *BlockState, opts 
 		}
 		return diag, err
 	}
-	RenderResolved(c, p, roots, state, opts)
+	RenderResolved(p, roots, state, opts)
 	return nil, nil
 }
 
-// RenderResolved 将已经完成求值与校验的节点树渲染为原生 MyGo 组件。
-func RenderResolved(c *ui.Context, p theme.Palette, roots []*ResolvedNode, state *BlockState, opts RenderOptions) ui.Element {
+// RenderResolved 将已经完成求值与校验的节点树渲染为原生 MyGo 1.0 Retained 组件。
+func RenderResolved(p theme.Palette, roots []*ResolvedNode, state *BlockState, opts RenderOptions) ui.Element {
 	if state == nil {
 		state = NewBlockState()
 	}
@@ -83,132 +90,141 @@ func RenderResolved(c *ui.Context, p theme.Palette, roots []*ResolvedNode, state
 	if opts.Key == "" {
 		opts.Key = "nativeui"
 	}
-	rc := &renderCtx{p: p, state: state, opts: opts, labels: opts.Labels.withDefaults()}
-	wrap := ui.Column(c.Key(opts.Key+"-root")).FillWidth().MaxWidth(680).Margin(8, 0).Gap(theme.Space10)
-	wrap.Children(func() {
+	labels := opts.Labels.withDefaults()
+	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(680), s.Margin(8, 0), s.Gap(theme.Space10))
+	buildTree := func(inter bool) {
+		rc := &renderCtx{p: p, state: state, opts: opts, interactive: inter, labels: labels}
 		for _, node := range roots {
-			rc.renderNode(c, node)
+			rc.renderNode(node)
 		}
+	}
+	wrap.Children(func() {
+		if opts.InteractiveFunc != nil {
+			ui.DynamicOn(opts.InteractiveFunc, buildTree)
+			return
+		}
+		buildTree(opts.Interactive)
 	})
 	return wrap
 }
 
-func (r *renderCtx) renderNode(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderNode(n *ResolvedNode) {
 	if n == nil {
 		return
 	}
 	switch n.Type {
 	case CompCard:
-		r.renderCard(c, n)
+		r.renderCard(n)
 	case CompStack, CompTab:
-		r.renderStack(c, n)
+		r.renderStack(n)
 	case CompRow:
-		r.renderRow(c, n)
+		r.renderRow(n)
 	case CompGrid:
-		r.renderGrid(c, n)
+		r.renderGrid(n)
 	case CompTabs:
-		r.renderTabs(c, n)
+		r.renderTabs(n)
 	case CompDivider:
-		r.renderDivider(c, n)
+		r.renderDivider(n)
 	case CompText:
-		r.renderText(c, n)
+		r.renderText(n)
 	case CompHeading:
-		r.renderHeading(c, n)
+		r.renderHeading(n)
 	case CompStat:
-		r.renderStat(c, n)
+		r.renderStat(n)
 	case CompBadge:
-		r.renderBadge(c, n)
+		r.renderBadge(n)
 	case CompCallout:
-		r.renderCallout(c, n)
+		r.renderCallout(n)
 	case CompProgress:
-		r.renderProgress(c, n)
+		r.renderProgress(n)
 	case CompTable:
-		r.renderTable(c, n)
+		r.renderTable(n)
 	case CompChart:
-		r.renderChart(c, n)
+		r.renderChart(n)
 	case CompInput:
-		r.renderInput(c, n)
+		r.renderInput(n)
 	case CompSelect:
-		r.renderSelect(c, n)
+		r.renderSelect(n)
 	case CompChoice:
-		r.renderChoice(c, n)
+		r.renderChoice(n)
 	case CompToggle:
-		r.renderToggle(c, n)
+		r.renderToggle(n)
 	case CompSlider:
-		r.renderSlider(c, n)
+		r.renderSlider(n)
 	case CompButton:
-		r.renderButton(c, n)
+		r.renderButton(n)
 	}
 }
 
-func (r *renderCtx) renderCard(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderCard(n *ResolvedNode) {
 	p := r.p
 	title := propString(n.Props, "title")
 	subtitle := propString(n.Props, "subtitle", "description")
-	card := ui.Column(c.Key(r.nextKey("card"))).FillWidth().Padding(theme.Space16, theme.Space16).Gap(theme.Space12).
-		Radius(p.RCard).Background(p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))).Border(1, p.LineSoft)
+	card := ui.Column().Key(r.nextKey("card")).Style(
+		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space12),
+		s.Radius(p.RCard), s.Background(p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+	)
 	card.Children(func() {
 		if title != "" || subtitle != "" {
-			ui.Column(c).FillWidth().Gap(theme.Space2).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 				if title != "" {
-					ui.Text(c, title).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+					ui.Text(title).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 				}
 				if subtitle != "" {
-					ui.Text(c, subtitle).FontSize(theme.FontSmall).LineHeight(1.45).TextColor(p.InkMuted)
+					ui.Text(subtitle).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 				}
 			})
 		}
 		for _, ch := range n.Children {
-			r.renderNode(c, ch)
+			r.renderNode(ch)
 		}
 	})
 }
 
-func (r *renderCtx) renderStack(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderStack(n *ResolvedNode) {
 	gap := clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
-	ui.Column(c.Key(r.nextKey("stack"))).FillWidth().Gap(gap).Children(func() {
+	ui.Column().Key(r.nextKey("stack")).Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
 		for _, ch := range n.Children {
-			r.renderNode(c, ch)
+			r.renderNode(ch)
 		}
 	})
 }
 
-func (r *renderCtx) renderRow(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderRow(n *ResolvedNode) {
 	gap := clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
-	row := ui.Row(c.Key(r.nextKey("row"))).FillWidth().Gap(gap).AlignItems(ui.Center)
+	attrs := []s.Attr{s.Width(s.Fill), s.Gap(gap), s.Align(s.Center)}
 	if !propBool(n.Props, "nowrap") {
-		row.Wrap()
+		attrs = append(attrs, s.Wrap(true))
 	}
 	switch propString(n.Props, "justify") {
 	case "end", "right":
-		row.Justify(ui.End)
+		attrs = append(attrs, s.Justify(s.End))
 	case "center":
-		row.Justify(ui.Center)
+		attrs = append(attrs, s.Justify(s.Center))
 	case "between":
-		row.Justify(ui.SpaceBetween)
+		attrs = append(attrs, s.Justify(s.SpaceBetween))
 	}
-	row.Children(func() {
+	ui.Row().Key(r.nextKey("row")).Style(attrs...).Children(func() {
 		for _, ch := range n.Children {
-			r.renderNode(c, ch)
+			r.renderNode(ch)
 		}
 	})
 }
 
-func (r *renderCtx) renderGrid(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderGrid(n *ResolvedNode) {
 	cols := max(1, min(6, int(propFloat(n.Props, 2, "cols", "columns"))))
 	gap := clampGap(propFloat(n.Props, float64(theme.Space10), "gap"))
-	tracks := make([]ui.Track, cols)
-	for i := range tracks {
-		tracks[i] = ui.Fr(1)
-	}
-	ui.Grid(c.Key(r.nextKey("grid"))).FillWidth().ColumnTracks(tracks...).Gap(gap).Children(func() {
+	ui.Box().Key(r.nextKey("grid")).Style(
+		s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap),
+	).Children(func() {
 		for _, ch := range n.Children {
-			ui.Column(c).FillWidth().MinWidth(0).Children(func() { r.renderNode(c, ch) })
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() { r.renderNode(ch) })
 		}
 	})
 }
 
-func (r *renderCtx) renderTabs(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderTabs(n *ResolvedNode) {
 	p := r.p
 	var tabs []*ResolvedNode
 	for _, ch := range n.Children {
@@ -217,28 +233,42 @@ func (r *renderCtx) renderTabs(c *ui.Context, n *ResolvedNode) {
 		}
 	}
 	if len(tabs) == 0 {
-		r.renderStack(c, n)
+		r.renderStack(n)
 		return
 	}
 	tabsID := propString(n.Props, "id", "name")
 	if tabsID == "" {
 		tabsID = r.nextKey("tabs")
 	}
-	activeID := r.state.Tabs[tabsID]
-	if activeID == "" {
-		activeID = propString(n.Props, "default", "value")
-	}
-	activeIdx := 0
-	for i, tb := range tabs {
-		if tabIDFor(tb, i) == activeID {
-			activeIdx = i
-			break
-		}
-	}
+	defaultID := propString(n.Props, "default", "value")
 	key := r.nextKey("tabs-box")
-	ui.Column(c.Key(key)).FillWidth().Gap(theme.Space10).Children(func() {
-		ui.Row(c.Key(key+"-bar")).FillWidth().Gap(theme.Space4).Wrap().
-			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Padding(0, 0, theme.Space6, 0).Children(func() {
+
+	activeIdx := ui.NewMemo(func() int {
+		_ = r.state.Rev()
+		activeID := r.state.Tabs[tabsID]
+		if activeID == "" {
+			activeID = defaultID
+		}
+		for i, tb := range tabs {
+			if tabIDFor(tb, i) == activeID {
+				return i
+			}
+		}
+		return 0
+	})
+
+	selectedTabStyle := s.Of(
+		s.Background(p.CardHover),
+		s.TextColor(p.Ink),
+		s.FontWeight(theme.WeightMedium),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+	)
+
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+		ui.Row().Key(key+"-bar").Style(
+			s.Width(s.Fill), s.Gap(theme.Space4), s.Wrap(true),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft), s.Padding(0, 0, theme.Space6, 0),
+		).Children(func() {
 			for i, tb := range tabs {
 				idx := i
 				id := tabIDFor(tb, i)
@@ -246,36 +276,32 @@ func (r *renderCtx) renderTabs(c *ui.Context, n *ResolvedNode) {
 				if lbl == "" {
 					lbl = id
 				}
-				selected := idx == activeIdx
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-tab-%d", key, i))).
-					Height(theme.HeightMD).Padding(0, theme.Space10).Radius(p.RBtn).Center().
-					Cursor(ui.CursorPointer).Label(lbl)
-				bg, fg, weight := ui.Transparent, p.InkMuted, theme.WeightRegular
-				if selected {
-					bg, fg, weight = p.CardHover, p.Ink, theme.WeightMedium
-				} else if btn.Hovered() {
-					bg, fg = p.CardHover.Alpha(0.65), p.Ink
-				}
-				p.Hover(btn.Background(bg))
+				isSel := func() bool { return activeIdx.Get() == idx }
+				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-tab-%d", key, i)).Style(
+					s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Radius(p.RBtn),
+					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent), s.TextColor(p.InkMuted), s.FontWeight(theme.WeightRegular),
+					s.Hover(s.Background(p.CardHover.Alpha(0.65)), s.TextColor(p.Ink)),
+					s.When(isSel, selectedTabStyle),
+					theme.HoverAttr(p.Animating),
+				).Label(lbl).Selected(isSel)
 				btn.Children(func() {
-					ui.Text(c, lbl).FontSize(theme.FontControl).FontWeight(weight).TextColor(fg).SingleLine()
+					ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.SingleLine(true))
 				})
 				btn.OnClick(func() {
-					if r.state.Tabs[tabsID] == id {
-						return
-					}
-					r.state.Tabs[tabsID] = id
-					if r.opts.Interactive {
-						r.state.Dirty = true
+					if r.state.SetTab(tabsID, id, r.interactive) && r.interactive {
 						r.persist()
 					}
 				})
 			}
 		})
-		ui.Column(c.Key(fmt.Sprintf("%s-panel-%d", key, activeIdx))).FillWidth().Gap(theme.Space8).Children(func() {
-			for _, ch := range tabs[activeIdx].Children {
-				r.renderNode(c, ch)
-			}
+		ui.DynamicOn(activeIdx.Get, func(idx int) {
+			panelRC := &renderCtx{p: r.p, state: r.state, opts: r.opts, interactive: r.interactive, labels: r.labels, seq: r.seq + (idx+1)*1000}
+			ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+				for _, ch := range tabs[idx].Children {
+					panelRC.renderNode(ch)
+				}
+			})
 		})
 	})
 }
@@ -287,17 +313,17 @@ func tabIDFor(tb *ResolvedNode, idx int) string {
 	return fmt.Sprintf("tab-%d", idx)
 }
 
-func (r *renderCtx) renderDivider(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderDivider(n *ResolvedNode) {
 	p := r.p
 	lbl := propString(n.Props, "label", "text")
 	if lbl == "" {
-		ui.Box(c.Key(r.nextKey("div"))).FillWidth().Height(1).Background(p.LineSoft).Margin(theme.Space4, 0)
+		ui.Box().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Height(1), s.Background(p.LineSoft), s.Margin(theme.Space4, 0))
 		return
 	}
-	ui.Row(c.Key(r.nextKey("div"))).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Margin(theme.Space4, 0).Children(func() {
-		ui.Box(c).Grow(1).Height(1).Background(p.LineSoft)
-		ui.Text(c, lbl).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine()
-		ui.Box(c).Grow(1).Height(1).Background(p.LineSoft)
+	ui.Row().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Margin(theme.Space4, 0)).Children(func() {
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(p.LineSoft))
+		ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(p.LineSoft))
 	})
 }
 

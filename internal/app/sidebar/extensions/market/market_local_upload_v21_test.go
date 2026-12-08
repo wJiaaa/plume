@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -56,9 +57,9 @@ func TestLocalUploadV21EnginesAndProcessStdioReview(t *testing.T) {
 		t.Fatalf("expected review dialog open without error: %+v", hub.LocalUpload)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildLocalUploadReviewDialog(c, p, &hub, nil)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildLocalUploadReviewDialog(p, &hub, nil)
 	}, 960, 820)
 	tester.Frame()
 
@@ -86,10 +87,12 @@ func TestLocalUploadV21EnginesAndProcessStdioReview(t *testing.T) {
 		Runtime:         "node",
 		ProtocolVersion: 2,
 	})
+	SyncHubState(&hub)
 	tester.Frame()
 	for _, absent := range []string{"外部执行引擎：", "宿主代管程序白名单："} {
 		if _, found := tester.Find(absent); found {
 			t.Fatalf("未声明 v2.1 引擎或子进程能力的插件不应展示 %q", absent)
 		}
 	}
+	assertCleanMarketSignals(t, tester)
 }

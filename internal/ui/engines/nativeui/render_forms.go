@@ -1,9 +1,10 @@
-// render_forms.go 实现 Input、Select、Choice 与 Toggle 四类交互表单组件渲染。
+// render_forms.go 实现 Input、Select、Choice 与 Toggle 四类交互表单组件的 MyGo 1.0 信号驱动渲染。
 package nativeui
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/molecules/form"
@@ -37,43 +38,54 @@ func extractOptions(raw any) []optionItem {
 			}
 			out = append(out, optionItem{Value: val, Label: lbl})
 		default:
-			if s := formatAny(it); s != "" {
-				out = append(out, optionItem{Value: s, Label: s})
+			if txt := formatAny(it); txt != "" {
+				out = append(out, optionItem{Value: txt, Label: txt})
 			}
 		}
 	}
 	return out
 }
 
-func (r *renderCtx) renderInput(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderInput(n *ResolvedNode) {
 	p := r.p
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	ph := propString(n.Props, "placeholder")
 	cur := formatAny(r.state.EnsureDefault(name, propString(n.Props, "default", "value")))
-	disabled := !r.opts.Interactive || propBool(n.Props, "disabled")
+	disabled := !r.interactive || propBool(n.Props, "disabled")
 	key := r.nextKey("input")
 
-	ui.Column(c.Key(key + "-wrap")).FillWidth().Gap(theme.Space4).Children(func() {
+	valSig := ui.NewSignal(cur)
+	if name != "" {
+		ui.Watch(func() string {
+			_ = r.state.Rev()
+			return formatAny(r.state.Values[name])
+		}, func(next, _ string) {
+			valSig.Set(next)
+		})
+	}
+
+	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		if lbl != "" {
-			ui.Text(c, lbl).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
+			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
 		}
-		buf := cur
-		_, inp := form.TextField(c, p, form.TextFieldSpec{
+		form.TextField(p, form.TextFieldSpec{
 			BoxKey:      key + "-box",
 			InputKey:    key + "-ed",
-			Value:       &buf,
+			Value:       valSig,
 			Label:       lbl,
 			Placeholder: ph,
 			Disabled:    disabled,
+			OnChange: func(v string) {
+				if !disabled && r.state.SetValue(name, v) {
+					r.persist()
+				}
+			},
 		})
-		if !disabled && inp.Changed() && r.state.SetValue(name, buf) {
-			r.persist()
-		}
 	})
 }
 
-func (r *renderCtx) renderSelect(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderSelect(n *ResolvedNode) {
 	p := r.p
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
@@ -86,121 +98,173 @@ func (r *renderCtx) renderSelect(c *ui.Context, n *ResolvedNode) {
 	if def == "" && len(opts) > 0 {
 		def = opts[0].Value
 	}
-	cur := formatAny(r.state.EnsureDefault(name, def))
-	disabled := !r.opts.Interactive || propBool(n.Props, "disabled")
+	_ = r.state.EnsureDefault(name, def)
+	disabled := !r.interactive || propBool(n.Props, "disabled")
 	key := r.nextKey("select")
 	tr := r.transient()
-	open := !disabled && tr.OpenSelect == key
 
-	displayText := cur
-	for _, opt := range opts {
-		if opt.Value == cur {
-			displayText = opt.Label
-			break
-		}
+	openSig := ui.NewSignal(!disabled && tr.PeekOpenSelect() == key)
+	if !disabled {
+		ui.Watch(func() bool {
+			return tr.OpenSelectKey() == key
+		}, func(v, _ bool) {
+			openSig.Set(v)
+		})
 	}
-	ui.Column(c.Key(key + "-wrap")).FillWidth().Gap(theme.Space4).Children(func() {
-		if lbl != "" {
-			ui.Text(c, lbl).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
+
+	curVal := func() string {
+		_ = r.state.Rev()
+		if v, ok := r.state.Values[name]; ok {
+			return formatAny(v)
 		}
-		form.Select(c, p, form.SelectSpec{
+		return def
+	}
+	displayText := func() string {
+		cur := curVal()
+		for _, opt := range opts {
+			if opt.Value == cur {
+				return opt.Label
+			}
+		}
+		return cur
+	}
+
+	selBg := p.Accent.Alpha(theme.Lerp(0.12, 0.18, p.DarkMix))
+	selOptAttr := s.Of(s.Background(selBg), s.Hover(s.Background(selBg)))
+
+	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		if lbl != "" {
+			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
+		}
+		form.Select(p, form.SelectSpec{
 			Key:         key + "-btn",
 			Label:       lbl,
-			Value:       displayText,
+			ValueFunc:   displayText,
 			Placeholder: ph,
 			FillWidth:   true,
-			Open:        open,
+			Open:        openSig,
 			Disabled:    disabled,
 			OnClick: func() {
-				if open {
-					tr.OpenSelect = ""
+				if disabled {
+					return
+				}
+				if tr.PeekOpenSelect() == key {
+					tr.SetOpenSelect("")
 				} else {
-					tr.OpenSelect = key
+					tr.SetOpenSelect(key)
 				}
 			},
 		})
-		if open && len(opts) > 0 {
-			ui.Column(c.Key(key+"-menu")).FillWidth().Padding(theme.Space4, theme.Space4).Gap(theme.Space2).
-				Radius(p.RBtn).Background(p.Float).Border(1, p.Line).Children(func() {
-				for i, opt := range opts {
-					item := opt
-					selected := item.Value == cur
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).FillWidth().Height(theme.HeightMD).
-						Padding(0, theme.Space8).Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(item.Label)
-					bg := ui.Transparent
-					if selected {
-						bg = p.Accent.Alpha(theme.Lerp(0.12, 0.18, p.DarkMix))
-					} else if row.Hovered() {
-						bg = p.CardHover
-					}
-					p.Hover(row.Background(bg))
-					row.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, item.Label).FontSize(theme.FontControl).TextColor(p.Ink).SingleLine()
-							if selected {
-								ui.Icon(c, icons.Check).Size(13, 13).TextColor(p.Accent).Shrink(0)
+		if !disabled && len(opts) > 0 {
+			ui.Show(openSig, func() {
+				ui.Column().Key(key+"-menu").Style(
+					s.Width(s.Fill), s.Padding(theme.Space4, theme.Space4), s.Gap(theme.Space2),
+					s.Radius(p.RBtn), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Line),
+				).Children(func() {
+					for i, opt := range opts {
+						item := opt
+						isSelected := func() bool { return curVal() == item.Value }
+						row := ui.ButtonBase().Key(fmt.Sprintf("%s-opt-%d", key, i)).Style(
+							s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8), s.Radius(p.RSM),
+							s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+							s.Hover(s.Background(p.CardHover)),
+							s.When(isSelected, selOptAttr),
+							theme.HoverAttr(p.Animating),
+						).Label(item.Label)
+						row.Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true))
+								ui.Show(isSelected, func() {
+									ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Accent), s.NoShrink(true))
+								})
+							})
+						})
+						row.OnClick(func() {
+							tr.SetOpenSelect("")
+							if r.state.SetValue(name, item.Value) {
+								r.persist()
 							}
 						})
-					})
-					row.OnClick(func() {
-						tr.OpenSelect = ""
-						if r.state.SetValue(name, item.Value) {
-							r.persist()
-						}
-					})
-				}
+					}
+				})
 			})
 		}
 	})
 }
 
-func (r *renderCtx) renderChoice(c *ui.Context, n *ResolvedNode) {
+func choiceIsSelected(state *BlockState, name string, multi bool, val string) bool {
+	if state == nil || name == "" {
+		return false
+	}
+	raw, ok := state.Values[name]
+	if !ok {
+		return false
+	}
+	if !multi {
+		return formatAny(raw) == val
+	}
+	for _, it := range toSlice(raw) {
+		if formatAny(it) == val {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *renderCtx) renderChoice(n *ResolvedNode) {
 	p := r.p
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	multi := propBool(n.Props, "multiple", "multi")
 	opts := extractOptions(n.Props["options"])
-	disabled := !r.opts.Interactive || propBool(n.Props, "disabled")
+	disabled := !r.interactive || propBool(n.Props, "disabled")
 	key := r.nextKey("choice")
 
-	var curSingle string
-	curMulti := map[string]bool{}
 	if multi {
 		def := toSlice(n.Props["default"])
 		if len(def) == 0 {
 			def = toSlice(n.Props["value"])
 		}
-		for _, v := range toSlice(r.state.EnsureDefault(name, def)) {
-			curMulti[formatAny(v)] = true
-		}
+		_ = r.state.EnsureDefault(name, def)
 	} else {
-		curSingle = formatAny(r.state.EnsureDefault(name, propString(n.Props, "default", "value")))
+		_ = r.state.EnsureDefault(name, propString(n.Props, "default", "value"))
 	}
 
-	ui.Column(c.Key(key + "-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
+	selBg := p.Accent.Alpha(theme.Lerp(0.14, 0.22, p.DarkMix))
+	selAttr := s.Of(
+		s.Background(selBg),
+		s.BorderColor(p.Accent.Alpha(0.55)),
+		s.TextColor(p.Accent),
+		s.Hover(s.Background(selBg)),
+	)
+
+	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		if lbl != "" {
-			ui.Text(c, lbl).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
+			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
 		}
-		ui.Row(c).FillWidth().Gap(theme.Space6).Wrap().Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 			for i, opt := range opts {
 				item := opt
-				selected := (!multi && curSingle == item.Value) || (multi && curMulti[item.Value])
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-ch-%d", key, i))).Height(theme.HeightMD).
-					Padding(0, theme.Space10).Radius(p.RBtn).Center().Disabled(disabled).Label(item.Label)
-				if !disabled {
-					btn.Cursor(ui.CursorPointer)
+				isSel := func() bool {
+					_ = r.state.Rev()
+					return choiceIsSelected(r.state, name, multi, item.Value)
+				}
+				attrs := []s.Attr{
+					s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Radius(p.RBtn),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line), s.TextColor(p.Ink),
+					theme.HoverAttr(p.Animating),
+				}
+				if disabled {
+					attrs = append(attrs, s.Opacity(0.45))
 				} else {
-					btn.Opacity(0.45)
+					attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)))
 				}
-				bg, fg, bd := p.Card, p.Ink, p.Line
-				if selected {
-					bg, fg, bd = p.Accent.Alpha(theme.Lerp(0.14, 0.22, p.DarkMix)), p.Accent, p.Accent.Alpha(0.55)
-				} else if !disabled && btn.Hovered() {
-					bg = p.CardHover
-				}
-				p.Hover(btn.Background(bg).Border(1, bd))
+				attrs = append(attrs, s.When(isSel, selAttr))
+
+				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-ch-%d", key, i)).Style(attrs...).Disabled(disabled).Label(item.Label).Checked(isSel)
 				btn.Children(func() {
-					ui.Text(c, item.Label).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+					ui.Text(item.Label).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 				})
 				if !disabled {
 					btn.OnClick(func() {
@@ -210,14 +274,18 @@ func (r *renderCtx) renderChoice(c *ui.Context, n *ResolvedNode) {
 							}
 							return
 						}
-						if curMulti[item.Value] {
-							delete(curMulti, item.Value)
-						} else {
-							curMulti[item.Value] = true
+						curSet := map[string]bool{}
+						for _, v := range toSlice(r.state.Values[name]) {
+							curSet[formatAny(v)] = true
 						}
-						next := make([]any, 0, len(curMulti))
+						if curSet[item.Value] {
+							delete(curSet, item.Value)
+						} else {
+							curSet[item.Value] = true
+						}
+						next := make([]any, 0, len(curSet))
 						for _, o := range opts {
-							if curMulti[o.Value] {
+							if curSet[o.Value] {
 								next = append(next, o.Value)
 							}
 						}
@@ -231,23 +299,33 @@ func (r *renderCtx) renderChoice(c *ui.Context, n *ResolvedNode) {
 	})
 }
 
-func (r *renderCtx) renderToggle(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderToggle(n *ResolvedNode) {
 	p := r.p
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	cur := toBool(r.state.EnsureDefault(name, propBool(n.Props, "default", "value", "checked")))
-	disabled := !r.opts.Interactive || propBool(n.Props, "disabled")
+	disabled := !r.interactive || propBool(n.Props, "disabled")
 	key := r.nextKey("toggle")
 
-	row := ui.Row(c.Key(key + "-row")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(theme.Space10)
-	if disabled {
-		row.Opacity(0.50)
+	valSig := ui.NewSignal(cur)
+	if name != "" {
+		ui.Watch(func() bool {
+			_ = r.state.Rev()
+			return toBool(r.state.Values[name])
+		}, func(next, _ bool) {
+			valSig.Set(next)
+		})
 	}
-	row.Children(func() {
+
+	rowAttrs := []s.Attr{s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space10)}
+	if disabled {
+		rowAttrs = append(rowAttrs, s.Opacity(0.50))
+	}
+	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		if lbl != "" {
-			ui.Text(c, lbl).FontSize(theme.FontControl).TextColor(p.Ink).Grow(1).MinWidth(0)
+			ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
 		}
-		sw := form.Switch(c, p, key+"-sw", lbl, cur, r.opts.ReducedMotion, func(next bool) {
+		sw := form.Switch(p, key+"-sw", lbl, valSig, r.opts.ReducedMotion, func(next bool) {
 			if !disabled && r.state.SetValue(name, next) {
 				r.persist()
 			}

@@ -1,14 +1,14 @@
 // palette_custom.go 提供可选自定义浅/深背景与前景色（BaseColors）的色板派生与 Oklab 平滑插值支持。
 package theme
 
-import "github.com/egoist/mygo/ui"
+import s "github.com/egoist/mygo/style"
 
 // BaseColors 描述用户在外观页自定义的浅色/深色背景与前景色；Alpha==0 的通道自动回退 Plume 出厂基底色。
 type BaseColors struct {
-	LightBg ui.Color
-	LightFg ui.Color
-	DarkBg  ui.Color
-	DarkFg  ui.Color
+	LightBg s.Color
+	LightFg s.Color
+	DarkBg  s.Color
+	DarkFg  s.Color
 }
 
 // HasCustom 报告是否存在任一非零自定义基底色。
@@ -17,10 +17,10 @@ func (b BaseColors) HasCustom() bool {
 }
 
 // ResolvePair 返回指定明暗模式下的最终基底背景色与前景色。
-func (b BaseColors) ResolvePair(dark bool) (bg, fg ui.Color) {
+func (b BaseColors) ResolvePair(dark bool) (bg, fg s.Color) {
 	if dark {
-		bg = ui.Hex("#191919")
-		fg = ui.Hex("#eeeeee")
+		bg = s.Hex("#191919")
+		fg = s.Hex("#eeeeee")
 		if b.DarkBg.A > 0 {
 			bg = b.DarkBg
 		}
@@ -29,8 +29,8 @@ func (b BaseColors) ResolvePair(dark bool) (bg, fg ui.Color) {
 		}
 		return bg, fg
 	}
-	bg = ui.Hex("#ffffff")
-	fg = ui.Hex("#262626")
+	bg = s.Hex("#ffffff")
+	fg = s.Hex("#262626")
 	if b.LightBg.A > 0 {
 		bg = b.LightBg
 	}
@@ -41,18 +41,18 @@ func (b BaseColors) ResolvePair(dark bool) (bg, fg ui.Color) {
 }
 
 // ComputeWithColors 在可选自定义浅/深基底色之上计算完整语义色板；base 全零时结果与 Compute 完全一致。
-func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseColors) Palette {
+func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseColors) Palette {
 	if !base.HasCustom() {
 		return Compute(dark, accent, contrast)
 	}
 	if accent.A == 0 {
-		accent = ui.Hex("#339cff")
+		accent = s.Hex("#339cff")
 	}
 	rXS, rSM, rBtn, rCard, rDialog := ComputeRadii()
 	k := float32(0.5 + contrast)
 	bg, fg := base.ResolvePair(dark)
 	if dark {
-		windowBg := bg.Mix(ui.RGB(0, 0, 0), 0.20)
+		windowBg := bg.Mix(s.RGB(0, 0, 0), 0.20)
 		sidebarBase := bg.Mix(fg, 0.042*k)
 		sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 		floatCol := bg.Mix(fg, 0.10*k)
@@ -80,14 +80,14 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 			IconMuted:       bg.Mix(fg, 0.64),
 			Accent:          accent,
 			AccentDim:       accent.Alpha(0.14),
-			OnAccent:        ui.Hex("#ffffff"),
-			Violet:          ui.Hex("#b18cf5"),
-			Ok:              ui.Hex("#3ecf8e"),
-			Warning:         ui.Hex("#fbbf24"),
-			Danger:          ui.Hex("#f2555a"),
+			OnAccent:        s.Hex("#ffffff"),
+			Violet:          s.Hex("#b18cf5"),
+			Ok:              s.Hex("#3ecf8e"),
+			Warning:         s.Hex("#fbbf24"),
+			Danger:          s.Hex("#f2555a"),
 			BubbleUserBg:    bg.Mix(fg, 0.03),
 			ComposerTray:    fg.Alpha(0.05),
-			CodeBg:          bg.Mix(ui.RGB(0, 0, 0), 0.18),
+			CodeBg:          bg.Mix(s.RGB(0, 0, 0), 0.18),
 			CodeFg:          fg,
 			InlineCodeBg:    fg.Alpha(0.10),
 			InlineCodeFg:    fg,
@@ -109,8 +109,8 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 	inputBg := bg
 	floatBg := bg
 	if base.LightBg.A == 0 {
-		inputBg = ui.Hex("#ffffff")
-		floatBg = ui.Hex("#ffffff")
+		inputBg = s.Hex("#ffffff")
+		floatBg = s.Hex("#ffffff")
 	}
 	return Palette{
 		Dark:            false,
@@ -136,14 +136,14 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 		IconMuted:       bg.Mix(fg, 0.64),
 		Accent:          accent,
 		AccentDim:       accent.Alpha(0.10),
-		OnAccent:        ui.Hex("#ffffff"),
-		Violet:          ui.Hex("#b18cf5"),
-		Ok:              ui.Hex("#3ecf8e"),
-		Warning:         ui.Hex("#d97706"),
-		Danger:          ui.Hex("#c92a30"),
+		OnAccent:        s.Hex("#ffffff"),
+		Violet:          s.Hex("#b18cf5"),
+		Ok:              s.Hex("#3ecf8e"),
+		Warning:         s.Hex("#d97706"),
+		Danger:          s.Hex("#c92a30"),
 		BubbleUserBg:    fg.Alpha(0.05),
 		ComposerTray:    fg.Alpha(0.03),
-		CodeBg:          bg.Mix(ui.RGB(0, 0, 0), 0.04),
+		CodeBg:          bg.Mix(s.RGB(0, 0, 0), 0.04),
 		CodeFg:          fg,
 		InlineCodeBg:    fg.Alpha(0.075),
 		InlineCodeFg:    fg,

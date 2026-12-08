@@ -4,25 +4,31 @@ package preview
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义文件预览与交付审核面板所需的最小跨大域回调契约。
 type Host struct {
-	BuildPreviewFileTree               func(c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette)
-	ConfigureDocumentMarkdownOptions   func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string)
+	BuildPreviewFileTree               func(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette)
+	ConfigureDocumentMarkdownOptions   func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	NotifyPopoutWindows                func()
-	OpenFilesPanel                     func(c *ui.Context)
+	OpenFilesPanel                     func()
 	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error
-	PlumeEditorTheme                   func(p theme.Palette, bg ui.Color) *editor.Theme
+	PlumeEditorTheme                   func(p theme.Palette, bg s.Color) *editor.Theme
 	PreparePreviewFileTree             func(st *state.FilesPanelState, cwd string, extra []string, openPath string)
 	ReplyMarkdownTheme                 func(p theme.Palette) *markdown.Theme
 	RequestDeliveryUndo                func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
@@ -41,46 +47,55 @@ type view struct {
 	host *Host
 }
 
-func BuildPreviewPane(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPreviewPane(c, tab, p)
+// BuildPreviewPane 渲染文件预览标签页。
+func BuildPreviewPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildPreviewPane(tab, p)
 }
 
-func BuildReviewPane(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildReviewPane(c, tab, p)
+// BuildReviewPane 渲染隐藏交付审核标签页。
+func BuildReviewPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildReviewPane(tab, p)
 }
 
-func OpenReviewPanel(a *state.App, h *Host, c *ui.Context, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
-	(&view{App: a, host: h.orEmpty()}).openReviewPanel(c, sessionID, cwd, turnKey, title, singleFile, sum)
+// OpenReviewPanel 打开或复用隐藏的交付审核标签页。
+func OpenReviewPanel(a *state.App, h *Host, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
+	(&view{App: a, host: h.orEmpty()}).openReviewPanel(sessionID, cwd, turnKey, title, singleFile, sum)
 }
 
-func FocusPreviewPanel(a *state.App, h *Host, c *ui.Context) {
-	(&view{App: a, host: h.orEmpty()}).focusPreviewPanel(c)
+// FocusPreviewPanel 聚焦最近打开的文件预览标签页（无预览标签时打开文件树面板）。
+func FocusPreviewPanel(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).focusPreviewPanel()
 }
 
+// LoadFilePreview 触发指定预览状态的异步文件加载。
 func LoadFilePreview(a *state.App, h *Host, st *state.PreviewPanelState) {
 	(&view{App: a, host: h.orEmpty()}).loadFilePreview(st)
 }
 
-func OpenFilePreview(a *state.App, h *Host, c *ui.Context, filePath string) {
-	(&view{App: a, host: h.orEmpty()}).openFilePreview(c, filePath)
+// OpenFilePreview 打开或复用指定路径的文件预览标签页。
+func OpenFilePreview(a *state.App, h *Host, filePath string) {
+	(&view{App: a, host: h.orEmpty()}).openFilePreview(filePath)
 }
 
-func OpenFilePreviewAtLine(a *state.App, h *Host, c *ui.Context, filePath string, line int) {
-	(&view{App: a, host: h.orEmpty()}).openFilePreviewAtLine(c, filePath, line)
+// OpenFilePreviewAtLine 打开或复用文件预览标签页并定位到指定行号。
+func OpenFilePreviewAtLine(a *state.App, h *Host, filePath string, line int) {
+	(&view{App: a, host: h.orEmpty()}).openFilePreviewAtLine(filePath, line)
 }
 
 // OpenMemoryDocumentPreview 打开或复用来自 MCP 的内存只读文档预览标签页（严禁落盘原路径或允许写入）。
-func OpenMemoryDocumentPreview(a *state.App, h *Host, c *ui.Context, sessionID, docID, name string, data []byte) error {
+func OpenMemoryDocumentPreview(a *state.App, h *Host, sessionID, docID, name string, data []byte) error {
 	if a == nil {
 		return errors.New("preview: nil app")
 	}
-	return (&view{App: a, host: h.orEmpty()}).openMemoryDocumentPreview(c, sessionID, docID, name, data)
+	return (&view{App: a, host: h.orEmpty()}).openMemoryDocumentPreview(sessionID, docID, name, data)
 }
 
+// PreviewRelPath 计算文件相对于当前工作区的可读相对路径。
 func PreviewRelPath(a *state.App, clean string) string {
 	return (&view{App: a}).previewRelPath(clean)
 }
 
+// RefreshPreviewIfChanged 检测磁盘改动并在变化时无闪烁热刷新预览内容。
 func RefreshPreviewIfChanged(a *state.App, h *Host, st *state.PreviewPanelState) {
 	(&view{App: a, host: h.orEmpty()}).refreshPreviewIfChanged(st)
 }
@@ -101,7 +116,7 @@ func (a *view) cleanupPluginDocumentViewer(tab *state.PanelTab, st *state.Previe
 	}
 }
 
-func (a *view) tryBuildPluginDocumentViewer(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) bool {
+func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || tab == nil || st == nil || st.ShowSource || strings.TrimSpace(st.Path) == "" {
 		return false
 	}
@@ -120,9 +135,115 @@ func (a *view) tryBuildPluginDocumentViewer(c *ui.Context, tab *state.PanelTab, 
 		return false
 	}
 	rendered := false
-	ui.Column(c.Key(fmt.Sprintf("prev-plugin-doc-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Clip().Children(func() {
-		rendered = dv.BuildDocumentViewer(c, p, req)
+	ui.Column().Key(fmt.Sprintf("prev-plugin-doc-%d", tab.Id)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
+	).Children(func() {
+		rendered = dv.BuildDocumentViewer(p, req)
 	})
 	st.PluginDocViewerMounted = rendered
 	return rendered
+}
+
+func previewRelToRootLex(root, cleanPath string) (string, bool) {
+	cleanRoot := filepath.Clean(strings.TrimSpace(root))
+	if cleanRoot == "" || cleanRoot == "." {
+		return "", false
+	}
+	if rel, err := filepath.Rel(cleanRoot, cleanPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel, true
+	}
+	return "", false
+}
+
+func previewRelToRoot(root, cleanPath, canonPath string) (string, bool) {
+	if rel, ok := previewRelToRootLex(root, cleanPath); ok {
+		return rel, true
+	}
+	cleanRoot := filepath.Clean(strings.TrimSpace(root))
+	if cleanRoot == "" || cleanRoot == "." || canonPath == "" {
+		return "", false
+	}
+	if canonRoot := workspace.Canonical(cleanRoot); canonRoot != "" {
+		if rel, err := filepath.Rel(canonRoot, canonPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
+func (a *view) previewRelPath(clean string) string {
+	return previewRelPathInRoots(clean, a.currentWorkspaceRoots())
+}
+
+func previewRelPathInRoots(clean string, roots []string) string {
+	canonClean := workspace.Canonical(clean)
+	for _, root := range roots {
+		if r, ok := previewRelToRoot(root, clean, canonClean); ok && r != "." {
+			return filepath.ToSlash(r)
+		}
+	}
+	return kit.ShortenHomePath(clean)
+}
+
+func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+	if a.host.ReplyMarkdownTheme != nil {
+		st.Md.Theme = a.host.ReplyMarkdownTheme(p)
+	}
+	st.Md.WrapCode = true
+	st.Md.ShareSelection = true
+	st.Md.Reveal = nil
+	if a.host.ConfigureDocumentMarkdownOptions != nil {
+		a.host.ConfigureDocumentMarkdownOptions(&st.Md, p, filepath.Dir(st.Path), st.Text)
+	}
+	scrollSt := kit.EnsureScroll(&st.ScrollState)
+	prep := st.MdPrepared
+	if (prep == nil || prep.Source() != st.Text) && len(st.Text) >= previewMdChunkMinBytes {
+		prep = preparePreviewMarkdown(st.Text)
+		st.MdPrepared = prep
+	}
+	if prep != nil && prep.ChunkCount() > 1 {
+		indices := make([]int, prep.ChunkCount())
+		for i := range indices {
+			indices[i] = i
+		}
+		wrap := ui.Box().Key(fmt.Sprintf("prev-md-list-wrap-%d-%d", tab.Id, st.ContentGen)).
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
+			Selectable()
+		wrap.Children(func() {
+			listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				topPad, botPad := float32(16), float32(0)
+				if i > 0 {
+					topPad = prep.ChunkTopGap(i, st.Md.Theme)
+				}
+				if i == prep.ChunkCount()-1 {
+					botPad = 32
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+					ui.Box().Key(fmt.Sprintf("prev-md-chunk-wrap-%d-%d", tab.Id, i)).Style(
+						s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 20, botPad, 20),
+					).Children(func() {
+						markdown.ViewChunk(prep, i, &st.Md).Key(fmt.Sprintf("prev-md-chunk-%d-%d-%d", tab.Id, st.ContentGen, i))
+					})
+				})
+			}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
+			listEl.Key(fmt.Sprintf("prev-md-list-%d-%d", tab.Id, st.ContentGen)).
+				TrackScroll(scrollSt).Scrollbars(false).
+				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+			layout.AttachNativeListPhysics(p, fmt.Sprintf("prev-md-scroll-%d-%d", tab.Id, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
+				Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+			})
+		})
+		return
+	}
+	layout.NativeScroll(p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), scrollSt, layout.NativeScrollOptions{
+		Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+	}, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+			ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id)).Style(
+				s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 32, 20),
+			).Children(func() {
+				markdown.View(st.Text, &st.Md).Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen))
+			})
+		})
+	})
 }

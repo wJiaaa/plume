@@ -4,18 +4,19 @@ package kit
 import (
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
 // DrawFrostedSurface 委托给 internal/ui/tokens/theme 的统一毛玻璃着色器实现。
-func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius float32) {
+func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius float32) {
 	theme.DrawFrostedSurface(painter, r, blur, tint, fallback, radius)
 }
 
 // DrawFrostedSurfaceOpacity 以固定模糊半径配合整层不透明度绘制毛玻璃遮罩。
-func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback ui.Color, radius, opacity float32) {
+func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius, opacity float32) {
 	theme.DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, opacity)
 }
 
@@ -92,15 +93,19 @@ const (
 	ThemeTransitionSnapEpsilon = theme.SnapEpsilon
 )
 
+type (
+	// ThemeResolver 与 ThemeTarget 透传 theme 的 1.0 响应式主题解析器类型。
+	ThemeResolver = theme.Resolver
+	ThemeTarget   = theme.Target
+)
+
 var (
-	PlumePalette                          = theme.Compute
-	PlumePaletteWithColors                = theme.ComputeWithColors
-	LerpFloat32                           = theme.Lerp
-	QuantizedDarkMix                      = theme.QuantizedDarkMix
-	MixPalette                            = theme.Mix
-	AnimatedPlumePalette                  = theme.Resolve
-	AnimatedPlumePaletteWithSkin          = theme.ResolveWithSkin
-	AnimatedPlumePaletteWithSkinAndColors = theme.ResolveWithSkinAndColors
+	PlumePalette           = theme.Compute
+	PlumePaletteWithColors = theme.ComputeWithColors
+	LerpFloat32            = theme.Lerp
+	QuantizedDarkMix       = theme.QuantizedDarkMix
+	MixPalette             = theme.Mix
+	NewThemeResolver       = theme.NewResolver
 )
 
 const (

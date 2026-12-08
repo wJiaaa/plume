@@ -5,12 +5,14 @@ package browser
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -63,6 +65,7 @@ func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
 	p.inspectSession = sessionID
 	p.inspectCard = cap
 	p.inspectActive = false
+	p.bumpPanel()
 	p.requestRepaint()
 }
 
@@ -81,7 +84,6 @@ func (p *Plugin) pollInspectCapture(sessionID string, handle domain.PageHandle) 
 }
 
 func (p *Plugin) buildInspectBar(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	sessionID string,
@@ -91,15 +93,16 @@ func (p *Plugin) buildInspectBar(
 	card := p.inspectCard
 
 	if active {
-		ui.Row(c.Key("browser-inspect-banner-"+sessionID)).FillWidth().
-			Padding(theme.Space6, theme.Space10).Gap(theme.Space8).AlignItems(ui.Center).
-			Background(pal.Card).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Icon(c, icons.Telescope).Size(13.5, 13.5).TextColor(pal.Accent).Shrink(0)
-			ui.Text(c, m.BrowserInspectActive()).FontSize(theme.FontCaption).TextColor(pal.Ink).Grow(1).MinWidth(0)
-			action.Button(c, pal, action.ButtonSpec{
+		ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
+			s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center),
+			s.Background(pal.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(pal.Accent), s.NoShrink(true))
+			ui.Text(m.BrowserInspectActive()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0))
+			action.Button(pal, action.ButtonSpec{
 				Key: "browser-inspect-cancel", Label: m.BrowserInspectCancel(),
 				Tone: action.ToneGhost, Size: action.SizeXS,
-				OnClick: func() { p.toggleInspectMode(c, sessionID, handle) },
+				OnClick: func() { p.toggleInspectMode(sessionID, handle) },
 			})
 		})
 		return
@@ -107,26 +110,29 @@ func (p *Plugin) buildInspectBar(
 	if card == nil {
 		return
 	}
-	ui.Column(c.Key("browser-inspect-card-"+sessionID)).FillWidth().
-		Padding(theme.Space8, theme.Space10).Gap(theme.Space6).
-		Background(pal.Card).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			display.Badge(c, pal, display.BadgeSpec{Key: "browser-inspect-tag", Text: m.BrowserInspectTitle(), Tone: display.BadgeInfo})
-			ui.Text(c, card.Selector).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			action.Button(c, pal, action.ButtonSpec{
+	ui.Column().Key("browser-inspect-card-"+sessionID).Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
+		s.Background(pal.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			display.Badge(pal, display.BadgeSpec{Key: "browser-inspect-tag", Text: m.BrowserInspectTitle(), Tone: display.BadgeInfo})
+			ui.Text(card.Selector).Style(
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+				s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+			)
+			action.Button(pal, action.ButtonSpec{
 				Key: "browser-inspect-send", Label: m.BrowserInspectSendToAgent(),
 				Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
 				OnClick: func() {
-					p.SendInspectToDraft(c, sessionID, card, handle, m.BrowserInspectSentToast())
+					p.SendInspectToDraft(sessionID, card, handle, m.BrowserInspectSentToast())
 				},
 			})
-			action.IconButton(c, pal, action.IconSpec{
+			action.IconButton(pal, action.IconSpec{
 				Key: "browser-inspect-dismiss", Icon: icons.Close, Label: m.BrowserInspectCancel(),
 				Size: theme.HeightXS, IconSize: 12,
 				OnClick: func() {
 					p.inspectCard = nil
-					c.Invalidate()
+					p.bumpPanel()
 				},
 			})
 		})
@@ -134,13 +140,13 @@ func (p *Plugin) buildInspectBar(
 			if len(snippet) > 160 {
 				snippet = snippet[:160] + "…"
 			}
-			ui.Text(c, snippet).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().Ellipsis("…")
+			ui.Text(snippet).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
 		}
 	})
 }
 
 // SendInspectToDraft 将元素地址+选择器+样式+HTML 以及可选页面截图填入当前会话输入框草稿（绝不自动发送）。
-func (p *Plugin) SendInspectToDraft(c *ui.Context, sessionID string, cap *InspectCapture, handle domain.PageHandle, toast string) {
+func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handle domain.PageHandle, toast string) {
 	if p == nil || p.app == nil || cap == nil {
 		return
 	}
@@ -203,13 +209,61 @@ func (p *Plugin) SendInspectToDraft(c *ui.Context, sessionID string, cap *Inspec
 
 	p.inspectCard = nil
 	p.inspectActive = false
+	a.Signals.Notify(kit.DomainComposer, kit.DomainPanel, kit.DomainOverlays)
+	p.bumpPanel()
 
 	if toast != "" {
 		p.notifyToast(toast, false)
 	}
-	if c != nil {
-		c.Invalidate()
+}
+
+// OpenOmniboxInPanel 将开始页搜索/网址输入解析为 URL 或搜索引擎查询，并在右侧内置浏览器面板打开。
+func (p *Plugin) OpenOmniboxInPanel(sessionID, cwd, raw string) error {
+	if p == nil || !p.enabled.Load() {
+		return errors.New("browser: plugin disabled")
 	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && p.app != nil {
+		sid = p.app.ActiveSessionID()
+	}
+	dataDir := ""
+	if p.app != nil {
+		if strings.TrimSpace(cwd) == "" {
+			cwd = p.app.SessionCWD(sid)
+		}
+		dataDir = p.app.DataDir
+	}
+	target, err := domain.ResolveOmniboxInput(raw, p.settings.Get(), domain.PolicyOptions{CWD: cwd, DataDir: dataDir})
+	if err != nil {
+		return err
+	}
+	info, _, err := p.mgr.OpenTab(p.lifeCtx(), sid, target, true, false)
+	if err != nil {
+		return err
+	}
+	p.setAddrDraft(sid, info.URL)
+	p.ensurePanelOpen(sid)
+	p.bumpPanel()
+	p.requestRepaint()
+	return nil
+}
+
+// SessionTabLinks 返回当前会话在内置浏览器中已打开的网页链接列表，供开始页「链接」分区聚合。
+func (p *Plugin) SessionTabLinks(sessionID string) []state.StartPaneLinkItem {
+	if p == nil || !p.enabled.Load() || p.mgr == nil {
+		return nil
+	}
+	tabs := p.mgr.ListTabs(strings.TrimSpace(sessionID))
+	if len(tabs) == 0 {
+		return nil
+	}
+	out := make([]state.StartPaneLinkItem, 0, len(tabs))
+	for _, t := range tabs {
+		if u := strings.TrimSpace(t.URL); u != "" {
+			out = append(out, state.StartPaneLinkItem{Title: strings.TrimSpace(t.Title), URL: u})
+		}
+	}
+	return out
 }
 
 func saveInspectScreenshot(dataDir string, pngBytes []byte) (state.PendingAttachment, error) {

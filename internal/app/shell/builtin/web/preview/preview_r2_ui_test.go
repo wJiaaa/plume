@@ -6,7 +6,11 @@
 package preview
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,8 +84,8 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 	pal.Reduced = true
 
 	// 1. 点击静帧激活卡片 -> 严禁授予用户手势，模拟 WebView onload 立即调 OnBridgeSend 必须被拒！
-	tester := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-poster", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -92,6 +96,7 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 		t.Fatalf("failed to click poster activate button: %v", err)
 	}
 	tester.Frame()
+	assertCleanPreviewSignals(t, tester)
 
 	if err := p.OnBridgeSend(snap.ID, "onload-injected-message"); err == nil {
 		t.Fatal("OnBridgeSend immediately after poster click activation MUST be rejected")
@@ -110,6 +115,65 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 	}
 	if len(*sent) != 1 || (*sent)[0] != "first-legit-msg" {
 		t.Fatalf("expected exactly 1 message delivered, got %v", *sent)
+	}
+}
+
+// TestR2PosterKeepsClearCenterAndPlacesBadgeAtBottomRight 覆盖 ISS-11：
+// 有静帧海报缓存时，静帧铺满画布不偏位、中心画面零遮挡，且轻量激活胶囊克制停靠在右下角。
+func TestR2PosterKeepsClearCenterAndPlacesBadgeAtBottomRight(t *testing.T) {
+	_, p, _, _ := newPreviewTestHarness(t)
+	snap, err := p.Store().Upsert(domain.Snapshot{
+		SessionID:  "sess-poster-corner",
+		Title:      "Animation Preview",
+		SourceKind: domain.SourceHTML,
+		HTML:       "<div>ok</div>",
+		Published:  true,
+		Height:     300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 520, 300))
+	for y := 0; y < 300; y++ {
+		for x := 0; x < 520; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 30, G: 180, B: 110, A: 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	p.HostManager().StorePoster(snap.ID, pngBuf.Bytes())
+
+	detailsRaw, _ := json.Marshal(domain.CardDetails{SnapshotID: snap.ID, Title: snap.Title, Published: true, Height: 300})
+	mZH := locales.In("zh-Hans")
+	pal := theme.Compute(false, theme.AccentBlue, 0.6)
+	pal.Reduced = true
+
+	tester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-poster-corner", CallID: "call-poster-corner", ToolName: domain.ToolName,
+			Details: detailsRaw, Done: true, Width: 520,
+		})
+	}, 600, 420)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	assertCleanPreviewSignals(t, tester)
+
+	// 验证卡片画布正中心呈现真实绿色海报像素，未被居中遮罩挡住。
+	stageRect, ok := tester.Find(mZH.PreviewWebClickToActivate())
+	if !ok || stageRect.W < 400 || stageRect.H < 200 {
+		t.Fatalf("未找到静帧画布区域：rect=%+v ok=%v", stageRect, ok)
+	}
+	cx, cy := int(stageRect.X+stageRect.W/2), int(stageRect.Y+stageRect.H/2)
+	centerPix := tester.Image().RGBAAt(cx, cy)
+	if !(centerPix.G > 150 && centerPix.R < 60 && centerPix.B < 140) {
+		t.Fatalf("有静帧海报时画布中心不应被遮罩挡住，期望呈现绿色海报，got=%+v at (%d,%d)", centerPix, cx, cy)
+	}
+	// 验证右下角叠放的浅色胶囊存在于画布右下象限。
+	badgePix := tester.Image().RGBAAt(int(stageRect.X+stageRect.W-32), int(stageRect.Y+stageRect.H-20))
+	if badgePix.R < 150 || badgePix.G < 150 {
+		t.Fatalf("右下角应渲染轻量浅色激活胶囊，got=%+v", badgePix)
 	}
 }
 
@@ -140,7 +204,7 @@ func TestR2PopoutPreviewOpenInRightPanelDoesNotCloneMainTab(t *testing.T) {
 	a.Panels.PanelTabs = nil
 	a.Panels.PanelOpen = false
 
-	p.openInRightPanel(nil, snap)
+	p.openInRightPanel(snap)
 
 	if len(a.Panels.PanelTabs) != 0 {
 		t.Fatalf("openInRightPanel must NOT clone duplicate tab into main a.Panels.PanelTabs when popout exists, got %d", len(a.Panels.PanelTabs))
@@ -207,8 +271,8 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	}
 
 	// 1. 主窗激活卡片 -> 使用主窗工厂创建 chatWV #1。
-	tMain := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tMain := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: false, WindowID: "main",
 		})
@@ -219,6 +283,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 		t.Fatalf("click activate in main window failed: %v", err)
 	}
 	tMain.Frame()
+	assertCleanPreviewSignals(t, tMain)
 
 	mu.Lock()
 	if len(created) != 1 || created[0].IsDestroyed() {
@@ -232,14 +297,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 
 	// 2. 切到独立会话窗（通过 ToolCardReq.Popout/WindowID/NewWebView）：销毁旧 chatWV 并用弹出窗工厂重建 chatWV #2。
 	popFactory1 := makeSharedClosurePreviewFactory("pop-1", &popCalls)
-	tPop := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tPop := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-1", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: true, WindowID: "session-win-1", NewWebView: popFactory1,
 		})
 	}, 600, 500)
 	tPop.SetLocale("zh-Hans")
 	tPop.Frame()
+	assertCleanPreviewSignals(t, tPop)
 
 	if !firstWV.IsDestroyed() {
 		t.Fatal("old main-window chatWV must be destroyed when moving to session popout window")
@@ -254,14 +320,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	// 3. R2-L2-07: 同闭包代码指针、同 Popout=true，仅 WindowID 变为 session-win-2 -> 仍必须识别切换并重建 chatWV #3。
 	var popCalls2 atomic.Int32
 	popFactory2 := makeSharedClosurePreviewFactory("pop-2", &popCalls2)
-	tPop2 := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tPop2 := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-2", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: true, WindowID: "session-win-2", NewWebView: popFactory2,
 		})
 	}, 600, 500)
 	tPop2.SetLocale("zh-Hans")
 	tPop2.Frame()
+	assertCleanPreviewSignals(t, tPop2)
 
 	if !secondWV.IsDestroyed() {
 		t.Fatal("chatWV must be destroyed when WindowID changes even if closure code pointer matches")
@@ -283,14 +350,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 		"sess-p1": popWinRec,
 	}
 	a.Overlays.RenderPane = popWinRec.EnsurePane()
-	tFallback := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tFallback := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-fb", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
 	}, 600, 500)
 	tFallback.SetLocale("zh-Hans")
 	tFallback.Frame()
+	assertCleanPreviewSignals(t, tFallback)
 
 	if !thirdWV.IsDestroyed() {
 		t.Fatal("previous chatWV must be destroyed when switching to session popout fallback window")
@@ -308,14 +376,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	// 5. 收回主窗（RenderPane 与 SessionWindows 清空、Popout=false、WindowID="main"）：销毁弹出窗 chatWV 并用主窗工厂重建 chatWV #5。
 	a.Overlays.RenderPane = nil
 	a.Panels.SessionWindows = nil
-	tBackMain := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tBackMain := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: false, WindowID: "main",
 		})
 	}, 600, 500)
 	tBackMain.SetLocale("zh-Hans")
 	tBackMain.Frame()
+	assertCleanPreviewSignals(t, tBackMain)
 
 	if !fourthWV.IsDestroyed() {
 		t.Fatal("popout chatWV must be destroyed when returning to main window")

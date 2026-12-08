@@ -236,21 +236,23 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 	pal.Reduced = true
 
 	// 首帧主窗绑定。
-	t1 := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+	t1 := ui.NewTester(func() {
+		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 			TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: false,
 		})
 	}, 640, 720)
 	t1.Frame()
+	assertCleanBrowserSignals(t, t1)
 
 	// 弹出到独立窗并传入新窗工厂：该会话除当前展示重建的活跃页外，其余标签旧句柄必须全部卸载。
 	popoutFactory := func(mygo.WebViewOptions) *mygo.WebView { return nil }
-	t2 := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+	t2 := ui.NewTester(func() {
+		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 			TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: false, Popout: true, NewWebView: popoutFactory,
 		})
 	}, 640, 720)
 	t2.Frame()
+	assertCleanBrowserSignals(t, t2)
 
 	after := p.mgr.ListTabs("sess-ui-1")
 	for _, tb := range after {
@@ -265,7 +267,7 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	if err := p.OpenURLInPanel("sess-ui-1", "https://first.example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	p.startNewBlankTab(nil, "sess-ui-1")
+	p.startNewBlankTab("sess-ui-1")
 
 	focusedBefore := p.addrFocused["sess-ui-1"]
 	pendingBefore := p.pendingNewTab["sess-ui-1"]
@@ -276,16 +278,17 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	mZH := locales.In("zh-Hans")
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+	tester := ui.NewTester(func() {
+		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 			TabID: 11, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
 		})
 	}, 640, 720)
 	tester.Frame()
+	assertCleanBrowserSignals(t, tester)
 
 	focusedAfter := p.addrFocused["sess-ui-1"]
 	if focusedAfter {
-		t.Fatal("toolbar must consume addrFocused[sid] and call addrHandle.Focus(c)")
+		t.Fatal("toolbar must consume addrFocused[sid] and call inEl.Focus()")
 	}
 
 	// 模拟回车提交：消费 pendingNewTab 以 newTab=true 新开第 2 个标签页，绝不覆写第 1 个标签页。
@@ -293,7 +296,7 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	if !openNew {
 		t.Fatal("expected pendingNewTab consumed as true")
 	}
-	p.navigateFromOmnibox(nil, mZH, "sess-ui-1", "", "https://second.example.com", openNew)
+	p.navigateFromOmnibox(mZH, "sess-ui-1", "", "https://second.example.com", openNew)
 	tabs := p.mgr.ListTabs("sess-ui-1")
 	if len(tabs) != 2 {
 		t.Fatalf("expected new tab created instead of overwriting existing tab, got %d tabs: %+v", len(tabs), tabs)

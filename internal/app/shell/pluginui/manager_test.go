@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -386,8 +386,8 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		t.Fatal("all slots must recover after occlusion clears")
 	}
 
-	lightCSS := BuildPaletteCSS(theme.Compute(false, ui.Color{}, 0.5))
-	dark := theme.Compute(true, ui.Color{}, 0.5)
+	lightCSS := BuildPaletteCSS(theme.Compute(false, s.Color{}, 0.5))
+	dark := theme.Compute(true, s.Color{}, 0.5)
 	darkCSS := BuildPaletteCSS(dark)
 	if !strings.Contains(lightCSS, "--plume-dark: 0;") || !strings.Contains(darkCSS, "--plume-dark: 1;") ||
 		!strings.Contains(darkCSS, "--plume-success:") || !strings.Contains(darkCSS, "--plume-radius-card:") {
@@ -613,7 +613,7 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 		Manager: mgr, Surfaces: surfState, CatalogFn: func() []ExternalSlotEntry { return slots },
 	})
-	m, pal := locales.Messages{}, theme.Compute(false, ui.Color{}, 0.5)
+	m, pal := locales.Messages{}, theme.Compute(false, s.Color{}, 0.5)
 
 	if len(adapter.RailPages(m)) != 0 || len(adapter.PanelSpecs(m)) != 0 ||
 		len(adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{}, m)) != 0 ||
@@ -652,7 +652,7 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 
 func TestCreateIsolatedWebViewOmitsAboutBlankAndLocksNavigation(t *testing.T) {
 	mgr, _, created := newTestHarness(t)
-	darkPal := theme.Compute(true, ui.Color{}, 0.5)
+	darkPal := theme.Compute(true, s.Color{}, 0.5)
 	mgr.SyncTheme(darkPal)
 
 	_, err := mgr.EnsureMounted(nil, SurfaceDescriptor{

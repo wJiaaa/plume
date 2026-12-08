@@ -32,6 +32,7 @@ func SetSessionPermissionOverride(a *state.App, sessionID string, mode agent.Per
 		return
 	}
 	v.PermOverride = agent.NormalizePermissionMode(mode)
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 // SessionPermissionOverride 在主线程查询指定会话是否存在会话级权限覆写。
@@ -53,6 +54,7 @@ func ClearSessionPermissionOverride(a *state.App, sessionID string) {
 	}
 	if v := a.Views[sessionID]; v != nil {
 		v.PermOverride = ""
+		a.Signals.Notify(kit.DomainComposer)
 	}
 }
 
@@ -350,9 +352,11 @@ func ReloadSessions(a *state.App) {
 		rt.Dispatch(func() {
 			if err != nil {
 				a.ErrorText = err.Error()
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 				return
 			}
 			a.Sessions = list
+			a.Signals.Notify(kit.DomainSidebar)
 			if a.Host.RefreshTray != nil {
 				a.Host.RefreshTray()
 			}

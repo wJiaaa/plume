@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -73,13 +74,7 @@ func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m l
 	chips := make([]richinput.InlineChip, len(draft.Attachments))
 	for i, att := range draft.Attachments {
 		ic, col := kit.AttachmentIconAndColor(att.Name, att.Kind, p)
-		chips[i] = richinput.InlineChip{
-			ID:        att.Id,
-			Label:     att.Label,
-			Icon:      ic,
-			IconColor: col,
-			Muted:     att.Bodiless,
-		}
+		chips[i] = richinput.InlineChip{ID: att.Id, Label: att.Label, Icon: ic, IconColor: col, Muted: att.Bodiless}
 	}
 	return chips
 }
@@ -145,29 +140,24 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 		draft.Attachments = append(draft.Attachments, added[i])
 		draft.AttachmentChips.Inserted[added[i].Id] = true
 		ic, col := kit.AttachmentIconAndColor(added[i].Name, kind, p)
-		newChips[i] = richinput.InlineChip{
-			ID:        added[i].Id,
-			Label:     added[i].Label,
-			Icon:      ic,
-			IconColor: col,
-			Muted:     added[i].Bodiless,
-		}
+		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: col, Muted: added[i].Bodiless}
 	}
 	_, fontSize, lineH := a.composerChipMetrics(0)
 	draft.ComposerField.InsertChipsAtCaret(newChips, 0, fontSize, lineH, &draft.Input)
 	draft.AttachmentChips.LastLocale = locale
 	draft.AttachmentChips.Version++
 	a.syncDraftCrossWindow(pc)
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 // reconcileAttachmentsFromEditorFor 仅在用户主动编辑目标窗格输入框时触发：
 // 撤销带回已卸芯片从暂存池捞回；已落位芯片消失则卸载并重编剩余同门类序号。
-func (a *view) reconcileAttachmentsFromEditorFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette) {
+func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer, cardW float32, p theme.Palette) {
 	draft := pc.draft
 	if len(draft.Attachments) == 0 && len(draft.AttachmentChips.Detached) == 0 {
 		return
 	}
-	m := locales.In(c.Locale())
+	m := locales.In(locale)
 	present := draft.ComposerField.PresentChipIDs()
 	presentSet := make(map[string]bool, len(present))
 	for _, id := range present {
@@ -236,6 +226,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(c *ui.Context, pc paneComposer,
 	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.PendingAttachment) {
@@ -246,7 +237,7 @@ func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.Pendin
 }
 
 // detachAttachmentFor 从顶部图片条 × 或芯片右键「移除」卸下指定附件，同步删除正文芯片并重编剩余序号。
-func (a *view) detachAttachmentFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette, id string) {
+func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32, p theme.Palette, id string) {
 	if id == "" {
 		return
 	}
@@ -265,7 +256,7 @@ func (a *view) detachAttachmentFor(c *ui.Context, pc paneComposer, cardW float32
 	if !removed {
 		return
 	}
-	m := locales.In(c.Locale())
+	m := locales.In(locale)
 	relabelPendingAttachments(next, m)
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
@@ -274,12 +265,12 @@ func (a *view) detachAttachmentFor(c *ui.Context, pc paneComposer, cardW float32
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
-func (a *view) syncAttachmentLocaleOnChangeFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette) {
+func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, cardW float32, p theme.Palette) {
 	draft := pc.draft
-	loc := c.Locale()
 	if loc == "" || loc == draft.AttachmentChips.LastLocale {
 		return
 	}
@@ -305,39 +296,19 @@ func findAttachmentByID(atts []state.PendingAttachment, id string) (state.Pendin
 	}
 	return state.PendingAttachment{}, false
 }
-
-func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAttachment, att state.PendingAttachment) {
-	var lbImages []state.LightboxImage
-	targetIdx := -1
-	for _, item := range atts {
-		if !item.IsImage {
-			continue
-		}
-		if item.Id == att.Id {
-			targetIdx = len(lbImages)
-		}
-		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
-	}
-	if targetIdx >= 0 && len(lbImages) > 0 {
-		a.OpenImageLightboxFor(paneID, lbImages, targetIdx)
-	}
-}
-
 func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath string) bool {
 	if strings.TrimSpace(srcPath) == "" {
 		return false
 	}
 	if _, err := os.Stat(srcPath); err != nil {
-		display := label
-		if display == "" {
-			display = name
+		if label == "" {
+			label = name
 		}
-		a.PushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(display), Type: "warning"})
+		a.PushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(label), Type: "warning"})
 		return false
 	}
 	return true
 }
-
 func (a *view) checkAttachmentPathExists(m locales.Messages, att state.PendingAttachment) bool {
 	return a.checkSentPathExists(m, att.Label, att.Name, att.SourcePath)
 }
@@ -391,9 +362,39 @@ func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane)
 	return m.ChatComposerPlaceholder()
 }
 
-func (a *view) buildDisabledComposerInput(c *ui.Context, p theme.Palette, pc paneComposer, placeholder string, fontSize, lineH float32) {
-	minH := max(float32(56), lineH*2+24)
-	ui.Box(pc.key(c, "composer-input-disabled")).FillWidth().MinHeight(minH).Padding(12, 16, 12, 16).Opacity(0.55).Children(func() {
-		ui.Text(c, placeholder).FontSize(fontSize).LineHeight(lineH / max(1, fontSize)).TextColor(p.InkFaint)
+func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAttachment, att state.PendingAttachment) {
+	var lb []state.LightboxImage
+	idx := -1
+	for _, item := range atts {
+		if !item.IsImage {
+			continue
+		}
+		if item.Id == att.Id {
+			idx = len(lb)
+		}
+		lb = append(lb, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
+	}
+	if idx >= 0 {
+		a.OpenImageLightboxFor(paneID, lb, idx)
+	}
+}
+func (a *view) buildDisabledComposerInput(p theme.Palette, pc paneComposer, placeholder string, fontSize, lineH float32) {
+	ui.Box().Key(pc.scoped("composer-input-disabled")).Style(s.Width(s.Fill), s.MinHeight(max(float32(56), lineH*2+24)), s.Padding(12, 16), s.Opacity(0.55)).Children(func() {
+		ui.Text(placeholder).Style(s.FontSize(fontSize), s.LineHeight(lineH/max(1, fontSize)), s.TextColor(p.InkFaint))
 	})
+}
+func fallbackComposerCardW(outerW, maxW float32, centered, narrowPad bool, compEl *ui.Element) float32 {
+	switch {
+	case narrowPad:
+		return min(maxW, max(float32(0), outerW-32))
+	case centered && outerW > 0:
+		return min(maxW, max(float32(0), outerW-48))
+	case centered && compEl != nil && compEl.Valid():
+		return compEl.Bounds().W
+	case outerW > 0:
+		pl, pr := kit.ChatColumnInsets(outerW, maxW)
+		return min(maxW, max(float32(0), outerW-pl-pr))
+	default:
+		return 0
+	}
 }

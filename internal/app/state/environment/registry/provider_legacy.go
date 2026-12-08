@@ -2,8 +2,6 @@
 package registry
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state/environment"
 	"plume/internal/ui/tokens/theme"
 )
@@ -13,7 +11,7 @@ type legacyProvider struct {
 	place   environment.Place
 	order   int
 	titleFn func(ctx ProviderContext) string
-	buildFn func(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot
+	buildFn func(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot
 }
 
 func (l legacyProvider) ID() environment.SectionID { return l.id }
@@ -25,8 +23,8 @@ func (l legacyProvider) Title(ctx ProviderContext) string {
 	}
 	return string(l.id)
 }
-func (l legacyProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
-	return l.buildFn(c, p, ctx)
+func (l legacyProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+	return l.buildFn(p, ctx)
 }
 func (l legacyProvider) Attention(ProviderContext) string { return "" }
 
@@ -40,8 +38,8 @@ func RegisterLegacyProviders(r *Registry) {
 		place:   environment.PlaceHead,
 		order:   0,
 		titleFn: func(ctx ProviderContext) string { return ctx.Messages.EnvSectionOpenIn() },
-		buildFn: func(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
-			return environment.BuildOpenInSection(c, p, ctx.Messages, ctx.EnvState, ctx.Host)
+		buildFn: func(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+			return environment.BuildOpenInSection(p, ctx.Messages, ctx.EnvState, ctx.Host)
 		},
 	})
 	r.Register(legacyProvider{
@@ -49,8 +47,8 @@ func RegisterLegacyProviders(r *Registry) {
 		place:   environment.PlaceVCS,
 		order:   10,
 		titleFn: func(ctx ProviderContext) string { return ctx.Messages.EnvSectionBranch() },
-		buildFn: func(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
-			return environment.BuildGitBranchSection(c, p, ctx.Messages, ctx.EnvState, ctx.Host)
+		buildFn: func(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+			return environment.BuildGitBranchSection(p, ctx.Messages, ctx.EnvState, ctx.Host)
 		},
 	})
 	r.Register(legacyProvider{
@@ -58,8 +56,8 @@ func RegisterLegacyProviders(r *Registry) {
 		place:   environment.PlaceVCS,
 		order:   20,
 		titleFn: func(ctx ProviderContext) string { return ctx.Messages.EnvSectionGitActions() },
-		buildFn: func(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
-			return environment.BuildGitActionsSection(c, p, ctx.Messages, ctx.EnvState, ctx.Host)
+		buildFn: func(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+			return environment.BuildGitActionsSection(p, ctx.Messages, ctx.EnvState, ctx.Host)
 		},
 	})
 	r.Register(legacyProvider{
@@ -67,8 +65,8 @@ func RegisterLegacyProviders(r *Registry) {
 		place:   environment.PlaceOutput,
 		order:   80,
 		titleFn: func(ctx ProviderContext) string { return ctx.Messages.EnvSectionPlans() },
-		buildFn: func(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
-			return environment.BuildPlansSection(c, p, ctx.Messages, ctx.EnvState, ctx.Host)
+		buildFn: func(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+			return environment.BuildPlansSection(p, ctx.Messages, ctx.EnvState, ctx.Host)
 		},
 	})
 	r.Register(legacyProvider{
@@ -76,8 +74,8 @@ func RegisterLegacyProviders(r *Registry) {
 		place:   environment.PlaceOutput,
 		order:   90,
 		titleFn: func(ctx ProviderContext) string { return ctx.Messages.EnvSectionReferences() },
-		buildFn: func(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
-			return environment.BuildReferencesSection(c, p, ctx.Messages, ctx.EnvState, ctx.Host)
+		buildFn: func(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+			return environment.BuildReferencesSection(p, ctx.Messages, ctx.EnvState, ctx.Host)
 		},
 	})
 }

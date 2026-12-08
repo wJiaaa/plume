@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -70,6 +71,7 @@ func (a *view) commitSkinStudioView(view skinstudio.View, syncAppearance bool) {
 		a.syncNativeAppearance()
 	}
 	a.notifyPopout()
+	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 }
 
 func (a *view) syncSkinStudioSnapshot() {
@@ -97,9 +99,8 @@ func (a *view) reloadSkinStudio() {
 	if a.desiredNativeThemeSource() != prevSrc {
 		a.syncNativeAppearance()
 	}
-	if a.host != nil && a.host.NotifyPopoutWindows != nil {
-		a.host.NotifyPopoutWindows()
-	}
+	a.notifyPopout()
+	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 }
 
 func (a *view) activeStudioSkin() (skinstudio.StudioSkin, bool) {
@@ -125,22 +126,18 @@ func (a *view) activeSkinOverride() *theme.SkinOverride {
 	return a.SkinStudio.OverrideVal
 }
 
-func (a *view) resolvedThemePalette(c *ui.Context) theme.Palette {
-	dark := a.host.ResolvedDarkTarget(c)
-	return kit.AnimatedPlumePaletteWithSkinAndColors(
-		c, dark, a.Prefs.ResolvedAccentColorFor(dark),
-		a.Prefs.ContrastValueFor(dark),
-		a.Prefs.CustomBaseColors(),
-		a.activeSkinOverride(),
-		a.ReduceMotion(c),
-	)
+func (a *view) resolvedDarkTarget() bool {
+	if a.host != nil && a.host.ResolvedDarkTarget != nil {
+		return a.host.ResolvedDarkTarget()
+	}
+	return a.Prefs.Theme == string(mygo.ThemeDark)
 }
 
-func (a *view) effectiveDarkTarget(c *ui.Context) bool {
+func (a *view) effectiveDarkTarget() bool {
 	if skin, ok := a.activeStudioSkin(); ok {
 		return skin.Base == "dark"
 	}
-	return a.host.ResolvedDarkTarget(c)
+	return a.resolvedDarkTarget()
 }
 
 func (a *view) applySkinStudioID(id *string) bool {
@@ -158,6 +155,7 @@ func (a *view) applySkinStudioIDWithSync(id *string, syncAppearance bool) bool {
 	view, err := a.SkinStudio.Store.Apply(id)
 	if err != nil {
 		a.SkinStudio.ActionErr = err
+		a.Signals.Notify(kit.DomainOverlays)
 		return false
 	}
 	a.commitSkinStudioView(view, syncAppearance)
@@ -171,7 +169,10 @@ func (a *view) chooseSkinStudioSystemTheme(source mygo.ThemeSource) {
 			return
 		}
 	}
-	a.host.SetThemeSource(source)
+	if a.host != nil && a.host.SetThemeSource != nil {
+		a.host.SetThemeSource(source)
+	}
+	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 }
 
 func (a *view) saveCurrentSkinStudio(name string) bool {
@@ -182,6 +183,7 @@ func (a *view) saveCurrentSkinStudio(name string) bool {
 	view, err := a.SkinStudio.Store.SaveCurrent(strings.TrimSpace(name), true)
 	if err != nil {
 		a.SkinStudio.ActionErr = err
+		a.Signals.Notify(kit.DomainOverlays)
 		return false
 	}
 	a.SkinStudio.SaveDialogOpen = false
@@ -197,11 +199,13 @@ func (a *view) importSkinStudioJSON(raw string) bool {
 	skin, err := parseSkinStudioJSON(raw)
 	if err != nil {
 		a.SkinStudio.ActionErr = err
+		a.Signals.Notify(kit.DomainOverlays)
 		return false
 	}
 	view, err := a.SkinStudio.Store.Save(skin, true)
 	if err != nil {
 		a.SkinStudio.ActionErr = err
+		a.Signals.Notify(kit.DomainOverlays)
 		return false
 	}
 	a.SkinStudio.ImportDialogOpen = false
@@ -218,6 +222,7 @@ func (a *view) removeSkinStudioID(id string) bool {
 	view, err := a.SkinStudio.Store.Remove(id)
 	if err != nil {
 		a.SkinStudio.ActionErr = err
+		a.Signals.Notify(kit.DomainOverlays)
 		return false
 	}
 	a.SkinStudio.RemoveConfirm = nil
@@ -244,7 +249,7 @@ func (a *view) copySkinStudioJSON(m locales.Messages, skin skinstudio.StudioSkin
 	a.PushToast(ui.Toast{Title: m.SkinStudioCopied(), Type: "success"})
 }
 
-func (a *view) draftAISkinDesign(c *ui.Context, m locales.Messages) {
+func (a *view) draftAISkinDesign(m locales.Messages) {
 	if cur := strings.TrimSpace(a.Composer.Input); cur == "" {
 		a.Composer.Input = aiSkinDesignPrompt
 	} else {
@@ -258,9 +263,7 @@ func (a *view) draftAISkinDesign(c *ui.Context, m locales.Messages) {
 	a.AgentRuntime.LeaveExtensions()
 	a.LeavePluginRailPage()
 	a.PushToast(ui.Toast{Title: m.SkinStudioAiReady(), Type: "success"})
-	if c != nil {
-		c.Invalidate()
-	}
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays, kit.DomainLayout)
 }
 
 func parseSkinStudioJSON(raw string) (skinstudio.Skin, error) {
@@ -271,17 +274,17 @@ func parseSkinStudioJSON(raw string) (skinstudio.Skin, error) {
 	return skinstudio.ParseSkinMap(obj)
 }
 
-func studioRGBAToUI(c skinstudio.RGBA) ui.Color {
-	return ui.RGBA(c.R, c.G, c.B, c.A)
+func studioRGBAToUI(c skinstudio.RGBA) s.Color {
+	return s.RGBA(c.R, c.G, c.B, c.A)
 }
 
 func buildThemeSkinOverride(skin skinstudio.StudioSkin) theme.SkinOverride {
 	res := skinstudio.ResolveSkinTokens(skin.ToSkin())
-	col := func(key string) ui.Color {
+	col := func(key string) s.Color {
 		if c, ok := res.Colors[key]; ok {
 			return studioRGBAToUI(c)
 		}
-		return ui.Color{}
+		return s.Color{}
 	}
 	ov := theme.SkinOverride{
 		Key:           skin.ID,
@@ -319,76 +322,58 @@ func buildThemeSkinOverride(skin skinstudio.StudioSkin) theme.SkinOverride {
 	}
 	if skin.Backdrop != nil {
 		ov.HasBackdrop = true
-		ov.BackdropFrom = ui.Hex(skin.Backdrop.From)
-		ov.BackdropTo = ui.Hex(skin.Backdrop.To)
+		ov.BackdropFrom = s.Hex(skin.Backdrop.From)
+		ov.BackdropTo = s.Hex(skin.Backdrop.To)
 	}
 	return ov
 }
 
+var builtinSkinDisplayNames = map[string]func(locales.Messages) string{
+	"light-t3-code":       locales.Messages.SkinStudioPresetT3Light,
+	"dark-t3-code":        locales.Messages.SkinStudioPresetT3Dark,
+	"light-clawd":         locales.Messages.SkinStudioPresetClawdLight,
+	"dark-clawd":          locales.Messages.SkinStudioPresetClawdDark,
+	"light-mint":          locales.Messages.SkinStudioPresetMint,
+	"light-peach":         locales.Messages.SkinStudioPresetPeach,
+	"dark-graphite":       locales.Messages.SkinStudioPresetGraphite,
+	"dark-berry":          locales.Messages.SkinStudioPresetBerry,
+	"dark-teal":           locales.Messages.SkinStudioPresetTeal,
+	"light-tone-sky":      locales.Messages.SkinStudioPresetToneSky,
+	"light-tone-lavender": locales.Messages.SkinStudioPresetToneLavender,
+	"light-tone-celadon":  locales.Messages.SkinStudioPresetToneCeladon,
+}
+
+var skinStudioErrorMessages = map[skinstudio.ErrorCode]func(locales.Messages) string{
+	skinstudio.ErrInvalidSkin:     locales.Messages.SkinStudioErrInvalidSkin,
+	skinstudio.ErrInvalidName:     locales.Messages.SkinStudioErrInvalidName,
+	skinstudio.ErrInvalidBase:     locales.Messages.SkinStudioErrInvalidBase,
+	skinstudio.ErrInvalidColors:   locales.Messages.SkinStudioErrInvalidColors,
+	skinstudio.ErrInvalidTokens:   locales.Messages.SkinStudioErrInvalidTokens,
+	skinstudio.ErrInvalidBackdrop: locales.Messages.SkinStudioErrInvalidBackdrop,
+	skinstudio.ErrLowContrast:     locales.Messages.SkinStudioErrLowContrast,
+	skinstudio.ErrMissingSkin:     locales.Messages.SkinStudioErrMissingSkin,
+	skinstudio.ErrNoCurrent:       locales.Messages.SkinStudioErrNoCurrent,
+	skinstudio.ErrBuiltinSkin:     locales.Messages.SkinStudioErrBuiltinSkin,
+	skinstudio.ErrTooMany:         locales.Messages.SkinStudioErrTooMany,
+	skinstudio.ErrInvalidLibrary:  locales.Messages.SkinStudioErrInvalidLibrary,
+}
+
+// SkinStudioDisplayName 返回皮肤的本地化显示名（内置预设查 i18n，用户皮肤直接返回名称）。
 func SkinStudioDisplayName(m locales.Messages, skin skinstudio.StudioSkin) string {
-	if !skin.Builtin {
-		return skin.Name
+	if skin.Builtin {
+		if fn, ok := builtinSkinDisplayNames[skin.ID]; ok {
+			return fn(m)
+		}
 	}
-	switch skin.ID {
-	case "light-t3-code":
-		return m.SkinStudioPresetT3Light()
-	case "dark-t3-code":
-		return m.SkinStudioPresetT3Dark()
-	case "light-clawd":
-		return m.SkinStudioPresetClawdLight()
-	case "dark-clawd":
-		return m.SkinStudioPresetClawdDark()
-	case "light-mint":
-		return m.SkinStudioPresetMint()
-	case "light-peach":
-		return m.SkinStudioPresetPeach()
-	case "dark-graphite":
-		return m.SkinStudioPresetGraphite()
-	case "dark-berry":
-		return m.SkinStudioPresetBerry()
-	case "dark-teal":
-		return m.SkinStudioPresetTeal()
-	case "light-tone-sky":
-		return m.SkinStudioPresetToneSky()
-	case "light-tone-lavender":
-		return m.SkinStudioPresetToneLavender()
-	case "light-tone-celadon":
-		return m.SkinStudioPresetToneCeladon()
-	default:
-		return skin.Name
-	}
+	return skin.Name
 }
 
 func skinStudioErrorText(m locales.Messages, err error) string {
 	if err == nil {
 		return ""
 	}
-	switch skinstudio.ErrorCodeOf(err) {
-	case skinstudio.ErrInvalidSkin:
-		return m.SkinStudioErrInvalidSkin()
-	case skinstudio.ErrInvalidName:
-		return m.SkinStudioErrInvalidName()
-	case skinstudio.ErrInvalidBase:
-		return m.SkinStudioErrInvalidBase()
-	case skinstudio.ErrInvalidColors:
-		return m.SkinStudioErrInvalidColors()
-	case skinstudio.ErrInvalidTokens:
-		return m.SkinStudioErrInvalidTokens()
-	case skinstudio.ErrInvalidBackdrop:
-		return m.SkinStudioErrInvalidBackdrop()
-	case skinstudio.ErrLowContrast:
-		return m.SkinStudioErrLowContrast()
-	case skinstudio.ErrMissingSkin:
-		return m.SkinStudioErrMissingSkin()
-	case skinstudio.ErrNoCurrent:
-		return m.SkinStudioErrNoCurrent()
-	case skinstudio.ErrBuiltinSkin:
-		return m.SkinStudioErrBuiltinSkin()
-	case skinstudio.ErrTooMany:
-		return m.SkinStudioErrTooMany()
-	case skinstudio.ErrInvalidLibrary:
-		return m.SkinStudioErrInvalidLibrary()
-	default:
-		return m.SkinStudioInvalidJson()
+	if fn, ok := skinStudioErrorMessages[skinstudio.ErrorCodeOf(err)]; ok {
+		return fn(m)
 	}
+	return m.SkinStudioInvalidJson()
 }

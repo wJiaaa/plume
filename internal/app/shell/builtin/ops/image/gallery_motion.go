@@ -1,20 +1,18 @@
-// gallery_motion.go 管理画廊详情页打开与关闭时的 FLIP 图片飞行动画、遮罩淡变、控件延迟微浮与图块矩形追踪。
+// gallery_motion.go 管理生图卡片与画廊页面的 MyGo 1.0 响应式信号、状态同步以及
+// 画廊详情页打开/关闭 FLIP 图片飞行动画、遮罩淡变、控件延迟微浮与图块矩形追踪。
 package image
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -82,10 +80,7 @@ func (m *galleryDetailMotion) hidesTile(media string) bool {
 	return m.track.Phase == anim.ImageFlightOpening || m.track.Phase == anim.ImageFlightClosing
 }
 
-func (m *galleryDetailMotion) flyingOpen() bool {
-	return m.track.Phase == anim.ImageFlightOpening
-}
-
+func (m *galleryDetailMotion) flyingOpen() bool { return m.track.Phase == anim.ImageFlightOpening }
 func (m *galleryDetailMotion) closingActive() bool {
 	return m.hasClosing && m.track.Phase == anim.ImageFlightClosing
 }
@@ -102,83 +97,110 @@ func (m *galleryDetailMotion) currentStageBox(now time.Time, stageRadius float32
 	return anim.ImageFlightRect{}
 }
 
-func (m *galleryDetailMotion) syncBuild(c *ui.Context, hasOpened, reduced bool) {
-	if reduced {
-		if hasOpened {
-			m.track.Phase = anim.ImageFlightSettled
-			m.track.StartPending = false
-			m.track.Duration = 0
-		} else {
-			m.reset()
+func (p *Plugin) mountGalleryMotionLoop() {
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		return p.stepGalleryMotion(f.Now)
+	})
+	p.motionLoop = loop
+	if p.detailMotion.track.Phase == anim.ImageFlightOpening || p.detailMotion.track.Phase == anim.ImageFlightClosing {
+		loop.Start()
+	}
+	ui.OnCleanup(func() {
+		loop.Stop()
+		if p.motionLoop == loop {
+			p.motionLoop = nil
 		}
-		return
-	}
-	moving := m.track.SyncBuild(c)
-	if !moving {
-		if m.track.Phase == anim.ImageFlightIdle {
-			m.hasClosing = false
-			m.closingEntry = domain.GalleryEntry{}
-			m.flightMedia = ""
-		} else if m.track.Phase == anim.ImageFlightSettled {
-			m.flightMedia = ""
-		}
-		return
-	}
-	if _, _, chromeMoving := m.track.GalleryChromeState(c.Now()); chromeMoving {
-		c.AnimationFrame()
-	}
+	})
 }
 
-func (p *Plugin) openGalleryMediaSettled(mediaPath string) {
+func (p *Plugin) stepGalleryMotion(now time.Time) bool {
+	if p.reduceMotion() {
+		if p.openMedia != "" {
+			p.detailMotion.settleOpen()
+		} else {
+			p.detailMotion.reset()
+		}
+		p.setClosingDetail(false)
+		p.bumpMotion()
+		return false
+	}
+	_, trackMoving, _ := p.detailMotion.track.Sample(now)
+	_, _, chromeMoving := p.detailMotion.track.GalleryChromeState(now)
+	_, backMoving := p.detailMotion.track.BackdropAlpha(now, anim.GalleryBackdropDuration)
+	if !trackMoving {
+		if p.detailMotion.track.Phase == anim.ImageFlightOpening {
+			p.detailMotion.track.Phase = anim.ImageFlightSettled
+			p.detailMotion.flightMedia = ""
+		} else if p.detailMotion.track.Phase == anim.ImageFlightClosing {
+			p.detailMotion.reset()
+			p.setClosingDetail(false)
+			p.bumpMotion()
+			return false
+		}
+	}
+	p.bumpMotion()
+	return trackMoving || chromeMoving || backMoving
+}
+
+func (p *Plugin) openGalleryMedia(mediaPath string) {
 	wasClosed := p.openMedia == ""
-	p.openMedia = filepath.Base(strings.TrimSpace(mediaPath))
+	p.setOpenMedia(mediaPath)
 	p.clearDetailTransient()
 	p.detailMotion.hasClosing = false
 	p.detailMotion.closingEntry = domain.GalleryEntry{}
 	p.detailMotion.flightMedia = ""
+	p.setClosingDetail(false)
 	if p.openMedia != "" {
 		p.detailMotion.track.Phase = anim.ImageFlightSettled
 		p.detailMotion.track.StartPending = false
 		p.detailMotion.track.Duration = 0
 	}
+	p.bumpMotion()
 	if wasClosed && p.openMedia != "" {
-		p.detailBackHandle.Focus()
+		p.pendingDetailBack = true
+		if p.detailBackEl.Valid() {
+			p.detailBackEl.Focus()
+			p.pendingDetailBack = false
+		}
 	}
 }
 
-func (p *Plugin) closeGalleryDetailNow() {
-	p.openMedia = ""
-	p.editDraft = ""
+func (p *Plugin) closeGalleryDetail() {
+	p.setOpenMedia("")
+	p.setEditDraft("")
+	p.pendingDetailBack = false
 	p.detailMotion.reset()
+	p.setClosingDetail(false)
 	p.clearDetailTransient()
+	p.bumpMotion()
 }
 
 // openGalleryMediaFrom 从相册网格点击某张图块打开详情层，并启动 300ms FLIP 飞行放大动画。
 func (p *Plugin) openGalleryMediaFrom(mediaPath string, tileRect ui.Rect, tileRadius float32, now time.Time, reduced bool) {
 	wasClosed := p.openMedia == ""
-	base := filepath.Base(strings.TrimSpace(mediaPath))
-	if base == "." {
-		base = ""
-	}
-	p.openMedia = base
+	p.setOpenMedia(mediaPath)
 	p.clearDetailTransient()
 	p.detailMotion.hasClosing = false
 	p.detailMotion.closingEntry = domain.GalleryEntry{}
 	p.detailMotion.stageRect = ui.Rect{}
-	if wasClosed && base != "" {
-		p.detailBackHandle.Focus()
-		p.detailMotion.flightMedia = base
-		p.detailMotion.track.StartOpen(
-			now,
-			anim.ImageFlightRect{Rect: tileRect, Radius: tileRadius},
-			anim.GalleryFlightDuration,
-			anim.ImageFlightFallbackEnterDuration,
-			reduced,
-		)
+	p.setClosingDetail(false)
+	if wasClosed && p.openMedia != "" {
+		p.pendingDetailBack = true
+		if p.detailBackEl.Valid() {
+			p.detailBackEl.Focus()
+			p.pendingDetailBack = false
+		}
+		p.detailMotion.flightMedia = p.openMedia
+		p.detailMotion.track.StartOpen(now, anim.ImageFlightRect{Rect: tileRect, Radius: tileRadius},
+			anim.GalleryFlightDuration, anim.ImageFlightFallbackEnterDuration, reduced)
+		if !reduced && p.motionLoop != nil {
+			p.motionLoop.Start()
+		}
 	} else {
 		p.detailMotion.track.Settle()
 		p.detailMotion.flightMedia = ""
 	}
+	p.bumpMotion()
 }
 
 // closeGalleryDetailAnimated 关闭画廊详情层：立即清空逻辑状态与输入拦截，同时播放图片飞回缩略图与底色淡出动画。
@@ -195,14 +217,13 @@ func (p *Plugin) closeGalleryDetailAnimated(entry domain.GalleryEntry, now time.
 	p.detailMotion.closingEntry = entry
 	p.detailMotion.hasClosing = true
 	p.detailMotion.flightMedia = entry.Record.MediaPath
-	p.detailMotion.track.StartClose(
-		now,
-		current,
-		target,
-		anim.GalleryFlightDuration,
-		anim.ImageFlightFallbackExitDuration,
-		false,
-	)
+	p.detailMotion.track.StartClose(now, current, target,
+		anim.GalleryFlightDuration, anim.ImageFlightFallbackExitDuration, false)
+	p.setClosingDetail(true)
+	if p.motionLoop != nil {
+		p.motionLoop.Start()
+	}
+	p.bumpMotion()
 }
 
 // openGalleryLightboxFrom 从画廊详情页大图舞台打开全屏灯箱，并携带舞台矩形与圆角用于 260ms 飞行放大。
@@ -221,12 +242,8 @@ func (p *Plugin) openGalleryLightboxFrom(entry domain.GalleryEntry, originRect u
 		title = filepath.Base(entry.Record.MediaPath)
 	}
 	p.app.OpenImageLightbox([]state.LightboxImage{{
-		Title:        title,
-		Path:         entry.Record.MediaPath,
-		FromBubble:   true,
-		OriginRect:   originRect,
-		OriginRadius: originRadius,
-		OnAttach:     p.setMarkedImage,
+		Title: title, Path: entry.Record.MediaPath, FromBubble: true,
+		OriginRect: originRect, OriginRadius: originRadius, OnAttach: p.setMarkedImage,
 	}}, 0)
 }
 
@@ -243,68 +260,44 @@ func (p *Plugin) paintGalleryBackdrop(painter *ui.Painter, r ui.Rect, pal theme.
 	if moving {
 		painter.AnimationFrame()
 	}
-	if alpha <= 0.001 {
-		return
+	if alpha > 0.001 {
+		painter.Fill(r, pal.Shell.Alpha(alpha), 0)
 	}
-	painter.Fill(r, pal.Shell.Alpha(alpha), 0)
 }
 
-func (p *Plugin) buildGalleryFlightLayer(c *ui.Context, mediaPath string) {
-	if p.detailMotion.track.Phase != anim.ImageFlightOpening && p.detailMotion.track.Phase != anim.ImageFlightClosing {
-		return
-	}
-	bmp := p.galleryFlightBitmap(mediaPath)
-	if bmp == nil {
-		return
-	}
-	ui.Box(c.Key("gallery-detail-flight")).Absolute().Fill().IgnoreInput(true).Draw(func(painter *ui.Painter, _ ui.Rect) {
-		cur, alpha, moving, ok := p.detailMotion.track.SampleVisual(painter.Now())
-		if moving {
-			painter.AnimationFrame()
-		}
-		if !ok {
+func (p *Plugin) buildGalleryFlightLayer(mediaPath string) {
+	ui.Show(func() bool {
+		_ = p.motionRev.Get()
+		ph := p.detailMotion.track.Phase
+		return ph == anim.ImageFlightOpening || ph == anim.ImageFlightClosing
+	}, func() {
+		bmp := p.galleryFlightBitmap(mediaPath)
+		if bmp == nil {
 			return
 		}
-		anim.PaintFlightImage(painter, bmp, cur, alpha)
+		ui.Box().Key("gallery-detail-flight").Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+		).IgnoreInput(true).Draw(func(painter *ui.Painter, _ ui.Rect) {
+			cur, alpha, moving, ok := p.detailMotion.track.SampleVisual(painter.Now())
+			if moving {
+				painter.AnimationFrame()
+			}
+			if ok {
+				anim.PaintFlightImage(painter, bmp, cur, alpha)
+			}
+		})
 	})
 }
 
-func applyGalleryChromeMotion(el ui.Element, alpha, offsetY float32, leaving bool) {
-	if leaving {
-		el.IgnoreInput(true).AccessHidden(true)
-	}
-	if alpha < 0.999 {
-		el.Opacity(max(float32(0), alpha))
-	}
-	if offsetY > 0.05 || offsetY < -0.05 {
-		el.Translate(0, offsetY)
-	}
-}
-
-func (p *Plugin) buildGalleryDetailTopBar(c *ui.Context, pal theme.Palette, m locales.Messages, at, total int, step func(int), onClose func(), chromeAlpha, chromeOffsetY float32, leaving bool) {
-	bar := ui.Row(c.Key("gallery-detail-bar")).FillWidth().Height(44).Shrink(0).
-		Padding(0, 14).AlignItems(ui.Center).Gap(4)
-	applyGalleryChromeMotion(bar, chromeAlpha, chromeOffsetY, leaving)
-	bar.Children(func() {
-		action.IconButton(c, pal, action.IconSpec{
-			Key: "gallery-detail-back", Icon: icons.ArrowLeft, Label: m.GalleryCloseDetail(),
-			Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted,
-			Handle: &p.detailBackHandle, OnClick: onClose,
-		})
-		ui.Spacer(c)
-		if at >= 0 && total > 1 {
-			ui.Row(c.Key("gallery-detail-steps")).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d / %d", at+1, total)).Margin(0, 4, 0, 0).
-					FontSize(theme.FontCaption).TextColor(pal.InkFaint).FontFeatures("tnum").SingleLine()
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "gallery-detail-prev", Icon: icons.ChevronLeft, Label: m.GalleryPrevious(),
-					Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(-1) },
-				})
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "gallery-detail-next", Icon: icons.Chevron, Label: m.GalleryNext(),
-					Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(1) },
-				})
-			})
+func (p *Plugin) galleryChromeAttr() s.Attr {
+	c := ui.Current()
+	return s.Dynamic(func() s.Attr {
+		_ = p.motionRev.Get()
+		now := time.Now()
+		if c != nil {
+			now = c.Now()
 		}
+		alpha, offsetY, _ := p.detailMotion.track.GalleryChromeState(now)
+		return s.Of(s.Opacity(max(float32(0), alpha)), s.Y(offsetY))
 	})
 }

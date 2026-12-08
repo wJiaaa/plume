@@ -3,8 +3,10 @@ package tools
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -17,179 +19,189 @@ import (
 )
 
 type askCardState struct {
-	selected    map[int]bool
-	customOn    bool
-	customText  string
-	customInput ui.Handle
-	focusTarget string // 经 ui.FocusBind 支持按 Esc 真正失焦（rt.focused = 0）
-	scroll      ui.ScrollState
+	selected                *ui.Signal[map[int]bool]
+	customOn                *ui.Signal[bool]
+	customText, focusTarget *ui.Signal[string]
+	customInput             ui.Element
+	scroll                  *ui.ScrollState
+	draft                   *askCardDraft
 }
 
-func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	m := locales.In(c.Locale())
-	req := pa.Req
+func (st *askCardState) toggleOption(idx int, isMulti bool) {
+	cur := st.selected.Peek()
+	next := make(map[int]bool, len(cur)+1)
+	if isMulti {
+		maps.Copy(next, cur)
+		if next[idx] {
+			delete(next, idx)
+		} else {
+			next[idx] = true
+		}
+		st.selected.Set(next)
+		st.draft.selected = next
+		return
+	}
+	next[idx] = true
+	st.selected.Set(next)
+	st.customOn.Set(false)
+	st.focusTarget.Set("")
+	st.draft.selected, st.draft.customOn = next, false
+}
+
+func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
+	if isMulti && toggleOffIfMulti && st.customOn.Peek() {
+		st.customOn.Set(false)
+		st.focusTarget.Set("")
+		st.draft.customOn = false
+		return
+	}
+	st.customOn.Set(true)
+	st.draft.customOn = true
+	if !isMulti {
+		st.selected.Set(map[int]bool{})
+		st.draft.selected = map[int]bool{}
+	}
+	st.focusTarget.Set("custom")
+}
+
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
 	}
-	reqID := req.ID
+	c := ui.Current()
+	m, reqID := locales.In(c.Locale()), pa.Req.ID
 	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
-	collapsed := *collapsedPtr == reqID
-	reduced := a.ReduceMotion(c)
-
-	expiryText := approvalExpiryText(c, m, pa.ExpiresAt)
-
-	card := ui.Column(paneKey(cp, c, "ask-card-"+reqID))
-	styleComposerFloatCard(card, p, m.AskUserCardTitle())
-
-	st := ui.Local(card, "ask-state", func() askCardState {
-		sel := map[int]bool{}
-		if ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
-			sel[*ap.DefaultOptionIndex] = true
-		}
-		return askCardState{
-			selected: sel,
-			customOn: len(ap.Options) == 0 && ap.AllowCustomInput,
-		}
-	})
+	collapsedSig := ui.NewSignal(*collapsedPtr == reqID)
+	reduced, expiryReader := a.ReduceMotion() || p.Reduced, approvalExpirySignal(m, pa.ExpiresAt)
+	draft := a.host.askDraft(c, reqID, ap)
+	st := &askCardState{
+		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
+		customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
+	}
+	ui.Watch(st.customText.Get, func(v, _ string) { draft.customText = v })
 	isMulti := ap.SelectionMode == "multi"
-
 	submitAnswer := func() {
 		if pa.Answering || a.host.ResolveAskUser == nil {
 			return
 		}
-		if reply, ok := buildAskReply(ap, st, isMulti); ok {
+		if reply, ok := buildAskReplyValues(ap, st.selected.Peek(), st.customOn.Peek(), st.customText.Peek(), isMulti); ok {
+			delete(a.host.askDrafts, reqID)
 			a.host.ResolveAskUser(reqID, reply)
 		}
 	}
-
-	// 键盘快捷导航：仅当卡片展开、所属窗格处于激活态、无阻塞模态/浮层、主输入框与右侧面板/终端均未聚焦时响应 1–9/0/Enter/Esc，防止双屏互相吞键。
-	if !collapsed && a.canConsumeHumanCardShortcutForPane(c, cp) {
-		a.handleAskCardShortcuts(c, reqID, ap, st, isMulti, submitAnswer)
-	}
-
-	_, canSubmit := buildAskReply(ap, st, isMulti)
+	canSubmitMemo := ui.NewMemo(func() bool {
+		_, ok := buildAskReplyValues(ap, st.selected.Get(), st.customOn.Get(), st.customText.Get(), isMulti)
+		return ok
+	})
 	headline := strings.TrimSpace(ap.Question)
 	if headline == "" {
 		headline = m.AskUserCardTitle()
 	}
+	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
+	styleComposerFloatCard(card, p, m.AskUserCardTitle())
+	openReader := func() bool { return !collapsedSig.Get() }
+	shortcutsOpen := func() bool {
+		_ = a.Signals.Watch(kit.DomainLayout)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return !collapsedSig.Get() && a.isHumanCardPaneActive(cp)
+	}
 	card.Children(func() {
-		a.buildAskHeader(c, cp, reqID, headline, isMulti, extraCount, expiryText, collapsed, collapsedPtr, pa.Answering, reduced, m, p)
-
-		anim.PlumeCollapsibleBlock(c, paneScopedKey(cp, "ask-collapse-"+reqID), !collapsed, reduced, func() {
+		ui.Show(shortcutsOpen, func() { a.registerAskCardShortcuts(cp, reqID, ap, st, isMulti, submitAnswer) })
+		a.buildAskHeader(cp, reqID, headline, isMulti, extraCount, expiryReader, collapsedSig, collapsedPtr, pa.Answering, reduced, m, p)
+		anim.PlumeCollapsibleBlock(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, reduced, func() {
 			if strings.TrimSpace(ap.ActionURL) != "" {
-				ui.Box(c).FillWidth().Padding(2, 16, 4, 16).Children(func() {
-					buildAskActionURLRow(c, cp, a, pa, p)
-				})
+				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa, p) })
 			}
 			if len(ap.Options) > 0 {
-				anim.NativeScroll(c, p, paneScopedKey(cp, "ask-scroll-"+reqID), &st.scroll, anim.NativeScrollOptions{
-					Reduced:     reduced,
-					MaxHeight:   240,
-					GuardNested: true,
-					TopInset:    2,
-					BottomInset: 2,
-				}, func() {
-					ui.Column(c).FillWidth().Padding(2, 8).Gap(2).Children(func() {
+				anim.NativeScroll(p, paneScopedKey(cp, "ask-scroll-"+reqID), st.scroll, anim.NativeScrollOptions{Reduced: reduced, MaxHeight: 240, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 8), s.Gap(2)).Children(func() {
 						for idx, opt := range ap.Options {
-							a.buildAskOptionRow(c, cp, reqID, idx, opt, isMulti, st, m, p)
+							a.buildAskOptionRow(cp, reqID, idx, opt, isMulti, st, m, p)
 						}
 					})
 				})
 			}
-
 			if ap.AllowCustomInput {
-				a.buildAskCustomRow(c, cp, reqID, len(ap.Options), isMulti, st, m, p, submitAnswer)
+				a.buildAskCustomRow(cp, reqID, len(ap.Options), isMulti, st, m, p, submitAnswer)
 			}
-
-			a.buildAskFooter(c, cp, reqID, pa, ap, st, canSubmit, m, p, submitAnswer)
+			a.buildAskFooter(cp, reqID, pa, ap, st, canSubmitMemo, m, p, submitAnswer)
 		})
 	})
 }
 
-func (a *view) buildAskHeader(
-	c *ui.Context, cp *state.ChatPane, reqID, headline string,
-	isMulti bool, extraCount int, expiryText string,
-	collapsed bool, collapsedPtr *string, disabled, reduced bool,
-	m locales.Messages, p theme.Palette,
-) {
+func (a *view) buildAskHeader(cp *state.ChatPane, reqID, headline string, isMulti bool, extraCount int, expiryReader ui.Reader[string], collapsedSig *ui.Signal[bool], collapsedPtr *string, disabled, reduced bool, m locales.Messages, p theme.Palette) {
 	toggleCollapse := func() {
-		if *collapsedPtr == reqID {
-			*collapsedPtr = ""
-		} else {
+		next := !collapsedSig.Peek()
+		if next {
 			*collapsedPtr = reqID
+		} else {
+			*collapsedPtr = ""
 		}
+		collapsedSig.Set(next)
+		a.Signals.Notify(kit.DomainOverlays)
 	}
-	headRow := ui.Row(paneKey(cp, c, "ask-head-wrap-"+reqID)).FillWidth().Gap(6)
-	if collapsed {
-		headRow.Padding(9, 12, 9, 16).AlignItems(ui.Center)
-	} else {
-		headRow.Padding(10, 12, 3, 16).AlignItems(ui.Start)
-	}
-	headRow.Children(func() {
-		hdr := ui.ButtonBase(paneKey(cp, c, "ask-head-"+reqID)).Grow(1).MinWidth(0).
-			Cursor(ui.CursorPointer).Label(m.AskUserCardTitle()).Expanded(!collapsed)
-		caretCol := anim.ChevronHoverColor(p, hdr, "ask-chev-col", hdr.Hovered(), p.InkFaint, p.Ink)
-		hdr.Children(func() {
-			row := ui.Row(c).FillWidth().Gap(8)
-			if collapsed {
-				row.AlignItems(ui.Center)
-			} else {
-				row.AlignItems(ui.Start)
+	openReader := func() bool { return !collapsedSig.Get() }
+	hdrHovered, toggleHovered := ui.NewSignal(false), ui.NewSignal(false)
+	caretCol := anim.ChevronHoverColor(nil, func() bool { return hdrHovered.Get() || toggleHovered.Get() }, func(theme.Palette) s.Color { return p.InkFaint }, func(theme.Palette) s.Color { return p.Ink })
+
+	ui.Row().Key(paneScopedKey(cp, "ask-head-wrap-"+reqID)).Style(
+		s.Width(s.Fill), s.Gap(6),
+		s.Dynamic(func() s.Attr {
+			if collapsedSig.Get() {
+				return s.Of(s.Padding(9, 12, 9, 16), s.Align(s.Center))
 			}
-			row.Children(func() {
-				ico := ui.Icon(c, icons.CircleHelp).Size(15, 15).TextColor(p.Icon).Shrink(0)
-				if !collapsed {
-					ico.Margin(2, 0, 0, 0)
+			return s.Of(s.Padding(10, 12, 3, 16), s.Align(s.Start))
+		}),
+	).Children(func() {
+		hdr := ui.ButtonBase().Key(paneScopedKey(cp, "ask-head-"+reqID)).Style(s.Grow(1), s.MinWidth(0), s.Cursor(s.CursorPointer)).
+			Label(m.AskUserCardTitle()).Expanded(openReader).OnHover(hdrHovered.Set)
+		hdr.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Dynamic(func() s.Attr {
+				if collapsedSig.Get() {
+					return s.Align(s.Center)
 				}
-				qTxt := ui.Text(c, headline).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).
-					LineHeight(1.4).TextColor(p.Ink).Grow(1).MinWidth(0)
-				if collapsed {
-					qTxt.SingleLine()
-				}
+				return s.Align(s.Start)
+			})).Children(func() {
+				ui.Icon(icons.CircleHelp).Style(s.Width(15), s.Height(15), s.TextColor(p.Icon), s.NoShrink(true), s.When(openReader, s.Margin(2, 0, 0, 0)))
+				ui.Text(headline).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.LineHeight(1.4), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0), s.When(collapsedSig.Get, s.SingleLine(true)))
 			})
 		})
 		hdr.OnClick(toggleCollapse)
 
-		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.NoShrink(true), s.Gap(4), s.Align(s.Center)).Children(func() {
 			if isMulti {
 				multiLabel := "多选"
-				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en") {
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ui.Current().Locale())), "en") {
 					multiLabel = "Multi"
 				}
-				ui.Box(c).Padding(1, 6).Radius(p.RPill).Background(p.Ink.Alpha(theme.Lerp(0.05, 0.09, p.DarkMix))).
-					Shrink(0).Center().Children(func() {
-					ui.Text(c, multiLabel).FontSize(11).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine()
+				ui.Box().Style(s.Padding(1, 6), s.Radius(p.RPill), s.Background(p.Ink.Alpha(theme.Lerp(0.05, 0.09, p.DarkMix))), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(multiLabel).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
 				})
 			}
 			if extraCount > 0 {
-				ui.Text(c, fmt.Sprintf("1/%d", extraCount+1)).FontSize(theme.FontLabel).
-					TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+				ui.Text(fmt.Sprintf("1/%d", extraCount+1)).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 			}
-			if expiryText != "" {
-				ui.Text(c, expiryText).FontSize(theme.FontLabel).
-					TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-			toggleLabel := m.ApprovalCollapseCard()
-			if collapsed {
-				toggleLabel = m.ApprovalExpandCard()
-			}
-			tBtn := ui.ButtonBase(paneKey(cp, c, "ask-toggle-"+reqID)).Size(22, 22).Radius(p.RSM).
-				Center().Shrink(0).Cursor(ui.CursorPointer).Label(toggleLabel).Expanded(!collapsed)
-			tCol := anim.ChevronHoverColor(p, tBtn, "ask-toggle-col", tBtn.Hovered(), caretCol, p.Ink)
-			tBg := ui.Transparent
-			if tBtn.Hovered() {
-				tBg = p.CardHover
-			}
-			p.Hover(tBtn.Background(tBg)).Children(func() { anim.RotatingChevron(c, !collapsed, 13, tCol, 0, reduced) })
+			ui.Show(func() bool { return expiryReader.Get() != "" }, func() {
+				ui.Text(expiryReader.Get).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+			})
+			tBtn := ui.ButtonBase().Key(paneScopedKey(cp, "ask-toggle-"+reqID)).Style(
+				s.Width(22), s.Height(22), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+			).Label(func() string {
+				if collapsedSig.Get() {
+					return m.ApprovalExpandCard()
+				}
+				return m.ApprovalCollapseCard()
+			}).Expanded(openReader).OnHover(toggleHovered.Set)
+			tBtn.Children(func() { anim.RotatingChevron(openReader, 13, p.InkFaint, 0, reduced).Style(s.TextColor(caretCol.Get)) })
 			tBtn.OnClick(toggleCollapse)
-
-			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key: paneScopedKey(cp, "ask-decline-"+reqID), Icon: icons.Close,
-				Label: m.AskUserDismissButton(), Tooltip: m.AskUserDismissButton(),
+			kit.IconButton(p, kit.IconButtonSpec{
+				Key: paneScopedKey(cp, "ask-decline-"+reqID), Icon: icons.Close, Label: m.AskUserDismissButton(), Tooltip: m.AskUserDismissButton(),
 				Size: 22, IconSize: 13, Radius: p.RSM, Disabled: disabled,
 				OnClick: func() {
 					if a.host.ResolveAskUser != nil {
+						delete(a.host.askDrafts, reqID)
 						a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
 					}
 				},
@@ -198,199 +210,189 @@ func (a *view) buildAskHeader(
 	})
 }
 
-func askChoiceColors(p theme.Palette, selected, hovered bool) (bg, border ui.Color) {
+func askChoiceAttr(p theme.Palette, selected bool) s.Attr {
 	d := p.DarkMix
 	if selected {
-		return p.Ink.Alpha(theme.Lerp(0.055, 0.10, d)), p.Ink.Alpha(theme.Lerp(0.11, 0.17, d))
+		return s.Of(s.Background(p.Ink.Alpha(theme.Lerp(0.055, 0.10, d))), s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(theme.Lerp(0.11, 0.17, d))))
 	}
-	if hovered {
-		return p.Ink.Alpha(theme.Lerp(0.035, 0.06, d)), ui.Transparent
-	}
-	return ui.Transparent, ui.Transparent
+	return s.Of(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.035, 0.06, d)))))
 }
 
-func renderAskKeycap(c *ui.Context, p theme.Palette, digit string, isMulti, selected bool, topMargin float32) {
+func renderAskKeycap(p theme.Palette, digit string, isMulti bool, selected ui.Reader[bool], topMargin float32) {
 	d := p.DarkMix
-	capBox := ui.Box(c).Size(18, 18).Radius(5).Center().Shrink(0)
-	if topMargin > 0 {
-		capBox.Margin(topMargin, 0, 0, 0)
-	}
-	if isMulti && selected {
-		capBox.Background(p.Ink).Children(func() { ui.Icon(c, icons.Check).Size(11, 11).TextColor(p.Shell) })
-		return
-	}
-	bg, fg := p.Ink.Alpha(theme.Lerp(0.055, 0.10, d)), p.InkMuted
-	if selected {
-		bg, fg = p.Ink.Alpha(theme.Lerp(0.12, 0.18, d)), p.Ink
-	}
-	if isMulti {
-		capBox.Border(1, p.Ink.Alpha(theme.Lerp(0.11, 0.18, d)))
-	}
-	capBox.Background(bg).Children(func() {
-		ui.Text(c, digit).FontSize(11).FontWeight(theme.WeightMedium).TextColor(fg).FontFeatures("tnum").SingleLine()
+	ui.DynamicOn(selected.Get, func(sel bool) {
+		attrs := []s.Attr{s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)}
+		if topMargin > 0 {
+			attrs = append(attrs, s.Margin(topMargin, 0, 0, 0))
+		}
+		if isMulti && sel {
+			ui.Box().Style(append(attrs, s.Background(p.Ink))...).Children(func() {
+				ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(p.Shell))
+			})
+			return
+		}
+		bg, fg := p.Ink.Alpha(theme.Lerp(0.055, 0.10, d)), p.InkMuted
+		if sel {
+			bg, fg = p.Ink.Alpha(theme.Lerp(0.12, 0.18, d)), p.Ink
+		}
+		attrs = append(attrs, s.Background(bg))
+		if isMulti {
+			attrs = append(attrs, s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(theme.Lerp(0.11, 0.18, d))))
+		}
+		ui.Box().Style(attrs...).Children(func() {
+			ui.Text(digit).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(fg), s.FontFeatures("tnum"), s.SingleLine(true))
+		})
 	})
 }
 
-func (a *view) buildAskOptionRow(c *ui.Context, cp *state.ChatPane, reqID string, i int, o statewf.AskUserOption, isMulti bool, st *askCardState, m locales.Messages, p theme.Palette) {
-	picked := st.selected[i]
-	row := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("ask-opt-%s-%d", reqID, i))).FillWidth().
-		Padding(5, 7).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(o.Label)
-	bg, border := askChoiceColors(p, picked, row.Hovered())
-	p.Hover(row.Background(bg).Border(1, border))
+func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o statewf.AskUserOption, isMulti bool, st *askCardState, m locales.Messages, p theme.Palette) {
+	pickedMemo := ui.NewMemo(func() bool { return st.selected.Get()[i] })
+	row := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("ask-opt-%s-%d", reqID, i))).Style(
+		s.Width(s.Fill), s.Padding(5, 7), s.Radius(p.RBtn), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating),
+		s.Dynamic(func() s.Attr { return askChoiceAttr(p, pickedMemo.Get()) }),
+	).Label(o.Label)
 	row.Children(func() {
-		ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Start).Children(func() {
-			renderAskKeycap(c, p, fmt.Sprintf("%d", i+1), isMulti, picked, 1)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				weight := theme.WeightRegular
-				if picked {
-					weight = theme.WeightMedium
-				}
-				ui.Text(c, o.Label).FontSize(theme.FontControl).FontWeight(weight).LineHeight(1.4).TextColor(p.Ink)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Start)).Children(func() {
+			renderAskKeycap(p, fmt.Sprintf("%d", i+1), isMulti, pickedMemo, 1)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+				ui.Text(o.Label).Style(s.FontSize(theme.FontControl), s.LineHeight(1.4), s.TextColor(p.Ink), s.Dynamic(func() s.Attr {
+					if pickedMemo.Get() {
+						return s.FontWeight(theme.WeightMedium)
+					}
+					return s.FontWeight(theme.WeightRegular)
+				}))
 				if o.Description != "" {
-					ui.Text(c, o.Description).FontSize(theme.FontLabel).LineHeight(1.35).TextColor(p.InkMuted)
+					ui.Text(o.Description).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.35), s.TextColor(p.InkMuted))
 				}
 			})
 			if o.Recommended {
-				recFg := p.Accent.Mix(ui.RGB(255, 255, 255), theme.Lerp(0, 0.28, p.DarkMix))
-				ui.Box(c).Margin(1, 0, 0, 0).Padding(1, 6).Radius(p.RPill).
-					Background(p.Accent.Alpha(theme.Lerp(0.10, 0.18, p.DarkMix))).Shrink(0).Children(func() {
-					ui.Text(c, m.AskUserRecommendedBadge()).FontSize(11).FontWeight(theme.WeightMedium).TextColor(recFg).SingleLine()
+				recFg := p.Accent.Mix(s.RGB(255, 255, 255), theme.Lerp(0, 0.28, p.DarkMix))
+				ui.Box().Style(s.Margin(1, 0, 0, 0), s.Padding(1, 6), s.Radius(p.RPill), s.Background(p.Accent.Alpha(theme.Lerp(0.10, 0.18, p.DarkMix))), s.NoShrink(true)).Children(func() {
+					ui.Text(m.AskUserRecommendedBadge()).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(recFg), s.SingleLine(true))
 				})
 			}
-			if !isMulti && picked {
-				ui.Box(c).Margin(3, 2, 0, 0).Shrink(0).Children(func() {
-					ui.Icon(c, icons.Check).Size(13, 13).TextColor(p.InkMuted)
+			if !isMulti {
+				ui.Show(pickedMemo, func() {
+					ui.Box().Style(s.Margin(3, 2, 0, 0), s.NoShrink(true)).Children(func() {
+						ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.InkMuted))
+					})
 				})
 			}
 		})
 	})
-	row.OnClick(func() {
-		if isMulti {
-			st.selected[i] = !st.selected[i]
-		} else {
-			st.selected = map[int]bool{i: true}
-			st.customOn = false
-			st.focusTarget = ""
-		}
-	})
+	row.OnClick(func() { st.toggleOption(i, isMulti) })
 }
 
-func (a *view) buildAskCustomRow(c *ui.Context, cp *state.ChatPane, reqID string, optCount int, isMulti bool, st *askCardState, m locales.Messages, p theme.Palette, submitAnswer func()) {
+func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int, isMulti bool, st *askCardState, m locales.Messages, p theme.Palette, submitAnswer func()) {
 	digit := "0"
 	if optCount < 9 {
 		digit = fmt.Sprintf("%d", optCount+1)
 	}
-	ui.Box(c).FillWidth().Padding(0, 8, 0, 8).Children(func() {
-		customRow := ui.Row(paneKey(cp, c, "ask-custom-"+reqID)).FillWidth().Padding(5, 7).Gap(9).
-			Radius(p.RBtn).AlignItems(ui.Center)
-		bg, border := askChoiceColors(p, st.customOn, customRow.Hovered())
-		p.Hover(customRow.Background(bg).Border(1, border))
-		customRow.Children(func() {
-			lblBtn := ui.ButtonBase(paneKey(cp, c, "ask-other-lbl-"+reqID)).Cursor(ui.CursorPointer).Shrink(0).Label(m.AskUserOtherLabel())
+	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 8, 0, 8)).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "ask-custom-"+reqID)).Style(
+			s.Width(s.Fill), s.Padding(5, 7), s.Gap(9), s.Radius(p.RBtn), s.Align(s.Center), theme.HoverAttr(p.Animating),
+			s.Dynamic(func() s.Attr { return askChoiceAttr(p, st.customOn.Get()) }),
+		).Children(func() {
+			lblBtn := ui.ButtonBase().Key(paneScopedKey(cp, "ask-other-lbl-"+reqID)).Style(s.Cursor(s.CursorPointer), s.NoShrink(true)).Label(m.AskUserOtherLabel())
 			lblBtn.Children(func() {
-				ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-					renderAskKeycap(c, p, digit, isMulti, st.customOn, 0)
-					lblCol, lblWeight := p.InkMuted, theme.WeightRegular
-					if st.customOn {
-						lblCol, lblWeight = p.Ink, theme.WeightMedium
-					}
-					ui.Text(c, m.AskUserOtherLabel()).FontSize(theme.FontControl).FontWeight(lblWeight).TextColor(lblCol).SingleLine()
+				ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+					renderAskKeycap(p, digit, isMulti, st.customOn, 0)
+					ui.Text(m.AskUserOtherLabel()).Style(s.FontSize(theme.FontControl), s.SingleLine(true), s.Dynamic(func() s.Attr {
+						if st.customOn.Get() {
+							return s.Of(s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+						}
+						return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(p.InkMuted))
+					}))
 				})
 			})
-			lblBtn.OnClick(func() {
-				if isMulti && st.customOn {
-					st.customOn = false
-					st.focusTarget = ""
-					return
-				}
-				st.customOn = true
-				if !isMulti {
-					st.selected = map[int]bool{}
-				}
-				st.focusTarget = "custom"
-			})
-			ui.Box(c).Grow(1).MinWidth(0).Height(22).AlignItems(ui.Center).Children(func() {
-				inp := ui.TextInputBase(paneKey(cp, c, "ask-custom-in-"+reqID), &st.customText).Bind(&st.customInput).
-					FocusBind(&st.focusTarget, "custom").
-					FillWidth().FontSize(theme.FontControl).TextColor(p.Ink).Placeholder(m.AskUserCustomPlaceholder()).PlaceholderColor(p.InkFaint).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				if inp.Focused() && !st.customOn {
-					st.customOn = true
-					if !isMulti {
-						st.selected = map[int]bool{}
-					}
-				}
-				inp.OnTextKey(func(k ui.TextKey) bool {
+			lblBtn.OnClick(func() { st.selectCustom(isMulti, true) })
+
+			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(22), s.Align(s.Center)).Children(func() {
+				inp := ui.TextInputBase(st.customText).Placeholder(m.AskUserCustomPlaceholder()).OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter && k.Mods == 0 {
+						st.customText.Set(k.Text())
 						submitAnswer()
 						return true
 					}
 					return false
 				})
+				inp.Key(paneScopedKey(cp, "ask-custom-in-"+reqID)).Style(s.Width(s.Fill), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint)).
+					Ref(&st.customInput).FocusBind(st.focusTarget, "custom").
+					ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+					OnFocus(func(focused bool) {
+						if focused && !st.customOn.Peek() {
+							st.selectCustom(isMulti, false)
+						}
+					})
 			})
 		})
 	})
 }
 
-func (a *view) buildAskFooter(c *ui.Context, cp *state.ChatPane, reqID string, pa *state.PendingApproval, ap *statewf.AskUserPayload, st *askCardState, canSubmit bool, m locales.Messages, p theme.Palette, submitAnswer func()) {
-	submitLabel := m.AskUserSubmitButton()
-	if st.customOn {
-		submitLabel = m.AskUserSendButton()
-	}
+func (a *view) buildAskFooter(cp *state.ChatPane, reqID string, pa *state.PendingApproval, ap *statewf.AskUserPayload, st *askCardState, canSubmit ui.Reader[bool], m locales.Messages, p theme.Palette, submitAnswer func()) {
 	hasDefaultHint := ap.AllowSkip && ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options)
-	ui.Row(c).FillWidth().Padding(2, 12, 9, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(2, 12, 9, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 		if hasDefaultHint {
-			ui.Text(c, m.AskUserSkipWithDefault(ap.Options[*ap.DefaultOptionIndex].Label)).
-				FontSize(theme.FontLabel).LineHeight(1.35).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(m.AskUserSkipWithDefault(ap.Options[*ap.DefaultOptionIndex].Label)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.35), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		} else {
-			ui.Spacer(c)
+			ui.Spacer()
 		}
 		if ap.AllowSkip {
-			a.approvalButton(c, paneScopedKey(cp, "ask-skip-"+reqID), nil, nil, m.AskUserSkipButton(), "", kit.ActionToneGhost, pa.Answering, p, func() {
+			a.approvalButton(paneScopedKey(cp, "ask-skip-"+reqID), nil, nil, m.AskUserSkipButton(), "", kit.ActionToneGhost, pa.Answering, p, func() {
 				if a.host.ResolveAskUser != nil {
 					a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
 				}
 			})
 		}
-		a.approvalButton(c, paneScopedKey(cp, "ask-submit-"+reqID), nil, icons.CornerDownLeft, submitLabel, "", kit.ActionTonePrimary, pa.Answering || !canSubmit, p, submitAnswer)
+		ui.Dynamic(func() {
+			submitLabel := m.AskUserSubmitButton()
+			if st.customOn.Get() {
+				submitLabel = m.AskUserSendButton()
+			}
+			a.approvalButton(paneScopedKey(cp, "ask-submit-"+reqID), nil, icons.CornerDownLeft, submitLabel, "", kit.ActionTonePrimary, pa.Answering || !canSubmit.Get(), p, submitAnswer)
+		})
 	})
 }
 
-func (a *view) handleAskCardShortcuts(c *ui.Context, reqID string, ap *statewf.AskUserPayload, st *askCardState, isMulti bool, submitAnswer func()) {
-	customFocused := ui.FocusedValue(c, &st.focusTarget) == "custom" || st.customInput.Focused(c)
-	if !customFocused {
-		digitKeys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
-		for i, dk := range digitKeys {
-			if i < len(ap.Options) && c.Shortcut(0, dk) {
-				if isMulti {
-					st.selected[i] = !st.selected[i]
-				} else {
-					st.selected = map[int]bool{i: true}
-					st.customOn = false
-				}
-			}
-		}
-		customHit := c.Shortcut(0, ui.Key0) || (len(ap.Options) < len(digitKeys) && c.Shortcut(0, digitKeys[len(ap.Options)]))
-		if ap.AllowCustomInput && customHit {
-			st.customOn = true
-			if !isMulti {
-				st.selected = map[int]bool{}
-			}
-			st.focusTarget = "custom"
-		}
+func (a *view) registerAskCardShortcuts(cp *state.ChatPane, reqID string, ap *statewf.AskUserPayload, st *askCardState, isMulti bool, submitAnswer func()) {
+	customFocused := func() bool {
+		return st.focusTarget.Peek() == "custom" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
 	}
-	if c.Shortcut(0, ui.KeyEscape) {
-		if customFocused {
-			// 经 FocusBind 置零真正清空 rt.focused 退出编辑，下一帧即可恢复 1–9 选择或再次 Esc 跳过。
-			st.focusTarget = ""
-		} else if a.host.ResolveAskUser != nil {
-			if ap.AllowSkip {
-				a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
-			} else {
-				a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
+	for idx, dk := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9} {
+		i := idx
+		ui.Shortcut(0, dk, func() {
+			if !a.canConsumeHumanCardShortcutForPane(cp) || customFocused() {
+				return
 			}
-		}
-	} else if !customFocused && c.Shortcut(0, ui.KeyEnter) {
-		submitAnswer()
+			if i < len(ap.Options) {
+				st.toggleOption(i, isMulti)
+			} else if ap.AllowCustomInput && i == len(ap.Options) {
+				st.selectCustom(isMulti, false)
+			}
+		})
 	}
+	if ap.AllowCustomInput {
+		ui.Shortcut(0, ui.Key0, func() {
+			if a.canConsumeHumanCardShortcutForPane(cp) && !customFocused() {
+				st.selectCustom(isMulti, false)
+			}
+		})
+	}
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if !a.canConsumeHumanCardShortcutForPane(cp) {
+			return
+		}
+		if customFocused() {
+			st.focusTarget.Set("")
+			return
+		}
+		if a.host.ResolveAskUser != nil {
+			a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: ap.AllowSkip, Declined: !ap.AllowSkip})
+		}
+	})
+	ui.Shortcut(0, ui.KeyEnter, func() {
+		if a.canConsumeHumanCardShortcutForPane(cp) && !customFocused() {
+			submitAnswer()
+		}
+	})
 }

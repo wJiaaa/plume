@@ -40,7 +40,7 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 			writeTestCommandFile(t, cmdDir, "release.md", "---\ndescription: 发布新版本\nargument-hint: <tag>\n---\nRelease $ARGUMENTS\n")
 
 			h.settle()
-			if err := h.tester.Click("消息"); err != nil {
+			if err := h.tester.Focus("消息"); err != nil {
 				t.Fatalf("聚焦输入框失败：%v", err)
 			}
 			h.tester.Type("/")
@@ -117,7 +117,7 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 			}
 
 			// 4. 窄窗（680×720）下不溢出窗口边界，且键盘导航保持可用。
-			h.tester.SetSize(680, 720)
+			h.tester.Resize(680, 720)
 			h.settle()
 			narrowMenu, ok := h.tester.AccessByRole(ui.RoleMenu, m.AcGroupCommands())
 			if !ok {

@@ -179,7 +179,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 
 	// 1. 从模型入口打开设置（打开前先聚焦消息输入框）：焦点应落在当前选中章节「模型」，关闭后应归还给输入框。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("点击消息输入框失败：%v", err)
 	}
 	h.settle()
@@ -188,6 +188,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.settle()
 	if !h.tester.Focused("模型设置") {
 		t.Fatalf("打开模型设置时焦点应落在当前选中章节「模型」上，而非默认第一章")
@@ -200,6 +201,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	// 重新打开模型设置，继续验证其余交互。
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.settle()
 
 	// 2. 弹窗打开时按 Cmd+, 不应误关设置（对齐旧版与原生 macOS 习惯）。
@@ -230,12 +232,12 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	// 按下即关闭设置，且彻底拦截点击不穿透到底层搜索按钮。
 	clickX := searchBtnRect.X + searchBtnRect.W/2
 	clickY := searchBtnRect.Y + searchBtnRect.H/2
-	h.tester.Press(clickX, clickY)
+	h.tester.Press(ui.Point{X: clickX, Y: clickY}, 0)
 	h.tester.Frame()
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("在磨砂遮罩上按下（mousedown）应立即关闭设置")
 	}
-	h.tester.Release(clickX, clickY)
+	h.tester.Release(ui.Point{X: clickX, Y: clickY})
 	h.tester.Frame()
 	if h.app.Overlays.CmdKOpen {
 		t.Fatal("点击设置磨砂遮罩关闭时不得穿透触发底层搜索按钮")
@@ -251,11 +253,13 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("退场动画期间点击底层搜索按钮应立即打开命令面板")
 	}
 	h.app.Overlays.CmdKOpen = false
+	h.notifyAll()
 	h.settle()
 
 	// 6. 紧凑导航断点对齐 compactWindowWidth (760px)，且窄屏打开设置自动收起侧栏抽屉。
-	h.tester.SetSize(780, 760)
+	h.tester.Resize(780, 760)
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.settle()
 	navWide, ok := h.tester.Find("外观")
 	if !ok {
@@ -266,11 +270,14 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 
 	h.app.Settings.SettingsOpen = false
+	h.notifyAll()
 	h.settle()
-	h.tester.SetSize(700, 760)
+	h.tester.Resize(700, 760)
 	h.app.SidebarOpen = true
+	h.notifyAll()
 	h.settle()
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.settle()
 	if h.app.SidebarOpen {
 		t.Fatal("窄屏(<760)打开设置时应自动收起侧栏抽屉")
@@ -284,9 +291,10 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 
 	// 7. 切换设置章节立即渲染且无 SmallFade 飘入动画（首帧像素与 300ms 后完全一致）。
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.app.Settings.SettingsSection = state.SecAppearance
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("常规"); err != nil {
 		t.Fatalf("点击常规章节失败：%v", err)
@@ -310,7 +318,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 		t.Fatal("找不到侧栏左下角设置按钮")
 	}
 	// 打开前聚焦消息输入框，验证 Cmd+K 打开后聚焦搜索框、Esc 关闭后焦点准确归还给消息输入框。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatalf("点击消息输入框失败：%v", err)
 	}
 	h.settle()
@@ -368,12 +376,12 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
 	cx, cy := settingsBtnRect.X+settingsBtnRect.W/2, settingsBtnRect.Y+settingsBtnRect.H/2
-	h.tester.Press(cx, cy)
+	h.tester.Press(ui.Point{X: cx, Y: cy}, 0)
 	h.tester.Frame()
 	if h.app.Overlays.CmdKOpen {
 		t.Fatal("按下 Cmd+K 暗幕（mousedown）应立即关闭命令面板")
 	}
-	h.tester.Release(cx, cy)
+	h.tester.Release(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("按下 Cmd+K 暗幕关闭时不得穿透触发底层设置按钮")
@@ -387,6 +395,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 		t.Fatal("Cmd+K 退场途中点击底层设置按钮应打开设置弹窗")
 	}
 	h.app.Settings.SettingsOpen = false
+	h.notifyAll()
 	h.settle()
 
 	// 4. 应用内 ReduceMotion="on"：打开与关闭单帧瞬时落定。
@@ -501,7 +510,7 @@ func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 
 		// 悬停到「智能体」推进弹簧动画至峰态，记录真实悬停帧。
 		if r, ok := h.tester.Find("智能体"); ok {
-			h.tester.Move(r.X+r.W/2, r.Y+r.H/2)
+			h.tester.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			h.tester.Frame()
 			for range 6 {
 				h.tester.Advance(30 * time.Millisecond)
@@ -522,7 +531,7 @@ func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 		if !ok {
 			t.Fatalf("设置导航中找不到 %q", label)
 		}
-		h.tester.Move(r.X+r.W/2, r.Y+r.H/2)
+		h.tester.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		h.tester.Frame()
 		iconBox := image.Rect(int(r.X)+6, int(r.Y)+4, int(r.X)+30, int(r.Y+r.H)-4)
 		first := regionPix(h.tester.Image(), iconBox)

@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -28,7 +29,7 @@ type InlineChipItem struct {
 	Label       string
 	Tooltip     string
 	Icon        *ui.SVG
-	IconColor   ui.Color
+	IconColor   s.Color
 	Muted       bool
 	OnClick     func()
 	ContextMenu func(*ui.Menu)
@@ -46,22 +47,22 @@ type InlineChipParagraphSpec struct {
 	FontSize     float32
 	LineHeight   float32
 	MaxChipW     float32
-	TextColor    ui.Color
+	TextColor    s.Color
 	ReduceMotion bool
 	Segments     []InlineChipSegment
 }
 
 type drawnInlineChip struct {
 	vis      inlineChipVisual
-	bg       ui.Color
-	ink      ui.Color
-	inkMuted ui.Color
+	bg       s.Color
+	ink      s.Color
+	inkMuted s.Color
 	radius   float32
 }
 
 // InlineChipParagraph 渲染包含行内附件芯片的只读富文本段落，支持自动折行、悬停平滑底色、左键点击与右键菜单。
 // 返回段落元素及「对象 rune 偏移 -> 【label】」映射，供外层容器在 CopyData 与划词引用中还原干净文本。
-func InlineChipParagraph(c *ui.Context, p theme.Palette, spec InlineChipParagraphSpec) (ui.Element, map[int]string) {
+func InlineChipParagraph(p theme.Palette, spec InlineChipParagraphSpec) (ui.Element, map[int]string) {
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = theme.FontTitle
@@ -71,7 +72,7 @@ func InlineChipParagraph(c *ui.Context, p theme.Palette, spec InlineChipParagrap
 		lineHeight = 24.0 / 14.0
 	}
 	textColor := spec.TextColor
-	if textColor.A == 0 {
+	if !textColor.IsSet() || textColor.A == 0 {
 		textColor = p.Ink
 	}
 	radius := p.RXS
@@ -79,26 +80,21 @@ func InlineChipParagraph(c *ui.Context, p theme.Palette, spec InlineChipParagrap
 		radius = 4
 	}
 
-	var para ui.Element
-	if spec.Key != "" {
-		para = ui.RichText(c.Key(spec.Key))
-	} else {
-		para = ui.RichText(c)
-	}
-	para.FontSize(fontSize).LineHeight(lineHeight).TextColor(textColor)
-	chipCache := ui.Local(para, "inline-chip-vis", func() inlineChipCache { return inlineChipCache{} })
-
-	var objects map[int]drawnInlineChip
+	var chipCache inlineChipCache
 	var copyMap map[int]string
 	runeOffset := 0
 
-	para.Children(func() {
+	idleBg := p.InkFaint.Alpha(theme.Lerp(0.13, 0.22, p.DarkMix))
+	hoverBg := p.InkFaint.Alpha(theme.Lerp(0.22, 0.34, p.DarkMix))
+	instant := spec.ReduceMotion || p.Reduced || p.Animating
+
+	para := ui.RichText(func() {
 		for idx, seg := range spec.Segments {
 			if seg.Chip == nil {
 				if seg.Text == "" {
 					continue
 				}
-				ui.Text(c, seg.Text)
+				ui.Text(seg.Text)
 				runeOffset += utf8.RuneCountInString(seg.Text)
 				continue
 			}
@@ -108,69 +104,72 @@ func InlineChipParagraph(c *ui.Context, p theme.Palette, spec InlineChipParagrap
 			if chipKey == "" {
 				chipKey = fmt.Sprintf("%s-chip-%d", spec.Key, idx)
 			}
-			el := ui.RichText(c.Key(chipKey), ui.Span{
-				Text:          "\uFFFC",
-				Size:          fontSize,
-				ObjectWidth:   vis.width,
-				ObjectHeight:  vis.ascent,
-				ObjectDescent: vis.descent,
-			}).Role(ui.RoleButton).Label(chip.Label).Cursor(ui.CursorPointer).Focusable()
 
-			alpha := theme.Lerp(0.13, 0.22, p.DarkMix)
-			if el.Hovered() {
-				alpha = theme.Lerp(0.22, 0.34, p.DarkMix)
-			}
-			bgCol := p.InkFaint.Alpha(alpha)
-			if !spec.ReduceMotion {
-				bgCol = p.AnimateColor(el, "inline-chip-bg", bgCol, ui.Animation{
-					Duration: inlineChipHoverTime,
-					Ease:     ui.EaseOut,
+			bgAnim := ui.NewAnimatedColor(idleBg, ui.Animation{
+				Duration: inlineChipHoverTime,
+				Ease:     ui.EaseOut,
+			})
+
+			var chipEl ui.Element
+			chipEl = ui.Box().Key(chipKey).
+				Role(ui.RoleButton).Label(chip.Label).Focusable().
+				Style(
+					s.Width(vis.width),
+					s.Height(vis.height),
+					s.BaselineShift(-vis.descent),
+					s.Cursor(s.CursorPointer),
+				).
+				OnHover(func(in bool) {
+					target := idleBg
+					if in {
+						target = hoverBg
+					}
+					if instant {
+						bgAnim.Jump(target)
+					} else {
+						bgAnim.Set(target)
+					}
+				}).
+				Draw(func(pa *ui.Painter, r ui.Rect) {
+					paintInlineChip(pa, r, drawnInlineChip{
+						vis:      vis,
+						bg:       bgAnim.Peek(),
+						ink:      textColor,
+						inkMuted: p.InkMuted,
+						radius:   radius,
+					})
 				})
-			}
+			ui.Watch(bgAnim.Get, func(_, _ s.Color) { chipEl.Repaint() })
 
-			if chip.OnClick != nil && el.Clicked() {
-				chip.OnClick()
+			if chip.OnClick != nil {
+				chipEl.OnClick(chip.OnClick)
 			}
 			if chip.ContextMenu != nil {
-				el.ContextMenu(chip.ContextMenu)
+				chipEl.ContextMenu(chip.ContextMenu)
 			}
 			if chip.Tooltip != "" {
-				el.Tooltip(chip.Tooltip)
+				chipEl.Tooltip(chip.Tooltip)
 			} else if vis.display != chip.Label && chip.Label != "" {
-				el.Tooltip(chip.Label)
+				chipEl.Tooltip(chip.Label)
 			}
 
-			if objects == nil {
-				objects = make(map[int]drawnInlineChip, 4)
+			if copyMap == nil {
 				copyMap = make(map[int]string, 4)
-			}
-			objects[runeOffset] = drawnInlineChip{
-				vis:      vis,
-				bg:       bgCol,
-				ink:      textColor,
-				inkMuted: p.InkMuted,
-				radius:   radius,
 			}
 			copyMap[runeOffset] = "【" + chip.Label + "】"
 			runeOffset++
 		}
 	})
-
-	if len(objects) > 0 {
-		para.DrawObjects(func(pa *ui.Painter, at int, r ui.Rect) {
-			obj, ok := objects[at]
-			if !ok {
-				return
-			}
-			paintInlineChip(pa, r, obj)
-		})
+	if spec.Key != "" {
+		para.Key(spec.Key)
 	}
+	para.Style(s.FontSize(fontSize), s.LineHeight(lineHeight), s.TextColor(textColor))
 	return para, copyMap
 }
 
 // FormatSelectedTexts 将容器选区切片整理为可读纯文本：
 // 芯片占位符 U+FFFC 按 chipMap 还原为【label】，其余对象占位符与链接图标连接符 U+2060 统一剥离。
-func FormatSelectedTexts(parts []ui.SelectedText, chipMap map[uint64]map[int]string) string {
+func FormatSelectedTexts(parts []ui.SelectedText, chipMap map[ui.Element]map[int]string) string {
 	if len(parts) == 0 {
 		return ""
 	}
@@ -182,7 +181,7 @@ func FormatSelectedTexts(parts []ui.SelectedText, chipMap map[uint64]map[int]str
 		if end <= start {
 			continue
 		}
-		byIdx := chipMap[part.ID]
+		byIdx := chipMap[part.Element]
 		var b strings.Builder
 		for idx := start; idx < end; idx++ {
 			r := runes[idx]
@@ -197,14 +196,14 @@ func FormatSelectedTexts(parts []ui.SelectedText, chipMap map[uint64]map[int]str
 			}
 			b.WriteRune(r)
 		}
-		if s := strings.TrimSpace(b.String()); s != "" {
-			out = append(out, s)
+		if text := strings.TrimSpace(b.String()); text != "" {
+			out = append(out, text)
 		}
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 // CopyDataForSelection 为 Selectable 容器生成带内联芯片文本还原能力的 CopyData 剪贴板数据。
-func CopyDataForSelection(parts []ui.SelectedText, chipMap map[uint64]map[int]string) transfer.Data {
+func CopyDataForSelection(parts []ui.SelectedText, chipMap map[ui.Element]map[int]string) transfer.Data {
 	return transfer.TextData(FormatSelectedTexts(parts, chipMap))
 }

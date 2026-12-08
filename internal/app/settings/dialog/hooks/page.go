@@ -5,6 +5,7 @@ package hooks
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
@@ -15,82 +16,86 @@ import (
 )
 
 // BuildPage 渲染「设置 › 钩子」管理页主体内容（浮层与模态弹窗由 BuildOverlays 挂载）。
-func BuildPage(c *ui.Context, p theme.Palette, st *State, host Host) {
+func BuildPage(p theme.Palette, st *State, host Host) {
 	if st == nil {
 		return
 	}
-	ensureLoaded(st, host)
-	lbl := host.Labels.Resolve()
-	ic := host.Icons.Resolve()
-	proj := selectedProject(st, host.Projects)
-	if st.Scope == ScopeProject && proj != nil && st.SelectedProjectID == "" {
+	loadInitial(st, host)
+	if proj := selectedProject(st, host.Projects); st.Scope == ScopeProject && proj != nil && st.SelectedProjectID == "" {
 		st.SelectedProjectID = proj.ID
 	}
+	st.ensureSignals()
 
-	grouped := entriesByEvent(st)
-	totalCount := 0
-	for _, items := range grouped {
-		totalCount += len(items)
-	}
+	lbl := host.Labels.Resolve()
+	ic := host.Icons.Resolve()
 	reduced := host.Reduced || p.Reduced
 
-	ui.Column(c.Key("hooks-settings-page")).FillWidth().Gap(theme.Space16).Children(func() {
-		buildHeader(c, p, host, lbl, ic)
-		buildScopeBar(c, p, st, host, proj, lbl, ic, reduced)
+	ui.Column().Key("hooks-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
+		buildHeader(p, host, lbl, ic)
+		buildScopeBar(p, st, host, lbl, ic, reduced)
 
-		// 项目作用域待审核指纹数提示条
-		if st.Scope == ScopeProject && len(st.Inspection.Pending) > 0 {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "hooks-pending-banner",
-				Tone:   feedback.BannerWarning,
-				Icon:   ic.Shield,
-				Title:  lbl.PendingBannerTitle(len(st.Inspection.Pending)),
-				Detail: lbl.PendingBannerDetail,
-			})
-		}
+		ui.Dynamic(func() {
+			_ = st.pageRev.Get()
+			grouped := entriesByEvent(st)
+			totalCount := 0
+			for _, items := range grouped {
+				totalCount += len(items)
+			}
 
-		if st.LoadError != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "hooks-load-error-banner",
-				Tone:   feedback.BannerDanger,
-				Icon:   ic.Alert,
-				Title:  lbl.LoadErrorTitle,
-				Detail: st.LoadError,
-			})
-		}
+			// 项目作用域待审核指纹数提示条
+			if st.Scope == ScopeProject && len(st.Inspection.Pending) > 0 {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "hooks-pending-banner",
+					Tone:   feedback.BannerWarning,
+					Icon:   ic.Shield,
+					Title:  lbl.PendingBannerTitle(len(st.Inspection.Pending)),
+					Detail: lbl.PendingBannerDetail,
+				})
+			}
 
-		if st.ActionError != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "hooks-action-error-banner",
-				Tone:   feedback.BannerDanger,
-				Icon:   ic.Alert,
-				Detail: st.ActionError,
-			})
-		}
+			if st.LoadError != "" {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "hooks-load-error-banner",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Title:  lbl.LoadErrorTitle,
+					Detail: st.LoadError,
+				})
+			}
 
-		if totalCount == 0 {
-			buildEmptyCard(c, p, st, lbl, ic)
-		}
+			if st.ActionError != "" {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "hooks-action-error-banner",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Detail: st.ActionError,
+				})
+			}
 
-		buildEventGroups(c, p, st, host, grouped, lbl, ic)
+			if totalCount == 0 {
+				buildEmptyCard(p, st, lbl, ic)
+			}
+
+			buildEventGroups(p, st, host, grouped, lbl, ic)
+		})
 	})
 }
 
-func buildHeader(c *ui.Context, p theme.Palette, host Host, lbl Labels, ic Icons) {
-	ui.Row(c.Key("hooks-header")).FillWidth().AlignItems(ui.Start).Gap(theme.Space12).Wrap().Children(func() {
-		ui.Column(c).Grow(1).MinWidth(220).Gap(theme.Space4).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-				ui.Icon(c, ic.Hook).Size(17, 17).TextColor(p.InkMuted).Shrink(0)
-				ui.Text(c, lbl.Title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+func buildHeader(p theme.Palette, host Host, lbl Labels, ic Icons) {
+	ui.Row().Key("hooks-header").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space12), s.Wrap(true)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(220), s.Gap(theme.Space4)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+				ui.Icon(ic.Hook).Style(s.Width(17), s.Height(17), s.TextColor(p.InkMuted), s.NoShrink(true))
+				ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 			})
-			ui.Text(c, lbl.Subtitle).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+			ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 			recordsLabel := lbl.ViewRecords
 			if host.RecentRecordsCount > 0 {
 				recordsLabel = fmt.Sprintf("%s · %d", lbl.ViewRecords, host.RecentRecordsCount)
 			}
-			action.Button(c, p, action.ButtonSpec{
+			action.Button(p, action.ButtonSpec{
 				Key:      "hooks-view-records-btn",
 				Label:    recordsLabel,
 				Icon:     ic.History,
@@ -107,64 +112,65 @@ func buildHeader(c *ui.Context, p theme.Palette, host Host, lbl Labels, ic Icons
 	})
 }
 
-func buildScopeBar(
-	c *ui.Context,
-	p theme.Palette,
-	st *State,
-	host Host,
-	proj *ProjectChoice,
-	lbl Labels,
-	ic Icons,
-	reduced bool,
-) {
-	scopeIdx := 0
-	if st.Scope == ScopeProject {
-		scopeIdx = 1
-	}
-
-	ui.Row(c.Key("hooks-scope-bar")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-		if form.Segmented(c, p, "hooks-scope-seg", &scopeIdx, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, reduced) {
+func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, reduced bool) {
+	ui.Row().Key("hooks-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+		form.Segmented(p, "hooks-scope-seg", st.scopeSegSig, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, reduced, func(scopeIdx int) {
 			if scopeIdx == 1 {
-				if proj != nil {
+				if proj := selectedProject(st, host.Projects); proj != nil {
 					st.SelectProject(proj.ID)
+					Reload(st, host)
 				} else {
+					st.scopeSegSig.Set(0)
 					st.ActionError = lbl.NoProjectsHint
+					st.notifyPage()
 				}
-			} else {
-				st.SelectGlobal()
+				return
 			}
-		}
+			st.SelectGlobal()
+			Reload(st, host)
+		})
 
-		if st.Scope == ScopeProject && proj != nil {
-			form.Select(c, p, form.SelectSpec{
-				Key:    "hooks-project-select",
-				Label:  lbl.ProjectsGroup,
-				Value:  proj.Name,
-				Width:  220,
-				Open:   st.ProjectMenuOpen,
-				Anchor: &st.ProjectAnchor,
+		ui.Show(func() bool { return st.scopeSegSig.Get() == 1 && len(host.Projects) > 0 }, func() {
+			form.Select(p, form.SelectSpec{
+				Key:   "hooks-project-select",
+				Label: lbl.ProjectsGroup,
+				ValueFunc: func() string {
+					_ = st.pageRev.Get()
+					if proj := selectedProject(st, host.Projects); proj != nil {
+						return proj.Name
+					}
+					return ""
+				},
+				Width: 220,
+				Open:  st.projectMenuSig,
+				Ref:   &st.ProjectAnchor,
 				OnClick: func() {
-					st.ProjectMenuOpen = !st.ProjectMenuOpen
+					st.setProjectMenuOpen(!st.ProjectMenuOpen)
 				},
 			})
-		}
-
-		ui.Spacer(c)
-
-		filterLabel := lbl.ShowConfiguredOnly
-		if !st.ShowAllEvents {
-			filterLabel = lbl.ShowAllEvents
-		}
-		action.Button(c, p, action.ButtonSpec{
-			Key:   "hooks-filter-events-btn",
-			Label: filterLabel,
-			Tone:  action.ToneGhost,
-			Size:  action.SizeSM,
-			OnClick: func() {
-				st.ShowAllEvents = !st.ShowAllEvents
-			},
 		})
-		action.IconButton(c, p, action.IconSpec{
+
+		ui.Spacer()
+
+		ui.DynamicOn(st.showAllSig.Get, func(showAll bool) {
+			filterLabel := lbl.ShowConfiguredOnly
+			if !showAll {
+				filterLabel = lbl.ShowAllEvents
+			}
+			action.Button(p, action.ButtonSpec{
+				Key:   "hooks-filter-events-btn",
+				Label: filterLabel,
+				Tone:  action.ToneGhost,
+				Size:  action.SizeSM,
+				OnClick: func() {
+					st.ShowAllEvents = !st.ShowAllEvents
+					st.showAllSig.Set(st.ShowAllEvents)
+					st.notifyPage()
+				},
+			})
+		})
+
+		action.IconButton(p, action.IconSpec{
 			Key:      "hooks-refresh-btn",
 			Icon:     ic.Refresh,
 			Label:    lbl.Refresh,
@@ -177,36 +183,39 @@ func buildScopeBar(
 				Reload(st, host)
 			},
 		})
-		action.Button(c, p, action.ButtonSpec{
+		action.Button(p, action.ButtonSpec{
 			Key:   "hooks-add-btn",
 			Label: lbl.AddHook,
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
 			OnClick: func() {
-				st.Editor.OpenCreate(corehooks.EventPreToolUse)
+				st.openEditorCreate(corehooks.EventPreToolUse)
 			},
 		})
 	})
 }
 
-func buildEmptyCard(c *ui.Context, p theme.Palette, st *State, lbl Labels, ic Icons) {
+func buildEmptyCard(p theme.Palette, st *State, lbl Labels, ic Icons) {
 	title, detail := lbl.EmptyGlobalTitle, lbl.EmptyGlobalDetail
 	if st.Scope == ScopeProject {
 		title, detail = lbl.EmptyProjectTitle, lbl.EmptyProjectDetail
 	}
-	ui.Column(c.Key("hooks-empty-card")).FillWidth().Padding(theme.Space20, theme.Space16).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-		ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-		ui.Text(c, detail).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).TextAlign(ui.Center)
-		action.Button(c, p, action.ButtonSpec{
+	ui.Column().Key("hooks-empty-card").Style(
+		s.Width(s.Fill), s.Padding(theme.Space20, theme.Space16),
+		s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Align(s.Center), s.Gap(theme.Space8),
+	).Children(func() {
+		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+		ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint), s.TextAlign(s.Center))
+		action.Button(p, action.ButtonSpec{
 			Key:   "hooks-empty-add-btn",
 			Label: lbl.AddHook,
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,
 			OnClick: func() {
-				st.Editor.OpenCreate(corehooks.EventPreToolUse)
+				st.openEditorCreate(corehooks.EventPreToolUse)
 			},
 		})
 	})

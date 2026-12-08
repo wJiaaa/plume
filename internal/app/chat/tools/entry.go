@@ -7,7 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -22,20 +24,22 @@ import (
 type Host struct {
 	Markdown *chatmd.Host
 
-	BuildThinkingBlock      func(c *ui.Context, view *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette)
+	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette)
 	EffectivePermission     func() (mode agent.PermissionMode, tightened bool, warnings []string)
 	EffectivePermissionFor  func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
 	HasModalBackdropOpen    func() bool
-	OpenFilePreview         func(c *ui.Context, filePath string)
-	OpenPlanPanel           func(c *ui.Context, sessionID, reqID, title, filePath, md string)
+	OpenFilePreview         func(filePath string)
+	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
 	OpenSession             func(sessionID string)
-	OpenTasksPanel          func(c *ui.Context, locateJobID string)
-	PanelFocusWithin        func(c *ui.Context) bool
+	OpenTasksPanel          func(locateJobID string)
+	PanelFocusWithin        func() bool
 	RefreshProjectConfigFor func(cwd string)
 	ResolveAskUser          func(id string, reply statewf.AskUserReply)
 	ResolvePlanApproval     func(id string, reply statewf.PlanReply)
 	SessionTitleByID        func(id string) string
+
+	askDrafts map[string]*askCardDraft
 }
 
 func (h *Host) orEmpty() *Host {
@@ -50,61 +54,71 @@ type view struct {
 	host *Host
 }
 
-func BuildApprovalBanner(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(c, p, a.ActivePane())
+func BuildApprovalBanner(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(p, a.ActivePane())
 }
 
 // BuildApprovalBannerFor 为指定 ChatPane 渲染会话隔离的审批/问答横幅与非可见会话提示条。
-func BuildApprovalBannerFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(c, p, cp)
+func BuildApprovalBannerFor(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(p, cp)
 }
 
-func BuildPlanApprovalCard(a *state.App, h *Host, c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func BuildPlanApprovalCard(a *state.App, h *Host, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	v := &view{App: a, host: h.orEmpty()}
 	cp := a.ActivePane()
-	if v.tryBuildPluginRequestCard(c, cp, pa, "", extraCount, p) {
+	if v.tryBuildPluginRequestCard(cp, pa, "", extraCount, p) {
 		return
 	}
-	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
+	v.buildPlanApprovalCardFor(cp, pa, extraCount, p)
 }
 
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
-func BuildPlanApprovalCardFor(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	v := &view{App: a, host: h.orEmpty()}
-	if v.tryBuildPluginRequestCard(c, cp, pa, "", extraCount, p) {
+	if v.tryBuildPluginRequestCard(cp, pa, "", extraCount, p) {
 		return
 	}
-	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
+	v.buildPlanApprovalCardFor(cp, pa, extraCount, p)
 }
 
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
 	return (&view{App: a}).pendingPlanApprovalForSession(sessionID)
 }
 
-func BuildFullAccessConfirmDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildFullAccessConfirmDialog(c, p)
+func BuildFullAccessConfirmDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildFullAccessConfirmDialog(p)
 }
 
-func BuildPermissionMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPermissionMenu(c, p)
+func BuildPermissionMenu(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildPermissionMenu(p)
 }
 
-func BuildPermissionTrigger(a *state.App, h *Host, c *ui.Context, p theme.Palette, iconOnly bool) {
-	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(c, p, iconOnly, a.ActivePane())
+func BuildPermissionTrigger(a *state.App, h *Host, p theme.Palette, iconOnly bool) {
+	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(p, iconOnly, a.ActivePane())
 }
 
 // BuildPermissionTriggerFor 为指定 ChatPane 渲染按会话工作区生效的权限模式切换触发器。
-func BuildPermissionTriggerFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(c, p, iconOnly, cp)
+func BuildPermissionTriggerFor(a *state.App, h *Host, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(p, iconOnly, cp)
 }
 
-func BuildToolGroup(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(c, sv, a.ActivePane(), groupKey, members, tailLive, p)
+func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(sv, a.ActivePane(), groupKey, members, tailLive, p)
 }
 
 // BuildToolGroupFor 为指定 ChatPane 与会话视图渲染工具调用聚合分组。
-func BuildToolGroupFor(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(c, sv, cp, groupKey, members, tailLive, p)
+func BuildToolGroupFor(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(sv, cp, groupKey, members, tailLive, p)
+}
+
+// BuildToolGroupLive 为流式追加成员的工具组挂载 Retained 响应式分组视图，保持入场、换句与行露出动画连续。
+func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, a.ActivePane(), groupKey, readMembers, readTailLive, p)
+}
+
+// BuildToolGroupForLive 为指定 ChatPane 挂载 Retained 响应式工具聚合分组视图。
+func BuildToolGroupForLive(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, readMembers, readTailLive, p)
 }
 
 func CancelApproval(a *state.App, id string) {
@@ -208,16 +222,19 @@ type detailKVRow struct {
 	kind  string
 }
 
-func (a *view) renderToolMetaKVCard(c *ui.Context, itemKey string, rows []detailKVRow, p theme.Palette) {
-	ui.Column(c.Key(itemKey+"-meta")).FillWidth().Padding(7, 10).Gap(4).Radius(p.RBtn).
-		Background(p.Shell).Border(1, p.LineSoft).Children(func() {
+func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow, p theme.Palette) {
+	ui.Column().Key(itemKey+"-meta").Style(
+		s.Width(s.Fill), s.Padding(7, 10), s.Gap(4), s.Radius(p.RBtn),
+		s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+	).Children(func() {
 		for _, r := range rows {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, r.label).FontSize(12).TextColor(p.InkFaint).Width(68).Shrink(0)
-				valEl := ui.Text(c, r.value).FontSize(12).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Text(r.label).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.Width(68), s.NoShrink(true))
+				attrs := []s.Attr{s.FontSize(12), s.LineHeight(1.45), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)}
 				if r.kind == "code" || r.kind == "path" {
-					valEl.Font(a.ResolvedCodeFont())
+					attrs = append(attrs, s.Font(a.ResolvedCodeFont()))
 				}
+				ui.Text(r.value).Style(attrs...).Selectable()
 			})
 		}
 	})
@@ -247,7 +264,7 @@ func isProtectedRequestCard(a *state.App, pa *state.PendingApproval) bool {
 	return isEsc || isDataDir
 }
 
-func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, extraCount int, p theme.Palette) bool {
+func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, extraCount int, p theme.Palette) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
 		return false
 	}
@@ -284,41 +301,31 @@ func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *
 		}
 		payload, _ = json.Marshal(obj)
 	}
-	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, c, cp)
+	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, cp)
 	req := stateplugins.RequestCardReq{
-		PaneID:        paneID,
-		SessionID:     sid,
-		RequestID:     pa.Req.ID,
-		CallID:        pa.Req.CallID,
-		Kind:          kind,
-		ToolName:      pa.Req.ToolName,
-		Title:         pa.Req.Title,
-		Summary:       pa.Req.Summary,
-		Payload:       payload,
-		ExtraCount:    extraCount,
-		ExpiresAt:     pa.ExpiresAt,
-		Popout:        popout,
-		WindowID:      windowID,
-		NewWebView:    newWV,
-		BuildFallback: func() {},
+		PaneID: paneID, SessionID: sid, RequestID: pa.Req.ID, CallID: pa.Req.CallID,
+		Kind: kind, ToolName: pa.Req.ToolName, Title: pa.Req.Title, Summary: pa.Req.Summary,
+		Payload: payload, ExtraCount: extraCount, ExpiresAt: pa.ExpiresAt,
+		Popout: popout, WindowID: windowID, NewWebView: newWV, BuildFallback: func() {},
 	}
 	rc := a.RT.Plugins.FindRequestCardContributor(req)
 	if rc == nil {
 		return false
 	}
 	rendered := false
-	wrap := ui.Column(paneKey(cp, c, "plugin-reqcard-"+pa.Req.ID)).FillWidth()
+	wrapAttrs := []s.Attr{s.Width(s.Fill)}
 	if srcLabel != "" {
-		wrap.Gap(4)
+		wrapAttrs = append(wrapAttrs, s.Gap(4))
 	}
+	wrap := ui.Column().Key(paneScopedKey(cp, "plugin-reqcard-"+pa.Req.ID)).Style(wrapAttrs...)
 	wrap.Children(func() {
 		if srcLabel != "" {
-			buildApprovalSourceBadge(c, paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
+			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
 		}
-		rendered = rc.BuildRequestCard(c, p, req)
+		rendered = rc.BuildRequestCard(p, req)
 	})
 	if !rendered && srcLabel != "" {
-		wrap.Height(0).Clip()
+		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}
 	return rendered
 }
@@ -331,39 +338,17 @@ func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCal
 	raw := tc.EffectiveInput()
 	switch tc.Name {
 	case "spawn_session":
-		verb := "Suggesting a chat"
-		if zh {
-			verb = "建议新会话"
-		}
-		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "建议新会话", "Suggesting a chat"), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
 	case "hand_off_to_session":
-		verb := "Handed off to a new chat"
-		if zh {
-			verb = "移交给新会话"
-		}
-		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "移交给新会话", "Handed off to a new chat"), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
 	case "dismiss_task":
-		verb := "Withdrew a suggestion"
-		if zh {
-			verb = "撤回建议"
-		}
-		return ToolCallLabel{Verb: verb}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "撤回建议", "Withdrew a suggestion")}, true
 	case "archive_session":
-		verb := "Archived the chat"
-		if zh {
-			verb = "归档会话"
-		}
-		return ToolCallLabel{Verb: verb}, true
+		return ToolCallLabel{Verb: pickBiLabel(zh, "归档会话", "Archived the chat")}, true
 	case "stop_subagent":
-		verb := "Stopped a subtask"
+		verb := pickBiLabel(zh, "停止子任务", "Stopped a subtask")
 		if running {
-			verb = "Stopping a subtask"
-		}
-		if zh {
-			verb = "停止子任务"
-			if running {
-				verb = "正在停止子任务"
-			}
+			verb = pickBiLabel(zh, "正在停止子任务", "Stopping a subtask")
 		}
 		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "description"))
 		if subj == "" {
@@ -373,18 +358,41 @@ func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCal
 		}
 		return ToolCallLabel{Verb: verb, Subject: subj}, true
 	case "yield":
-		verb := "Submitted result"
+		verb := pickBiLabel(zh, "提交结果", "Submitted result")
 		if running {
-			verb = "Submitting result"
-		}
-		if zh {
-			verb = "提交结果"
-			if running {
-				verb = "正在提交结果"
-			}
+			verb = pickBiLabel(zh, "正在提交结果", "Submitting result")
 		}
 		return ToolCallLabel{Verb: verb}, true
 	default:
 		return ToolCallLabel{}, false
 	}
+}
+
+func pickBiLabel(zh bool, zhText, enText string) string {
+	if zh {
+		return zhText
+	}
+	return enText
+}
+
+type askCardDraft struct {
+	ownerCtx   *ui.Context
+	selected   map[int]bool
+	customOn   bool
+	customText string
+}
+
+func (h *Host) askDraft(c *ui.Context, reqID string, ap *statewf.AskUserPayload) *askCardDraft {
+	if h.askDrafts == nil {
+		h.askDrafts = map[string]*askCardDraft{}
+	}
+	if d, ok := h.askDrafts[reqID]; ok && d.ownerCtx == c {
+		return d
+	}
+	sel := map[int]bool{}
+	if ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
+		sel[*ap.DefaultOptionIndex] = true
+	}
+	h.askDrafts[reqID] = &askCardDraft{ownerCtx: c, selected: sel, customOn: len(ap.Options) == 0 && ap.AllowCustomInput}
+	return h.askDrafts[reqID]
 }

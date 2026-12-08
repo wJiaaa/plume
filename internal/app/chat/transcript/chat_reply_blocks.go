@@ -3,226 +3,341 @@ package transcript
 
 import (
 	"fmt"
-	"math"
-	"plume/internal/app/state/kit"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildReplySegmentFor 为目标 ChatPane 渲染一段回复正文与操作栏，返回流式 Markdown 是否已经完全淡入。
-func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) bool {
-	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d", m.Id))).FillWidth().Gap(4)
-	cwd := a.paneCWD(cp, view)
-	revealed := true
-	suppressed := false
-	col.Children(func() {
-		if m.Text != "" {
-			if m.Done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == "" {
-				suppressed = true
-			} else {
-				if !m.Done || m.Pace != nil {
-					m.Streamed = true
-				}
-				chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
-				now := c.Now()
-				shown, wake := m.ReplyPrefix(now, a.ReduceMotion(c))
-				paced := shown < len(m.Text)
-				if !wake.IsZero() {
-					// 下一批字就在近两帧内时直接对齐屏幕 vsync（c.AnimationFrame），避免离拍 micro-timer 抖动；
-					// 较长等待（如扣着半个拉丁词等释放）仍按精确时刻 c.After 唤醒。
-					wait := wake.Sub(now)
-					if wait <= 25*time.Millisecond {
-						c.AnimationFrame()
-					} else {
-						c.After(wait)
-					}
-				}
-				hideFollowup := a.shouldHideFollowupFor(view, cp, m)
-				var body ui.Element
-				vp := a.TranscriptViewportFor(cp, view)
-				// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
-				caughtUp := a.buildGrowingReply(c, vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), !m.Done || paced, func() ui.Element {
-					// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
-					key := paneKey(cp, c, fmt.Sprintf("md-%d", m.Id))
-					if m.Done && !paced {
-						rendered := m.Text
-						if hideFollowup {
-							rendered = nativeui.StripFollowup(rendered)
-						}
-						if a.PluginSurfaces != nil {
-							rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
-						}
-						if cp != nil && cp.Child.FilterReplyText != nil {
-							rendered = cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), rendered)
-						}
-						body = markdown.View(key, rendered, mdOpts)
-					} else {
-						rendered := m.Text[:shown]
-						if hideFollowup {
-							rendered = nativeui.StripStreamingFollowup(rendered)
-						}
-						if a.PluginSurfaces != nil {
-							rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
-						}
-						body = markdown.Stream(key, rendered, mdOpts)
-					}
-					return body
-				})
-				revealed = m.Done && !paced && markdown.Revealed(body) && caughtUp
-				if revealed && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes &&
-					(vp.ListState.AtEnd() || vp.ScrollState.Y <= 1) {
-					m.ReplyRevealedOnce = true
-					c.AnimationFrame()
-				}
-			}
+func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, raw string, streaming, hideFollowup bool) string {
+	out := raw
+	if hideFollowup {
+		if streaming {
+			out = nativeui.StripStreamingFollowup(out)
+		} else {
+			out = nativeui.StripFollowup(out)
 		}
-		if showActions && !suppressed && strings.TrimSpace(m.Text) != "" {
-			if revealed {
-				a.buildReplyActionsFor(c, view, cp, m, col, userSeq, isLastRound, false, stats, sessionRunning, p)
-			} else {
-				// 流式淡入收尾期间先占住与操作栏等高的透明槽，避免淡入完成后突然撑高 30dp 把对话往上顶。
-				ui.Box(paneKey(cp, c, fmt.Sprintf("actions-slot-%d", m.Id))).Height(30)
-			}
-		}
-	})
-	return revealed
+	}
+	if a.PluginSurfaces != nil {
+		out = a.PluginSurfaces.ApplyReplyTransforms(out)
+	}
+	if !streaming && cp != nil && cp.Child.FilterReplyText != nil {
+		out = cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), out)
+	}
+	return out
 }
 
-// buildThinkingBlockFor 对齐旧 Plume ThinkingBlock.tsx + LiveThought.tsx + FlowRow.tsx，并严格绑定目标窗格键与 Markdown 槽位。
-func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
-	msgs := locales.In(c.Locale())
-	cwd := a.paneCWD(cp, view)
-	stateKey := fmt.Sprintf("think-%d", m.Id)
-	open := view.IsGroupOpen(stateKey) || m.ThinkingOpen
-
-	var summaryText string
-	var elapsedText string
-	if live {
-		var elapsed time.Duration
-		if !m.ThinkingStartedAt.IsZero() {
-			elapsed = max(time.Duration(0), c.Now().Sub(m.ThinkingStartedAt))
-			c.After(250 * time.Millisecond)
-			elapsedText = kit.FormatElapsed(elapsed)
+// buildReplySegmentFor 渲染一段回复正文与操作栏：历史已完成回复直走静态 markdown.View；流式回复消费 msg.EnsureStream() 走 markdown.Stream + 释放层追高。
+func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, readSnap func() transcriptSnap, onReveal func(bool), p theme.Palette) {
+	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4))
+	colHovered := ui.NewSignal(false)
+	col.OnHover(colHovered.Set)
+	cwd, hideFollowup := a.paneCWD(cp, view), a.shouldHideFollowupFor(view, cp, m)
+	readMeta := func() replyRowMeta {
+		if readSnap == nil {
+			return replyRowMeta{showActions, isLastRound, sessionRunning, userSeq, stats}
 		}
-		summaryText = kit.LiveThinkingWordFor(msgs, elapsed)
-	} else {
-		summaryText = thoughtDurationLabelFor(msgs, m.ThinkingDurationMs)
+		return snapReplyMeta(readSnap(), m.Id)
+	}
+	if m.Done && m.Pace == nil {
+		c := ui.Current()
+		if onReveal != nil {
+			c.Post(func() { onReveal(true) })
+		}
+		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
+			vp := a.TranscriptViewportFor(cp, view)
+			sy, sm := float32(0), float32(0)
+			if vp != nil {
+				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
+			}
+			if vp == nil || (vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2) {
+				m.ReplyRevealedOnce = true
+				c.Post(func() { a.Signals.Notify(kit.DomainChat) })
+			}
+		}
+		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
+		col.Children(func() {
+			if m.Text != "" && !suppressed {
+				chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+				markdown.View(a.transformReplyText(view, cp, m, m.Text, false, hideFollowup), mdOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
+			}
+			type staticActKey struct{ show, last, run bool }
+			ui.DynamicOn(func() staticActKey { rm := readMeta(); return staticActKey{rm.showActions, rm.isLastRound, rm.running} }, func(ak staticActKey) {
+				if ak.show && !suppressed && strings.TrimSpace(m.Text) != "" {
+					rm := ui.Untrack(readMeta)
+					a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running, p)
+				}
+			})
+		})
+		return
+	}
+	c := ui.Current()
+	isReduced := func() bool { return a.ReduceMotion() || p.Reduced }
+	m.Streamed = true
+	ss, vp := m.EnsureStream(), a.TranscriptViewportFor(cp, view)
+	var wakeCancel func()
+	var advancePace func(time.Time)
+	needNextFrame := false
+	wakeLoop := ui.OnFrame(func(f ui.Frame) bool {
+		needNextFrame = false
+		if advancePace != nil {
+			advancePace(f.Now)
+		}
+		return needNextFrame
+	})
+	wakeLoop.Stop()
+	stopWake := func() {
+		if wakeCancel != nil {
+			wakeCancel()
+			wakeCancel = nil
+		}
+		needNextFrame = false
+		wakeLoop.Stop()
+	}
+	ui.OnCleanup(stopWake)
+	evalPace := func(now time.Time) (rendered string, streamDone, liveGrowth, suppressed bool, wake time.Time) {
+		raw := m.Text
+		if ss != nil {
+			if st := ss.Text.Peek(); (len(st) > len(raw) || m.Done) && (st != "" || m.Text == "") {
+				raw = st
+			}
+		}
+		done := m.Done || (ss != nil && ss.Done.Peek())
+		if done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), raw)) == "" {
+			return "", true, false, true, time.Time{}
+		}
+		shown, nextWake := anim.AdvanceReplyPrefix(&m.Pace, raw, done, now, isReduced())
+		isStreaming, prefix := !done || shown < len(raw), raw
+		if shown < len(raw) {
+			prefix = raw[:shown]
+		}
+		return a.transformReplyText(view, cp, m, prefix, isStreaming, hideFollowup), !isStreaming, isStreaming, false, nextWake
+	}
+	initText, initDone, initLive, initSup, initWake := evalPace(c.Now())
+	renderedSig, streamDoneSig, liveGrowthSig, suppressedSig := ui.NewSignal(initText), ui.NewSignal(initDone), ui.NewSignal(initLive), ui.NewSignal(initSup)
+	scheduleWake := func(now, wake time.Time) {
+		if wake.IsZero() {
+			return
+		}
+		if wait := wake.Sub(now); wait <= 25*time.Millisecond {
+			needNextFrame = true
+			wakeLoop.Start()
+			return
+		}
+		wakeCancel = c.After(wake.Sub(now), func() { wakeCancel = nil; advancePace(c.Now()) })
+	}
+	advancePace = func(now time.Time) {
+		stopWake()
+		txt, done, live, sup, wake := evalPace(now)
+		setIfChanged(suppressedSig, sup)
+		if !sup {
+			setIfChanged(renderedSig, txt)
+		}
+		setIfChanged(streamDoneSig, done)
+		setIfChanged(liveGrowthSig, live)
+		scheduleWake(now, wake)
+	}
+	scheduleWake(c.Now(), initWake)
+	ui.Watch(func() uint64 {
+		a.watchDomains(kit.DomainChat)
+		h := kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), isReduced()), uint64(len(m.Text)))
+		if ss == nil {
+			return h
+		}
+		return kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixString(h, ss.Text.Get()), ss.Done.Get()), ss.Progress.Get())
+	}, func(_, _ uint64) { advancePace(c.Now()) })
+	var mdEl *markdown.ViewElement
+	var caughtUp ui.Reader[bool]
+	col.Children(func() {
+		chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, func() ui.Element {
+			mdEl = markdown.Stream(renderedSig, streamDoneSig, mdOpts)
+			mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
+			return mdEl.Element
+		})
+		type revealState struct{ rev, suppressed, show, last, run bool }
+		revealedMemo := ui.NewMemo(func() revealState {
+			rm := readMeta()
+			if suppressedSig.Get() {
+				return revealState{true, true, rm.showActions, rm.isLastRound, rm.running}
+			}
+			rev := streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get())
+			return revealState{rev, false, rm.showActions, rm.isLastRound, rm.running}
+		})
+		type promoteKey struct {
+			rs    revealState
+			atEnd bool
+		}
+		readPromote := func() promoteKey {
+			sy, sm := float32(0), float32(0)
+			if vp != nil {
+				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
+			}
+			atEnd := vp != nil && ((vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2))
+			return promoteKey{revealedMemo.Get(), atEnd}
+		}
+		maybePromote := func(pk promoteKey) {
+			if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
+				m.ReplyRevealedOnce = true
+				c.Post(func() { a.Signals.Notify(kit.DomainChat) })
+			}
+		}
+		initPK := ui.Untrack(readPromote)
+		if onReveal != nil {
+			c.Post(func() { onReveal(initPK.rs.rev) })
+		}
+		maybePromote(initPK)
+		ui.Watch(readPromote, func(pk, _ promoteKey) {
+			if onReveal != nil {
+				onReveal(pk.rs.rev)
+			}
+			maybePromote(pk)
+		})
+		ui.DynamicOn(revealedMemo.Get, func(rs revealState) {
+			if !rs.show || rs.suppressed || strings.TrimSpace(m.Text) == "" {
+				return
+			}
+			if rs.rev {
+				rm := ui.Untrack(readMeta)
+				a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running, p)
+			} else {
+				ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("actions-slot-%d", m.Id))).Style(s.Height(30))
+			}
+		})
+	})
+}
+
+// buildThinkingBlockFor 消费 msg.EnsureStream() 绘制可折叠思考过程块。
+func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
+	c := ui.Current()
+	msgs, cwd, reduced := locales.In(c.Locale()), a.paneCWD(cp, view), a.ReduceMotion() || p.Reduced
+	stateKey, ss := fmt.Sprintf("think-%d", m.Id), m.EnsureStream()
+	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
+	if live && !m.ThinkingStartedAt.IsZero() {
+		startIntervalTicker(c, 250*time.Millisecond, func() bool { return !m.Done }, nowSig.Set)
 	}
 
-	reduced := a.ReduceMotion(c)
-	ui.Column(paneKey(cp, c, "think-wrap-"+stateKey)).FillWidth().Children(func() {
-		headRow := ui.Row(paneKey(cp, c, "think-head-"+stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
-			Gap(4).AlignItems(ui.Center)
-		var hdr ui.Element
-		var bodyShown float32
-		headRow.Children(func() {
+	summaryMemo := ui.NewMemo(func() [2]string {
+		if !live {
+			return [2]string{thoughtDurationLabelFor(msgs, m.ThinkingDurationMs), ""}
+		}
+		if m.ThinkingStartedAt.IsZero() {
+			return [2]string{kit.LiveThinkingWordFor(msgs, 0), ""}
+		}
+		elapsed := max(time.Duration(0), nowSig.Get().Sub(m.ThinkingStartedAt))
+		return [2]string{kit.LiveThinkingWordFor(msgs, elapsed), kit.FormatElapsed(elapsed)}
+	})
+
+	palSig, headHovered, hdrHovered := ui.NewSignal(p), ui.NewSignal(false), ui.NewSignal(false)
+	fgAnim := anim.ChevronHoverColor(palSig, hdrHovered, func(pl theme.Palette) s.Color { return pl.InkMuted }, func(pl theme.Palette) s.Color { return pl.Ink })
+
+	var bodyShown ui.Reader[float32]
+	var bodyBoxEl ui.Element
+	ui.Column().Key(paneScopedKey(cp, "think-wrap-"+stateKey)).Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "think-head-"+stateKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26), s.Gap(4), s.Align(s.Center)).OnHover(headHovered.Set).Children(func() {
 			modelID, modelName := a.ResolveMessageModel(cp, view, m)
-			kit.DrawModelBrandMark(c, paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, live, headRow.Hovered(), p, reduced)
-			hdr = ui.ButtonBase(paneKey(cp, c, "think-hdr-"+stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(26).
-				Padding(0, 8, 0, 2).Radius(p.RPill).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Label(msgs.ChatThinkingLabel(summaryText)).Expanded(open)
-			hdrBg := ui.Transparent
-			fadeBg := p.Shell
-			if hdr.Hovered() {
-				hdrBg = p.CardHover
-				fadeBg = p.CardHover.Over(p.Shell)
-			}
-			fg := anim.ChevronHoverColor(p, hdr, "think-hdr-fg", hdr.Hovered(), p.InkMuted, p.Ink)
-			p.Hover(hdr.Background(hdrBg))
-			theme.ApplyPressMotion(hdr, hdr.Pressed(), reduced)
+			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, live, headHovered, p, reduced)
+			hdr := ui.ButtonBase().Key(paneScopedKey(cp, "think-hdr-"+stateKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(26), s.Padding(0, 8, 0, 2), s.Radius(p.RPill), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Background(hoverColor(hdrHovered, s.Transparent, p.CardHover))).Label(func() string { return msgs.ChatThinkingLabel(summaryMemo.Get()[0]) }).Expanded(openSig).OnHover(hdrHovered.Set).OnClick(func() {
+				next, shrinking := !openSig.Peek(), float32(0)
+				if !next {
+					if bodyShown != nil {
+						shrinking = ui.Untrack(bodyShown.Get)
+					}
+					if bodyBoxEl.Valid() {
+						shrinking = max(shrinking, bodyBoxEl.Bounds().H)
+					}
+				}
+				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
+				view.SetGroupOpen(stateKey, next)
+				m.ThinkingOpen = next
+				if next && live {
+					m.ThinkingPinned = true
+				}
+				openSig.Set(next)
+			})
+			theme.ApplyPressMotion(hdr, reduced)
 			hdr.Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-					swapKey := "done:" + summaryText
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
+					swapPrefix := "done:"
 					if live {
-						swapKey = "live:" + summaryText
+						swapPrefix = "live:"
 					}
-					anim.PlumeSwapText(c, paneScopedKey(cp, "think-word-"+stateKey), swapKey, summaryText, 13, fg, p.Ink, fadeBg, live, reduced)
-					if live && elapsedText != "" {
-						ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
-						ui.Text(c, elapsedText).FontSize(12.5).TextColor(fg).FontFeatures("tnum").SingleLine().Shrink(0)
-					}
-					if !live {
-						anim.RotatingChevron(c, open, 12, fg.Alpha(0.75), 0.25, reduced)
+					anim.PlumeSwapText(paneScopedKey(cp, "think-word-"+stateKey), func() string { return swapPrefix + summaryMemo.Get()[0] }, func() string { return summaryMemo.Get()[0] }, 13, p.InkMuted, p.Ink, live, reduced)
+					if live {
+						ui.Show(func() bool { return summaryMemo.Get()[1] != "" }, func() {
+							ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(func() s.Color { return fgAnim.Get().Alpha(0.45) }), s.NoShrink(true))
+							ui.Text(func() string { return summaryMemo.Get()[1] }).Style(s.FontSize(12.5), s.TextColor(fgAnim.Get), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+						})
+					} else {
+						anim.RotatingChevron(openSig, 12, p.InkMuted.Alpha(0.75), 0.25, reduced)
 					}
 				})
 			})
 		})
-		hdr.OnClick(func() {
-			next := !open
-			shrinking := float32(0)
-			if !next {
-				shrinking = bodyShown
-			}
-			a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
-			view.SetGroupOpen(stateKey, next)
-			m.ThinkingOpen = next
-			if next && live {
-				m.ThinkingPinned = true
-			}
-		})
 
-		bodyShown = anim.PlumeCollapse(c, paneScopedKey(cp, "think-body-"+stateKey), open, reduced, func() {
-			// 展开态随主对话流完整呈现思考内容，不嵌套内部滚动条，点击标题行即可一键收起。
-			ui.Box(c).FillWidth().Margin(4, 0, 2, 0).BorderWidth(0, 0, 0, 1.5).BorderColor(p.Line).Padding(2, 0, 2, 12).Children(func() {
+		bodyShown = anim.PlumeCollapse(paneScopedKey(cp, "think-body-"+stateKey), openSig, reduced, func() {
+			bodyBoxEl = ui.Box().Style(s.Width(s.Fill), s.Margin(4, 0, 2, 0), s.BorderWidth(0, 0, 0, 1.5), s.BorderColor(p.Line), s.Padding(2, 0, 2, 12))
+			bodyBoxEl.Children(func() {
 				if live {
-					shown, omitted := liveThinkingTail(m.Thinking, 16000, 4000)
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						if omitted > 0 {
-							ui.Text(c, msgs.ChatThinkingOmitted(omitted)).
-								FontSize(12).Italic().TextColor(p.InkFaint)
+					type liveThinkTail struct {
+						shown   string
+						omitted int
+					}
+					tailMemo := ui.NewMemo(func() liveThinkTail {
+						a.watchDomains(kit.DomainChat)
+						raw := m.Thinking
+						if ss != nil {
+							if st := ss.Thinking.Get(); len(st) > len(raw) {
+								raw = st
+							}
 						}
-						ui.Text(c, shown).FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)).
-							LineHeight(1.5).TextColor(p.InkFaint).Selectable()
+						sh, om := liveThinkingTail(raw, 16000, 4000)
+						return liveThinkTail{sh, om}
+					})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Show(func() bool { return tailMemo.Get().omitted > 0 }, func() {
+							ui.Text(func() string { return msgs.ChatThinkingOmitted(tailMemo.Get().omitted) }).Style(s.FontSize(12), s.Italic(true), s.TextColor(p.InkFaint))
+						})
+						ui.Text(func() string { return tailMemo.Get().shown }).Style(s.FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)), s.LineHeight(1.5), s.TextColor(p.InkFaint)).Selectable()
 					})
 				} else {
-					thinkMD := chatmd.OptionsForPane(a.App, a.host.Markdown, c, cp, p, cwd, m.Id, chatmd.KindThinking)
-					markdown.View(paneKey(cp, c, "think-md-"+stateKey), m.Thinking, thinkMD)
+					thinkMD := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, m.Id, chatmd.KindThinking)
+					markdown.View(m.Thinking, thinkMD).Key(paneScopedKey(cp, "think-md-"+stateKey))
 				}
 			})
 		})
 	})
-}
-
-// thoughtDurationLabel 对齐旧 Plume ThinkingBlock.tsx 的 thoughtFor：不满 1 秒不报假数字。
-func thoughtDurationLabel(durationMs int64) string {
-	return thoughtDurationLabelFor(locales.In(i18n.Locale()), durationMs)
 }
 
 func thoughtDurationLabelFor(m locales.Messages, durationMs int64) string {
 	if durationMs < 1000 {
 		return m.ChatThinkingDurationBrief()
 	}
-	secs := int(durationMs / 1000)
-	if secs < 60 {
+	if secs := int(durationMs / 1000); secs < 60 {
 		return m.ChatThinkingDurationSec(secs)
+	} else {
+		return m.ChatThinkingDurationMinSec(secs/60, secs%60)
 	}
-	return m.ChatThinkingDurationMinSec(secs/60, secs%60)
 }
 
-// liveThinkingTail 对齐旧 Plume ThinkingBlock thinkingTail：流式展开只画最后 keepRunes 字，按 step 对齐换行裁切。
 func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitted int) {
 	runes := []rune(text)
 	if len(runes) <= keepRunes {
 		return text, 0
 	}
-	cut := ((len(runes) - keepRunes + stepRunes - 1) / stepRunes) * stepRunes
-	if cut >= len(runes) {
-		cut = len(runes) - keepRunes
-	}
-	// 向前对齐到最近换行，不从句子中间劈开
+	cut := min(len(runes)-keepRunes, ((len(runes)-keepRunes+stepRunes-1)/stepRunes)*stepRunes)
 	for i := cut; i < min(len(runes), cut+200); i++ {
 		if runes[i] == '\n' {
 			cut = i + 1
@@ -232,111 +347,50 @@ func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitt
 	return string(runes[cut:]), cut
 }
 
-// buildRetryRowFor 对齐旧 Plume HiccupRow.tsx，按目标 ChatPane 隔离状态行键名。
-func (a *view) buildRetryRowFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
-	msgs := locales.In(c.Locale())
-	entries := m.Retries
-	// 兼容直接设置 m.retry 而未走 recordRetryWaiting 的调用路径（如旧单测）。
-	if len(entries) == 0 && m.Retry != nil {
-		n := m.Retry
-		entries = []*state.RetryEntry{{
-			Outcome:  "waiting",
-			Attempt:  n.Attempt,
-			MaxTries: n.MaxAttempts,
-			Reason:   n.Reason,
-			Detail:   n.Detail,
-			Repeated: 1,
-			Deadline: c.Now().Add(max(time.Second, n.Delay)),
-			Expanded: m.RetryExpanded,
-		}}
+func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
+	cards.BuildRetryRowFor(func(k string) string { return paneScopedKey(cp, k) }, a.ReduceMotion() || p.Reduced, m, p, func(now time.Time, shrinking float32) {
+		a.HoldTranscriptFor(cp, view, now, shrinking)
+	})
+}
+
+// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，避免后台子代理广播导致插件卡片重建。
+func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool, width float32) uint64 {
+	var h uint64 = 14695981039346656037
+	mix := func(v uint64) { h = (h ^ v) * 1099511628211 }
+	mixStr := func(s string) {
+		mix(uint64(len(s)))
+		for i := 0; i < len(s); i++ {
+			h = (h ^ uint64(s[i])) * 1099511628211
+		}
 	}
-	if len(entries) == 0 {
-		return
+	mix(uint64(len(members))<<32 | uint64(uint32(int32(width))))
+	if tailLive {
+		mix(1)
 	}
-
-	reduced := a.ReduceMotion(c)
-	retryCol := ui.Column(paneKey(cp, c, fmt.Sprintf("retry-%d", m.Id))).FillWidth().Gap(4)
-	retryCol.Children(func() {
-		for idx, item := range entries {
-			entry := item
-			if entry.Outcome == "gave_up" {
-				continue
-			}
-			var summary string
-			switch entry.Outcome {
-			case "recovered":
-				summary = msgs.ChatRetryRecovered(entry.Attempt, entry.Reason)
-			case "stopped":
-				if entry.MaxTries <= 0 {
-					summary = msgs.ChatRetryStoppedUnlimited(entry.Attempt, entry.Reason)
-				} else {
-					summary = msgs.ChatRetryStopped(entry.Attempt, entry.MaxTries, entry.Reason)
-				}
-			default: // waiting
-				remSec := int(math.Ceil(max(1.0, entry.Deadline.Sub(c.Now()).Seconds())))
-				if !entry.Deadline.IsZero() {
-					c.After(500 * time.Millisecond)
-				}
-				reason := entry.Reason
-				if entry.Repeated >= 3 {
-					reason = msgs.ChatRetryRepeatedReason(entry.Repeated, reason)
-				}
-				if entry.MaxTries <= 0 {
-					summary = msgs.ChatRetryWaitingUnlimited(entry.Attempt, reason, remSec)
-				} else {
-					summary = msgs.ChatRetryWaiting(entry.Attempt, entry.MaxTries, reason, remSec)
-				}
-			}
-			expandable := strings.TrimSpace(entry.Detail) != "" && strings.TrimSpace(entry.Detail) != strings.TrimSpace(entry.Reason)
-			rowKey := fmt.Sprintf("retry-%d-%d", m.Id, idx)
-
-			renderLead := func() {
-				switch entry.Outcome {
-				case "recovered":
-					ui.Icon(c, icons.CheckCircle).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-				case "stopped":
-					ui.Icon(c, icons.CircleStop).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-				default:
-					anim.DrawStatusSpinner(c, 13, p.InkFaint, reduced)
-				}
-			}
-
-			var detailShown float32
-			if expandable {
-				btn := ui.ButtonBase(paneKey(cp, c, rowKey+"-hdr")).AlignSelf(ui.Start).MaxWidthPercent(100).
-					Padding(2, 2).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary).Expanded(entry.Expanded)
-				arrowCol := anim.ChevronHoverColor(p, btn, "retry-row-chev-col", btn.Hovered(), p.InkFaint, p.InkMuted)
-				btn.Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-						renderLead()
-						ui.Text(c, summary).FontSize(13).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
-						anim.RotatingChevron(c, entry.Expanded, 10, arrowCol, 0.25, reduced)
-					})
-				})
-				btn.OnClick(func() {
-					shrinking := float32(0)
-					if entry.Expanded {
-						shrinking = detailShown
-					}
-					a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
-					entry.Expanded = !entry.Expanded
-					m.RetryExpanded = entry.Expanded
-				})
-			} else {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 2).Children(func() {
-					renderLead()
-					ui.Text(c, summary).FontSize(13).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
-				})
-			}
-
-			if expandable {
-				detailShown = anim.PlumeCollapse(c, paneScopedKey(cp, rowKey+"-detail-collapse"), entry.Expanded, reduced, func() {
-					ui.Box(paneKey(cp, c, rowKey+"-detail")).FillWidth().Padding(8, 10).
-						Radius(p.RBtn).Background(p.Shell).Border(1, p.LineSoft).Children(func() {
-						ui.Text(c, entry.Detail).Font("monospace").FontSize(12).LineHeight(1.45).TextColor(p.InkFaint).Selectable()
-					})
-				})
+	for _, mb := range members {
+		if mb.ThinkingMsg != nil {
+			mix(uint64(mb.ThinkingMsg.Id)<<32 | uint64(len(mb.ThinkingMsg.Thinking)))
+			if mb.ThinkingLive {
+				mix(7)
 			}
 		}
-	})
+		tc := mb.Call
+		if tc == nil {
+			continue
+		}
+		for _, s := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
+			mixStr(s)
+		}
+		hasContrib := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, tc, width)) != nil
+		for i, b := range [4]bool{tc.Pending, tc.Done, tc.IsError, hasContrib} {
+			if b {
+				mix(uint64(11 + i*2))
+			}
+		}
+		mix(uint64(len(tc.Input))<<32 | uint64(len(tc.PartialInput)))
+		mix(uint64(len(tc.Result))<<32 | uint64(len(tc.LiveOutput)))
+		mix(uint64(len(tc.Details)))
+	}
+	mixStr(cards.ToolMediaStripSignature(view, members, nil))
+	return h
 }

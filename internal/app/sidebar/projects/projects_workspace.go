@@ -3,13 +3,14 @@ package projects
 
 import (
 	"context"
-	"plume/internal/app/state"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -45,8 +46,11 @@ func (a *view) addFolderToProject(projectID, dir string) {
 		return
 	}
 	a.saveProjects()
-	a.host.SyncOpenPanelsWorkspace(true)
+	if a.host.SyncOpenPanelsWorkspace != nil {
+		a.host.SyncOpenPanelsWorkspace(true)
+	}
 	a.PushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(p.Name), Type: "success"})
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) removeFolderFromProject(projectID, dir string) {
@@ -60,6 +64,7 @@ func (a *view) removeFolderFromProject(projectID, dir string) {
 	}
 	a.saveProjects()
 	a.onWorkspaceChanged()
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
 func (a *view) setPrimaryFolder(projectID, dir string) {
@@ -74,6 +79,7 @@ func (a *view) setPrimaryFolder(projectID, dir string) {
 	a.saveProjects()
 	a.onWorkspaceChanged()
 	a.PushToast(ui.Toast{Title: locales.ProjectPrimaryUpdatedToast(), Type: "success"})
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
 func (a *view) renameProject(projectID, newName string) {
@@ -84,6 +90,7 @@ func (a *view) renameProject(projectID, newName string) {
 	}
 	p.Name = trimmed
 	a.saveProjects()
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) removeProject(projectID string) {
@@ -105,6 +112,7 @@ func (a *view) removeProject(projectID string) {
 	a.saveProjects()
 	a.onWorkspaceChanged()
 	a.PushToast(ui.Toast{Title: locales.ProjectRemovedToast(name)})
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) newChatInProject(projectID string) {
@@ -120,11 +128,19 @@ func (a *view) newChatInProject(projectID string) {
 		a.SavePreferences()
 	}
 	if changed && a.CurrentID == "" && a.Draft != nil {
-		a.host.DisposeSessionView(a.Draft)
-		a.Draft = nil
+		a.disposeDraft()
 	}
-	a.host.OpenSession("")
+	if a.host.OpenSession != nil {
+		a.host.OpenSession("")
+	}
 	a.onWorkspaceChanged()
+}
+
+func (a *view) disposeDraft() {
+	if a.host.DisposeSessionView != nil {
+		a.host.DisposeSessionView(a.Draft)
+	}
+	a.Draft = nil
 }
 
 // selectWorkspaceProject 对齐旧 Plume ProjectPicker：只决定下一段新对话所属的项目，
@@ -135,15 +151,18 @@ func (a *view) selectWorkspaceProject(projectID string) {
 		a.SavePreferences()
 	}
 	if a.CurrentID != "" {
-		a.host.DisposeSessionView(a.Draft)
-		a.Draft = nil
-		a.host.OpenSession("")
+		a.disposeDraft()
+		if a.host.OpenSession != nil {
+			a.host.OpenSession("")
+		}
+		a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
 	if a.Draft != nil {
-		a.host.DisposeSessionView(a.Draft)
-		a.Draft = nil
-		a.host.ShowSession("")
+		a.disposeDraft()
+		if a.host.ShowSession != nil {
+			a.host.ShowSession("")
+		}
 	}
 	a.onWorkspaceChanged()
 }
@@ -172,6 +191,7 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 	if a.CurrentID == sessionID {
 		a.onWorkspaceChanged()
 	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
 	if a.RT == nil || a.RT.Store == nil {
 		return
 	}
@@ -181,10 +201,13 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 		update(func() {
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.ProjectMoveSessionFailedToast(err.Error()), Type: "error"})
-				a.host.ReloadSessions()
+				if a.host.ReloadSessions != nil {
+					a.host.ReloadSessions()
+				}
 				return
 			}
 			sessions.ReplaceSessionSummary(a.App, updated)
+			a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 		})
 	}()
 }
@@ -236,6 +259,7 @@ func (a *view) onWorkspaceChanged() {
 	if a.host.SyncOpenPanelsWorkspace != nil {
 		a.host.SyncOpenPanelsWorkspace(false)
 	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) refreshGitStatusFor(cwd string, force bool) {
@@ -273,13 +297,11 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 				}
 				a.Workspace.GitStatusCache[cwd] = st
 				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-					e.GitStatus = st
-					e.HasGit = true
+					e.GitStatus, e.HasGit = st, true
 				}
 			} else if st.ErrReason != "" {
 				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-					e.GitStatus = st
-					e.HasGit = true
+					e.GitStatus, e.HasGit = st, true
 				}
 			}
 			if a.Workspace.GitStatusGen != gen || a.Workspace.GitStatusPath != cwd {
@@ -291,16 +313,18 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 				if st.ErrReason != "" {
 					cp := st
 					a.Workspace.GitStatus = &cp
-					return
+				} else {
+					if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+						e.HasGit = false
+					}
+					a.Workspace.GitStatus = nil
 				}
-				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-					e.HasGit = false
-				}
-				a.Workspace.GitStatus = nil
+				a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 				return
 			}
 			cp := st
 			a.Workspace.GitStatus = &cp
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		})
 	}()
 }
@@ -343,57 +367,9 @@ func (a *view) refreshProjectConfigFor(cwd string) {
 	}
 	go func() {
 		cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
-		update(func() { applyCfg(cfg) })
+		update(func() {
+			applyCfg(cfg)
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		})
 	}()
-}
-
-// emitProjectConfigNoticeIfChanged 按 cwd 缓存告警签名去重：首进或变化时弹 warning Toast，修好再坏时重新提醒。
-func (a *view) emitProjectConfigNoticeIfChanged(cwd string, cfg project.ProjectConfig) {
-	sig := cfg.Error + "\x00" + strings.Join(cfg.Refused, ",") + "\x00" + strings.Join(cfg.Loosened, ",")
-	if sig == "\x00\x00" {
-		if a.AgentRuntime.ProjectNoticeSigs != nil {
-			delete(a.AgentRuntime.ProjectNoticeSigs, cwd)
-		}
-		return
-	}
-	if a.AgentRuntime.ProjectNoticeSigs == nil {
-		a.AgentRuntime.ProjectNoticeSigs = map[string]string{}
-	}
-	if a.AgentRuntime.ProjectNoticeSigs[cwd] == sig {
-		return
-	}
-	a.AgentRuntime.ProjectNoticeSigs[cwd] = sig
-	if cfg.Error != "" {
-		a.PushToast(ui.Toast{Title: cfg.Error, Type: "warning"})
-	}
-	if len(cfg.Refused) > 0 {
-		a.PushToast(ui.Toast{Title: locales.ProjectCfgRefusedNotice(strings.Join(cfg.Refused, ", ")), Type: "warning"})
-	}
-	if len(cfg.Loosened) > 0 {
-		a.PushToast(ui.Toast{Title: locales.ProjectCfgLoosenedNotice(strings.Join(cfg.Loosened, ", ")), Type: "warning"})
-	}
-}
-
-// effectiveProjectConfigFor 返回指定目录最近一次生效的项目配置，若全局偏好快照已变化则自动重算刷新缓存。
-func (a *view) effectiveProjectConfigFor(cwd string) project.ProjectConfig {
-	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
-		return project.ProjectConfig{}
-	}
-	snap := a.GlobalProjectSnapshot()
-	snapSig := snap.Signature()
-	if e := a.WorkspaceCacheEntryFor(cwd); e != nil && e.HasCfg && e.CfgSnapSig == snapSig {
-		return e.ProjectCfg
-	}
-	cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
-	if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-		e.ProjectCfg = cfg
-		e.HasCfg = true
-		e.CfgSnapSig = snapSig
-	}
-	if a.Workspace.ProjectCfgCWD == cwd {
-		a.Workspace.ProjectCfg = cfg
-		a.Workspace.ProjectCfgLoaded = true
-	}
-	return cfg
 }

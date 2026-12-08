@@ -8,16 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
+	"plume/internal/infra/locales"
 )
-
-func paneKey(cp *state.ChatPane, c *ui.Context, name string) *ui.Context {
-	if cp != nil {
-		return cp.Key(c, name)
-	}
-	return c.Key(name)
-}
 
 func paneScopedKey(cp *state.ChatPane, name string) string {
 	if cp != nil {
@@ -119,6 +114,7 @@ func (a *view) ensureWorkspaceGitStatusFor(cwd string) {
 				cp := st
 				a.Workspace.GitStatus = &cp
 			}
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		})
 	}()
 }
@@ -167,6 +163,125 @@ func (a *view) ensureWorkspaceConfigFor(cwd string) {
 				a.Workspace.ProjectCfg = cfg
 				a.Workspace.ProjectCfgLoaded = true
 			}
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		})
 	}()
+}
+
+func (a *view) loadBranchesFor(cwd string) {
+	if cwd == "" || a.RT == nil || !a.RT.HasDispatch() {
+		return
+	}
+	a.Workspace.BranchLoadingCWD = cwd
+	a.Workspace.BranchLoadGen++
+	gen := a.Workspace.BranchLoadGen
+	update := a.RT.Dispatch
+	go func() {
+		list, err := gitutil.ListBranches(context.Background(), cwd)
+		update(func() {
+			if a.Workspace.BranchLoadGen != gen {
+				return
+			}
+			a.Workspace.BranchLoadingCWD = ""
+			if err != nil {
+				return
+			}
+			if a.Workspace.BranchCache == nil {
+				a.Workspace.BranchCache = map[string]gitutil.BranchList{}
+			}
+			a.Workspace.BranchCache[cwd] = list
+			if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+				e.Branches, e.HasBranch = list, true
+			}
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+			if len(a.Panels.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
+		})
+	}()
+}
+
+func (a *view) switchGitBranch(cwd, target string)          { a.runBranchSwitch(cwd, target, false) }
+func (a *view) createAndSwitchGitBranch(cwd, target string) { a.runBranchSwitch(cwd, target, true) }
+
+func (a *view) runBranchSwitch(cwd, target string, create bool) {
+	if cwd == "" || target == "" || a.Workspace.BranchSwitching || a.RT == nil || !a.RT.HasDispatch() {
+		return
+	}
+	a.Workspace.BranchSwitching = true
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	update := a.RT.Dispatch
+	go func() {
+		var err error
+		if create {
+			err = gitutil.CreateAndSwitchBranch(context.Background(), cwd, target)
+		} else {
+			err = gitutil.SwitchBranch(context.Background(), cwd, target)
+		}
+		update(func() {
+			a.Workspace.BranchSwitching = false
+			if err != nil {
+				a.PushToast(ui.Toast{Title: locales.GitSwitchBranchFailedToast(err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+				return
+			}
+			a.refreshGitStatusFor(cwd, true)
+			a.loadBranchesFor(cwd)
+			if a.host.SyncOpenPanelsWorkspace != nil {
+				a.host.SyncOpenPanelsWorkspace(true)
+			}
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			if len(a.Panels.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
+		})
+	}()
+}
+
+// emitProjectConfigNoticeIfChanged 按 cwd 缓存告警签名去重：首进或变化时弹 warning Toast，修好再坏时重新提醒。
+func (a *view) emitProjectConfigNoticeIfChanged(cwd string, cfg project.ProjectConfig) {
+	sig := cfg.Error + "\x00" + strings.Join(cfg.Refused, ",") + "\x00" + strings.Join(cfg.Loosened, ",")
+	if sig == "\x00\x00" {
+		if a.AgentRuntime.ProjectNoticeSigs != nil {
+			delete(a.AgentRuntime.ProjectNoticeSigs, cwd)
+		}
+		return
+	}
+	if a.AgentRuntime.ProjectNoticeSigs == nil {
+		a.AgentRuntime.ProjectNoticeSigs = map[string]string{}
+	}
+	if a.AgentRuntime.ProjectNoticeSigs[cwd] == sig {
+		return
+	}
+	a.AgentRuntime.ProjectNoticeSigs[cwd] = sig
+	if cfg.Error != "" {
+		a.PushToast(ui.Toast{Title: cfg.Error, Type: "warning"})
+	}
+	if len(cfg.Refused) > 0 {
+		a.PushToast(ui.Toast{Title: locales.ProjectCfgRefusedNotice(strings.Join(cfg.Refused, ", ")), Type: "warning"})
+	}
+	if len(cfg.Loosened) > 0 {
+		a.PushToast(ui.Toast{Title: locales.ProjectCfgLoosenedNotice(strings.Join(cfg.Loosened, ", ")), Type: "warning"})
+	}
+}
+
+// effectiveProjectConfigFor 返回指定目录最近一次生效的项目配置，若全局偏好快照已变化则自动重算刷新缓存。
+func (a *view) effectiveProjectConfigFor(cwd string) project.ProjectConfig {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return project.ProjectConfig{}
+	}
+	snap := a.GlobalProjectSnapshot()
+	snapSig := snap.Signature()
+	if e := a.WorkspaceCacheEntryFor(cwd); e != nil && e.HasCfg && e.CfgSnapSig == snapSig {
+		return e.ProjectCfg
+	}
+	cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
+	if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+		e.ProjectCfg, e.HasCfg, e.CfgSnapSig = cfg, true, snapSig
+	}
+	if a.Workspace.ProjectCfgCWD == cwd {
+		a.Workspace.ProjectCfg, a.Workspace.ProjectCfgLoaded = cfg, true
+	}
+	return cfg
 }

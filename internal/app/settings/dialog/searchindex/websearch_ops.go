@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
@@ -85,15 +86,18 @@ func ToggleSearchProvider(st *WebSearchState, host WebSearchHost, providerID str
 	st.StatusNotice = ""
 	if host.Store == nil {
 		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		st.bumpRev()
 		return errors.New(st.ActionError)
 	}
 	view, err := host.Store.ToggleProvider(providerID)
 	if err != nil {
 		st.ActionError = err.Error()
+		st.bumpRev()
 		return err
 	}
 	st.View = view
 	st.Loaded = true
+	st.bumpRev()
 	if host.OnChanged != nil {
 		host.OnChanged(view)
 	}
@@ -109,15 +113,18 @@ func SetSearchProvider(st *WebSearchState, host WebSearchHost, providerID string
 	st.StatusNotice = ""
 	if host.Store == nil {
 		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		st.bumpRev()
 		return errors.New(st.ActionError)
 	}
 	view, err := host.Store.SetProvider(providerID)
 	if err != nil {
 		st.ActionError = err.Error()
+		st.bumpRev()
 		return err
 	}
 	st.View = view
 	st.Loaded = true
+	st.bumpRev()
 	if host.OnChanged != nil {
 		host.OnChanged(view)
 	}
@@ -135,26 +142,30 @@ func SaveProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Key
 	st.StatusNotice = ""
 	if host.Store == nil {
 		st.ActionError = lbl.SearchStoreUnavailable
+		st.bumpRev()
 		return errors.New(lbl.SearchStoreUnavailable)
 	}
 	raw := strings.TrimSpace(st.DraftKeys[keyID])
 	if raw == "" {
 		st.ActionError = lbl.KeyRequiredError
+		st.bumpRev()
 		return errors.New(lbl.KeyRequiredError)
 	}
 	view, err := host.Store.SetKey(keyID, raw)
 	if err != nil {
 		st.ActionError = err.Error()
+		st.bumpRev()
 		return err
 	}
-	st.DraftKeys[keyID] = ""
-	st.ShowPlain[keyID] = false
-	st.FocusField = ""
+	st.setDraft(keyID, "")
+	st.setShowPlain(keyID, false)
+	st.setFocus("")
 	if st.ExpandedKey == keyID {
-		st.ExpandedKey = ""
+		st.setExpanded("")
 	}
 	st.View = view
 	st.Loaded = true
+	st.bumpRev()
 	if host.OnChanged != nil {
 		host.OnChanged(view)
 	}
@@ -171,21 +182,26 @@ func ClearProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Ke
 	st.StatusNotice = ""
 	if host.Store == nil {
 		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		st.bumpRev()
 		return errors.New(st.ActionError)
 	}
 	view, err := host.Store.SetKey(keyID, "")
 	if err != nil {
 		st.ActionError = err.Error()
+		st.bumpRev()
 		return err
 	}
-	st.DraftKeys[keyID] = ""
-	st.ShowPlain[keyID] = false
-	st.FocusField = ""
+	st.setDraft(keyID, "")
+	st.setShowPlain(keyID, false)
+	st.setFocus("")
 	if st.LastSavedKey == keyID {
+		st.cancelSavedTimer()
 		st.LastSavedKey = ""
+		st.savedKeySig.Set("")
 	}
 	st.View = view
 	st.Loaded = true
+	st.bumpRev()
 	if host.OnChanged != nil {
 		host.OnChanged(view)
 	}
@@ -193,10 +209,12 @@ func ClearProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Ke
 }
 
 // BuildWebSearchOverlays 挂载网页搜索设置页的可选确认浮层。
-func BuildWebSearchOverlays(c *ui.Context, p theme.Palette, st *WebSearchState, host WebSearchHost) {
-	if st == nil || st.ConfirmClearKey == "" {
+func BuildWebSearchOverlays(p theme.Palette, st *WebSearchState, host WebSearchHost) {
+	if st == nil {
 		return
 	}
+	st.ensureSignals()
+	c := ui.Current()
 	locale := ""
 	if c != nil {
 		locale = c.Locale()
@@ -204,32 +222,36 @@ func BuildWebSearchOverlays(c *ui.Context, p theme.Palette, st *WebSearchState, 
 	en := isEnglishLocale(locale)
 	lbl := host.Labels.ResolveForLocale(locale)
 	ic := host.Icons.Resolve()
-	target := st.ConfirmClearKey
-	name := providerDisplayNameLocale(string(target), en)
 
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
-		BackdropKey:  "websearch-clear-backdrop",
-		DialogKey:    "websearch-clear-confirm",
-		Icon:         ic.Trash,
-		IconColor:    p.Danger,
-		Title:        lbl.ClearConfirmTitle(name),
-		Detail:       lbl.ClearConfirmDetail,
-		CancelKey:    "websearch-clear-cancel",
-		CancelLabel:  lbl.Cancel,
-		ConfirmKey:   "websearch-clear-ok",
-		ConfirmLabel: lbl.ClearKeyAction,
-		ConfirmTone:  overlay.DialogToneDanger,
-		OnCancel: func() {
-			st.ConfirmClearKey = ""
-		},
-		OnConfirm: func() {
-			st.ConfirmClearKey = ""
-			_ = ClearProviderKey(st, host, target) // 错误写入 st.ActionError 横幅。
-		},
+	ui.DynamicOn(st.confirmSig.Get, func(target websearch.KeyID) {
+		if target == "" {
+			return
+		}
+		name := providerDisplayNameLocale(string(target), en)
+		overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+			BackdropKey:  "websearch-clear-backdrop",
+			DialogKey:    "websearch-clear-confirm",
+			Icon:         ic.Trash,
+			IconColor:    p.Danger,
+			Title:        lbl.ClearConfirmTitle(name),
+			Detail:       lbl.ClearConfirmDetail,
+			CancelKey:    "websearch-clear-cancel",
+			CancelLabel:  lbl.Cancel,
+			ConfirmKey:   "websearch-clear-ok",
+			ConfirmLabel: lbl.ClearKeyAction,
+			ConfirmTone:  overlay.DialogToneDanger,
+			OnCancel: func() {
+				st.setConfirmClear("")
+			},
+			OnConfirm: func() {
+				st.setConfirmClear("")
+				_ = ClearProviderKey(st, host, target) // 错误写入 st.ActionError 横幅。
+			},
+		})
 	})
 }
 
-func fieldBorder(p theme.Palette, focused, hovered bool) ui.Color {
+func fieldBorder(p theme.Palette, focused, hovered bool) s.Color {
 	if focused {
 		return p.Accent.Alpha(0.55)
 	}

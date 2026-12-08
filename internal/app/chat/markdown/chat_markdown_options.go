@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -29,6 +30,18 @@ const (
 	// KindThinking 表示模型思考过程块（不渲染 ```choices、启用 StripEmoji）。
 	KindThinking
 )
+
+var mdLinkHoverTransition = ui.Transition{
+	Animation: anim.HoverFadeAnimation(),
+	Colors:    true,
+}
+
+func linkHoverTransitionFor(p theme.Palette) *ui.Transition {
+	if p.Animating || p.Reduced {
+		return nil
+	}
+	return &mdLinkHoverTransition
+}
 
 func (a *view) resolveSessionView(sessionID string) *state.SessionView {
 	if sessionID != "" {
@@ -86,34 +99,34 @@ func (a *view) mdBindingFor(opts *markdown.Options) (*state.MdOptionBinding, Opt
 }
 
 // configureMarkdownOptions 为既有单屏/激活窗格调用装配 Markdown 选项，保持 Wave 1 编译与行为零回归。
-func (a *view) configureMarkdownOptions(c *ui.Context, opts *markdown.Options, p theme.Palette, cwd string, msgID int) {
+func (a *view) configureMarkdownOptions(opts *markdown.Options, p theme.Palette, cwd string, msgID int) {
 	b, kind, sessionID, paneID, childMode := a.mdBindingFor(opts)
-	a.bindMarkdownOptions(c, opts, b, p, cwd, sessionID, paneID, childMode, msgID, kind)
+	a.bindMarkdownOptions(opts, b, p, cwd, sessionID, paneID, childMode, msgID, kind)
 }
 
 // optionsForPane 返回绑定到指定 ChatPane 独占槽位的 *markdown.Options，双分屏同帧互不覆写。
-func (a *view) optionsForPane(c *ui.Context, target *state.ChatPane, p theme.Palette, cwd string, msgID int, kind OptionKind) *markdown.Options {
+func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd string, msgID int, kind OptionKind) *markdown.Options {
 	if target == nil {
 		target = a.ActivePane()
 	}
 	if target == nil {
-		return a.optionsForSession(c, p, cwd, a.ActiveSessionID(), msgID, kind)
+		return a.optionsForSession(p, cwd, a.ActiveSessionID(), msgID, kind)
 	}
 	opts, bind := paneSlotForKind(target, kind)
 	opts.Theme = a.themeForKind(p, kind)
 	opts.WrapCode = true
 	opts.ShareSelection = true
-	a.bindMarkdownOptions(c, opts, bind, p, cwd, target.SessionID, target.ID, target.IsChild(), msgID, kind)
+	a.bindMarkdownOptions(opts, bind, p, cwd, target.SessionID, target.ID, target.IsChild(), msgID, kind)
 	return opts
 }
 
 // configureMarkdownOptionsForPane 将指定 ChatPane 的会话与窗格上下文绑定到给定 opts。
-func (a *view) configureMarkdownOptionsForPane(c *ui.Context, target *state.ChatPane, opts *markdown.Options, p theme.Palette, cwd string, msgID int, kind OptionKind) {
+func (a *view) configureMarkdownOptionsForPane(target *state.ChatPane, opts *markdown.Options, p theme.Palette, cwd string, msgID int, kind OptionKind) {
 	if target == nil {
 		target = a.ActivePane()
 	}
 	if opts == nil {
-		a.optionsForPane(c, target, p, cwd, msgID, kind)
+		a.optionsForPane(target, p, cwd, msgID, kind)
 		return
 	}
 	sessionID, paneID, childMode := a.ActiveSessionID(), "", false
@@ -128,79 +141,81 @@ func (a *view) configureMarkdownOptionsForPane(c *ui.Context, target *state.Chat
 	if bind == nil {
 		bind = &state.MdOptionBinding{}
 	}
-	a.bindMarkdownOptions(c, opts, bind, p, cwd, sessionID, paneID, childMode, msgID, kind)
+	a.bindMarkdownOptions(opts, bind, p, cwd, sessionID, paneID, childMode, msgID, kind)
 }
 
 // optionsForSession 按显式 (cwd, sessionID, msgID, kind) 分配完全独立的 *markdown.Options 与回调绑定，
 // 保证同帧交替渲染多会话时各回调目标 100% 隔离、永不串位。
-func (a *view) optionsForSession(c *ui.Context, p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) *markdown.Options {
+func (a *view) optionsForSession(p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) *markdown.Options {
 	opts := &markdown.Options{
 		Theme:          a.themeForKind(p, kind),
 		WrapCode:       true,
 		ShareSelection: true,
 	}
-	a.bindMarkdownOptions(c, opts, &state.MdOptionBinding{}, p, cwd, sessionID, "", false, msgID, kind)
+	a.bindMarkdownOptions(opts, &state.MdOptionBinding{}, p, cwd, sessionID, "", false, msgID, kind)
 	return opts
 }
 
 // configureMarkdownOptionsForSession 使用独立绑定上下文把显式 (cwd, sessionID, msgID, kind) 装配到指定 opts。
-func (a *view) configureMarkdownOptionsForSession(c *ui.Context, opts *markdown.Options, p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) {
+func (a *view) configureMarkdownOptionsForSession(opts *markdown.Options, p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) {
 	if opts == nil {
 		return
 	}
-	a.bindMarkdownOptions(c, opts, &state.MdOptionBinding{}, p, cwd, sessionID, "", false, msgID, kind)
+	a.bindMarkdownOptions(opts, &state.MdOptionBinding{}, p, cwd, sessionID, "", false, msgID, kind)
 }
 
-func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *state.MdOptionBinding, p theme.Palette, cwd, sessionID, paneID string, childMode bool, msgID int, kind OptionKind) {
+func (a *view) bindMarkdownOptions(opts *markdown.Options, b *state.MdOptionBinding, p theme.Palette, cwd, sessionID, paneID string, childMode bool, msgID int, kind OptionKind) {
+	c := ui.Current()
 	b.P = p
 	b.Cwd = cwd
 	b.SessionID = sessionID
 	b.PaneID = paneID
 	b.ChildMode = childMode
 	b.MsgID = msgID
+	b.Ctx = c
 	if c != nil {
 		b.Msgs = locales.In(c.Locale())
-		b.Svc = c.Services()
 	} else {
 		b.Msgs = locales.In("")
-		b.Svc = ui.Services{}
 	}
 	b.Opts = opts
 
 	opts.StripEmoji = kind == KindReply || kind == KindThinking
-	opts.LinkIconRevision = filelink.MarkdownWorkspaceIndexes.Revision.Load()
-	opts.ResolveRevision = filelink.WorkspaceResolveRevisionFor(a.App, sessionID)
-	if sessionID != "" {
-		opts.ResolveScope = cwd + "\x00" + sessionID
-	} else {
-		opts.ResolveScope = cwd
-	}
+	opts.LinkTransition = linkHoverTransitionFor(p)
 	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
 
 	if !b.Bound {
 		b.Bound = true
 		a.bindRichMarkdownOptions(opts, b, kind, true)
-		hoverAnim := anim.HoverFadeAnimation()
-		opts.FileActionBar = func(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
-			return filelink.MarkdownFileActionBar(c, link, actions, start, lineH, b.P, a.ReduceMotion(c))
+		opts.LinkIconRevision = func() uint64 {
+			return filelink.MarkdownWorkspaceIndexes.RevisionFor(b.Ctx)
 		}
-		opts.AnimateColor = func(el ui.Element, key any, target ui.Color) ui.Color {
-			return b.P.AnimateColor(el, key, target, hoverAnim)
+		opts.ResolveRevision = func() uint64 {
+			return filelink.WorkspaceResolveRevisionForCtx(a.App, b.SessionID, b.Ctx)
+		}
+		opts.ResolveScope = func() string {
+			if b.SessionID != "" {
+				return b.Cwd + "\x00" + b.SessionID
+			}
+			return b.Cwd
+		}
+		opts.FileActionBar = func(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
+			return filelink.MarkdownFileActionBar(link, actions, start, lineH, b.P, a.ReduceMotion())
 		}
 		isReplyBody := kind == KindReply
-		opts.CodeBlock = func(c *ui.Context, cb *markdown.CodeBlockView) {
+		opts.CodeBlock = func(cb *markdown.CodeBlockView) {
 			// 仅顶层助手主正文允许渲染 ```choices 交互选择卡，气泡、思考过程块与子会话窗格按普通代码块展示。
 			blockMsgID := 0
 			if isReplyBody && !b.ChildMode {
 				blockMsgID = b.MsgID
 			}
-			a.buildCodeBlock(c, cb, b.P, blockMsgID, b.SessionID, b.PaneID)
+			a.buildCodeBlock(cb, b.P, blockMsgID, b.SessionID, b.PaneID)
 		}
 		opts.CodeLink = func(code string) (string, bool) {
 			if !markdown.IsPlausibleFileCode(code) {
 				return "", false
 			}
-			if ref := filelink.ResolveWorkspaceFileRefFor(a.App, b.Cwd, b.SessionID, code, b.Svc); ref.Ok {
+			if ref := filelink.ResolveWorkspaceFileRefFor(a.App, b.Cwd, b.SessionID, code, b.Ctx); ref.Ok {
 				return filelink.EncodeWorkspaceFileQuery(code), true
 			}
 			// 工作区外本机绝对路径（含 ~/）按绑定会话的 (cwd, sessionID, touched) 维度走多槽缓存，避免跨分屏互相驱逐。
@@ -228,11 +243,11 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 		}
 		opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
 			var ic *ui.SVG
-			var col ui.Color
+			var col s.Color
 			if _, _, cands, ok := filelink.DecodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
 				ic, col = filelink.FileKindSVGAndColor(filepath.Ext(cands[0]), b.P)
 			} else {
-				ref := filelink.ResolveWorkspaceFileRefFor(a.App, b.Cwd, b.SessionID, dest, b.Svc)
+				ref := filelink.ResolveWorkspaceFileRefFor(a.App, b.Cwd, b.SessionID, dest, b.Ctx)
 				if !ref.Ok {
 					return markdown.InlineObject{}, false
 				}
@@ -256,8 +271,8 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 				},
 			}, true
 		}
-		opts.FileLink = func(c *ui.Context, dest, label string) (markdown.FileLink, bool) {
-			ref := filelink.ResolveWorkspaceFileRefFor(a.App, b.Cwd, b.SessionID, dest, b.Svc)
+		opts.FileLink = func(dest, label string) (markdown.FileLink, bool) {
+			ref := filelink.ResolveWorkspaceFileRefFor(a.App, b.Cwd, b.SessionID, dest, b.Ctx)
 			if !ref.Ok {
 				return markdown.FileLink{}, false
 			}
@@ -267,7 +282,7 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 			if a.IsPopoutPaneID(b.PaneID) {
 				popoutPaneID = b.PaneID
 			} else {
-				popoutPaneID = state.WindowPopoutPaneID(c)
+				popoutPaneID = a.WindowPopoutPaneID()
 			}
 			fromPopout := popoutPaneID != ""
 			if len(ref.Choices) > 1 {
@@ -276,12 +291,12 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 					choice := choice
 					file.Choices = append(file.Choices, markdown.FileLinkChoice{
 						Label:   markdownChoiceLabel(ref, choice),
-						OnClick: func() { a.openMarkdownFileFor(c, ref.WithChoice(choice), fromPopout) },
+						OnClick: func() { a.openMarkdownFileFor(ref.WithChoice(choice), fromPopout) },
 					})
 				}
 				return file, true
 			}
-			file.OnClick = func() { a.openMarkdownFileFor(c, ref, fromPopout) }
+			file.OnClick = func() { a.openMarkdownFileFor(ref, fromPopout) }
 			if filelink.IsAppBundlePath(ref.AbsPath) {
 				file.Actions = []markdown.FileLinkAction{
 					{Label: b.Msgs.SettingsRevealInFinder(), Icon: icons.CornerUpRight, OnClick: func() { mygo.Shell.ShowItemInFolder(ref.AbsPath) }},
@@ -294,33 +309,35 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 			}
 			return file, true
 		}
-		opts.Preview = func(c *ui.Context, dest string) func(tip ui.Element) {
-			return filelink.BuildFileRefPreviewTooltipFor(a.App, c, b.P, dest, b.Cwd, b.SessionID)
+		opts.Preview = func(dest string) func(tip ui.Element) {
+			return filelink.BuildFileRefPreviewTooltipFor(a.App, b.P, dest, b.Cwd, b.SessionID)
 		}
 		b.OpenImageFn = func(info markdown.ImageInfo) {
 			title := info.Alt
 			if title == "" {
 				title = info.Title
 			}
-			a.host.OpenMarkdownImageLightbox(b.SessionID, b.PaneID, b.Cwd, b.MsgID, info.URL, title)
+			if a.host.OpenMarkdownImageLightbox != nil {
+				a.host.OpenMarkdownImageLightbox(b.SessionID, b.PaneID, b.Cwd, b.MsgID, info.URL, title)
+			}
 		}
-		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+		opts.Block = func(d *parser.Document, i int) bool {
 			switch d.Block(i).Kind {
 			case parser.Table:
-				a.buildMarkdownTable(c, d, i, b.P, b.MsgID, b.Cwd, b.SessionID, b.PaneID, b.Opts.ImageRevision())
+				a.buildMarkdownTable(d, i, b.Opts, b.P, b.MsgID, b.Cwd, b.SessionID, b.PaneID, b.Opts.ImageRevision())
 				return true
 			case parser.HTMLBlock:
-				if a.buildMarkdownDetails(c, d, i, b.Opts, b.P, b.MsgID, b.SessionID, b.PaneID) {
+				if a.buildMarkdownDetails(d, i, b.Opts, b.P, b.MsgID, b.SessionID, b.PaneID) {
 					return true
 				}
-				return a.buildMarkdownHTMLContainer(c, d, i, b.Opts)
+				return a.buildMarkdownHTMLContainer(d, i, b.Opts)
 			default:
 				return false
 			}
 		}
 	}
 
-	a.bindMarkdownLinkHandlers(c, opts, cwd, sessionID, b.PaneID, b.Msgs, b.Svc)
+	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, b.PaneID, b.Msgs, b.Ctx)
 
 	opts.SetAllowRemoteImages(false)
 	opts.ImageScope = "local"

@@ -217,6 +217,7 @@ func (m *Manager) Close() {
 	if m.lifeCancel != nil {
 		m.lifeCancel()
 	}
+	m.uiNotif.Clear()
 	var removed []*surfaceInstance
 	m.mutate(func(next *managerState) bool {
 		removed = removed[:0]

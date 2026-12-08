@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
 	deskmedia "plume/internal/app/desktop/media"
@@ -132,7 +134,7 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 	if !ok || raw != "dup.go" || line != 12 || len(cands) != 2 {
 		t.Fatalf("候选链接编解码不符：ok=%v raw=%q line=%d cands=%v", ok, raw, line, cands)
 	}
-	chatfilelink.HandleMarkdownLinkClick(&h.app.App, &h.app.chat.filelink, nil, dest, repo)
+	chatfilelink.HandleMarkdownLinkClick(&h.app.App, &h.app.chat.filelink, dest, repo)
 	if h.app.Overlays.FileCandidatesMenu == nil || len(h.app.Overlays.FileCandidatesMenu.Candidates) != 2 {
 		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.Overlays.FileCandidatesMenu)
 	}
@@ -187,10 +189,11 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 		t.Fatal("焦点不在输入框时切换到已有会话不得抢占输入框焦点")
 	}
 
-	// 焦点本来在输入框内时切会话，保留焦点在输入框。
+	// 焦点本来在输入框内时切会话，保留焦点在输入框（MyGo 1.0 Retained Mode 下 Notify 可能同步消费 PendingFocus 并通过 AutoFocus/Focus 在下一帧落焦）。
 	h.app.Overlays.ComposerFocusedLast = true
 	h.app.sessions.OpenSession(s2.ID)
-	if !h.app.Composer.PendingFocus {
+	h.tester.Frame()
+	if !h.app.Composer.PendingFocus && !(h.app.Composer.InputHandle.Valid() && h.app.Composer.InputHandle.Focused()) {
 		t.Fatal("原焦点已在输入框内时切会话应保留聚焦")
 	}
 
@@ -222,7 +225,7 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 	if chipRect.W <= 0 || chipRect.H <= 0 {
 		t.Fatalf("正文内联文件芯片未记录有效绘制矩形：%+v", chipRect)
 	}
-	h.tester.ClickAt(chipRect.X+chipRect.W/2, chipRect.Y+chipRect.H/2)
+	h.tester.ClickAt(ui.Point{X: chipRect.X + chipRect.W/2, Y: chipRect.Y + chipRect.H/2})
 	h.applyUntil("点击文件附件芯片打开预览", func() bool {
 		tab := h.app.ActivePanelTab()
 		return h.app.Panels.PanelOpen && tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == filepath.Clean(txtPath)

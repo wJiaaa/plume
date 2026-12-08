@@ -19,6 +19,21 @@ import (
 	domain "plume/internal/plugin/builtin/ops/image"
 )
 
+func cloneProviderConfigs(src []llm.ProviderConfig) []llm.ProviderConfig {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]llm.ProviderConfig, len(src))
+	for i, prov := range src {
+		cp := prov
+		if len(prov.Models) > 0 {
+			cp.Models = append([]llm.ProviderModel(nil), prov.Models...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
 func (p *Plugin) resolveModelEndpoint(ctx context.Context, requested string) (domain.ModelEndpoint, error) {
 	if p.app == nil {
 		return domain.ModelEndpoint{}, errors.New("app unavailable")
@@ -97,12 +112,12 @@ func (p *Plugin) openLightboxForRecord(rec domain.Record) {
 	}}, 0)
 }
 
-func (p *Plugin) copyRecordImage(c *ui.Context, m locales.Messages, rec domain.Record) {
+func (p *Plugin) copyRecordImage(m locales.Messages, rec domain.Record) {
 	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
 		return
 	}
-	if p.shellHost.CopyImageToClipboard != nil && c != nil {
-		if err := p.shellHost.CopyImageToClipboard(c.Services(), rec.MediaPath); err != nil {
+	if p.shellHost.CopyImageToClipboard != nil {
+		if err := p.shellHost.CopyImageToClipboard(rec.MediaPath); err != nil {
 			p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			return
 		}
@@ -254,13 +269,10 @@ func (p *Plugin) openInGallery(rec domain.Record) {
 	if p.app == nil {
 		return
 	}
-	media := filepath.Base(strings.TrimSpace(rec.MediaPath))
-	if media == "." {
-		media = ""
-	}
-	p.openMedia = media
+	p.setOpenMedia(rec.MediaPath)
 	p.detailMotion.settleOpen()
-	p.editDraft = ""
+	p.setClosingDetail(false)
+	p.setEditDraft("")
 	p.clearDetailTransient()
 	p.app.AgentRuntime.LeaveExtensions()
 	p.app.Overlays.ActivePluginRailPage = galleryRailPageID
@@ -269,22 +281,7 @@ func (p *Plugin) openInGallery(rec domain.Record) {
 
 // openGalleryLightbox 打开画廊详情页大图灯箱，标注完成后把合成 PNG 直接交回画廊改图条暂存。
 func (p *Plugin) openGalleryLightbox(entry domain.GalleryEntry) {
-	if p.app == nil || strings.TrimSpace(entry.Record.MediaPath) == "" {
-		return
-	}
-	title := ""
-	if entry.IsDrawn() {
-		title = strings.TrimSpace(entry.Record.Prompt)
-	}
-	if title == "" {
-		title = filepath.Base(entry.Record.MediaPath)
-	}
-	p.app.OpenImageLightbox([]state.LightboxImage{{
-		Title:      title,
-		Path:       entry.Record.MediaPath,
-		FromBubble: true,
-		OnAttach:   p.setMarkedImage,
-	}}, 0)
+	p.openGalleryLightboxFrom(entry, ui.Rect{}, 0)
 }
 
 // galleryFullMediaPath 返回 session-media 下托管图片的完整本地路径。
@@ -310,38 +307,6 @@ func (p *Plugin) openGalleryAnnotate(entry domain.GalleryEntry) {
 		return
 	}
 	p.openGalleryLightbox(entry)
-}
-
-func (p *Plugin) setMarkedImage(rawPNG []byte) {
-	if len(rawPNG) == 0 {
-		return
-	}
-	cp := append([]byte(nil), rawPNG...)
-	p.markedPNG = cp
-	bmp, err := ui.DecodeBitmapScaled(cp, 128)
-	if err != nil {
-		bmp, _ = ui.DecodeBitmap(cp)
-	}
-	p.markedBmp = bmp
-	p.requestRepaint()
-}
-
-func (p *Plugin) clearMarkedImage() {
-	p.markedPNG = nil
-	p.markedBmp = nil
-}
-
-func (p *Plugin) clearDetailTransient() {
-	p.clearMarkedImage()
-	p.copiedPromptUntil = time.Time{}
-}
-
-func (p *Plugin) openGalleryMedia(mediaPath string) {
-	p.openGalleryMediaSettled(mediaPath)
-}
-
-func (p *Plugin) closeGalleryDetail() {
-	p.closeGalleryDetailNow()
 }
 
 // ListStartPaneImages 返回当前会话产生的 AI 生图产物摘要（按最近优先），供开始页「产物」分区展示。

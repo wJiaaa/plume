@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -38,7 +39,7 @@ func (jobsProvider) Attention(ctx ProviderContext) string {
 	return ctx.labels().JobsAttention(monitors)
 }
 
-func (jobsProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+func (jobsProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	running := activeJobs(ctx.Jobs)
 	snap := environment.SectionSnapshot{
@@ -55,8 +56,8 @@ func (jobsProvider) Build(c *ui.Context, p theme.Palette, ctx ProviderContext) e
 		return snap
 	}
 	snap.HasContent = true
-	snap.Render = func(c *ui.Context, p theme.Palette) {
-		renderJobsSection(c, p, ctx, running)
+	snap.Render = func(p theme.Palette) {
+		renderJobsSection(p, ctx, running)
 	}
 	return snap
 }
@@ -89,15 +90,15 @@ func firstJobEndpoint(job bgjobs.JobSnapshot, epMap map[string][]bgjobs.ServiceE
 	return bgjobs.ServiceEndpoint{}, false
 }
 
-func renderJobsSection(c *ui.Context, p theme.Palette, ctx ProviderContext, running []bgjobs.JobSnapshot) {
+func renderJobsSection(p theme.Palette, ctx ProviderContext, running []bgjobs.JobSnapshot) {
 	lbl := ctx.labels()
 	ic := ctx.icons()
 	ringCol := environment.CardSurfaceColor(p)
 
-	ui.Column(c.Key("env-jobs-list")).FillWidth().Gap(theme.Space2).Children(func() {
+	ui.Column().Key("env-jobs-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 		if errMsg := strings.TrimSpace(ctx.JobsError); errMsg != "" {
-			ui.Box(c.Key("env-jobs-err")).FillWidth().Padding(theme.Space4, theme.Space10).Children(func() {
-				ui.Text(c, errMsg).FontSize(theme.FontCaption).TextColor(p.Danger)
+			ui.Box().Key("env-jobs-err").Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space10)).Children(func() {
+				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
 			})
 		}
 		for _, raw := range running {
@@ -133,7 +134,7 @@ func renderJobsSection(c *ui.Context, p theme.Palette, ctx ProviderContext, runn
 				onStop = func() { ctx.OnStopJob(sid, jid) }
 			}
 			busy := job.Status == bgjobs.StatusStopping || (ctx.Runtime != nil && ctx.Runtime.BusyJobID == job.ID)
-			table.EnvironmentRow(c, p, table.EnvironmentRowSpec{
+			table.EnvironmentRow(p, table.EnvironmentRowSpec{
 				Key:            "env-job-" + job.ID,
 				Icon:           rowIcon,
 				Title:          title,

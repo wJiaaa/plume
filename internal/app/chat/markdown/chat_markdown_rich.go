@@ -9,11 +9,13 @@ import (
 	"sync"
 	"sync/atomic"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/markdown/diagram"
@@ -53,26 +55,22 @@ func (c *inlineMathCache) put(key string, svg *ui.SVG) {
 	entry.tick.Store(c.clock.Add(1))
 	if _, loaded := c.items.LoadOrStore(key, entry); !loaded {
 		if c.count.Add(1) > inlineMathCacheCap {
-			c.evictOldest()
+			cutoff := c.clock.Load() - inlineMathCacheCap/2
+			c.items.Range(func(k, v any) bool {
+				if v.(*inlineMathSVGEntry).tick.Load() <= cutoff {
+					if _, removed := c.items.LoadAndDelete(k); removed {
+						c.count.Add(-1)
+					}
+				}
+				return true
+			})
 		}
 		return
 	}
 	c.items.Store(key, entry)
 }
 
-func (c *inlineMathCache) evictOldest() {
-	cutoff := c.clock.Load() - inlineMathCacheCap/2
-	c.items.Range(func(k, v any) bool {
-		if v.(*inlineMathSVGEntry).tick.Load() <= cutoff {
-			if _, loaded := c.items.LoadAndDelete(k); loaded {
-				c.count.Add(-1)
-			}
-		}
-		return true
-	})
-}
-
-func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col ui.Color) *ui.SVG {
+func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col s.Color) *ui.SVG {
 	if rawSVG == "" || !strings.Contains(rawSVG, "currentColor") {
 		return fallback
 	}
@@ -80,8 +78,7 @@ func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, co
 	if cached, ok := coloredInlineMathCache.get(key); ok {
 		return cached
 	}
-	coloredRaw := strings.ReplaceAll(rawSVG, "currentColor", cssRGBA(col))
-	parsed, err := ui.ParseSVG([]byte(coloredRaw))
+	parsed, err := ui.ParseSVG([]byte(strings.ReplaceAll(rawSVG, "currentColor", cssRGBA(col))))
 	if err != nil || parsed == nil {
 		return fallback
 	}
@@ -97,8 +94,7 @@ func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOption
 		if err != nil || res.SVG == nil {
 			return markdown.InlineObject{}, false
 		}
-		rawSVG := res.RawSVG
-		fallbackSVG := res.SVG
+		rawSVG, fallbackSVG := res.RawSVG, res.SVG
 		_ = coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(b.P, kind))
 		return markdown.InlineObject{
 			Width:  res.Width,
@@ -113,25 +109,45 @@ func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOption
 			},
 		}, true
 	}
-	opts.Math = func(c *ui.Context, tex string) {
-		a.buildDisplayMathBlock(c, tex, b.P, kind)
-	}
+	opts.Math = func(tex string) { a.buildDisplayMathBlock(tex, b.P, kind) }
 	if opts.Code == nil {
-		opts.Code = map[string]func(c *ui.Context, cb *markdown.CodeBlockView){}
+		opts.Code = map[string]func(cb *markdown.CodeBlockView){}
 	}
-	opts.Code["mermaid"] = func(c *ui.Context, cb *markdown.CodeBlockView) {
-		a.buildMermaidBlock(c, cb, b.P, b.MsgID, b.SessionID, b.PaneID)
+	opts.Code["mermaid"] = func(cb *markdown.CodeBlockView) {
+		a.buildMermaidBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
 	}
 	if allowNativeUI {
-		opts.Code["ui"] = func(c *ui.Context, cb *markdown.CodeBlockView) {
-			a.buildNativeUIBlock(c, cb, b, kind)
-		}
+		opts.Code["ui"] = func(cb *markdown.CodeBlockView) { a.buildNativeUIBlock(cb, b, kind) }
 	} else {
 		delete(opts.Code, "ui")
 	}
 }
 
-func (a *view) buildDisplayMathBlock(c *ui.Context, tex string, p theme.Palette, kind OptionKind) {
+func buildCenteredHScroll(key string, reduced bool, marginV, padV, padH float32, child func()) {
+	sc := ui.ScrollView()
+	if key != "" {
+		sc.Key(key)
+	}
+	attrs := []s.Attr{s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Padding(padV, padH)}
+	if marginV > 0 {
+		attrs = append(attrs, s.Margin(marginV, 0))
+	}
+	sc.Style(attrs...)
+	overX := anim.AttachNativeHorizontalPhysics(sc, nil, anim.NativeScrollHorizontalOptions{Reduced: reduced})
+	sc.Children(func() {
+		ui.Row().Style(
+			s.MinWidth(s.Percent(100)), s.Justify(s.Center), s.Align(s.Center),
+			ui.LivePose(func() s.Transform {
+				if ox := overX.Get(); ox != 0 {
+					return s.Transform{X: -ox}
+				}
+				return s.Transform{}
+			}),
+		).Children(child)
+	})
+}
+
+func (a *view) buildDisplayMathBlock(tex string, p theme.Palette, kind OptionKind) {
 	fontSize := a.Prefs.FontSizeValue()
 	if fontSize <= 0 {
 		fontSize = theme.FontTitle
@@ -139,13 +155,8 @@ func (a *view) buildDisplayMathBlock(c *ui.Context, tex string, p theme.Palette,
 	res, err := diagram.RenderMath(tex, true, fontSize*1.08)
 	if err != nil || res.SVG == nil {
 		// 解析或 trust:false 失败时安静退回等宽源码文本，宽公式允许横向滚动。
-		sc := ui.ScrollHorizontal(c).FillWidth().Padding(theme.Space6, theme.Space8)
-		overX := anim.AttachNativeHorizontalPhysics(c, sc, nil, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
-		sc.Children(func() {
-			el := ui.Text(c, tex).Font("monospace").FontSize(theme.FontSmall).TextColor(p.InkMuted).NoWrap().Margin(0, ui.Auto).Selectable()
-			if overX != 0 {
-				el.Translate(-overX, 0)
-			}
+		buildCenteredHScroll("", p.Reduced, 0, theme.Space6, theme.Space8, func() {
+			ui.Text(tex).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted), s.NoWrap(true)).Selectable()
 		})
 		return
 	}
@@ -153,161 +164,164 @@ func (a *view) buildDisplayMathBlock(c *ui.Context, tex string, p theme.Palette,
 	if kind == KindThinking {
 		col = p.InkFaint
 	}
-	sc := ui.ScrollHorizontal(c).FillWidth().Margin(theme.Space6, 0).Padding(theme.Space6, theme.Space4)
-	overX := anim.AttachNativeHorizontalPhysics(c, sc, nil, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
-	sc.Children(func() {
-		row := ui.Row(c).MinWidthPercent(100).Justify(ui.Center).AlignItems(ui.Center)
-		if overX != 0 {
-			row.Translate(-overX, 0)
-		}
-		row.Children(func() {
-			// 必须走 ui.Image（drawSVG 管线）配合 TextColor 传递 currentColor，避免 drawIcon 对含 <text> SVG 死锁。
-			ui.Image(c, res.SVG).Size(res.Width, res.Height).Fit(ui.Contain).TextColor(col).Shrink(0)
-		})
+	buildCenteredHScroll("", p.Reduced, theme.Space6, theme.Space6, theme.Space4, func() {
+		// 必须走 ui.Image（drawSVG 管线）配合 TextColor 传递 currentColor，避免 drawIcon 对含 <text> SVG 死锁。
+		ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.TextColor(col), s.NoShrink(true))
 	})
 }
 
-func (a *view) buildMermaidBlock(c *ui.Context, cb *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
-	if cb.Open && markdown.StreamingActive(c) {
-		// 流式未闭合时保持普通代码块，杜绝残缺语法渲染抖动。
-		a.buildCodeBlock(c, cb, p, msgID, sessionID, paneID)
-		return
-	}
-	if a.tryBuildPluginCodeBlock(c, cb, p, msgID, sessionID, paneID) {
-		return
-	}
-	res, err := diagram.RenderMermaid(cb.Code(), p)
-	if err != nil || res.SVG == nil {
-		a.buildCodeBlock(c, cb, p, msgID, sessionID, paneID)
-		return
-	}
-	boxKey := fmt.Sprintf("mermaid-%s-%d-%d", paneID, msgID, cb.Index)
-	wrap := ui.Column(c.Key(boxKey)).FillWidth().Margin(theme.Space6, 0).
-		Radius(p.RCard).Background(p.Card.Alpha(theme.Lerp(0.35, 0.28, p.DarkMix))).
-		Border(1, p.LineSoft).Clip()
-	wrap.Children(func() {
-		sc := ui.ScrollHorizontal(c.Key(boxKey+"-sc")).FillWidth().Padding(theme.Space12, theme.Space12)
-		overX := anim.AttachNativeHorizontalPhysics(c, sc, nil, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
-		sc.Children(func() {
-			row := ui.Row(c).MinWidthPercent(100).Justify(ui.Center).AlignItems(ui.Center)
-			if overX != 0 {
-				row.Translate(-overX, 0)
-			}
-			row.Children(func() {
-				ui.Image(c, res.SVG).Size(res.Width, res.Height).Fit(ui.Contain).Shrink(0)
+func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
+	srcLine := cb.SourceLine()
+	ui.Dynamic(func() {
+		open := cb.Open()
+		code := cb.Code()
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		if open {
+			// 流式未闭合时保持普通代码块，杜绝残缺语法渲染抖动。
+			a.renderPlainCodeBlock(cb, p, msgID, sessionID, paneID)
+			return
+		}
+		if a.renderPluginCodeBlock(cb, p, msgID, sessionID, paneID, strings.TrimSuffix(code, "\n")) {
+			return
+		}
+		res, err := diagram.RenderMermaid(code, p)
+		if err != nil || res.SVG == nil {
+			a.renderPlainCodeBlock(cb, p, msgID, sessionID, paneID)
+			return
+		}
+		boxKey := fmt.Sprintf("mermaid-%s-%d-%d", paneID, msgID, srcLine)
+		ui.Column().Key(boxKey).Style(
+			s.Width(s.Fill), s.Margin(theme.Space6, 0), s.Radius(p.RCard),
+			s.Background(p.Card.Alpha(theme.Lerp(0.35, 0.28, p.DarkMix))),
+			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		).Children(func() {
+			buildCenteredHScroll(boxKey+"-sc", p.Reduced, 0, theme.Space12, theme.Space12, func() {
+				ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true))
 			})
 		})
 	})
 }
 
-func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *state.MdOptionBinding, kind OptionKind) {
-	// 插件热停用或思考过程块：立即整块退回源码展示。
-	if !a.IsNativeUIPluginEnabled() || kind == KindThinking {
-		a.buildCodeBlock(c, cb, b.P, b.MsgID, b.SessionID, b.PaneID)
-		return
-	}
-	view := a.resolveSessionView(b.SessionID)
-	resolvedSID := strings.TrimSpace(b.SessionID)
-	if view != nil && view.Id != "" {
-		resolvedSID = view.Id
-	}
-	ownerMsg := findOwnerMessage(view, b.MsgID)
-	isSubsession := b.ChildMode
-	if !isSubsession && resolvedSID != "" {
-		if sum, ok := a.FindSession(resolvedSID); ok && (sum.IsSubsession() || sum.IsChild()) {
-			isSubsession = true
-		}
-	}
+func (a *view) buildNativeUIBlock(cb *markdown.CodeBlockView, b *state.MdOptionBinding, kind OptionKind) {
+	srcLine := cb.SourceLine()
+	c := ui.Current()
+	ui.Dynamic(func() {
+		open := cb.Open()
+		code := cb.Code()
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		_ = a.Signals.Watch(kit.DomainChat)
 
-	streaming := markdown.StreamingActive(c)
-	msgs := locales.In(c.Locale())
-	labels := nativeUILabelsFor(msgs)
-	renderKey := fmt.Sprintf("nui-%s-%d-%d", b.PaneID, b.MsgID, cb.Index)
-	if view != nil {
-		renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", b.PaneID, view.UiKey(), b.MsgID, cb.Index)
-	}
-
-	// 流式尚未闭合围栏：展示平滑占位动画指示，闭合后自动展开。
-	if streaming && cb.Open {
-		if kind == KindReply && !isSubsession {
-			nativeui.RenderStreamingPlaceholder(c, b.P, renderKey, labels, a.ReduceMotion(c))
+		// 插件热停用或思考过程块：立即整块退回源码展示。
+		if !a.IsNativeUIPluginEnabled() || kind == KindThinking {
+			a.renderPlainCodeBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
 			return
 		}
-		a.buildCodeBlock(c, cb, b.P, b.MsgID, b.SessionID, b.PaneID)
-		return
-	}
+		sv := a.resolveSessionView(b.SessionID)
+		resolvedSID := strings.TrimSpace(b.SessionID)
+		if sv != nil && sv.Id != "" {
+			resolvedSID = sv.Id
+		}
+		ownerMsg := findOwnerMessage(sv, b.MsgID)
+		isSubsession := b.ChildMode
+		if !isSubsession && resolvedSID != "" {
+			if sum, ok := a.FindSession(resolvedSID); ok && (sum.IsSubsession() || sum.IsChild()) {
+				isSubsession = true
+			}
+		}
 
-	// 异步加载该会话已持久化的原生界面块状态（最多 200 块）。
-	a.ensureSessionNativeUIStatesLoaded(view, resolvedSID)
+		streaming := open || (ownerMsg != nil && !ownerMsg.Done)
+		locale := ""
+		if cur := activeUICtx(c); cur != nil {
+			locale = cur.Locale()
+		}
+		labels := nativeUILabelsFor(locales.In(locale))
+		renderKey := fmt.Sprintf("nui-%s-%d-%d", b.PaneID, b.MsgID, srcLine)
+		if sv != nil {
+			renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", b.PaneID, sv.UiKey(), b.MsgID, srcLine)
+		}
 
-	msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", b.MsgID, cb.Index)
-	persistKey := msgPersistKey
-	if ownerMsg != nil && ownerMsg.Seq >= 0 {
-		persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, cb.Index)
-		if view != nil && view.NativeUI.Live != nil && b.MsgID > 0 {
-			if prev, ok := view.NativeUI.Live[msgPersistKey]; ok {
-				if _, exists := view.NativeUI.Live[persistKey]; !exists {
-					view.NativeUI.Live[persistKey] = prev
+		// 流式尚未闭合围栏：展示平滑占位动画指示，闭合后自动展开。
+		if open {
+			if kind == KindReply && !isSubsession {
+				nativeui.RenderStreamingPlaceholder(b.P, renderKey, labels, a.ReduceMotion())
+				return
+			}
+			a.renderPlainCodeBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
+			return
+		}
+
+		// 异步加载该会话已持久化的原生界面块状态（最多 200 块）。
+		a.ensureSessionNativeUIStatesLoaded(sv, resolvedSID)
+
+		msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", b.MsgID, srcLine)
+		persistKey := msgPersistKey
+		if ownerMsg != nil && ownerMsg.Seq >= 0 {
+			persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
+			if sv != nil && sv.NativeUI.Live != nil && b.MsgID > 0 {
+				if prev, ok := sv.NativeUI.Live[msgPersistKey]; ok {
+					if _, exists := sv.NativeUI.Live[persistKey]; !exists {
+						sv.NativeUI.Live[persistKey] = prev
+					}
+					delete(sv.NativeUI.Live, msgPersistKey)
 				}
-				delete(view.NativeUI.Live, msgPersistKey)
 			}
 		}
-	}
-	diagKey := persistKey
-	if b.MsgID > 0 {
-		diagKey = msgPersistKey
-	}
-	blockState := resolveBlockState(view, persistKey)
-	paneKey := strings.TrimSpace(b.PaneID)
-	if paneKey == "" {
-		if rp := a.Overlays.RenderPane; rp != nil && rp.IsPopout() {
-			paneKey = "popout:" + rp.SessionID
-		} else if wp := state.WindowPopoutPane(c); wp != nil {
-			paneKey = wp.ID
+		diagKey := persistKey
+		if b.MsgID > 0 {
+			diagKey = msgPersistKey
 		}
-	}
-	if paneKey == "" {
-		paneKey = "primary"
-	}
+		blockState := resolveBlockState(sv, persistKey)
+		paneKey := a.resolveNativeUIPaneKey(b.PaneID)
 
-	// 仅顶层助手完整回复允许交互；用户气泡、子会话、流式未完与中断/失败后一律禁用。
-	interactive := kind == KindReply && !isSubsession && !streaming &&
-		ownerMsg != nil && !ownerMsg.Mine && ownerMsg.Done && !ownerMsg.Stopped && ownerMsg.Failed == ""
+		// 仅顶层助手完整回复允许交互；用户气泡、子会话、流式未完与中断/失败后一律禁用。
+		interactive := kind == KindReply && !isSubsession && !streaming &&
+			ownerMsg != nil && !ownerMsg.Mine && ownerMsg.Done && !ownerMsg.Stopped && ownerMsg.Failed == ""
 
-	opts := nativeui.RenderOptions{
-		Key:           renderKey,
-		PaneKey:       paneKey,
-		Interactive:   interactive,
-		ReducedMotion: a.ReduceMotion(c),
-		Labels:        labels,
-		OnStateChange: func(raw json.RawMessage) {
-			if view != nil {
-				if view.NativeUI.Raw == nil {
-					view.NativeUI.Raw = map[string]json.RawMessage{}
+		opts := nativeui.RenderOptions{
+			Key:           renderKey,
+			PaneKey:       paneKey,
+			Interactive:   interactive,
+			ReducedMotion: a.ReduceMotion(),
+			Labels:        labels,
+			OnStateChange: func(raw json.RawMessage) {
+				if sv != nil {
+					if sv.NativeUI.Raw == nil {
+						sv.NativeUI.Raw = map[string]json.RawMessage{}
+					}
+					sv.NativeUI.Raw[persistKey] = append(json.RawMessage(nil), raw...)
 				}
-				view.NativeUI.Raw[persistKey] = append(json.RawMessage(nil), raw...)
-			}
-			if resolvedSID != "" && a.host.SaveNativeUIState != nil {
-				a.host.SaveNativeUIState(resolvedSID, persistKey, raw)
-			}
-		},
-		OnSend: func(displayText, modelText string) bool {
-			if !interactive {
-				return false
-			}
-			if a.host.SendNativeUIMessage != nil {
-				return a.host.SendNativeUIMessage(c, resolvedSID, persistKey, displayText, modelText)
-			}
-			return false
-		},
-	}
-
-	if diag, err := nativeui.Render(c, b.P, cb.Code(), blockState, opts); err != nil {
-		if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.host.RecordNativeUIDiagnostic != nil {
-			a.host.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
+				if resolvedSID != "" && a.host.SaveNativeUIState != nil {
+					a.host.SaveNativeUIState(resolvedSID, persistKey, raw)
+				}
+			},
+			OnSend: func(displayText, modelText string) bool {
+				if !interactive || a.host.SendNativeUIMessage == nil {
+					return false
+				}
+				return a.host.SendNativeUIMessage(resolvedSID, persistKey, displayText, modelText)
+			},
 		}
-		a.buildCodeBlock(c, cb, b.P, b.MsgID, b.SessionID, b.PaneID)
+
+		if diag, err := nativeui.Render(b.P, code, blockState, opts); err != nil {
+			if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.host.RecordNativeUIDiagnostic != nil {
+				a.host.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
+			}
+			a.renderPlainCodeBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
+		}
+	})
+}
+
+func (a *view) resolveNativeUIPaneKey(paneID string) string {
+	if k := strings.TrimSpace(paneID); k != "" {
+		return k
 	}
+	if rp := a.Overlays.RenderPane; rp != nil && rp.IsPopout() {
+		return "popout:" + rp.SessionID
+	}
+	if wp := a.WindowPopoutPane(); wp != nil {
+		return wp.ID
+	}
+	return "primary"
 }
 
 func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
@@ -347,16 +361,13 @@ func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessio
 		return
 	}
 	view.NativeUI.Loading = true
-	rt := a.RT
-	store := rt.Store
-	lifeCtx := rt.LifeCtx
+	rt, store, lifeCtx := a.RT, a.RT.Store, a.RT.LifeCtx
 	if lifeCtx == nil {
 		lifeCtx = context.Background()
 	}
 	update := rt.DispatchFn()
-	applyLoaded := func(loaded map[string]json.RawMessage, err error) {
-		view.NativeUI.Loading = false
-		view.NativeUI.Loaded = true
+	applyLoaded := func(loaded map[string]json.RawMessage, err error, notify bool) {
+		view.NativeUI.Loading, view.NativeUI.Loaded = false, true
 		if err != nil || len(loaded) == 0 {
 			return
 		}
@@ -367,20 +378,21 @@ func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessio
 			if _, exists := view.NativeUI.Raw[k]; !exists {
 				view.NativeUI.Raw[k] = raw
 			}
-			if view.NativeUI.Live != nil {
-				if cur, ok := view.NativeUI.Live[k].(*nativeui.BlockState); ok && cur != nil && !cur.Dirty {
-					view.NativeUI.Live[k] = nativeui.UnmarshalState(raw)
-				}
+			if cur, ok := view.NativeUI.Live[k].(*nativeui.BlockState); ok && cur != nil && !cur.Dirty {
+				view.NativeUI.Live[k] = nativeui.UnmarshalState(raw)
 			}
+		}
+		if notify {
+			a.Signals.Notify(kit.DomainChat)
 		}
 	}
 	if update == nil {
 		loaded, err := store.LoadNativeUIStates(lifeCtx, sessionID)
-		applyLoaded(loaded, err)
+		applyLoaded(loaded, err, false)
 		return
 	}
 	rt.Spawn(func() {
 		loaded, err := store.LoadNativeUIStates(lifeCtx, sessionID)
-		update(func() { applyLoaded(loaded, err) })
+		update(func() { applyLoaded(loaded, err, true) })
 	})
 }

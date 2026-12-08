@@ -6,8 +6,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func pauseScans(t *testing.T, index *WorkspaceIndexStore) func() {
@@ -41,7 +39,7 @@ func TestLocatePathKeepsStaleMatchOnTTLExpiry(t *testing.T) {
 	defer ticker.Stop()
 	deadline := time.After(2 * time.Second)
 	for {
-		matches, ready := index.Locate("", file, ui.Services{})
+		matches, ready := index.Locate("", file, nil)
 		if ready && len(matches) == 1 {
 			break
 		}
@@ -63,7 +61,7 @@ func TestLocatePathKeepsStaleMatchOnTTLExpiry(t *testing.T) {
 	}
 	index.Mu.Unlock()
 
-	matches, ready := index.Locate("", file, ui.Services{})
+	matches, ready := index.Locate("", file, nil)
 	if !ready || len(matches) != 1 {
 		t.Fatalf("TTL 过期重扫期间应保留旧命中，got ready=%v matches=%v", ready, matches)
 	}
@@ -71,7 +69,7 @@ func TestLocatePathKeepsStaleMatchOnTTLExpiry(t *testing.T) {
 	resumeScans()
 	deadline = time.After(2 * time.Second)
 	for {
-		matches, ready = index.Locate("", file, ui.Services{})
+		matches, ready = index.Locate("", file, nil)
 		if ready && len(matches) == 0 {
 			return
 		}
@@ -95,7 +93,7 @@ func TestInvalidateMidScanTriggersFollowupRescan(t *testing.T) {
 	defer ticker.Stop()
 	deadline := time.After(2 * time.Second)
 	for {
-		matches, ready := index.Locate(dir, "initial.go", ui.Services{})
+		matches, ready := index.Locate(dir, "initial.go", nil)
 		if ready && len(matches) == 1 {
 			break
 		}
@@ -118,7 +116,7 @@ func TestInvalidateMidScanTriggersFollowupRescan(t *testing.T) {
 	index.Invalidate(func() {
 		switch refreshCalls.Add(1) {
 		case 1:
-			if matches, ready := index.Locate(dir, "added.go", ui.Services{}); ready && len(matches) > 0 {
+			if matches, ready := index.Locate(dir, "added.go", nil); ready && len(matches) > 0 {
 				round1SawAdded.Store(true)
 			}
 			if err := os.WriteFile(added, []byte("package demo\n"), 0o644); err != nil {
@@ -144,7 +142,7 @@ func TestInvalidateMidScanTriggersFollowupRescan(t *testing.T) {
 	if round1SawAdded.Load() {
 		t.Fatal("首轮扫描不应提前看到 added.go")
 	}
-	matches, ready := index.Locate(dir, "added.go", ui.Services{})
+	matches, ready := index.Locate(dir, "added.go", nil)
 	if !ready || len(matches) != 1 || matches[0].RelPath != "added.go" {
 		t.Fatalf("补扫完成后应命中新增文件 added.go，got ready=%v matches=%v", ready, matches)
 	}

@@ -1,4 +1,4 @@
-// panel_plan.go 渲染右侧「计划面板」固定顶栏（路径/多计划切换/外部打开/文档源码切换）、正文与等批态划线评论双向同步。
+// panel_plan.go 管理右侧「计划面板」的打开/异步加载入口与文档/源码正文主体视图。
 package plan
 
 import (
@@ -8,21 +8,22 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) openPlanPanel(c *ui.Context, sessionID, reqID, title, filePath, md string) {
+func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 	a.ClosePanelAddMenu()
 	plans := collectApprovedPlansCached(a.App, a.Views[sessionID])
 	st := &statewf.PlanPanelState{
@@ -42,9 +43,7 @@ func (a *view) openPlanPanel(c *ui.Context, sessionID, reqID, title, filePath, m
 				pw.Win.Update(func() {})
 				pw.Win.Focus()
 			}
-			if c != nil {
-				c.Invalidate()
-			}
+			a.Signals.Notify(kit.DomainPanel)
 			return
 		}
 	}
@@ -53,10 +52,10 @@ func (a *view) openPlanPanel(c *ui.Context, sessionID, reqID, title, filePath, m
 		a.DropActiveStartTab()
 		existing.Plan = st
 		a.Panels.ActivePanelTabID = existing.Id
-		a.host.SyncCurrentSessionPanelPersistence()
-		if c != nil {
-			c.Invalidate()
+		if a.host.SyncCurrentSessionPanelPersistence != nil {
+			a.host.SyncCurrentSessionPanelPersistence()
 		}
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	a.Panels.NextPanelTabID++
@@ -66,10 +65,10 @@ func (a *view) openPlanPanel(c *ui.Context, sessionID, reqID, title, filePath, m
 		Plan: st,
 	}
 	a.InsertPanelTab(tab)
-	a.host.SyncCurrentSessionPanelPersistence()
-	if c != nil {
-		c.Invalidate()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
@@ -77,7 +76,7 @@ func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
 		return
 	}
 	path := st.FilePath
-	if !a.RT.HasDispatch() {
+	if a.RT == nil || !a.RT.HasDispatch() {
 		if raw, err := os.ReadFile(path); err == nil {
 			st.Markdown = string(raw)
 		} else {
@@ -97,12 +96,14 @@ func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
 			if err != nil {
 				log.Printf("plume: async read plan file %q failed: %v", path, err)
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				a.Signals.Notify(kit.DomainPanel)
 				if a.host.NotifyPopoutWindows != nil {
 					a.host.NotifyPopoutWindows()
 				}
 				return
 			}
 			st.Markdown = string(raw)
+			a.Signals.Notify(kit.DomainPanel)
 			if a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -110,22 +111,16 @@ func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
 	})
 }
 
-func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	m := locales.In(c.Locale())
-	st := tab.Plan
-	if st == nil || (!st.Loading && strings.TrimSpace(st.Markdown) == "" && strings.TrimSpace(st.FilePath) == "") {
-		kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("plan-empty-%d", tab.Id),
-			Icon:      icons.FileText,
-			IconSize:  28,
-			IconColor: p.InkFaint,
-			Title:     m.PlanPanelEmpty(),
-			PadBottom: 20,
-		})
-		return
-	}
+type planBodyKey struct {
+	loading    bool
+	showSource bool
+	docDir     string
+}
 
-	// 动态刷新当前会话已批准计划列表与待批计划供多计划下拉互切。
+func (a *view) syncPlanMetadata(st *statewf.PlanPanelState) (*state.PendingApproval, *statewf.PlanReviewState, int) {
+	if st == nil {
+		return nil, nil, 0
+	}
 	if v := a.Views[st.SessionID]; v != nil {
 		st.Plans = collectApprovedPlansCached(a.App, v)
 	}
@@ -143,189 +138,252 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 			st.RequestID = ""
 		}
 	}
-
-	host := ui.Column(c.Key(fmt.Sprintf("plan-pane-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
-	mdOpts := ui.Local(host, "plan-md-opts", func() markdown.Options { return markdown.Options{} })
-	srcEd := ui.Local(host, "plan-src-ed", func() *editor.State { return nil })
-	srcEdText := ui.Local(host, "plan-src-text", func() string { return "" })
-	quoteInput := ui.Local(host, "plan-quote-in", func() string { return "" })
-	lastAutoQuote := ui.Local(host, "plan-last-sel", func() string { return "" })
-	noteInput := ui.Local(host, "plan-note-in", func() string { return "" })
-
-	host.Children(func() {
-		a.buildPlanToolbar(c, tab.Id, st, totalChoices, p, m)
-
-		if st.Loading && strings.TrimSpace(st.Markdown) == "" {
-			ui.Box(c).Grow(1).FillWidth().Center().Children(func() {
-				ui.Text(c, m.CommonLoading()).FontSize(12.5).TextColor(p.InkFaint)
-			})
-			return
-		}
-
-		if st.ShowSource {
-			if *srcEd == nil || *srcEdText != st.Markdown {
-				buf := editor.NewBuffer(st.Markdown)
-				if lang := editor.LanguageFor("plan.md"); lang != nil {
-					buf.SetLanguage(lang)
-				}
-				ed := &editor.State{
-					Buffer:          buf,
-					ReadOnly:        true,
-					SoftWrap:        true,
-					NoScrollPastEnd: true,
-				}
-				*srcEd = ed
-				*srcEdText = st.Markdown
-			}
-			if a.host.PlumeEditorTheme != nil {
-				(*srcEd).Theme = a.host.PlumeEditorTheme(p, p.Shell)
-			}
-			(*srcEd).Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
-			(*srcEd).LineHeight = a.Prefs.CodeLineHeightValue()
-			editor.View(c.Key(fmt.Sprintf("plan-src-%d", tab.Id)), *srcEd).Grow(1).MinHeight(0).FillWidth()
-			return
-		}
-
-		// 文档渲染态
-		if a.host.ReplyMarkdownTheme != nil {
-			mdOpts.Theme = a.host.ReplyMarkdownTheme(p)
-		}
-		mdOpts.WrapCode = true
-		mdOpts.ShareSelection = true
-		mdOpts.Reveal = nil
-		if a.host.ConfigureDocumentMarkdownOptions != nil {
-			docDir := ""
-			if st.FilePath != "" {
-				docDir = filepath.Dir(st.FilePath)
-			}
-			a.host.ConfigureDocumentMarkdownOptions(c, mdOpts, p, docDir, st.Markdown)
-		}
-
-		var docEl ui.Element
-		layout.NativeScroll(c, p, fmt.Sprintf("plan-scroll-%d", tab.Id), &st.Scroll, layout.NativeScrollOptions{
-			Reduced:     a.ReduceMotion(c),
-			TopInset:    6,
-			BottomInset: 6,
-		}, func() {
-			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-				docEl = ui.Box(c.Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id))).Grow(1).MinWidth(0).MaxWidth(896).
-					Padding(16, 20, 28, 20).Selectable()
-				docEl.Children(func() {
-					markdown.View(c.Key(fmt.Sprintf("plan-md-%d", tab.Id)), st.Markdown, mdOpts)
-				})
-			})
-		})
-
-		// 等批文档态支持划线/选区留序号评论（1..N）并与计划卡 PlanReviewState 双向实时同步；
-		// 仅在选区文本实际变化时自动带入引用，确保点击「清除引用 ×」或提交评论后旧选区不死灰复燃。
-		if rev != nil {
-			sel := extractSelectedPlanQuote(docEl)
-			if sel != "" && sel != *lastAutoQuote {
-				*quoteInput = sel
-				*lastAutoQuote = sel
-			} else if sel == "" {
-				*lastAutoQuote = ""
-			}
-			a.buildPlanReviewCommentBar(c, tab.Id, st, rev, sel, quoteInput, noteInput, p, m)
-		}
-	})
-
-	if st.PickerOpen && totalChoices > 0 {
-		a.buildPlanPickerPopover(c, tab.Id, st, pending, p, m)
-	}
+	return pending, rev, totalChoices
 }
 
-func (a *view) buildPlanToolbar(c *ui.Context, tabID int, st *statewf.PlanPanelState, totalChoices int, p theme.Palette, m locales.Messages) {
-	bar := ui.Row(c.Key(fmt.Sprintf("plan-bar-%d", tabID))).Shrink(0).FillWidth().Height(36).
-		Padding(0, 10, 0, 12).Gap(6).AlignItems(ui.Center).Background(p.Shell).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft)
-	extMenuOpen := ui.Local(bar, "plan-ext-menu-open", func() bool { return false })
-	extMenuHandle := ui.Local(bar, "plan-ext-menu-handle", func() ui.Handle { return ui.Handle{} })
-	bar.Children(func() {
-		ui.Icon(c, icons.FileText).Size(13, 13).TextColor(p.Accent).Shrink(0)
-		label := st.Title
-		if strings.TrimSpace(label) == "" {
-			label = filepath.Base(st.FilePath)
+func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
+	if tab == nil {
+		return
+	}
+	c := ui.Current()
+	m := locales.In(c.Locale())
+	panelRev := a.Signals.Signal(kit.DomainPanel)
+	localRev := ui.NewSignal[uint64](0)
+	bump := func() {
+		localRev.Set(localRev.Peek() + 1)
+		a.Signals.Notify(kit.DomainPanel)
+	}
+	revTick := func() uint64 { return panelRev.Get() + localRev.Get() }
+
+	initMD := ""
+	if tab.Plan != nil {
+		initMD = tab.Plan.Markdown
+	}
+	mdOpts := &markdown.Options{}
+	mdTextSig := ui.NewSignal(initMD)
+	quoteInput := ui.NewSignal("")
+	selectedQuote := ui.NewSignal("")
+	noteInput := ui.NewSignal("")
+	extMenuOpen := ui.NewSignal(false)
+	var extMenuEl ui.Element
+	var lastAutoQuote string
+
+	ui.Watch(revTick, func(_, _ uint64) {
+		if tab.Plan != nil && tab.Plan.Markdown != mdTextSig.Peek() {
+			mdTextSig.Set(tab.Plan.Markdown)
 		}
-		if label == "" {
-			label = m.PlanPanelTab()
-		}
-		if totalChoices > 1 {
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("plan-picker-btn-%d", tabID))).Bind(&st.PickerBtnHandle).
-				Padding(3, 6).Radius(p.RSM).Cursor(ui.CursorPointer).Label(label).Tooltip(st.FilePath)
-			btnBg := ui.Transparent
-			if btn.Hovered() || st.PickerOpen {
-				btnBg = p.CardHover
-			}
-			p.Hover(btn.Background(btnBg)).Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Ink).SingleLine()
-					ui.Icon(c, icons.ChevronDown).Size(11, 11).TextColor(p.InkFaint)
+	})
+
+	isEmpty := func() bool {
+		_ = revTick()
+		st := tab.Plan
+		return st == nil || (!st.Loading && strings.TrimSpace(st.Markdown) == "" && strings.TrimSpace(st.FilePath) == "")
+	}
+
+	ui.Column().Key(fmt.Sprintf("plan-pane-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		ui.DynamicOn(isEmpty, func(empty bool) {
+			if empty {
+				kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+					Key:       fmt.Sprintf("plan-empty-%d", tab.Id),
+					Icon:      icons.FileText,
+					IconSize:  28,
+					IconColor: p.InkFaint,
+					Title:     m.PlanPanelEmpty(),
+					PadBottom: 20,
 				})
-			})
-			btn.OnClick(func() { st.PickerOpen = !st.PickerOpen })
-		} else {
-			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Ink).SingleLine().Tooltip(st.FilePath).Shrink(0)
-		}
-		if st.FilePath != "" {
-			ui.Text(c, kit.ShortenHomePath(st.FilePath)).FontSize(11.5).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0).Tooltip(st.FilePath)
-		} else {
-			ui.Spacer(c).MinWidth(4)
-		}
-		if st.FilePath != "" {
-			openTip := m.PlanOpenExternalTip()
-			if pref := strings.TrimSpace(a.Prefs.PreferredEditor); pref != kit.PreferredEditorReveal {
-				if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
-					openTip = m.MdContextOpenInEditor(ed.Name)
+				return
+			}
+
+			a.buildPlanToolbar(tab, revTick, extMenuOpen, &extMenuEl, bump, p, m)
+
+			bodyKey := func() planBodyKey {
+				_ = revTick()
+				st := tab.Plan
+				if st == nil {
+					return planBodyKey{}
+				}
+				docDir := ""
+				if st.FilePath != "" {
+					docDir = filepath.Dir(st.FilePath)
+				}
+				return planBodyKey{
+					loading:    st.Loading && strings.TrimSpace(st.Markdown) == "",
+					showSource: st.ShowSource,
+					docDir:     docDir,
 				}
 			}
-			ui.Row(c.Key(fmt.Sprintf("plan-ext-grp-%d", tabID))).Shrink(0).AlignItems(ui.Center).Gap(1).Children(func() {
-				action.IconButton(c, p, action.IconSpec{
-					Key:        fmt.Sprintf("plan-ext-%d", tabID),
-					Icon:       icons.ExternalLink,
-					Label:      openTip,
-					Tooltip:    openTip,
-					Size:       24,
-					IconSize:   12.5,
-					Radius:     p.RBtn,
-					ShrinkZero: true,
-					OnClick:    func() { a.openPlanFileExternal(st.FilePath) },
+
+			ui.DynamicOn(bodyKey, func(k planBodyKey) {
+				st := tab.Plan
+				if st == nil {
+					return
+				}
+				if k.loading {
+					ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text(m.CommonLoading()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
+					})
+					return
+				}
+				if k.showSource {
+					ui.DynamicOn(mdTextSig.Get, func(md string) {
+						buf := editor.NewBuffer(md)
+						if lang := editor.LanguageFor("plan.md"); lang != nil {
+							buf.SetLanguage(lang)
+						}
+						ed := &editor.State{
+							Buffer:          buf,
+							ReadOnly:        true,
+							SoftWrap:        true,
+							NoScrollPastEnd: true,
+							Font:            editor.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()},
+							LineHeight:      a.Prefs.CodeLineHeightValue(),
+						}
+						if a.host.PlumeEditorTheme != nil {
+							ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
+						}
+						editor.View(ed).Key(fmt.Sprintf("plan-src-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+					})
+					return
+				}
+
+				if a.host.ReplyMarkdownTheme != nil {
+					mdOpts.Theme = a.host.ReplyMarkdownTheme(p)
+				}
+				mdOpts.WrapCode = true
+				mdOpts.ShareSelection = true
+				mdOpts.Reveal = nil
+				if a.host.ConfigureDocumentMarkdownOptions != nil {
+					a.host.ConfigureDocumentMarkdownOptions(mdOpts, p, k.docDir, mdTextSig.Peek())
+					ui.Watch(mdTextSig.Get, func(next, _ string) {
+						a.host.ConfigureDocumentMarkdownOptions(mdOpts, p, k.docDir, next)
+					})
+				}
+
+				var docEl ui.Element
+				syncSelection := func() {
+					sel := extractSelectedPlanQuote(docEl)
+					if sel != selectedQuote.Peek() {
+						selectedQuote.Set(sel)
+					}
+					if sel != "" && sel != lastAutoQuote {
+						quoteInput.Set(sel)
+						lastAutoQuote = sel
+					} else if sel == "" {
+						lastAutoQuote = ""
+					}
+				}
+
+				prepMemo := ui.NewMemo(func() *markdown.PreparedDocument {
+					src := mdTextSig.Get()
+					if len(src) < 8*1024 {
+						return nil
+					}
+					if prep := markdown.PrepareDocument(src, parser.Default|parser.ExtDollarMath, 8*1024, 12, 4); prep != nil && prep.ChunkCount() > 1 {
+						return prep
+					}
+					return nil
 				})
-				kit.IconButton(c, p, kit.IconButtonSpec{
-					Key:         fmt.Sprintf("plan-ext-menu-%d", tabID),
-					Icon:        icons.ChevronDown,
-					Label:       "切换外部应用",
-					Tooltip:     "切换外部应用",
-					Size:        20,
-					IconSize:    11,
-					Radius:      p.RBtn,
-					Active:      *extMenuOpen,
-					Expanded:    *extMenuOpen,
-					HasExpanded: true,
-					NoTooltip:   *extMenuOpen,
-					Handle:      extMenuHandle,
-					OnClick:     func() { *extMenuOpen = !*extMenuOpen },
+				ui.DynamicOn(prepMemo.Get, func(prep *markdown.PreparedDocument) {
+					if prep != nil {
+						scrollSt := st.ScrollState()
+						docEl = ui.Box().Key(fmt.Sprintf("plan-doc-list-wrap-%d", tab.Id)).
+							Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
+							Selectable()
+						docEl.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerRelease {
+								c.Post(syncSelection)
+							}
+						})
+						docEl.OnKey(func(ui.KeyEvent) bool {
+							c.Post(syncSelection)
+							return false
+						})
+						docEl.Children(func() {
+							indices := make([]int, prep.ChunkCount())
+							for i := range indices {
+								indices[i] = i
+							}
+							listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+								topPad, botPad := float32(16), float32(0)
+								if i > 0 {
+									topPad = prep.ChunkTopGap(i, mdOpts.Theme)
+								}
+								if i == prep.ChunkCount()-1 {
+									botPad = 28
+								}
+								ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+									ui.Box().Key(fmt.Sprintf("plan-chunk-wrap-%d-%d", tab.Id, i)).Style(
+										s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 20, botPad, 20),
+									).Children(func() {
+										markdown.ViewChunk(prep, i, mdOpts).Key(fmt.Sprintf("plan-md-%d-c%d", tab.Id, i))
+									})
+								})
+							}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
+							listEl.Key(fmt.Sprintf("plan-md-list-%d", tab.Id)).
+								TrackScroll(scrollSt).Scrollbars(false).
+								Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+							layout.AttachNativeListPhysics(p, fmt.Sprintf("plan-scroll-%d", tab.Id), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
+								Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+							})
+						})
+						return
+					}
+					layout.NativeScroll(p, fmt.Sprintf("plan-scroll-%d", tab.Id), st.ScrollState(), layout.NativeScrollOptions{
+						Reduced:     a.ReduceMotion(),
+						TopInset:    6,
+						BottomInset: 6,
+					}, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+							docEl = ui.Box().Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id)).
+								Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 28, 20)).
+								Selectable()
+							docEl.OnPointer(func(ev ui.PointerEvent) {
+								if ev.Kind == ui.PointerRelease {
+									c.Post(syncSelection)
+								}
+							})
+							docEl.OnKey(func(ui.KeyEvent) bool {
+								c.Post(syncSelection)
+								return false
+							})
+							docEl.Children(func() {
+								markdown.View(mdTextSig, mdOpts).Key(fmt.Sprintf("plan-md-%d", tab.Id))
+							})
+						})
+					})
 				})
 			})
-		}
-		srcTip := m.PlanViewSourceTip()
-		if st.ShowSource {
-			srcTip = m.PlanViewDocumentTip()
-		}
-		action.IconButton(c, p, action.IconSpec{
-			Key:        fmt.Sprintf("plan-src-toggle-%d", tabID),
-			Icon:       icons.FileCode,
-			Label:      srcTip,
-			Tooltip:    srcTip,
-			Size:       24,
-			IconSize:   12.5,
-			Radius:     p.RBtn,
-			Active:     st.ShowSource,
-			ShrinkZero: true,
-			OnClick:    func() { st.ShowSource = !st.ShowSource },
+
+			ui.Show(func() bool {
+				_ = revTick()
+				st := tab.Plan
+				if st == nil || st.ShowSource || (st.Loading && strings.TrimSpace(st.Markdown) == "") {
+					return false
+				}
+				_, rev, _ := a.syncPlanMetadata(st)
+				return rev != nil
+			}, func() {
+				a.buildPlanReviewCommentBar(tab, revTick, selectedQuote, quoteInput, noteInput, bump, p, m)
+			})
 		})
 	})
-	if st.FilePath != "" && *extMenuOpen {
-		a.buildPlanExternalAppMenu(c, tabID, st.FilePath, *extMenuHandle, extMenuOpen, p, m)
-	}
+
+	ui.Show(func() bool {
+		_ = revTick()
+		st := tab.Plan
+		if st == nil || !st.PickerOpen {
+			return false
+		}
+		_, _, totalChoices := a.syncPlanMetadata(st)
+		return totalChoices > 0
+	}, func() {
+		a.buildPlanPickerPopover(tab, revTick, bump, p, m)
+	})
+
+	ui.Show(func() bool {
+		_ = revTick()
+		return extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
+	}, func() {
+		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen, p, m)
+	})
 }

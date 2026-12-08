@@ -1,13 +1,15 @@
-// sidebar_body_slide.go 实现侧栏中部主体「轻推淡入」（方案 A）左右方向感切换动画状态机与双层视口渲染。
+// sidebar_body_slide.go 实现侧栏中部主体「轻推淡入」（方案 A）左右方向感切换动画状态机与双层视口渲染（MyGo 1.0 Retained Mode）。
 package rail
 
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,7 +31,7 @@ type sidebarBodyTarget struct {
 	contrib state.RailPageSidebarContributor
 }
 
-// sidebarBodySlideState 归属视口 ui.Local 的过渡状态机，自动隔离常驻侧栏与窄窗抽屉。
+// sidebarBodySlideState 归属单次视口挂载实例的过渡状态机，自动隔离常驻侧栏与窄窗抽屉。
 type sidebarBodySlideState struct {
 	initialized       bool
 	current           sidebarBodyTarget
@@ -44,6 +46,13 @@ type sidebarBodySlideState struct {
 	lastInAlpha       float32
 }
 
+type sidebarBodySlidePair struct {
+	currentID   string
+	leavingID   string
+	showLeaving bool
+	active      bool
+}
+
 func (st *sidebarBodySlideState) clearTransition() {
 	st.leaving = sidebarBodyTarget{}
 	st.transitionActive = false
@@ -55,19 +64,14 @@ func (st *sidebarBodySlideState) clearTransition() {
 	st.lastInAlpha = 1
 }
 
-// sidebarBodySlideReq 聚合单帧渲染侧栏主体视口所需的只读上下文与复用目录。
+// sidebarBodySlideReq 聚合渲染侧栏主体视口所需的上下文与响应式几何源。
 type sidebarBodySlideReq struct {
-	keyPrefix     string
-	sidebarW      float32
-	reduced       bool
-	scroll        *ui.ScrollState
-	stickyBg      ui.Color
-	vibrantOuter  bool
-	catalog       []sidebarShortcutItem
-	topNavPinned  []sidebarShortcutItem
-	listPinned    []sidebarShortcutItem
-	customSidebar state.RailPageSidebarContributor
-	pageID        string
+	keyPrefix    string
+	sidebarW     func() float32
+	reduced      bool
+	scroll       *ui.ScrollState
+	stickyBg     s.Color
+	vibrantOuter ui.Reader[bool]
 }
 
 func bodyPaneKey(id string) string {
@@ -104,7 +108,7 @@ func resolveSidebarNavOrder(activeID string, topNav, list, catalog []sidebarShor
 }
 
 // syncTarget 更新过渡目标并在主体真正切换时启动或平滑打断动画；同主体切换仅同步顺序索引不触发位移。
-func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder int, sidebarW float32, reduced bool, now time.Time) {
+func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder int, sidebarW float32, reduced bool) {
 	if !st.initialized {
 		st.initialized = true
 		st.current = next
@@ -140,7 +144,8 @@ func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder in
 	st.navOrder = nextOrder
 	st.direction = dir
 	st.transitionActive = true
-	st.startedAt = now
+	// startedAt 留空，在首个真实渲染帧到达时锚定 f.Now，避免点击事件与首帧之间跳过 16ms 产生跳位。
+	st.startedAt = time.Time{}
 
 	if wasActive {
 		// 连点/折返打断：退场层从上一帧入场层的真实位移与透明度无缝接力，避免跳位与亮度闪跳。
@@ -153,88 +158,210 @@ func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder in
 }
 
 // buildSidebarBodySlide 在固定顶栏与底栏之间的裁剪视口中渲染侧栏主体，并在不同主体切换时驱动方案 A 轻推淡入。
-func (a *view) buildSidebarBodySlide(c *ui.Context, p theme.Palette, m locales.Messages, req sidebarBodySlideReq) {
-	viewport := ui.Box(c.Key(req.keyPrefix + "sidebar-body-viewport")).Grow(1).MinHeight(0).FillWidth().Clip()
-	st := ui.Local(viewport, "sidebar-body-slide", func() sidebarBodySlideState {
-		return sidebarBodySlideState{lastInAlpha: 1}
-	})
-
-	next := sidebarBodyTarget{}
-	if req.customSidebar != nil && req.pageID != "" {
-		next = sidebarBodyTarget{id: req.pageID, contrib: req.customSidebar}
+func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req sidebarBodySlideReq) {
+	readNavSnapshot := func() (target sidebarBodyTarget, order int) {
+		catalog := a.buildShortcutCatalog(m)
+		topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+		if customSidebar, pageID := a.activePageSidebar(m); customSidebar != nil && pageID != "" {
+			target = sidebarBodyTarget{id: pageID, contrib: customSidebar}
+		}
+		order = resolveSidebarNavOrder(a.activeTopNavID(), topNavPinned, listPinned, catalog)
+		return target, order
 	}
-	nextOrder := resolveSidebarNavOrder(a.activeTopNavID(), req.topNavPinned, req.listPinned, req.catalog)
-	now := c.Now()
-	st.syncTarget(next, nextOrder, req.sidebarW, req.reduced, now)
 
-	var (
-		showLeaving bool
-		outTx       float32
-		outAlpha    float32
-		inTx        float32
-		inAlpha     = float32(1)
+	initTarget, initOrder := readNavSnapshot()
+	st := &sidebarBodySlideState{
+		initialized: true,
+		current:     initTarget,
+		navOrder:    initOrder,
+		lastInAlpha: 1,
+	}
+	pairSig := ui.NewSignal(sidebarBodySlidePair{currentID: initTarget.id})
+	inTxSig := ui.NewSignal(float32(0))
+	outTxSig := ui.NewSignal(float32(0))
+	inAlphaSig := ui.NewSignal(float32(1))
+	outAlphaSig := ui.NewSignal(float32(1))
+
+	viewport := ui.Box().Key(req.keyPrefix+"sidebar-body-viewport").Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
 	)
-	if st.transitionActive {
+	vpSize := viewport.Size()
+	currentW := func() float32 {
+		if w := vpSize.Peek().Width; w > 0 {
+			return w
+		}
+		if req.sidebarW != nil {
+			return ui.Untrack(req.sidebarW)
+		}
+		return 0
+	}
+
+	stepFrame := func(now time.Time) bool {
+		if !st.transitionActive {
+			return false
+		}
+		if req.reduced || currentW() <= 0 {
+			st.clearTransition()
+			inTxSig.Set(0)
+			outTxSig.Set(0)
+			inAlphaSig.Set(1)
+			outAlphaSig.Set(1)
+			pairSig.Set(sidebarBodySlidePair{currentID: st.current.id})
+			return false
+		}
+		if st.startedAt.IsZero() {
+			st.startedAt = now
+		}
 		elapsed := now.Sub(st.startedAt)
 		if elapsed >= sidebarSlideEnterDuration {
 			st.clearTransition()
-		} else {
-			if elapsed < sidebarSlideExitDuration && st.leavingStartAlpha > 0.01 {
-				pOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitDuration)))
-				eOut := sidebarSlideExitEase(pOut)
-				exitDir := -st.direction
-				outTarget := exitDir * sidebarSlideExitDist
-				if exitDir*st.leavingStartTx > 0 {
-					// 折返打断时退场层已位于退场侧，沿退场方向顺势再撤出 18px（在 0 点与常规路径连续，绝不倒车或粘滞）。
-					outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
-				}
-				outTx = st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut
-				outAlpha = max(float32(0), st.leavingStartAlpha*(1-eOut))
-				showLeaving = outAlpha > 0.005
-			}
-			pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
-			eIn := anim.EasePlumeOut(pIn)
-			inTx = st.direction * sidebarSlideEnterDist * (1 - eIn)
-			inAlpha = min(float32(1), pIn*sidebarSlideEnterFadeRate)
-			st.lastInTx = inTx
-			st.lastInAlpha = inAlpha
-			c.AnimationFrame()
+			inTxSig.Set(0)
+			outTxSig.Set(0)
+			inAlphaSig.Set(1)
+			outAlphaSig.Set(1)
+			pairSig.Set(sidebarBodySlidePair{currentID: st.current.id})
+			return false
 		}
+
+		showLeaving := false
+		var outTx, outAlpha float32
+		if elapsed < sidebarSlideExitDuration && st.leavingStartAlpha > 0.01 {
+			pOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitDuration)))
+			eOut := sidebarSlideExitEase(pOut)
+			exitDir := -st.direction
+			outTarget := exitDir * sidebarSlideExitDist
+			if exitDir*st.leavingStartTx > 0 {
+				// 折返打断时退场层已位于退场侧，沿退场方向顺势再撤出 18px（在 0 点与常规路径连续，绝不倒车或粘滞）。
+				outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
+			}
+			outTx = st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut
+			outAlpha = max(float32(0), st.leavingStartAlpha*(1-eOut))
+			showLeaving = outAlpha > 0.005
+		}
+		pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
+		eIn := anim.EasePlumeOut(pIn)
+		inTx := st.direction * sidebarSlideEnterDist * (1 - eIn)
+		inAlpha := min(float32(1), pIn*sidebarSlideEnterFadeRate)
+		st.lastInTx = inTx
+		st.lastInAlpha = inAlpha
+
+		outTxSig.Set(outTx)
+		outAlphaSig.Set(outAlpha)
+		inTxSig.Set(inTx)
+		inAlphaSig.Set(inAlpha)
+		nextPair := sidebarBodySlidePair{
+			currentID:   st.current.id,
+			leavingID:   st.leaving.id,
+			showLeaving: showLeaving,
+			active:      true,
+		}
+		if pairSig.Peek() != nextPair {
+			pairSig.Set(nextPair)
+		}
+		return true
 	}
 
-	viewport.Children(func() {
-		if showLeaving {
-			outPane := ui.Column(c.Key(req.keyPrefix+"sb-body-pane-"+bodyPaneKey(st.leaving.id))).
-				Absolute().Left(0).Top(0).Right(0).Bottom(0).
-				ZIndex(1).IgnoreInput(true).
-				Translate(outTx, 0).Opacity(outAlpha)
-			outPane.Children(func() {
-				a.renderSidebarBodyTarget(c, p, m, req, st.leaving)
-			})
-		}
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		return stepFrame(f.Now)
+	})
 
-		inPane := ui.Column(c.Key(req.keyPrefix + "sb-body-pane-" + bodyPaneKey(st.current.id))).
-			Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		if st.transitionActive {
-			inPane.ZIndex(2).Translate(inTx, 0).Opacity(inAlpha)
+	type navKey struct {
+		pageID      string
+		activeNavID string
+	}
+	ui.Watch(func() navKey {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		_, pageID := a.activePageSidebar(m)
+		return navKey{pageID: pageID, activeNavID: a.activeTopNavID()}
+	}, func(_, _ navKey) {
+		next, nextOrder := readNavSnapshot()
+		if next.id != "" {
+			a.SessionList.Shortcuts.EditMode = false
+			a.SessionList.Shortcuts.PickerOpen = false
+			a.SessionList.Shortcuts.ListMoreOpen = false
 		}
-		inPane.Children(func() {
-			a.renderSidebarBodyTarget(c, p, m, req, st.current)
+		prevID := st.current.id
+		st.syncTarget(next, nextOrder, currentW(), req.reduced)
+		if st.transitionActive && next.id != prevID {
+			showLeaving := st.leavingStartAlpha > 0.01
+			outTxSig.Set(st.leavingStartTx)
+			outAlphaSig.Set(st.leavingStartAlpha)
+			inTxSig.Set(st.direction * sidebarSlideEnterDist)
+			inAlphaSig.Set(0)
+			st.lastInTx = st.direction * sidebarSlideEnterDist
+			st.lastInAlpha = 0
+			pairSig.Set(sidebarBodySlidePair{
+				currentID:   st.current.id,
+				leavingID:   st.leaving.id,
+				showLeaving: showLeaving,
+				active:      true,
+			})
+			loop.Start()
+			return
+		}
+		if !st.transitionActive {
+			inTxSig.Set(0)
+			outTxSig.Set(0)
+			inAlphaSig.Set(1)
+			outAlphaSig.Set(1)
+			pairSig.Set(sidebarBodySlidePair{currentID: st.current.id})
+		}
+	})
+
+	viewport.Children(func() {
+		ui.DynamicOn(func() sidebarBodySlidePair {
+			pair := pairSig.Get()
+			if !pair.showLeaving {
+				return sidebarBodySlidePair{}
+			}
+			return pair
+		}, func(pair sidebarBodySlidePair) {
+			if !pair.showLeaving {
+				return
+			}
+			leaving := st.leaving
+			outPane := ui.Column().Key(req.keyPrefix+"sb-body-out-"+bodyPaneKey(leaving.id)).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.ZIndex(1), s.X(outTxSig.Get), s.Opacity(outAlphaSig.Get),
+			).IgnoreInput(true)
+			outPane.Children(func() {
+				a.renderSidebarBodyTarget(p, m, req, leaving)
+			})
+		})
+
+		ui.DynamicOn(func() string {
+			return pairSig.Get().currentID
+		}, func(_ string) {
+			current := st.current
+			inPane := ui.Column().Key(req.keyPrefix+"sb-body-in-"+bodyPaneKey(current.id)).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.When(func() bool { return pairSig.Get().active }, s.ZIndex(2)),
+				s.X(inTxSig.Get), s.Opacity(inAlphaSig.Get),
+			)
+			inPane.Children(func() {
+				a.renderSidebarBodyTarget(p, m, req, current)
+			})
 		})
 	})
 }
 
-func (a *view) renderSidebarBodyTarget(c *ui.Context, p theme.Palette, m locales.Messages, req sidebarBodySlideReq, target sidebarBodyTarget) {
+func (a *view) renderSidebarBodyTarget(p theme.Palette, m locales.Messages, req sidebarBodySlideReq, target sidebarBodyTarget) {
 	if target.id != "" && target.contrib != nil {
-		target.contrib.BuildRailPageSidebar(c, p, m, state.PageSidebarReq{
+		w := float32(0)
+		if req.sidebarW != nil {
+			w = ui.Untrack(req.sidebarW)
+		}
+		target.contrib.BuildRailPageSidebar(p, m, state.PageSidebarReq{
 			PageID:        target.id,
 			KeyPrefix:     req.keyPrefix,
-			Width:         req.sidebarW,
+			Width:         w,
 			StickyBg:      req.stickyBg,
-			VibrantOuter:  req.vibrantOuter,
+			VibrantOuter:  req.vibrantOuter != nil && req.vibrantOuter.Peek(),
 			ReducedMotion: req.reduced,
 		})
 		return
 	}
-	a.buildSidebarDefaultBody(c, p, m, req)
+	a.buildSidebarDefaultChatBody(p, m, req.keyPrefix, req.scroll, req.reduced)
 }

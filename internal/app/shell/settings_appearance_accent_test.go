@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chatmd "plume/internal/app/chat/markdown"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
@@ -20,7 +21,7 @@ func TestBatch3AccentHexCompatPresetsAndFonts(t *testing.T) {
 	}
 	// 新字段 AccentColor 优先于历史 Accent 下标。
 	pCustom := state.Preferences{Accent: 2, AccentColor: "#FF5500"}
-	if pCustom.ResolvedAccentColor() != ui.Hex("#FF5500") {
+	if pCustom.ResolvedAccentColor() != s.Hex("#FF5500") {
 		t.Fatalf("自定义 AccentColor 应优先于下标：got=%+v", pCustom.ResolvedAccentColor())
 	}
 
@@ -67,7 +68,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 	if h.app.Settings.ColorPickerKey != "set-color-accent" || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
 		t.Fatalf("打开取色器后应登记为子浮层：key=%q childOverlay=%v", h.app.Settings.ColorPickerKey, setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog))
 	}
-	h.tester.ClickAt(8, 8)
+	h.tester.ClickAt(ui.Point{X: 8, Y: 8})
 	h.settle()
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("打开取色浮层时点击设置外侧暗幕误关了整个设置弹窗")
@@ -95,7 +96,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 
 	// 自定义代码字体应同步进入 Markdown 主题。
 	h.app.Prefs.CodeFont = `"JetBrains Mono", ui-monospace, Menlo, monospace`
-	th := chatmd.ReplyMarkdownTheme(&h.app.App, kit.PlumePalette(true, ui.Hex("#3ECF8E"), 0.6))
+	th := chatmd.ReplyMarkdownTheme(&h.app.App, kit.PlumePalette(true, s.Hex("#3ECF8E"), 0.6))
 	if !strings.Contains(th.CodeFont, `"JetBrains Mono"`) || !strings.Contains(th.CodeFont, `"PingFang SC"`) {
 		t.Fatalf("Markdown 主题未同步自定义代码字体与中文回退：%q", th.CodeFont)
 	}

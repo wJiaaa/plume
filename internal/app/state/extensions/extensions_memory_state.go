@@ -21,7 +21,15 @@ type MemoryPreviewState struct {
 	Chars          int
 	LastPromptedAt int64
 	LoadError      string
-	Scroll         ui.ScrollState
+	Scroll         *ui.ScrollState
+}
+
+// ScrollState 返回记忆文件预览抽屉的非空滚动状态（首次访问时惰性创建）。
+func (s *MemoryPreviewState) ScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.Scroll)
 }
 
 // Show 以指定的记忆文件引用与只读正文打开预览弹窗。
@@ -45,7 +53,7 @@ func (s *MemoryPreviewState) Show(ref memory.MemoryFileRef, title, content strin
 	s.Chars = chars
 	s.LastPromptedAt = ref.LastPromptedAt
 	s.LoadError = ""
-	s.Scroll.Y = 0
+	resetScroll(&s.Scroll)
 }
 
 // ShowError 打开记忆文件预览弹窗并展示只读读取错误。
@@ -64,7 +72,7 @@ func (s *MemoryPreviewState) Close() {
 	}
 	s.Open = false
 	s.LoadError = ""
-	s.Scroll.Y = 0
+	resetScroll(&s.Scroll)
 }
 
 // LastPromptedTime 将 LastPromptedAt（兼容 Unix 秒或毫秒时间戳）转换为 time.Time；<=0 时返回零值。

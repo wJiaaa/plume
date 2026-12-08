@@ -1,16 +1,12 @@
-// state.go 定义「设置 › 网页搜索」与「设置 › 索引库与语言服务」两页的独立状态树、槽位取回与焦点管理。
+// state.go 定义「设置 › 网页搜索」页面的状态树、槽位取回、信号桥接与焦点管理。
 package searchindex
 
 import (
-	"context"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/websearch"
-	"plume/internal/core/commands/symbols"
 )
 
 // WebSearchState 维护网页搜索页的脱敏视图缓存、单开密钥编辑抽屉、草稿、FocusBind 焦点与确认弹窗状态。
@@ -25,11 +21,20 @@ type WebSearchState struct {
 	ExpandedKey     websearch.KeyID
 	FocusField      string
 	DraftKeys       map[websearch.KeyID]string
-	KeyHandles      map[websearch.KeyID]*ui.Handle
+	KeyHandles      map[websearch.KeyID]*ui.Element
 	ShowPlain       map[websearch.KeyID]bool
 	ConfirmClearKey websearch.KeyID
 	LastSavedKey    websearch.KeyID
 	LastSavedAt     time.Time
+
+	rev           *ui.Signal[uint64]
+	expandedSig   *ui.Signal[websearch.KeyID]
+	confirmSig    *ui.Signal[websearch.KeyID]
+	focusSig      *ui.Signal[string]
+	draftSigs     map[websearch.KeyID]*ui.Signal[string]
+	showPlainSigs map[websearch.KeyID]*ui.Signal[bool]
+	savedKeySig   *ui.Signal[websearch.KeyID]
+	savedCancel   func()
 }
 
 // WebSearchStateFor 从 *any 槽位惰性初始化并取回 *WebSearchState。
@@ -49,7 +54,7 @@ func WebSearchStateFor(slot *any) *WebSearchState {
 	return st
 }
 
-// EnsureInit 初始化密钥草稿与 Handle 字典，避免零值指针空引用。
+// EnsureInit 初始化密钥草稿与元素引用字典，避免零值指针空引用。
 func (s *WebSearchState) EnsureInit() {
 	if s == nil {
 		return
@@ -58,11 +63,11 @@ func (s *WebSearchState) EnsureInit() {
 		s.DraftKeys = make(map[websearch.KeyID]string, len(websearch.KeyIDs))
 	}
 	if s.KeyHandles == nil {
-		s.KeyHandles = make(map[websearch.KeyID]*ui.Handle, len(websearch.KeyIDs))
+		s.KeyHandles = make(map[websearch.KeyID]*ui.Element, len(websearch.KeyIDs))
 	}
 	for _, id := range websearch.KeyIDs {
 		if s.KeyHandles[id] == nil {
-			s.KeyHandles[id] = &ui.Handle{}
+			s.KeyHandles[id] = &ui.Element{}
 		}
 	}
 	if s.ShowPlain == nil {
@@ -70,10 +75,121 @@ func (s *WebSearchState) EnsureInit() {
 	}
 }
 
+func (s *WebSearchState) ensureSignals() {
+	s.EnsureInit()
+	if s.rev != nil {
+		return
+	}
+	syncExpandedKeyFromFocus(s)
+	s.rev = ui.NewSignal(uint64(0))
+	s.expandedSig = ui.NewSignal(s.ExpandedKey)
+	s.confirmSig = ui.NewSignal(s.ConfirmClearKey)
+	s.focusSig = ui.NewSignal(s.FocusField)
+	s.savedKeySig = ui.NewSignal(s.LastSavedKey)
+	s.draftSigs = make(map[websearch.KeyID]*ui.Signal[string], len(websearch.KeyIDs))
+	s.showPlainSigs = make(map[websearch.KeyID]*ui.Signal[bool], len(websearch.KeyIDs))
+	for _, id := range websearch.KeyIDs {
+		s.draftSigs[id] = ui.NewSignal(s.DraftKeys[id])
+		s.showPlainSigs[id] = ui.NewSignal(s.ShowPlain[id])
+	}
+}
+
+// Notify 将外部直接修改的普通字段同步到 MyGo 1.0 响应式信号并触发视图更新。
+func (s *WebSearchState) Notify() {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	syncExpandedKeyFromFocus(s)
+	s.expandedSig.Set(s.ExpandedKey)
+	s.confirmSig.Set(s.ConfirmClearKey)
+	s.focusSig.Set(s.FocusField)
+	s.savedKeySig.Set(s.LastSavedKey)
+	for _, id := range websearch.KeyIDs {
+		s.draftSigs[id].Set(s.DraftKeys[id])
+		s.showPlainSigs[id].Set(s.ShowPlain[id])
+	}
+	s.rev.Set(s.rev.Peek() + 1)
+}
+
+func (s *WebSearchState) bumpRev() {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	s.rev.Set(s.rev.Peek() + 1)
+}
+
+func (s *WebSearchState) setExpanded(id websearch.KeyID) {
+	s.ensureSignals()
+	s.ExpandedKey = id
+	s.expandedSig.Set(id)
+}
+
+func (s *WebSearchState) setFocus(val string) {
+	s.ensureSignals()
+	s.FocusField = val
+	s.focusSig.Set(val)
+}
+
+func (s *WebSearchState) setConfirmClear(id websearch.KeyID) {
+	s.ensureSignals()
+	s.ConfirmClearKey = id
+	s.confirmSig.Set(id)
+}
+
+func (s *WebSearchState) setDraft(id websearch.KeyID, val string) {
+	s.ensureSignals()
+	s.DraftKeys[id] = val
+	if sig := s.draftSigs[id]; sig != nil {
+		sig.Set(val)
+	}
+}
+
+func (s *WebSearchState) setShowPlain(id websearch.KeyID, on bool) {
+	s.ensureSignals()
+	s.ShowPlain[id] = on
+	if sig := s.showPlainSigs[id]; sig != nil {
+		sig.Set(on)
+	}
+}
+
+func (s *WebSearchState) markKeySaved(c *ui.Context, id websearch.KeyID) {
+	s.ensureSignals()
+	s.cancelSavedTimer()
+	s.LastSavedKey = id
+	if c != nil {
+		s.LastSavedAt = c.Now()
+		s.savedCancel = c.After(keySavedFeedbackDuration, func() {
+			if s.LastSavedKey == id {
+				s.LastSavedKey = ""
+				s.LastSavedAt = time.Time{}
+				s.savedKeySig.Set("")
+			}
+			s.savedCancel = nil
+		})
+	} else {
+		s.LastSavedAt = time.Now()
+	}
+	s.savedKeySig.Set(id)
+}
+
+func (s *WebSearchState) cancelSavedTimer() {
+	if s == nil || s.savedCancel == nil {
+		return
+	}
+	s.savedCancel()
+	s.savedCancel = nil
+}
+
 // Invalidate 失效脱敏视图缓存，下次渲染重新从 SettingsStore 读取。
 func (s *WebSearchState) Invalidate() {
-	if s != nil {
-		s.Loaded = false
+	if s == nil {
+		return
+	}
+	s.Loaded = false
+	if s.rev != nil {
+		s.bumpRev()
 	}
 }
 
@@ -87,149 +203,11 @@ func (s *WebSearchState) ResetOverlays() {
 	if s == nil {
 		return
 	}
+	s.cancelSavedTimer()
 	s.ConfirmClearKey = ""
 	s.FocusField = ""
 	s.ExpandedKey = ""
-}
-
-// IndexState 维护符号索引统计快照、试搜输入/结果、FocusBind 焦点与 LSP 探测缓存。
-type IndexState struct {
-	SelectedWorkspace string
-	ProjectMenuOpen   bool
-	ProjectAnchor     ui.Handle
-
-	LoadedWorkspace string
-	Stats           symbols.IndexStats
-	HasStats        bool
-	StatsError      string
-	Rebuilding      bool
-
-	FocusField   string
-	Query        string
-	SearchHandle ui.Handle
-	LastQuery    string
-	QueryHint    string
-	SearchError  string
-	Searching    bool
-	Result       symbols.SearchResult
-	HasResult    bool
-
-	LSPLoaded      bool
-	LSPProbing     bool
-	LSPStatuses    []LSPProbeStatus
-	ExpandedLSP    map[lsp.Language]bool
-	LastCopiedText string
-	LastCopiedAt   time.Time
-
-	rebuildGen    uint64
-	rebuildCancel context.CancelFunc
-	searchGen     uint64
-	searchCancel  context.CancelFunc
-	lspGen        uint64
-	lspCancel     context.CancelFunc
-}
-
-// IndexStateFor 从 *any 槽位惰性初始化并取回 *IndexState。
-func IndexStateFor(slot *any) *IndexState {
-	if slot == nil {
-		return &IndexState{}
+	if s.rev != nil {
+		s.Notify()
 	}
-	if existing, ok := (*slot).(*IndexState); ok && existing != nil {
-		return existing
-	}
-	st := &IndexState{}
-	*slot = st
-	return st
-}
-
-// SelectWorkspace 切换索引库与 LSP 概览绑定的工作区，并重置旧工作区缓存与试搜结果。
-func (s *IndexState) SelectWorkspace(rootPath string) {
-	if s == nil {
-		return
-	}
-	clean := strings.TrimSpace(rootPath)
-	s.ProjectMenuOpen = false
-	if s.SelectedWorkspace == clean {
-		return
-	}
-	s.SelectedWorkspace = clean
-	s.cancelAsyncOps()
-	s.LoadedWorkspace = ""
-	s.HasStats = false
-	s.Stats = symbols.IndexStats{}
-	s.StatsError = ""
-	s.HasResult = false
-	s.Result = symbols.SearchResult{}
-	s.LastQuery = ""
-	s.QueryHint = ""
-	s.SearchError = ""
-	s.LSPLoaded = false
-	s.LSPStatuses = nil
-	s.ExpandedLSP = nil
-	s.LastCopiedText = ""
-	s.LastCopiedAt = time.Time{}
-}
-
-// Invalidate 失效统计与 LSP 探测缓存，并取消在途旧探测。
-func (s *IndexState) Invalidate() {
-	if s == nil {
-		return
-	}
-	s.LoadedWorkspace = ""
-	s.LSPLoaded = false
-	s.LSPProbing = false
-	s.lspGen++
-	if s.lspCancel != nil {
-		s.lspCancel()
-		s.lspCancel = nil
-	}
-}
-
-func (s *IndexState) cancelAsyncOps() {
-	s.rebuildGen++
-	if s.rebuildCancel != nil {
-		s.rebuildCancel()
-		s.rebuildCancel = nil
-	}
-	s.Rebuilding = false
-
-	s.searchGen++
-	if s.searchCancel != nil {
-		s.searchCancel()
-		s.searchCancel = nil
-	}
-	s.Searching = false
-
-	s.lspGen++
-	if s.lspCancel != nil {
-		s.lspCancel()
-		s.lspCancel = nil
-	}
-	s.LSPProbing = false
-}
-
-// HasChildOverlay 报告当前是否打开了工作区下拉菜单。
-func (s *IndexState) HasChildOverlay() bool {
-	return s != nil && s.ProjectMenuOpen
-}
-
-// ResetOverlays 关闭工作区下拉、收起 LSP 安装抽屉并取消试搜框聚焦。
-func (s *IndexState) ResetOverlays() {
-	if s == nil {
-		return
-	}
-	s.ProjectMenuOpen = false
-	s.FocusField = ""
-	s.ExpandedLSP = nil
-}
-
-// ToggleLSPExpanded 切换指定语言未安装指引抽屉的展开状态。
-func (s *IndexState) ToggleLSPExpanded(lang lsp.Language) {
-	if s == nil {
-		return
-	}
-	if s.ExpandedLSP == nil {
-		s.ExpandedLSP = make(map[lsp.Language]bool)
-	}
-	s.ExpandedLSP[lang] = !s.ExpandedLSP[lang]
 }

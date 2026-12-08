@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -50,12 +51,12 @@ func (p *stubToolCardPlugin) Deactivate(context.Context) error        { return n
 func (p *stubToolCardPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return req.ToolName == "web_preview"
 }
-func (p *stubToolCardPlugin) BuildToolCard(c *ui.Context, _ theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *stubToolCardPlugin) BuildToolCard(_ theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
 	p.reqs = append(p.reqs, req)
-	ui.Box(c.Key("stub-card-" + req.CallID)).Height(24).FillWidth()
+	ui.Box().Key("stub-card-"+req.CallID).Style(s.Height(24), s.Width(s.Fill))
 }
 func (p *stubToolCardPlugin) MatchDeliveryRow(stateplugins.DeliveryRowReq) bool { return false }
-func (p *stubToolCardPlugin) BuildDeliveryRow(*ui.Context, theme.Palette, locales.Messages, stateplugins.DeliveryRowReq) {
+func (p *stubToolCardPlugin) BuildDeliveryRow(theme.Palette, locales.Messages, stateplugins.DeliveryRowReq) {
 }
 
 func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
@@ -81,7 +82,7 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 		},
 	}
 
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 	sv := &state.SessionView{Id: "sess-1"}
 	cp := &pane.ChatPane{ID: "primary", SessionID: "sess-1"}
 	members := []state.ToolGroupMember{{
@@ -90,9 +91,11 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 
 	// 1. 主窗渲染：Popout=false, WindowID="main", NewWebView 转发主窗工厂。
 	a.Overlays.RenderPane = nil
-	ui.NewTester(func(c *ui.Context) {
-		newView(a, nil).buildToolGroupOrPluginCardsFor(c, sv, cp, "g1", members, false, 480, pal)
-	}, 600, 300).Frame()
+	ttMain := ui.NewTester(func() {
+		newView(a, nil).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480, pal)
+	}, 600, 300)
+	ttMain.Frame()
+	assertCleanReactive(t, ttMain)
 
 	if len(plug.reqs) == 0 {
 		t.Fatal("主窗应派发 BuildToolCard")
@@ -113,9 +116,11 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-pop-9": popSW}
 	a.Overlays.RenderPane = popPane
 	plug.reqs = nil
-	ui.NewTester(func(c *ui.Context) {
-		newView(a, nil).buildToolGroupOrPluginCardsFor(c, sv, cp, "g2", members, false, 480, pal)
-	}, 600, 300).Frame()
+	ttPop := ui.NewTester(func() {
+		newView(a, nil).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480, pal)
+	}, 600, 300)
+	ttPop.Frame()
+	assertCleanReactive(t, ttPop)
 
 	if len(plug.reqs) == 0 {
 		t.Fatal("独立会话窗应派发 BuildToolCard")

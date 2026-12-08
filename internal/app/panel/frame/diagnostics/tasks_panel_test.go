@@ -8,12 +8,26 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 	dir := t.TempDir()
@@ -52,6 +66,7 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 		Reduced:     true,
 		Now:         now,
 		ScratchRoot: dir,
+		JobsFunc:    func() []bgjobs.JobSnapshot { return jobs },
 		OnDiscoverEndpoints: func(sid string, _ []bgjobs.JobSnapshot) {
 			discoverCalls++
 			st.SetEndpoints(sid, map[string][]bgjobs.ServiceEndpoint{
@@ -77,11 +92,10 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 		OnCopyText: func(text string) { copiedText = text },
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.Jobs = jobs
-		c.Root().Background(p.Shell)
-		BuildTasksPanel(c, p, st, host)
-		BuildTasksOverlays(c, p, st, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildTasksPanel(p, st, host)
+		BuildTasksOverlays(p, st, host)
 	}, 520, 720)
 
 	// 1. 首帧打开面板：按需触发一次端口发现，展示整秒计时 1m05s 与端口签 127.0.0.1:5173。
@@ -126,6 +140,7 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 		t.Fatalf("完整日志抽屉应打开并包含开头内容：open=%v len=%d err=%q", st.FullLogDrawerOpen, len(st.FullLogText), st.FullLogError)
 	}
 	st.CloseFullLog()
+	SyncTasksState(st)
 	tester.Frame()
 
 	// 3. 软停 -> 进入 StatusStopping 显露红 X 强停按钮 -> 点击红 X 弹二次确认 -> 确认强停。
@@ -156,4 +171,24 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 	if jobs[0].Status != bgjobs.StatusStopped || st.ConfirmForceKill != nil {
 		t.Fatalf("强停完成后应更新状态并关闭确认框：status=%v confirm=%+v", jobs[0].Status, st.ConfirmForceKill)
 	}
+
+	// 4. 筛选切换（运行中为空态 -> 切回已结束显示已停止任务）验证 1.0 Segmented 信号驱动。
+	if err := tester.Click("运行中"); err != nil {
+		t.Fatalf("切换筛选至运行中失败：%v", err)
+	}
+	tester.Frame()
+	if st.Filter != statediag.JobFilterRunning {
+		t.Fatalf("筛选应切换为 JobFilterRunning，got=%v", st.Filter)
+	}
+	if _, ok := tester.Find("还没有后台任务或子 Agent"); !ok {
+		t.Fatalf("全部任务已结束后筛选「运行中」应展示空态，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("已结束"); err != nil {
+		t.Fatalf("切换筛选至已结束失败：%v", err)
+	}
+	tester.Frame()
+	if _, ok := tester.Find("本地开发服务"); !ok {
+		t.Fatalf("切换至「已结束」应展示已停止任务卡片，texts=%v", tester.Texts())
+	}
+	assertNoReactiveIssues(t, tester)
 }

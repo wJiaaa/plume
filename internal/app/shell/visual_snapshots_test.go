@@ -113,6 +113,7 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = true
 	h.app.Panels.PanelOpen = true
+	h.app.Signals.Notify()
 	_ = panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -136,9 +137,10 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 	}
 	h.app.Sessions = []session.Summary{s}
 	h.app.CurrentID = ""
+	h.app.Signals.Notify()
 	h.settle()
 	if r, ok := h.tester.Find(s.Title); ok {
-		h.tester.Move(r.X+r.W/2, r.Y+r.H/2)
+		h.tester.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		h.tester.Frame()
 		h.tester.Advance(160 * time.Millisecond)
 		h.tester.Frame()
@@ -153,6 +155,7 @@ func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.Settings.SettingsOpen = true
+	h.app.Signals.Notify()
 	h.settle()
 	h.app.PushToast(ui.Toast{
 		Title:       "保存设置成功",
@@ -171,12 +174,13 @@ func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.tester.SetSize(680, 720)
+	h.tester.Resize(680, 720)
 	h.app.SidebarOpen = true
 	now := time.Now().UnixMilli()
 	h.app.Sessions = []session.Summary{
 		{ID: "snap-narrow-1", Title: "窄屏抽屉会话示例", MessageCount: 2, UpdatedAt: now},
 	}
+	h.app.Signals.Notify()
 	h.settle()
 	return h.tester.Image()
 }
@@ -196,7 +200,7 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	}
 	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}}
 	h.app.sessions.OpenSession(s.ID)
-	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files, nil)
+	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
 	h.tester.Frame()
 	h.applyUntil("文件树根目录加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
@@ -229,6 +233,7 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 	h.app.Views[s.ID] = view
 	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "Markdown 渲染检查", CWD: dir, MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}}
 	h.app.CurrentID = s.ID
+	h.app.Signals.Notify()
 	h.settle()
 	return h.tester.Image()
 }
@@ -249,6 +254,7 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecArchived
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
+	h.app.Signals.Notify()
 	h.settle()
 	return h.tester.Image()
 }

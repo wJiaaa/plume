@@ -56,6 +56,7 @@ func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string)) {
 	dlg := s.Host.OpenDirDialog
 	if dlg == nil {
 		s.AgentRuntime.ExtensionsHub.ActionError = "当前环境不支持目录选择对话框"
+		notifyAppSignals(s)
 		return
 	}
 	spawnBG(s, func() {
@@ -76,10 +77,12 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 	cleanDir := strings.TrimSpace(dir)
 	if cleanDir == "" {
 		s.AgentRuntime.ExtensionsHub.OpenLocalUploadError(dir, "未选择有效的本地插件目录")
+		notifyMarketUI(s, deps)
 		return
 	}
 	if deps.InspectLocalDir == nil {
 		s.AgentRuntime.ExtensionsHub.OpenLocalUploadError(cleanDir, "当前宿主尚未接入本地插件校验器")
+		notifyMarketUI(s, deps)
 		return
 	}
 	inspect := deps.InspectLocalDir
@@ -92,6 +95,7 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 			}
 			if err != nil {
 				hub.OpenLocalUploadError(cleanDir, err.Error())
+				notifyMarketUI(s, deps)
 				return
 			}
 			caps := make([]stateext.LocalPluginCapPreview, 0, len(info.Capabilities))
@@ -123,6 +127,7 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 				ArtifactSHA256:  info.ArtifactSHA256,
 				UIAssetsDigest:  info.UIAssetsDigest,
 			})
+			notifyMarketUI(s, deps)
 		})
 	})
 }
@@ -142,6 +147,7 @@ func InstallLocalPluginAsync(s *state.App, deps Deps, approval LocalUploadApprov
 	hub.LocalUpload.Submitting = true
 	hub.LocalUpload.Error = ""
 	hub.ActionError = ""
+	notifyMarketUI(s, deps)
 	pctx := lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		src, err := mktStore.InstallLocalPlugin(srcDir)
@@ -168,6 +174,7 @@ func InstallLocalPluginAsync(s *state.App, deps Deps, approval LocalUploadApprov
 			if err != nil {
 				hub.LocalUpload.Error = err.Error()
 				hub.ActionError = err.Error()
+				notifyMarketUI(s, deps)
 				return
 			}
 			hub.CloseLocalUploadReview()
@@ -255,6 +262,7 @@ func UninstallLocalPluginAsync(s *state.App, deps Deps, pluginID string) error {
 			hub.Market.Catalog.Installed = installed
 			if err != nil {
 				hub.ActionError = err.Error()
+				notifyMarketUI(s, deps)
 				return
 			}
 			msg := "已卸载本地插件：" + pluginID

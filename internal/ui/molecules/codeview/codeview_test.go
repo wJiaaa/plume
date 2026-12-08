@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -36,19 +37,70 @@ func saveVisualPNG(t *testing.T, name string, img *image.RGBA) {
 	}
 }
 
-func distinctSpanColors(spans []ui.Span) int {
-	seen := map[ui.Color]bool{}
-	for _, sp := range spans {
-		if strings.TrimSpace(sp.Text) == "" {
-			continue
-		}
-		seen[sp.Color] = true
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
 	}
-	return len(seen)
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
+
+func distinctRenderedColors(t *testing.T, spans []ui.Span, p theme.Palette) int {
+	t.Helper()
+	sp := resolveSyntaxPalette(nil, p)
+	candidates := []s.Color{sp.text, sp.muted, sp.faint, sp.cmd, sp.keyword, sp.str, sp.num, sp.prop, sp.varCol, sp.op, sp.punc, sp.cmt, sp.ok, sp.danger, sp.accent}
+	// 去重候选调色板
+	unique := make([]s.Color, 0, len(candidates))
+	for _, c := range candidates {
+		dup := false
+		for _, u := range unique {
+			if u == c {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			unique = append(unique, c)
+		}
+	}
+
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Padding(8)).Children(func() {
+			ui.Spans(spans).Style(s.LineHeight(1.4))
+		})
+	}, 520, 220)
+	tt.Frame()
+	assertNoReactiveIssues(t, tt)
+
+	img := tt.Image()
+	bd := img.Bounds()
+	matched := map[int]bool{}
+	for y := bd.Min.Y; y < bd.Max.Y; y++ {
+		for x := bd.Min.X; x < bd.Max.X; x++ {
+			px := img.RGBAAt(x, y)
+			if px.R > 240 && px.G > 240 && px.B > 240 {
+				continue
+			}
+			for i, c := range unique {
+				dr := int(px.R) - int(c.R)
+				dg := int(px.G) - int(c.G)
+				db := int(px.B) - int(c.B)
+				if dr*dr+dg*dg+db*db <= 28*28 {
+					matched[i] = true
+				}
+			}
+		}
+	}
+	return len(matched)
 }
 
 func TestFormatOutputKindsAndHighlighting(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
 	t.Run("JSON 自动美化与多色着色", func(t *testing.T) {
 		raw := `{"name":"plume","count":42,"ok":true,"tags":["ui","go"]}`
@@ -59,7 +111,7 @@ func TestFormatOutputKindsAndHighlighting(t *testing.T) {
 		if !strings.Contains(out.Text, "\n  \"name\"") {
 			t.Fatalf("对象 JSON 应自动缩进美化，实际 %q", out.Text)
 		}
-		if n := distinctSpanColors(out.Spans); n < 3 {
+		if n := distinctRenderedColors(t, out.Spans, p); n < 3 {
 			t.Fatalf("JSON 应具备至少 3 种词法颜色，实际 %d", n)
 		}
 	})
@@ -73,7 +125,7 @@ func TestFormatOutputKindsAndHighlighting(t *testing.T) {
 		if out.LineCount != 6 {
 			t.Fatalf("期望 6 项，实际 %d", out.LineCount)
 		}
-		if n := distinctSpanColors(out.Spans); n < 3 {
+		if n := distinctRenderedColors(t, out.Spans, p); n < 3 {
 			t.Fatalf("目录列表应区分目录、文件与扩展名颜色，实际仅 %d 种", n)
 		}
 	})
@@ -81,7 +133,7 @@ func TestFormatOutputKindsAndHighlighting(t *testing.T) {
 	t.Run("斐波那契数组与数字输出高亮", func(t *testing.T) {
 		raw := "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]\n12586269025"
 		out := FormatOutput(raw, "bash", false, 20000, "", "monospace", 12, nil, p)
-		if n := distinctSpanColors(out.Spans); n < 2 {
+		if n := distinctRenderedColors(t, out.Spans, p); n < 2 {
 			t.Fatalf("数组与数字输出应具备标点与数字多色高亮，实际仅 %d 种", n)
 		}
 	})
@@ -92,7 +144,7 @@ func TestFormatOutputKindsAndHighlighting(t *testing.T) {
 		if out.Kind != KindGrep {
 			t.Fatalf("期望 KindGrep，实际 %v", out.Kind)
 		}
-		if n := distinctSpanColors(out.Spans); n < 3 {
+		if n := distinctRenderedColors(t, out.Spans, p); n < 3 {
 			t.Fatalf("grep 匹配输出应区分路径、行号与正文颜色，实际仅 %d 种", n)
 		}
 	})
@@ -126,35 +178,53 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 		ExpandAllFmt: "展开全部（共 %d 行）", ExpandAllItemsFmt: "展开全部（共 %d 项）", Collapse: "收起", LinesFmt: "%d 行", ItemsFmt: "%d 项",
 	}
 
-	var cmdCopied, outCopied, dirCopied time.Time
-	dark := false
+	cmdCopied := ui.NewSignal(false)
+	outCopied := ui.NewSignal(false)
+	dirCopied := ui.NewSignal(false)
+	boxCopied := ui.NewSignal(false)
+	dark := ui.NewSignal(false)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(c, p, "")
-		ui.Column(c).Fill().Padding(24).Gap(16).Background(p.Shell).Children(func() {
-			ExecCard(c, p, ExecCardSpec{
-				Key:            "fib-exec",
-				Command:        cmdRaw,
-				Output:         outRaw,
-				HasOutput:      true,
-				MaxRunes:       20000,
-				FontFamily:     "monospace",
-				FontSize:       12,
-				CmdCopiedUntil: &cmdCopied,
-				OutCopiedUntil: &outCopied,
-				Labels:         zhLabels,
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(dark.Get, func(isDark bool) {
+			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
+			ui.Untrack(func() struct{} {
+				theme.ApplyContextWithFont(p, "")
+				return struct{}{}
 			})
-			OutputCard(c, p, OutputCardSpec{
-				Key:         "dir-out",
-				Raw:         dirRaw,
-				ToolHint:    "ls",
-				MaxRunes:    20000,
-				MaxHeight:   220,
-				FontFamily:  "monospace",
-				FontSize:    12,
-				CopiedUntil: &dirCopied,
-				Labels:      zhLabels,
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(16), s.Background(p.Shell)).Children(func() {
+				ExecCard(p, ExecCardSpec{
+					Key:        "fib-exec",
+					Command:    cmdRaw,
+					Output:     outRaw,
+					HasOutput:  true,
+					MaxRunes:   20000,
+					FontFamily: "monospace",
+					FontSize:   12,
+					CmdCopied:  cmdCopied,
+					OutCopied:  outCopied,
+					Labels:     zhLabels,
+				})
+				OutputCard(p, OutputCardSpec{
+					Key:        "dir-out",
+					Raw:        dirRaw,
+					ToolHint:   "ls",
+					MaxRunes:   20000,
+					MaxHeight:  220,
+					FontFamily: "monospace",
+					FontSize:   12,
+					Copied:     dirCopied,
+					Labels:     zhLabels,
+				})
+				CodeBox(p, CodeBoxSpec{
+					Key:        "soft-box",
+					Raw:        "echo hello",
+					IsShell:    true,
+					SoftFill:   true,
+					FontFamily: "monospace",
+					FontSize:   12,
+					Copied:     boxCopied,
+					Labels:     zhLabels,
+				})
 			})
 		})
 	}, 860, 980)
@@ -167,7 +237,7 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 	saveVisualPNG(t, "01_codeview_light_default", tester.Image())
 
 	// 1. 验证命令框与结果区同在一张卡片、且卡片背景与纯白画布有明确层次差。
-	pLight := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pLight := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	if !tester.HasText("运行结果") || !tester.HasText("目录列表") || !tester.HasText("30 项") {
 		t.Fatalf("应展示一体化执行卡与目录列表卡片标题及计数，texts=%q", tester.Texts())
 	}
@@ -227,14 +297,37 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 		t.Fatalf("点击收起后应恢复默认预览态，texts=%q", tester.Texts())
 	}
 
-	// 3. 切暗黑主题核验清爽暗底与展开/收起交互。
-	dark = true
+	// 3. 验证 CodeBox SoftFill 悬停显现右上角复制图标，点击复制后移开仍保持对勾直至 1.8s 复位。
+	boxRect, ok := tester.Find("echo hello")
+	if !ok {
+		t.Fatalf("找不到 SoftFill CodeBox 文本，texts=%q", tester.Texts())
+	}
+	tester.MoveTo(ui.Point{X: boxRect.X + 12, Y: boxRect.Y + 6})
+	tester.Advance(32 * time.Millisecond)
+	tester.Frame()
+	// 直接在 SoftFill CodeBox 卡片右上角定位复制图标点击（宽 860 - 24*2 = 812，右侧 5px 内缩，按钮 22x22）
+	tester.ClickAt(ui.Point{X: 860 - 24 - 16, Y: boxRect.Y + 6})
+	tester.Advance(32 * time.Millisecond)
+	tester.Frame()
+	if !boxCopied.Peek() || tester.Clipboard() != "echo hello" {
+		t.Fatalf("SoftFill CodeBox 复制未生效：copied=%v clip=%q", boxCopied.Peek(), tester.Clipboard())
+	}
+	tester.MoveTo(ui.Point{X: 4, Y: 4})
+	tester.Advance(2 * time.Second)
+	tester.Frame()
+	if boxCopied.Peek() {
+		t.Fatal("SoftFill CodeBox 复制状态 2s 后应自动复位")
+	}
+
+	// 4. 切暗黑主题核验清爽暗底与展开/收起交互。
+	dark.Set(true)
 	tester.SetDark(true)
 	for range 12 {
 		tester.Advance(16 * time.Millisecond)
 		tester.Frame()
 	}
 	saveVisualPNG(t, "04_codeview_dark_default", tester.Image())
+	assertNoReactiveIssues(t, tester)
 }
 
 func cloneRGBA(src *image.RGBA) *image.RGBA {

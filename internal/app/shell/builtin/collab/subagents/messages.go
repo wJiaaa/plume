@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -36,8 +37,43 @@ type msgBundle struct {
 	CopyReportLabel, CopiedLabel, PassedTrue, PassedFalse, BoolYes, BoolNo   string
 }
 
-func isEnglishLocale(c *ui.Context, m locales.Messages) bool {
-	if c != nil {
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func uiNow() time.Time {
+	if c := currentUIContext(); c != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+func mountSecondTicker(active bool) *ui.Signal[uint64] {
+	tickSig := ui.NewSignal[uint64](0)
+	c := currentUIContext()
+	if !active || c == nil {
+		return tickSig
+	}
+	var cancel func()
+	var schedule func()
+	schedule = func() {
+		cancel = c.After(time.Second, func() {
+			tickSig.Update(func(v uint64) uint64 { return v + 1 })
+			schedule()
+		})
+	}
+	schedule()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	return tickSig
+}
+
+func isEnglishLocale(m locales.Messages) bool {
+	if c := currentUIContext(); c != nil {
 		if loc := strings.ToLower(strings.TrimSpace(c.Locale())); loc != "" {
 			return strings.HasPrefix(loc, "en")
 		}
@@ -45,8 +81,8 @@ func isEnglishLocale(c *ui.Context, m locales.Messages) bool {
 	return strings.HasPrefix(m.MenuAboutApp(), "About")
 }
 
-func bundleFor(c *ui.Context, m locales.Messages) msgBundle {
-	if isEnglishLocale(c, m) {
+func bundleFor(m locales.Messages) msgBundle {
+	if isEnglishLocale(m) {
 		return msgBundle{
 			en: true, PluginName: "Sub-agents",
 			PluginDesc: "Dispatch specialized background sub-agents in parallel with role personas, structured handoffs, and live inspection.",
@@ -126,25 +162,24 @@ func (b msgBundle) warningsSummary(n int) string {
 	return fmt.Sprintf("这份结果有 %d 处不符合约定的格式", n)
 }
 
+func (b msgBundle) countPhrase(n int, enWord, zhWord string) string {
+	if b.en {
+		return fmt.Sprintf("%d %s", n, enWord)
+	}
+	return fmt.Sprintf("%d %s", n, zhWord)
+}
+
 func (b msgBundle) barHeadline(running, queued int, leadDesc string) (headline, sub string) {
 	switch {
 	case running == 1 && strings.TrimSpace(leadDesc) != "":
 		headline = strings.TrimSpace(leadDesc)
 	case running > 0:
-		if b.en {
-			headline = fmt.Sprintf("%d running", running)
-		} else {
-			headline = fmt.Sprintf("%d 个运行中", running)
-		}
+		headline = b.countPhrase(running, "running", "个运行中")
 	default:
 		headline = b.StatusStarting
 	}
 	if queued > 0 {
-		if b.en {
-			sub = fmt.Sprintf("%d queued", queued)
-		} else {
-			sub = fmt.Sprintf("%d 个排队中", queued)
-		}
+		sub = b.countPhrase(queued, "queued", "个排队中")
 	}
 	return headline, sub
 }
@@ -152,18 +187,10 @@ func (b msgBundle) barHeadline(running, queued int, leadDesc string) (headline, 
 func (b msgBundle) envAttention(running, queued int) string {
 	var parts []string
 	if running > 0 {
-		if b.en {
-			parts = append(parts, fmt.Sprintf("%d running", running))
-		} else {
-			parts = append(parts, fmt.Sprintf("%d 个运行中", running))
-		}
+		parts = append(parts, b.countPhrase(running, "running", "个运行中"))
 	}
 	if queued > 0 {
-		if b.en {
-			parts = append(parts, fmt.Sprintf("%d queued", queued))
-		} else {
-			parts = append(parts, fmt.Sprintf("%d 个排队中", queued))
-		}
+		parts = append(parts, b.countPhrase(queued, "queued", "个排队中"))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -188,14 +215,10 @@ func (b msgBundle) taskCardStatus(st domain.TaskState, waiting, showCalls bool, 
 		}
 	}
 	if showCalls && st != domain.TaskQueued {
-		if b.en {
-			if metrics.ToolCalls == 1 {
-				parts = append(parts, "1 call")
-			} else {
-				parts = append(parts, fmt.Sprintf("%d calls", metrics.ToolCalls))
-			}
+		if b.en && metrics.ToolCalls == 1 {
+			parts = append(parts, "1 call")
 		} else {
-			parts = append(parts, fmt.Sprintf("%d 次调用", metrics.ToolCalls))
+			parts = append(parts, b.countPhrase(metrics.ToolCalls, "calls", "次调用"))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -208,22 +231,19 @@ func (b msgBundle) deliveryTooltipLine(e domain.SubagentDeliveryEntry, outcome s
 			outcome = b.statusLabel(st)
 		}
 	}
-	var head string
-	switch {
-	case label != "" && !b.en:
+	head := "@" + e.Agent
+	if label != "" && !b.en {
 		head = fmt.Sprintf("%s（@%s）", label, e.Agent)
-	case label != "":
+	} else if label != "" {
 		head = fmt.Sprintf("%s (@%s)", label, e.Agent)
-	default:
-		head = "@" + e.Agent
 	}
-	if outcome != "" {
-		if !b.en && strings.HasSuffix(head, "）") {
-			return head + "— " + outcome
-		}
-		return head + " — " + outcome
+	if outcome == "" {
+		return head
 	}
-	return head
+	if !b.en && strings.HasSuffix(head, "）") {
+		return head + "— " + outcome
+	}
+	return head + " — " + outcome
 }
 
 func (b msgBundle) formatClockElapsed(d time.Duration) string {
@@ -231,17 +251,16 @@ func (b msgBundle) formatClockElapsed(d time.Duration) string {
 		return ""
 	}
 	total := int(d.Seconds())
-	mins := total / 60
-	if mins >= 60 {
+	if mins := total / 60; mins >= 60 {
 		return fmt.Sprintf("%d:%02d", mins/60, mins%60)
+	} else {
+		return fmt.Sprintf("%d:%02d", mins, total%60)
 	}
-	return fmt.Sprintf("%d:%02d", mins, total%60)
 }
 
 func (b msgBundle) severityLabel(sev string) string {
-	k := strings.ToLower(strings.TrimSpace(sev))
 	if !b.en {
-		if zh, ok := zhSeverityLabels[k]; ok {
+		if zh, ok := zhSeverityLabels[strings.ToLower(strings.TrimSpace(sev))]; ok {
 			return zh
 		}
 	}
@@ -326,15 +345,15 @@ func humanizeKey(k string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func looksLikePathOrCmd(s string) bool {
-	if s == "" || strings.Contains(s, "\n") {
+func looksLikePathOrCmd(str string) bool {
+	if str == "" || strings.Contains(str, "\n") {
 		return false
 	}
-	if strings.Contains(s, "/") && !strings.Contains(s, " ") {
+	if strings.Contains(str, "/") && !strings.Contains(str, " ") {
 		return true
 	}
 	for _, pfx := range []string{"go ", "npm ", "pnpm ", "cargo ", "pytest ", "git ", "bash ", "make "} {
-		if strings.HasPrefix(s, pfx) {
+		if strings.HasPrefix(str, pfx) {
 			return true
 		}
 	}
@@ -342,9 +361,8 @@ func looksLikePathOrCmd(s string) bool {
 }
 
 // severityStyle 返回对齐 Electron 三档严重度色标（high 红、medium 深字+10%底、low 浅字+6%底）。
-func severityStyle(sev string, pal theme.Palette) (bg, fg ui.Color) {
-	rank := domain.StructuredSeverityRank(sev)
-	switch {
+func severityStyle(sev string, pal theme.Palette) (bg, fg s.Color) {
+	switch rank := domain.StructuredSeverityRank(sev); {
 	case rank <= 2:
 		return pal.Danger.Alpha(0.14), pal.Danger
 	case rank <= 4:
@@ -358,21 +376,16 @@ func incompleteReportNote(errText, answer string) string {
 	if errText != "" {
 		return errText
 	}
-	if answer == "" {
-		return ""
-	}
-	first := answer
 	if idx := strings.Index(answer, "\n\n"); idx >= 0 {
-		first = answer[:idx]
+		answer = answer[:idx]
 	}
-	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(first), "⚠"))
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(answer), "⚠"))
 }
 
 func orderRosterTasks(tasks []domain.TaskRecord) []domain.TaskRecord {
 	out := append([]domain.TaskRecord(nil), tasks...)
 	sort.SliceStable(out, func(i, j int) bool {
-		ai, aj := out[i].State.IsActive(), out[j].State.IsActive()
-		if ai != aj {
+		if ai, aj := out[i].State.IsActive(), out[j].State.IsActive(); ai != aj {
 			return ai
 		}
 		return out[i].CreatedAt < out[j].CreatedAt

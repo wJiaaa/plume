@@ -1,14 +1,14 @@
-// panel_files_menu.go 负责文件树的多选、完整上下左右键盘导航、右键上下文菜单与树内拖拽移动/复制。
+// panel_files_menu.go 负责文件树的多选、完整上下左右键盘导航与右键上下文菜单。
 package files
 
 import (
 	"path/filepath"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
@@ -28,6 +28,20 @@ type FlatFileRow struct {
 	IsRoot bool
 	Node   *state.FileTreeNode
 	Text   string
+}
+
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func findFlatRowIndex(rows []FlatFileRow, path string) int {
+	for i, r := range rows {
+		if r.Node != nil && r.Node.Path == path {
+			return i
+		}
+	}
+	return -1
 }
 
 func (a *view) selectFileTreeNode(st *state.FilesPanelState, rows []FlatFileRow, idx int, mods ui.Modifiers) {
@@ -81,75 +95,124 @@ func (a *view) selectFileTreeNode(st *state.FilesPanelState, rows []FlatFileRow,
 	st.AnchorPath = target
 }
 
-func (a *view) handleFileTreeShortcuts(c *ui.Context, st *state.FilesPanelState, rows []FlatFileRow, idx int, n *state.FileTreeNode, row ui.Element) {
-	if !row.Focused() || st.RenamingPath != "" {
-		return
-	}
+func (a *view) bindFileTreeShortcuts(st *state.FilesPanelState, rowsFn func() []FlatFileRow, n *state.FileTreeNode, row ui.Element) {
+	nodePath := n.Path
 	moveSelection := func(step int) {
+		if st.RenamingPath != "" {
+			return
+		}
+		rows := rowsFn()
+		idx := findFlatRowIndex(rows, nodePath)
+		if idx < 0 {
+			return
+		}
 		for next := idx + step; next >= 0 && next < len(rows); next += step {
 			if rows[next].Node != nil {
 				a.selectFileTreeNode(st, rows, next, 0)
 				st.PendingFocusPath = rows[next].Node.Path
-				st.TreeListState.ScrollTo(next, ui.Center)
+				if st.TreeScrollTo != nil {
+					st.TreeScrollTo(next)
+				}
+				a.Signals.Notify(kit.DomainPanel)
 				return
 			}
 		}
 	}
-	if row.Shortcut(0, ui.KeyDown) {
-		moveSelection(1)
-	} else if row.Shortcut(0, ui.KeyUp) {
-		moveSelection(-1)
-	} else if row.Shortcut(0, ui.KeyRight) {
-		if n.IsDir {
-			if !n.Open {
-				n.Open = true
-				if !n.Loaded && !n.Loading {
-					a.loadFileTreeDir(st, n, nil)
-				}
-			} else if idx+1 < len(rows) && rows[idx+1].Node != nil && rows[idx+1].Depth == rows[idx].Depth+1 {
-				a.selectFileTreeNode(st, rows, idx+1, 0)
-				st.PendingFocusPath = rows[idx+1].Node.Path
-			}
+
+	row.OnShortcut(0, ui.KeyDown, func() { moveSelection(1) })
+	row.OnShortcut(0, ui.KeyUp, func() { moveSelection(-1) })
+	row.OnShortcut(0, ui.KeyRight, func() {
+		if st.RenamingPath != "" || !n.IsDir {
+			return
 		}
-	} else if row.Shortcut(0, ui.KeyLeft) {
+		if !n.Open {
+			n.Open = true
+			if !n.Loaded && !n.Loading {
+				a.loadFileTreeDir(st, n, nil)
+			}
+			a.Signals.Notify(kit.DomainPanel)
+			return
+		}
+		rows := rowsFn()
+		idx := findFlatRowIndex(rows, nodePath)
+		if idx >= 0 && idx+1 < len(rows) && rows[idx+1].Node != nil && rows[idx+1].Depth == rows[idx].Depth+1 {
+			a.selectFileTreeNode(st, rows, idx+1, 0)
+			st.PendingFocusPath = rows[idx+1].Node.Path
+			a.Signals.Notify(kit.DomainPanel)
+		}
+	})
+	row.OnShortcut(0, ui.KeyLeft, func() {
+		if st.RenamingPath != "" {
+			return
+		}
 		if n.IsDir && n.Open {
 			n.Open = false
-		} else if rows[idx].Depth > 0 {
+			a.Signals.Notify(kit.DomainPanel)
+			return
+		}
+		rows := rowsFn()
+		idx := findFlatRowIndex(rows, nodePath)
+		if idx > 0 && rows[idx].Depth > 0 {
 			for prev := idx - 1; prev >= 0; prev-- {
 				if rows[prev].Node != nil && rows[prev].Depth < rows[idx].Depth {
 					a.selectFileTreeNode(st, rows, prev, 0)
 					st.PendingFocusPath = rows[prev].Node.Path
+					a.Signals.Notify(kit.DomainPanel)
 					break
 				}
 			}
 		}
-	} else if row.Shortcut(0, ui.KeyEnter) {
+	})
+	row.OnShortcut(0, ui.KeyEnter, func() {
+		if st.RenamingPath != "" {
+			return
+		}
 		if n.IsDir {
 			n.Open = !n.Open
 			if n.Open && !n.Loaded && !n.Loading {
 				a.loadFileTreeDir(st, n, nil)
 			}
-		} else {
-			a.host.OpenFilePreview(c, n.Path)
+			a.Signals.Notify(kit.DomainPanel)
+		} else if a.host.OpenFilePreview != nil {
+			a.host.OpenFilePreview(n.Path)
 		}
-	} else if row.Shortcut(0, ui.KeyF2) {
-		a.startFilesRename(c, st, n.Path)
-	} else if row.Shortcut(ui.Cmd, ui.KeyC) {
-		a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, n.Path), false)
-	} else if row.Shortcut(ui.Cmd, ui.KeyX) {
-		a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, n.Path), true)
-	} else if row.Shortcut(ui.Cmd, ui.KeyV) && len(st.Clipboard.Paths) > 0 {
+	})
+	row.OnShortcut(0, ui.KeyF2, func() {
+		if st.RenamingPath == "" {
+			a.startFilesRename(st, n.Path)
+		}
+	})
+	row.OnShortcut(ui.Cmd, ui.KeyC, func() {
+		if st.RenamingPath == "" {
+			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, n.Path), false)
+		}
+	})
+	row.OnShortcut(ui.Cmd, ui.KeyX, func() {
+		if st.RenamingPath == "" {
+			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, n.Path), true)
+		}
+	})
+	row.OnShortcut(ui.Cmd, ui.KeyV, func() {
+		if st.RenamingPath != "" || len(st.Clipboard.Paths) == 0 {
+			return
+		}
 		dstDir := n.Path
 		if !n.IsDir {
 			dstDir = filepath.Dir(n.Path)
 		}
-		a.moveOrCopyFilePaths(c, st, st.Clipboard.Paths, dstDir, st.Clipboard.Cut, false)
-	} else if row.Shortcut(ui.Cmd, ui.KeyBackspace) || row.Shortcut(0, ui.KeyDelete) {
-		a.trashFilePaths(c, st, a.filesEffectiveSelection(st, n.Path))
+		a.moveOrCopyFilePaths(st, st.Clipboard.Paths, dstDir, st.Clipboard.Cut, false)
+	})
+	trashFn := func() {
+		if st.RenamingPath == "" {
+			a.trashFilePaths(st, a.filesEffectiveSelection(st, n.Path))
+		}
 	}
+	row.OnShortcut(ui.Cmd, ui.KeyBackspace, trashFn)
+	row.OnShortcut(0, ui.KeyDelete, trashFn)
 }
 
-func (a *view) attachFileTreeContextMenu(c *ui.Context, st *state.FilesPanelState, n *state.FileTreeNode, rowIsRoot bool, row ui.Element) {
+func (a *view) attachFileTreeContextMenu(st *state.FilesPanelState, n *state.FileTreeNode, rowIsRoot bool, row ui.Element) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
 	targetDir := n.Path
 	if !n.IsDir {
@@ -162,183 +225,57 @@ func (a *view) attachFileTreeContextMenu(c *ui.Context, st *state.FilesPanelStat
 	// 避免渲染帧对每个可见行发起同步磁盘 IO。
 	row.ContextMenu(func(menu *ui.Menu) {
 		isRoot := rowIsRoot || workspace.IsProtectedRoot(a.allowedFilesRoots(st), nodePath)
-		if menu.Item(m.FilesNewFileLabel()).Chosen() {
-			a.startFilesCreate(c, st, targetDir, false)
-		}
-		if menu.Item(m.FilesNewFolderLabel()).Chosen() {
-			a.startFilesCreate(c, st, targetDir, true)
-		}
+		menu.Item(m.FilesNewFileLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, false) })
+		menu.Item(m.FilesNewFolderLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, true) })
 		if nodeIsDir {
-			if menu.Item(m.FilesSearchInFolder()).Chosen() {
+			menu.Item(m.FilesSearchInFolder()).OnClick(func() {
 				st.SearchScope = nodePath
 				if st.Query != "" {
 					a.runFilesSearch(st)
 				}
-			}
+				a.Signals.Notify(kit.DomainPanel)
+			})
 		}
 		menu.Separator()
 		if !isRoot {
-			if menu.Item(m.FilesRenameLabel()).Chosen() {
-				a.startFilesRename(c, st, nodePath)
-			}
-			if menu.Item(m.FilesCutLabel()).Chosen() {
+			menu.Item(m.FilesRenameLabel()).OnClick(func() { a.startFilesRename(st, nodePath) })
+			menu.Item(m.FilesCutLabel()).OnClick(func() {
 				a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), true)
-			}
+			})
 		}
-		if menu.Item(m.FilesCopyLabel()).Chosen() {
+		menu.Item(m.FilesCopyLabel()).OnClick(func() {
 			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), false)
-		}
+		})
 		if len(st.Clipboard.Paths) > 0 {
-			if menu.Item(m.FilesPasteLabel()).Chosen() {
-				a.moveOrCopyFilePaths(c, st, st.Clipboard.Paths, targetDir, st.Clipboard.Cut, false)
-			}
+			menu.Item(m.FilesPasteLabel()).OnClick(func() {
+				a.moveOrCopyFilePaths(st, st.Clipboard.Paths, targetDir, st.Clipboard.Cut, false)
+			})
 		}
 		if !isRoot {
-			if menu.Item(m.FilesDuplicateLabel()).Chosen() {
-				a.duplicateFilePaths(c, st, a.filesEffectiveSelection(st, nodePath))
-			}
+			menu.Item(m.FilesDuplicateLabel()).OnClick(func() {
+				a.duplicateFilePaths(st, a.filesEffectiveSelection(st, nodePath))
+			})
 		}
 		menu.Separator()
 		if !isRoot {
-			if menu.Item(m.FilesTrashLabel()).Chosen() {
-				a.trashFilePaths(c, st, a.filesEffectiveSelection(st, nodePath))
-			}
-			if menu.Item(m.FilesDeletePermanentLabel()).Chosen() {
+			menu.Item(m.FilesTrashLabel()).OnClick(func() {
+				a.trashFilePaths(st, a.filesEffectiveSelection(st, nodePath))
+			})
+			menu.Item(m.FilesDeletePermanentLabel()).OnClick(func() {
 				a.requestPermanentDeleteFiles(st, a.filesEffectiveSelection(st, nodePath))
-			}
+			})
 			menu.Separator()
 		}
-		if menu.Item(m.PreviewOpenDefault()).Chosen() {
+		menu.Item(m.PreviewOpenDefault()).OnClick(func() {
 			if err := mygo.Shell.OpenPath(nodePath); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
-		}
-		if menu.Item(m.SettingsRevealInFinder()).Chosen() {
-			mygo.Shell.ShowItemInFolder(nodePath)
-		}
-		if menu.Item(m.FilesOpenInTerminal()).Chosen() {
-			a.openDirInTerminalTab(c, targetDir)
-		}
-		if menu.Item(m.SettingsModelsCopyPath()).Chosen() {
+		})
+		menu.Item(m.SettingsRevealInFinder()).OnClick(func() { mygo.Shell.ShowItemInFolder(nodePath) })
+		menu.Item(m.FilesOpenInTerminal()).OnClick(func() { a.openDirInTerminalTab(targetDir) })
+		menu.Item(m.SettingsModelsCopyPath()).OnClick(func() {
 			c.WriteClipboard(nodePath)
 			a.PushToast(ui.Toast{Title: m.SettingsModelsCopiedPathToast(), Type: "success"})
-		}
+		})
 	})
-}
-
-func ResetFilesDragState(st *state.FilesPanelState) {
-	st.DragActivePath = ""
-	st.DragDeltaX = 0
-	st.DragDeltaY = 0
-	st.DragSourcePaths = nil
-	st.DragHoverDir = ""
-	st.DragHoverSince = time.Time{}
-}
-
-type FileTreeDragSample struct {
-	ActiveRendered bool
-	Held           bool
-	Ended          bool
-	Canceled       bool
-	PtrX, PtrY     float32
-	Mods           ui.Modifiers
-}
-
-// captureFileTreeRowDrag 在单行渲染时捕获拖拽事件与松手状态，不在此处查 dragRowRects（避免漏掉下方尚未渲染的行）。
-// 若本帧确认拖拽松手提交，同步返回 dragSuppressed=true 以短路同帧 row.Clicked()。
-func (a *view) captureFileTreeRowDrag(c *ui.Context, st *state.FilesPanelState, n *state.FileTreeNode, rowIsRoot bool, row ui.Element, sample *FileTreeDragSample) bool {
-	dragSuppressed := false
-	dx, dy, held := row.Dragged()
-	if held {
-		if st.DragActivePath == "" && !rowIsRoot && !workspace.IsProtectedRoot(st.AllRoots(), n.Path) {
-			st.DragActivePath = n.Path
-			st.DragDeltaX = 0
-			st.DragDeltaY = 0
-		}
-		if st.DragActivePath == n.Path {
-			st.DragDeltaX += dx
-			st.DragDeltaY += dy
-			if len(st.DragSourcePaths) == 0 && (st.DragDeltaX*st.DragDeltaX+st.DragDeltaY*st.DragDeltaY >= 36) {
-				st.DragSourcePaths = a.filesEffectiveSelection(st, n.Path)
-			}
-			px, py, _ := row.PointerPosition()
-			rb := row.Bounds()
-			sample.ActiveRendered = true
-			sample.Held = true
-			sample.PtrX = rb.X + px
-			sample.PtrY = rb.Y + py
-		}
-	} else if st.DragActivePath == n.Path {
-		sample.ActiveRendered = true
-		sample.Held = false
-		sample.Mods = c.Modifiers()
-		if _, _, ended := row.DragEnded(); ended && len(st.DragSourcePaths) > 0 {
-			sample.Ended = true
-			dragSuppressed = true
-		}
-	}
-	if row.PressCanceled() && st.DragActivePath == n.Path {
-		sample.ActiveRendered = true
-		sample.Canceled = true
-	}
-	return dragSuppressed
-}
-
-// finalizeFileTreeDrag 在整棵虚拟列表渲染完成并收集全量 frameRects 后统一判定上下任意方向落点目录、悬停展开与松手移动。
-func (a *view) finalizeFileTreeDrag(c *ui.Context, st *state.FilesPanelState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
-	st.DragRowRects = frameRects
-	if st.DragActivePath == "" {
-		return
-	}
-	if !sample.ActiveRendered || sample.Canceled {
-		ResetFilesDragState(st)
-		return
-	}
-	if sample.Held {
-		if len(st.DragSourcePaths) == 0 {
-			return
-		}
-		var hitNode *state.FileTreeNode
-		for _, r := range rows {
-			if r.Node == nil {
-				continue
-			}
-			if b, ok := frameRects[r.Node.Path]; ok && b.W > 0 && b.H > 0 &&
-				sample.PtrX >= b.X && sample.PtrX <= b.X+b.W && sample.PtrY >= b.Y && sample.PtrY <= b.Y+b.H {
-				hitNode = r.Node
-				break
-			}
-		}
-		if hitNode != nil {
-			dstDir := hitNode.Path
-			if !hitNode.IsDir {
-				dstDir = filepath.Dir(hitNode.Path)
-			}
-			if st.DragHoverDir != dstDir {
-				st.DragHoverDir = dstDir
-				if c != nil {
-					st.DragHoverSince = c.Now()
-					c.Invalidate()
-				}
-			} else if hitNode.IsDir && !hitNode.Open && c != nil && !st.DragHoverSince.IsZero() && c.Now().Sub(st.DragHoverSince) >= 600*time.Millisecond {
-				hitNode.Open = true
-				if !hitNode.Loaded && !hitNode.Loading {
-					a.loadFileTreeDir(st, hitNode, nil)
-				}
-			} else if hitNode.IsDir && !hitNode.Open && c != nil {
-				c.After(150 * time.Millisecond)
-			}
-		} else {
-			st.DragHoverDir = ""
-			st.DragHoverSince = time.Time{}
-		}
-		return
-	}
-	srcs := append([]string(nil), st.DragSourcePaths...)
-	dstDir := st.DragHoverDir
-	cut := sample.Mods&ui.Alt == 0
-	ResetFilesDragState(st)
-	if sample.Ended && len(srcs) > 0 && dstDir != "" {
-		a.moveOrCopyFilePaths(c, st, srcs, dstDir, cut, false)
-	}
 }

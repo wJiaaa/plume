@@ -62,7 +62,7 @@ func PaletteFromTheme(p theme.Palette) MermaidPalette {
 	}
 	surface := p.Card.Alpha(theme.Lerp(0.55, 0.42, mix))
 	card := p.Float
-	if card.A == 0 {
+	if !card.IsSet() || card.A == 0 {
 		card = p.Card
 	}
 	subtle := p.Ink.Alpha(theme.Lerp(0.035, 0.055, mix))

@@ -1,391 +1,371 @@
-// overlays_lightbox.go 负责媒体原图读取与支持缩放/切图/复制/保存的全屏图片灯箱。
+// overlays_lightbox.go 实现全屏图片灯箱：260ms FLIP 飞行开合、300ms 多图同屏横滑、
+// 1x 自然尺寸防暴拉缩放、拖拽平移、隐藏顶栏文件名与退场零阻塞。
 package overlays
 
 import (
-	"fmt"
 	"math"
-	"path/filepath"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/markdown"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildImageLightbox 对齐旧 Plume ImageViewer.tsx：
-// 72% 深色遮罩（刻意不加图片脏边阴影）、260ms FLIP 飞行放大与倒放关闭、300ms 多图同屏横滑切换、
-// 连续缩放（双击 1x↔2x / 快捷键 / 左下角毛玻璃缩放条）、放大后拖拽平移、多图底中页码药丸与右上角工具条。
-func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
-	a.buildImageLightboxForPane(c, p, "")
+var (
+	lbGlassBg     = s.RGBA(20, 20, 22, 0.72)
+	lbGlassBorder = s.RGBA(255, 255, 255, 0.14)
+	lbWhite       = s.RGB(255, 255, 255)
+	lbFullAbs     = s.Of(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0))
+	lbIconBtnAttr = s.Of(
+		s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.16))),
+	)
+	lbPoseAnimSpec = ui.Animation{Duration: 140 * time.Millisecond, Ease: anim.EasePlumeOut}
+)
+
+func cancelTimer(fn *func()) {
+	if *fn != nil {
+		(*fn)()
+		*fn = nil
+	}
 }
 
-func (a *view) buildImageLightboxForPane(c *ui.Context, p theme.Palette, paneID string) {
-	st, lb, open, reduced := a.syncLightboxMotion(c, p, paneID)
-	leaving := !open
-	if leaving && st.track.Phase != anim.ImageFlightClosing {
+func scheduleLightboxTimer(c *ui.Context, cancel *func(), sample func(time.Time) (float32, bool, time.Duration), onDone func()) {
+	cancelTimer(cancel)
+	if _, moving, rem := sample(c.Now()); moving {
+		if rem <= 0 {
+			rem = 16 * time.Millisecond
+		}
+		*cancel = c.After(rem, func() {
+			*cancel = nil
+			scheduleLightboxTimer(c, cancel, sample, onDone)
+		})
 		return
 	}
-	m := locales.In(c.Locale())
+	onDone()
+}
 
-	var cur state.LightboxImage
-	var source ui.ImageSource
-	var bmpLoading bool
-	if open {
-		cur = lb.Images[lb.Index]
-		source, bmpLoading = a.resolveLightboxSource(cur)
-		st.lastImage = cur
-		st.lastScale = lb.Scale
-		st.lastOffX = lb.OffsetX
-		st.lastOffY = lb.OffsetY
-		if source != nil {
-			st.lastSource = source
-		}
-	} else {
-		cur = st.lastImage
-		source = st.lastSource
-	}
-	winW, winH := c.Size()
-	maxImgW := max(float32(200), winW-120)
-	maxImgH := max(float32(200), winH-140)
+func (a *view) buildImageLightbox(p theme.Palette) {
+	a.buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+		return lb != nil && len(lb.Images) > 0
+	})
+}
 
-	resetTransform := func() {
-		if lb != nil {
-			lb.Scale, lb.OffsetX, lb.OffsetY = 1, 0, 0
-		}
+func (a *view) buildImageLightboxFor(p theme.Palette, match func(*state.ImageLightboxState) bool) {
+	c := ui.Current()
+	var localMotion lightboxMotionState
+	st := &localMotion
+	if a.host != nil && WindowOverlayPaneID(a.App) == "" {
+		st = &a.host.lightboxMotion
 	}
-	setScale := func(next float32) {
-		if lb == nil {
+	isReduced := func() bool { return p.Reduced || a.ReduceMotion() }
+	readLB := func() *state.ImageLightboxState {
+		a.Signals.Watch(kit.DomainOverlays)
+		if lb := a.Overlays.Lightbox; match(lb) {
+			return lb
+		}
+		return nil
+	}
+	initOpen, initFlying, initClosing, initSliding := st.syncFromApp(c, ui.Untrack(readLB), p.RCard, isReduced(), a.resolveLightboxSource)
+	openSig, flyingSig := ui.NewSignal(initOpen), ui.NewSignal(initFlying)
+	closingSig, slidingSig := ui.NewSignal(initClosing), ui.NewSignal(initSliding)
+
+	var cancelFlight, cancelSlide func()
+	ui.OnCleanup(func() {
+		cancelTimer(&cancelFlight)
+		cancelTimer(&cancelSlide)
+		if !st.wasOpen {
+			anim.SetLightboxOwnedSource(c, "")
+		}
+	})
+	scheduleFlight := func() {
+		if st.track.Phase != anim.ImageFlightOpening && st.track.Phase != anim.ImageFlightClosing {
 			return
 		}
-		st.slide.Reset()
-		lb.Scale = min(float32(5), max(float32(0.25), next))
-		if lb.Scale <= 1.01 {
-			lb.OffsetX, lb.OffsetY = 0, 0
-		}
+		scheduleLightboxTimer(c, &cancelFlight, st.track.Sample, func() {
+			if st.track.Phase == anim.ImageFlightOpening {
+				st.track.Phase = anim.ImageFlightSettled
+				flyingSig.Set(false)
+				return
+			}
+			st.track.Reset()
+			st.syncOwnedSource(c, false)
+			closingSig.Set(false)
+		})
 	}
-	stepIndex := func(delta int) {
-		if lb == nil || len(lb.Images) <= 1 {
+	scheduleSlide := func() {
+		if !st.slide.Active {
 			return
 		}
-		now := c.Now()
-		partingSrc, partingRect := source, st.lastRest
-		if st.slide.Active {
-			_, enterDX, _ := st.slide.SampleOffsets(now)
-			partingRect.X += enterDX
-		} else if lb.Scale > 1.01 || lb.OffsetX != 0 || lb.OffsetY != 0 {
-			partingRect = anim.TransformedImageRect(st.lastRest, p.RCard, lb.Scale, lb.OffsetX, lb.OffsetY).Rect
-		}
-		if partingRect.W <= 0 || partingRect.H <= 0 {
-			partingRect = ui.Rect{X: (winW - maxImgW) / 2, Y: (winH - maxImgH) / 2, W: maxImgW, H: maxImgH}
-		}
-		st.slide.Start(now, delta, max(partingRect.W, winW*0.5)+anim.LightboxSlideGap, partingSrc, partingRect, p.RCard, reduced)
-		lb.Index = (lb.Index + delta + len(lb.Images)) % len(lb.Images)
-		resetTransform()
-		cur = lb.Images[lb.Index]
-		st.originIdx = lb.Index
-		st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
-		st.sourcePath = cur.Path
-		st.track.Settle()
-		source, bmpLoading = a.resolveLightboxSource(cur)
-		st.lastImage, st.lastScale, st.lastOffX, st.lastOffY = cur, lb.Scale, lb.OffsetX, lb.OffsetY
-		if source != nil {
-			st.lastSource = source
-		}
-		c.Invalidate()
+		scheduleLightboxTimer(c, &cancelSlide, st.slide.Sample, func() {
+			st.slide.Reset()
+			slidingSig.Set(false)
+		})
 	}
-
-	copied := open && c.Now().Before(lb.CopiedUntil)
-	if copied {
-		c.After(lb.CopiedUntil.Sub(c.Now()))
+	if initFlying || initClosing {
+		scheduleFlight()
 	}
-	chromeTr := anim.LightboxChromeTransition(reduced)
-
-	ui.Overlay(c, func() {
-		// 整层灯箱作为 Modal 对话框根容器，确保背景遮罩、左右切图按钮与工具条均在同一模态 Tab 焦点圈内。
-		root := ui.Box(c.Key("lightbox-dialog")).Absolute().Fill().Role(ui.RoleDialog)
-		if leaving {
-			root.IgnoreInput(true).AccessHidden(true)
-		} else {
-			root.Modal()
-			if root.OverlayShortcut(0, ui.KeyEscape) {
-				a.CloseImageLightbox()
-			}
-			if root.OverlayShortcut(0, ui.KeyEqual) || root.OverlayShortcut(ui.Cmd, ui.KeyEqual) {
-				setScale(lb.Scale * 1.25)
-			}
-			if root.OverlayShortcut(0, ui.KeyMinus) || root.OverlayShortcut(ui.Cmd, ui.KeyMinus) {
-				setScale(lb.Scale / 1.25)
-			}
-			if root.OverlayShortcut(0, ui.Key0) || root.OverlayShortcut(ui.Cmd, ui.Key0) {
-				resetTransform()
-			}
-			if len(lb.Images) > 1 {
-				if root.OverlayShortcut(0, ui.KeyLeft) {
-					stepIndex(-1)
-				}
-				if root.OverlayShortcut(0, ui.KeyRight) {
-					stepIndex(1)
-				}
-			}
+	if initSliding {
+		scheduleSlide()
+	}
+	ui.Watch(readLB, func(lb, _ *state.ImageLightboxState) {
+		cancelTimer(&cancelFlight)
+		cancelTimer(&cancelSlide)
+		open, flying, closing, sliding := st.syncFromApp(c, lb, p.RCard, isReduced(), a.resolveLightboxSource)
+		flyingSig.Set(flying)
+		closingSig.Set(closing)
+		slidingSig.Set(sliding)
+		openSig.Set(open)
+		if flying || closing {
+			scheduleFlight()
 		}
-		root.Label(m.LightboxLabel(cur.Title))
+		if sliding {
+			scheduleSlide()
+		}
+	})
 
-		flyingOpen := open && st.track.Phase == anim.ImageFlightOpening && source != nil
-		sliding := open && st.slide.Active
+	// 打开态：整层作为 Modal 根容器，Tab 焦点圈完整覆盖工具条与切图按钮；关闭瞬间卸载 Modal 立即放行底层输入。
+	ui.Show(openSig.Get, func() {
+		if lb := ui.Untrack(readLB); lb != nil && len(lb.Images) > 0 {
+			a.buildLightboxOpenModal(p, st, readLB, flyingSig, slidingSig, isReduced, scheduleFlight, scheduleSlide)
+		}
+	})
+	// 退场态：无 Modal、IgnoreInput + AccessHidden 的纯动画层，倒飞回源矩形或轻缩淡出。
+	ui.Show(closingSig.Get, func() {
+		a.buildLightboxClosingLayer(c, st, scheduleFlight)
+	})
+}
+
+type lightboxModalCtrl struct {
+	v                             *view
+	c                             *ui.Context
+	p                             theme.Palette
+	m                             locales.Messages
+	st                            *lightboxMotionState
+	winSize                       ui.Reader[ui.Size]
+	curLB                         func() *state.ImageLightboxState
+	isReduced                     func() bool
+	flyingSig, slidingSig         *ui.Signal[bool]
+	idxSig                        *ui.Signal[int]
+	scaleSig, fitScaleSig, dprSig *ui.Signal[float32]
+	transformedSig, copiedSig     *ui.Signal[bool]
+	animX, animY, animScale       *ui.Animated
+	cancelCopied                  func()
+	scheduleFlight, scheduleSlide func()
+}
+
+func (a *view) buildLightboxOpenModal(
+	p theme.Palette, st *lightboxMotionState, curLB func() *state.ImageLightboxState,
+	flyingSig, slidingSig *ui.Signal[bool], isReduced func() bool, scheduleFlight, scheduleSlide func(),
+) {
+	c := ui.Current()
+	lb0 := ui.Untrack(curLB)
+	if lb0.Index < 0 || lb0.Index >= len(lb0.Images) {
+		lb0.Index = 0
+	}
+	if lb0.Scale <= 0 {
+		lb0.Scale = 1
+	}
+	ctrl := &lightboxModalCtrl{
+		v: a, c: c, p: p, m: locales.In(c.Locale()), st: st, winSize: c.Size(), curLB: curLB,
+		isReduced: isReduced, flyingSig: flyingSig, slidingSig: slidingSig,
+		idxSig: ui.NewSignal(lb0.Index), scaleSig: ui.NewSignal(lb0.Scale),
+		fitScaleSig: ui.NewSignal[float32](1), dprSig: ui.NewSignal[float32](1),
+		transformedSig: ui.NewSignal(lb0.Scale != 1 || lb0.OffsetX != 0 || lb0.OffsetY != 0),
+		copiedSig:      ui.NewSignal(c.Now().Before(lb0.CopiedUntil)),
+		animX:          ui.NewAnimated(lb0.OffsetX, lbPoseAnimSpec),
+		animY:          ui.NewAnimated(lb0.OffsetY, lbPoseAnimSpec),
+		animScale:      ui.NewAnimated(lb0.Scale, lbPoseAnimSpec),
+		scheduleFlight: scheduleFlight, scheduleSlide: scheduleSlide,
+	}
+	ui.OnCleanup(func() { cancelTimer(&ctrl.cancelCopied) })
+	if ctrl.copiedSig.Peek() {
+		ctrl.cancelCopied = c.After(lb0.CopiedUntil.Sub(c.Now()), func() { ctrl.cancelCopied = nil; ctrl.copiedSig.Set(false) })
+	}
+	ui.Watch(curLB, func(next, prev *state.ImageLightboxState) {
+		if next != nil && next != prev && len(next.Images) > 0 {
+			if next.Index < 0 || next.Index >= len(next.Images) {
+				next.Index = 0
+			}
+			if next.Scale <= 0 {
+				next.Scale = 1
+			}
+			ctrl.idxSig.Set(next.Index)
+			ctrl.syncPose(true)
+		}
+	})
+
+	ui.Overlay(func() {
+		root := ui.Box().Key("lightbox-dialog").Style(lbFullAbs).Role(ui.RoleDialog).Modal().
+			Label(func() string { return ctrl.m.LightboxLabel(ctrl.imageAt(ctrl.idxSig.Get()).Title) })
+		root.OverlayShortcut(0, ui.KeyEscape, a.CloseImageLightbox)
+		zoomIn := func() { ctrl.setScale(ui.Untrack(curLB).Scale * 1.25) }
+		zoomOut := func() { ctrl.setScale(ui.Untrack(curLB).Scale / 1.25) }
+		for _, mod := range []ui.Modifiers{0, ui.Cmd} {
+			root.OverlayShortcut(mod, ui.KeyEqual, zoomIn)
+			root.OverlayShortcut(mod, ui.KeyMinus, zoomOut)
+			root.OverlayShortcut(mod, ui.Key0, ctrl.resetTransform)
+		}
+		root.OverlayShortcut(0, ui.KeyLeft, func() { ctrl.stepIndex(-1) })
+		root.OverlayShortcut(0, ui.KeyRight, func() { ctrl.stepIndex(1) })
 		root.Children(func() {
-			// 底层 72% 深色遮罩：点击空白关闭，透明度与 260ms 飞行同步，与上层控件同级避免冒泡误关。
-			scrim := ui.Box(c.Key("lightbox-backdrop")).Absolute().Fill()
+			var lastDPR float32 = 1
+			scrim := ui.Box().Key("lightbox-backdrop").Style(lbFullAbs)
 			scrim.Draw(func(painter *ui.Painter, r ui.Rect) {
+				if sc := painter.Scale(); sc > 0 && math.Abs(float64(sc-lastDPR)) > 0.01 {
+					lastDPR = sc
+					c.Post(func() { ctrl.dprSig.Set(sc) })
+				}
 				alpha, moving := st.track.BackdropAlpha(painter.Now(), anim.LightboxFlightDuration)
 				if moving {
 					painter.AnimationFrame()
 				}
-				if alpha <= 0.001 {
-					return
+				if alpha > 0.001 {
+					painter.Fill(r, s.RGBA(0, 0, 0, 0.72*alpha), 0)
 				}
-				painter.Fill(r, ui.RGBA(0, 0, 0, 0.72*alpha), 0)
 			})
-			if !leaving {
-				scrim.OnClick(a.CloseImageLightbox)
-			}
+			scrim.OnClick(a.CloseImageLightbox)
+			a.buildLightboxStage(ctrl)
+			a.buildLightboxBars(ctrl, zoomIn, zoomOut)
+		})
+	})
+}
 
-			if open {
-				ui.Box(c.Key("lightbox-stage-wrap")).Absolute().Fill().Center().PassThrough().Clip().Children(func() {
-					stage := ui.Box(c.Key("lightbox-stage")).MaxWidth(maxImgW).MaxHeight(maxImgH).Radius(p.RCard).Clip()
-					if source != nil {
-						if natW, natH := ui.ImageSize(source); natW > 0 && natH > 0 {
-							if fitW, fitH := anim.ContainImageBox(natW, natH, maxImgW, maxImgH); fitW > 0 && fitH > 0 {
-								stage.Width(fitW).Height(fitH)
-							}
-						}
-					}
-					stage.Draw(func(_ *ui.Painter, r ui.Rect) {
-						st.lastRest = r
-						if st.track.Phase == anim.ImageFlightOpening {
-							st.track.SetTarget(r, p.RCard)
-						}
-					})
-					// 消费点击避免穿透到遮罩；双击 1x↔2x；放大时可拖拽平移。
-					stage.OnClick(func() {})
-					if stage.DoubleClicked() {
-						if lb.Scale > 1.05 {
-							resetTransform()
-						} else {
-							setScale(2.0)
-						}
-					}
-					panning := false
-					if lb.Scale > 1.01 {
-						stage.Cursor(ui.CursorGrab)
-						if dx, dy, dragging := stage.Dragged(); dragging {
-							lb.OffsetX += dx
-							lb.OffsetY += dy
-							panning = true
-						}
-					}
-					anim.AnimatePoseOrInstant(
-						stage,
-						ui.Pose{X: lb.OffsetX, Y: lb.OffsetY, Scale: lb.Scale},
-						ui.Animation{Duration: 140 * time.Millisecond, Ease: anim.EasePlumeOut},
-						panning || reduced,
-					)
-					stage.Children(func() {
-						if source != nil {
-							if !flyingOpen && !sliding {
-								ui.Image(c, source).MaxWidth(maxImgW).MaxHeight(maxImgH).Fit(ui.Contain)
-							}
-						} else if bmpLoading {
-							ui.Box(c).Padding(24, 32).Background(p.Float).Children(func() {
-								ui.Text(c, m.CommonLoading()).FontSize(13).TextColor(p.InkMuted)
-							})
-						} else {
-							ui.Box(c).Padding(24, 32).Background(p.Float).Children(func() {
-								ui.Text(c, m.LightboxLoadFailed(cur.Title)).FontSize(13).TextColor(p.InkMuted)
-							})
-						}
-					})
-				})
+func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
+	maxWVal := func() float32 { return max(float32(200), ctrl.winSize.Get().Width-120) }
+	maxHVal := func() float32 { return max(float32(200), ctrl.winSize.Get().Height-140) }
+	maxWFn, maxHFn := func() s.Length { return s.Px(maxWVal()) }, func() s.Length { return s.Px(maxHVal()) }
+	ui.Box().Key("lightbox-stage-wrap").Style(
+		lbFullAbs, s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip),
+	).PassThrough(true).Children(func() {
+		var dragging bool
+		var lastX, lastY float32
+		stage := ui.Box().Key("lightbox-stage").Style(
+			s.MaxWidth(maxWFn), s.MaxHeight(maxHFn), s.Radius(ctrl.p.RCard), s.Overflow(s.Clip),
+			s.When(func() bool { return ctrl.scaleSig.Get() > 1.01 }, s.Cursor(s.CursorGrab)),
+			ui.LivePose(ui.AnimatedPose{X: ctrl.animX, Y: ctrl.animY, Scale: ctrl.animScale}),
+		)
+		stage.Draw(func(_ *ui.Painter, r ui.Rect) {
+			ctrl.st.lastRest = r
+			if ctrl.st.track.Phase == anim.ImageFlightOpening {
+				ctrl.st.track.SetTarget(r, ctrl.p.RCard)
 			}
-
-			if source != nil && (st.track.Phase == anim.ImageFlightOpening || st.track.Phase == anim.ImageFlightClosing) {
-				ui.Box(c.Key("lightbox-flight")).Absolute().Fill().IgnoreInput(true).Draw(func(painter *ui.Painter, _ ui.Rect) {
-					curBox, alpha, moving, ok := st.track.SampleVisual(painter.Now())
-					if moving {
-						painter.AnimationFrame()
-					}
-					if ok {
-						anim.PaintFlightImage(painter, source, curBox, alpha)
-					}
-				})
+		})
+		stage.OnClick(func() {})
+		stage.OnScroll(func(ev ui.ScrollEvent) bool {
+			if ev.DY == 0 {
+				return false
 			}
-			if sliding {
-				enterSrc := source
-				ui.Box(c.Key("lightbox-slide")).Absolute().Fill().IgnoreInput(true).Draw(func(painter *ui.Painter, _ ui.Rect) {
-					partDX, enterDX, moving := st.slide.SampleOffsets(painter.Now())
-					if moving {
-						painter.AnimationFrame()
-					}
-					if st.slide.PartingSource != nil {
-						r := st.slide.PartingStart
-						r.X += partDX
-						anim.PaintFlightImage(painter, st.slide.PartingSource, anim.ImageFlightRect{Rect: r, Radius: st.slide.PartingRadius}, 1)
-					}
-					if enterSrc != nil && st.lastRest.W > 0 && st.lastRest.H > 0 {
-						r := st.lastRest
-						r.X += enterDX
-						anim.PaintFlightImage(painter, enterSrc, anim.ImageFlightRect{Rect: r, Radius: p.RCard}, 1)
-					}
-				})
+			factor := float32(1.08)
+			if ev.DY > 0 {
+				factor = 1 / factor
 			}
-			if leaving {
+			ctrl.setScale(ui.Untrack(ctrl.curLB).Scale * factor)
+			return true
+		})
+		stage.OnPointer(func(ev ui.PointerEvent) {
+			lb := ui.Untrack(ctrl.curLB)
+			if lb == nil {
 				return
 			}
-
-			glassPillBg := ui.RGBA(20, 20, 22, 0.72)
-			glassPillBorder := ui.RGBA(255, 255, 255, 0.14)
-			glassIconBtn := func(key string, ic *ui.SVG, label, tip string, icCol ui.Color, onClick func()) {
-				btn := ui.ButtonBase(c.Key(key)).Size(30, 30).Radius(15).Center().
-					Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
-				p.Hover(btn)
-				if btn.Hovered() {
-					btn.Background(ui.RGBA(255, 255, 255, 0.16))
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button != 0 {
+					return
 				}
-				btn.Children(func() {
-					ui.Icon(c, ic).Size(15, 15).TextColor(icCol).ContentTransition(ui.ContentTransition{})
-				})
-				btn.OnClick(onClick)
-			}
-
-			// 顶栏：右上角毛玻璃工具条（标注、复制图片、另存为、关闭）。
-			topBar := ui.Row(c.Key("lightbox-topbar")).Absolute().Top(16).Right(20).AlignItems(ui.Center).PassThrough()
-			p.Motion(topBar, chromeTr).Children(func() {
-				ui.Row(c.Key("lightbox-toolbar")).Padding(4).Gap(2).Radius(19).
-					Background(glassPillBg).Border(1, glassPillBorder).AlignItems(ui.Center).Children(func() {
-					cpIcon, cpCol := icons.Copy, ui.RGB(255, 255, 255)
-					if copied {
-						cpIcon, cpCol = icons.Check, p.Ok
-					}
-					host := a.host.orEmpty()
-					openAnnotate := host.OpenLightboxAnnotate
-					if openAnnotate == nil && host.Annotate != nil {
-						openAnnotate = func(srcPath string, fromBubble bool, sessionID string) {
-							deskannotate.Open(a.App, host.Annotate, srcPath, fromBubble, sessionID)
-						}
-					}
-					if openAnnotate != nil {
-						glassIconBtn("lightbox-annotate", icons.Pencil, m.AnnotateButton(), m.AnnotateButtonTooltip(), ui.RGB(255, 255, 255), func() {
-							src := cur.Path
-							if src == "" && cur.Data != "" {
-								src = "data:image/png;base64," + cur.Data
-							} else if cur.Root != "" {
-								rel, err := filepath.Rel(cur.Root, cur.Path)
-								if err != nil {
-									a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
-									return
-								}
-								validated, err := markdown.FileImagePath(cur.Root, rel)
-								if err != nil {
-									a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
-									return
-								}
-								src = validated
-							}
-							if cur.OnAttach != nil && host.Annotate != nil {
-								deskannotate.OpenWithCallback(a.App, host.Annotate, src, a.ActiveSessionID(), cur.OnAttach)
-								return
-							}
-							openAnnotate(src, cur.FromBubble, a.ActiveSessionID())
-						})
-					}
-					glassIconBtn("lightbox-copy", cpIcon, m.LightboxCopyLabel(), m.LightboxCopyTooltip(), cpCol, func() {
-						raw, err := a.readLightboxImageBytes(cur)
-						if err != nil {
-							a.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
-							return
-						}
-						if err := a.writeImageToClipboard(raw); err != nil {
-							// 剪贴板写入失败时自动降级打开「另存为」对话框，避免用户图片无法导出。
-							if a.Host.SaveFileDialog != nil {
-								a.PushToast(ui.Toast{Title: m.LightboxCopyFallbackSaveToast()})
-								a.saveLightboxImageWithBytes(cur, raw)
-								return
-							}
-							a.PushToast(ui.Toast{Title: m.LightboxCopyFailedToast(err.Error()), Type: "error"})
-							return
-						}
-						lb.CopiedUntil = c.Now().Add(1500 * time.Millisecond)
-					})
-					glassIconBtn("lightbox-save", icons.Download, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), ui.RGB(255, 255, 255), func() {
-						if a.Host.SaveFileDialog == nil {
-							return
-						}
-						raw, err := a.readLightboxImageBytes(cur)
-						if err != nil {
-							a.PushToast(ui.Toast{Title: m.LightboxReadSourceFailedToast(err.Error()), Type: "error"})
-							return
-						}
-						a.saveLightboxImageWithBytes(cur, raw)
-					})
-					glassIconBtn("lightbox-close", icons.Close, m.LightboxCloseLabel(), m.SettingsCloseTooltip(), ui.RGB(255, 255, 255), a.CloseImageLightbox)
-				})
-			})
-
-			// 左下角毛玻璃缩放条（- / 100% / + / 适应）。
-			zoomBar := ui.Row(c.Key("lightbox-zoombar")).Absolute().Left(20).Bottom(20).Padding(4, 6).Gap(2).Radius(19).
-				Background(glassPillBg).Border(1, glassPillBorder).AlignItems(ui.Center)
-			p.Motion(zoomBar, chromeTr).Children(func() {
-				glassIconBtn("lightbox-zoom-out", icons.ZoomOut, m.LightboxZoomOutLabel(), m.LightboxZoomOutTooltip(), ui.RGB(255, 255, 255), func() { setScale(lb.Scale / 1.25) })
-				pctLabel := fmt.Sprintf("%d%%", int(math.Round(float64(lb.Scale)*100)))
-				pctBtn := ui.ButtonBase(c.Key("lightbox-zoom-pct")).Height(28).Padding(0, 8).Radius(14).Center().
-					Cursor(ui.CursorPointer).Label(m.LightboxZoomResetLabel()).Tooltip(m.LightboxZoomResetTooltip())
-				p.Hover(pctBtn)
-				if pctBtn.Hovered() {
-					pctBtn.Background(ui.RGBA(255, 255, 255, 0.14))
-				}
-				pctBtn.Children(func() {
-					ui.Text(c, pctLabel).FontSize(12).TextColor(ui.RGB(255, 255, 255)).FontFeatures("tnum").SingleLine()
-				})
-				pctBtn.OnClick(resetTransform)
-				glassIconBtn("lightbox-zoom-in", icons.ZoomIn, m.LightboxZoomInLabel(), m.LightboxZoomInTooltip(), ui.RGB(255, 255, 255), func() { setScale(lb.Scale * 1.25) })
-				if lb.Scale != 1 || lb.OffsetX != 0 || lb.OffsetY != 0 {
-					glassIconBtn("lightbox-zoom-fit", icons.Maximize2, m.LightboxZoomFitLabel(), m.LightboxZoomFitTooltip(), ui.RGB(255, 255, 255), resetTransform)
-				}
-			})
-
-			// 多图时底部居中毛玻璃页码药丸与左右切换按钮。
-			if len(lb.Images) > 1 {
-				pagerWrap := ui.Row(c.Key("lightbox-pager-wrap")).Absolute().Left(0).Right(0).Bottom(22).Justify(ui.Center).PassThrough()
-				p.Motion(pagerWrap, chromeTr).Children(func() {
-					ui.Row(c.Key("lightbox-pager")).Height(30).Padding(0, 12).Radius(15).
-						Background(glassPillBg).Border(1, glassPillBorder).Center().Children(func() {
-						ui.Text(c, fmt.Sprintf("%d / %d", lb.Index+1, len(lb.Images))).FontSize(12.5).
-							TextColor(ui.RGBA(255, 255, 255, 0.88)).FontFeatures("tnum").SingleLine()
-					})
-				})
-
-				stepBtn := func(key string, ic *ui.SVG, label string, leftSide bool, delta int) {
-					btn := ui.ButtonBase(c.Key(key)).Absolute().Top(max(float32(60), (winH-36)/2)).Size(36, 36).Radius(18).
-						Background(glassPillBg).Border(1, glassPillBorder).Center().Cursor(ui.CursorPointer).Label(label)
-					if leftSide {
-						btn.Left(20)
+				if ev.Clicks == 2 {
+					dragging = false
+					if lb.Scale > 1.05 {
+						ctrl.resetTransform()
 					} else {
-						btn.Right(20)
+						ctrl.setScale(2.0)
 					}
-					p.Motion(btn, chromeTr)
-					if btn.Hovered() {
-						btn.Background(ui.RGBA(255, 255, 255, 0.24))
-					}
-					btn.Children(func() { ui.Icon(c, ic).Size(18, 18).TextColor(ui.RGB(255, 255, 255)) })
-					btn.OnClick(func() { stepIndex(delta) })
+				} else if lb.Scale > 1.01 {
+					dragging, lastX, lastY = true, ev.Window.X, ev.Window.Y
 				}
-				stepBtn("lightbox-prev", icons.ChevronLeft, m.LightboxPrev(), true, -1)
-				stepBtn("lightbox-next", icons.Chevron, m.LightboxNext(), false, 1)
+			case ui.PointerMove:
+				if dragging {
+					lb.OffsetX += ev.Window.X - lastX
+					lb.OffsetY += ev.Window.Y - lastY
+					lastX, lastY = ev.Window.X, ev.Window.Y
+					ctrl.syncPose(true)
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				dragging = false
+			}
+		})
+		stage.Children(func() {
+			ui.Dynamic(func() {
+				a.Signals.Watch(kit.DomainOverlays)
+				_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+				cur := ctrl.imageAt(ctrl.idxSig.Get())
+				source, bmpLoading := a.resolveLightboxSource(cur)
+				ctrl.st.lastImage = cur
+				if source != nil {
+					ctrl.st.lastSource = source
+					pxW, pxH, isVec := lightboxSourceIntrinsicSize(source)
+					dispW, dispH, fit := ComputeLightboxDisplaySize(pxW, pxH, isVec, ctrl.dprSig.Get(), maxWVal(), maxHVal())
+					if math.Abs(float64(fit-ctrl.fitScaleSig.Peek())) > 0.005 {
+						f := fit
+						ctrl.c.Post(func() { ctrl.fitScaleSig.Set(f) })
+					}
+					boxAttr := s.Of(s.MaxWidth(maxWFn), s.MaxHeight(maxHFn))
+					if dispW > 0 && dispH > 0 {
+						boxAttr = s.Of(s.Width(s.Px(dispW)), s.Height(s.Px(dispH)))
+					}
+					ui.Box().Style(boxAttr).Children(func() {
+						ui.Show(func() bool { return !ctrl.flyingSig.Get() && !ctrl.slidingSig.Get() }, func() {
+							ui.Image(func() ui.ImageSource { return source }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+						})
+					})
+					return
+				}
+				msg := ctrl.m.LightboxLoadFailed(cur.Title)
+				if bmpLoading {
+					msg = ctrl.m.CommonLoading()
+				}
+				ui.Box().Style(s.Padding(24, 32), s.Background(ctrl.p.Float)).Children(func() {
+					ui.Text(msg).Style(s.FontSize(13), s.TextColor(ctrl.p.InkMuted))
+				})
+			})
+		})
+	})
+
+	ui.Show(ctrl.flyingSig.Get, func() {
+		ui.Box().Key("lightbox-flight").Style(lbFullAbs).IgnoreInput(true).AccessHidden(true).Draw(func(painter *ui.Painter, _ ui.Rect) {
+			curBox, alpha, moving, ok := ctrl.st.track.SampleVisual(painter.Now())
+			if moving {
+				painter.AnimationFrame()
+			} else {
+				ctrl.c.Post(ctrl.scheduleFlight)
+			}
+			if ok && ctrl.st.lastSource != nil {
+				anim.PaintFlightImage(painter, ctrl.st.lastSource, curBox, alpha)
+			}
+		})
+	})
+	ui.Show(ctrl.slidingSig.Get, func() {
+		ui.Box().Key("lightbox-slide").Style(lbFullAbs).IgnoreInput(true).AccessHidden(true).Draw(func(painter *ui.Painter, _ ui.Rect) {
+			partDX, enterDX, moving := ctrl.st.slide.SampleOffsets(painter.Now())
+			if moving {
+				painter.AnimationFrame()
+			} else {
+				ctrl.c.Post(ctrl.scheduleSlide)
+			}
+			if ctrl.st.slide.PartingSource != nil {
+				r := ctrl.st.slide.PartingStart
+				r.X += partDX
+				anim.PaintFlightImage(painter, ctrl.st.slide.PartingSource, anim.ImageFlightRect{Rect: r, Radius: ctrl.st.slide.PartingRadius}, 1)
+			}
+			if ctrl.st.lastSource != nil && ctrl.st.lastRest.W > 0 && ctrl.st.lastRest.H > 0 {
+				r := ctrl.st.lastRest
+				r.X += enterDX
+				anim.PaintFlightImage(painter, ctrl.st.lastSource, anim.ImageFlightRect{Rect: r, Radius: ctrl.p.RCard}, 1)
 			}
 		})
 	})

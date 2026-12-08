@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -150,8 +151,8 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 		DisableResize: true,
 		DisableShadow: false,
 		SkipTaskbar:   true,
-		Content: ui.View(func(c *ui.Context) {
-			buildPinWindowView(c, bmp, func() {
+		Content: ui.View(func() {
+			buildPinWindowView(bmp, func() {
 				if win != nil {
 					win.Close()
 				}
@@ -187,45 +188,49 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 	return true
 }
 
-func buildPinWindowView(c *ui.Context, bmp *ui.Bitmap, onClose func()) {
-	pal := theme.Compute(true, ui.RGB(59, 130, 246), 0.6)
+func buildPinWindowView(bmp *ui.Bitmap, onClose func()) {
+	c := ui.Current()
+	pal := theme.Compute(true, st.RGB(59, 130, 246), 0.6)
 	m := locales.In(c.Locale())
-	c.Root().Background(ui.Transparent)
+	c.Root().Style(st.Background(st.Transparent))
 
-	root := ui.Box(c.Key("shot-pin-root")).Fill().Clip().DragWindow().Cursor(ui.CursorGrab)
-	if root.OverlayShortcut(0, ui.KeyEscape) {
+	hovered := ui.NewSignal(false)
+	root := ui.Box().Key("shot-pin-root").Style(
+		st.Width(st.Fill), st.Height(st.Fill), st.Overflow(st.Clip), st.Cursor(st.CursorGrab),
+	).DragWindow().OnHover(hovered.Set)
+	root.OverlayShortcut(0, ui.KeyEscape, func() {
 		if onClose != nil {
 			onClose()
 		}
-		return
-	}
-	hovered := root.Hovered()
+	})
 	root.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if bmp != nil {
 			painter.ImageRegion(bmp, ui.Rect{}, r, ui.ImageOptions{})
 		}
-		painter.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(float32(0), r.W-1), H: max(float32(0), r.H-1)}, ui.RGBA(255, 255, 255, 0.16), 0, 1)
+		painter.Border(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(float32(0), r.W-1), H: max(float32(0), r.H-1)}, st.RGBA(255, 255, 255, 0.16), 1, 0)
 	})
 	root.Children(func() {
-		if hovered {
-			closeBtn := ui.ButtonBase(c.Key("shot-pin-close")).Absolute().Top(6).Right(6).
-				Size(24, 24).Radius(12).Center().
-				Border(1, ui.RGBA(255, 255, 255, 0.20)).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.35)).
-				Cursor(ui.CursorPointer).Label(m.ShotPinnedClose())
-			bg := ui.RGBA(0, 0, 0, 0.65)
-			if closeBtn.Hovered() {
-				bg = ui.RGBA(0, 0, 0, 0.85)
-			}
-			pal.Hover(closeBtn.Background(bg))
+		ui.Show(hovered, func() {
+			closeBtn := ui.ButtonBase().Key("shot-pin-close").Style(
+				st.Position(st.Absolute), st.Top(6), st.Right(6),
+				st.Width(24), st.Height(24), st.Radius(12),
+				st.Align(st.Center), st.Justify(st.Center),
+				st.Background(st.RGBA(0, 0, 0, 0.65)),
+				st.Hover(st.Background(st.RGBA(0, 0, 0, 0.85))),
+				st.BorderWidth(1), st.BorderColor(st.RGBA(255, 255, 255, 0.20)),
+				st.Shadow(st.BoxShadow{Y: 4, Blur: 12, Color: st.RGBA(0, 0, 0, 0.35)}),
+				st.Cursor(st.CursorPointer),
+				theme.HoverAttr(pal.Animating),
+			).Label(m.ShotPinnedClose())
 			closeBtn.Children(func() {
-				ui.Icon(c, icons.Close).Size(13, 13).TextColor(ui.RGB(255, 255, 255))
+				ui.Icon(icons.Close).Style(st.Width(13), st.Height(13), st.TextColor(st.RGB(255, 255, 255)))
 			})
 			closeBtn.OnClick(func() {
 				if onClose != nil {
 					onClose()
 				}
 			})
-		}
+		})
 	})
 }
 

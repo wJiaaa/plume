@@ -2,10 +2,23 @@
 package markdown
 
 import (
+	"github.com/egoist/mygo/ui/markdown/parser"
+
 	"plume/internal/ui/engines/markdown/spans"
 	"plume/internal/ui/engines/markdown/syntax"
 	"plume/internal/ui/engines/markdown/tail"
 )
+
+// BlockKindMask 返回指定 parser.Kind 集合对应的 Options.BlockKinds 位掩码。
+func BlockKindMask(kinds ...parser.Kind) uint32 {
+	var mask uint32
+	for _, k := range kinds {
+		if k >= 0 && k < 32 {
+			mask |= 1 << uint(k)
+		}
+	}
+	return mask
+}
 
 type (
 	Theme         = syntax.Theme
@@ -63,4 +76,5 @@ var (
 	imagesOnly         = spans.ImagesOnly
 	stripEmoji         = spans.StripEmoji
 	appendCodeSpan     = spans.AppendCodeSpan
+	chunkFading        = spans.ChunkFading
 )

@@ -129,6 +129,7 @@ func (d *Document) ApplyDrag(itemID int, handle HandleKind, orig Item, dx, dy fl
 		maxW := max(minW, float64(d.Width)-orig.Start.X)
 		it.TextWidth = min(maxW, max(minW, orig.TextWidth+dx))
 	}
+	d.Notify()
 }
 
 func hitItem(it Item, px, py, tol float64, selected bool) bool {

@@ -38,9 +38,9 @@ type HubMarketState struct {
 
 	FocusedEntryID     string
 	OpenMenu           string
-	ProjectMenuAnchor  ui.Handle
-	AddSkillMenuAnchor ui.Handle
-	MoreShelvesAnchor  ui.Handle
+	ProjectMenuAnchor  ui.Element
+	AddSkillMenuAnchor ui.Element
+	MoreShelvesAnchor  ui.Element
 
 	Catalog            market.CatalogSnapshot
 	CatalogLoading     bool

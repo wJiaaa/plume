@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
@@ -22,233 +24,238 @@ import (
 
 // ElicitationHost 向 MCP Elicitation 三出口表单卡注入动效偏好、当前会话隔离标识与统一决议回调（零 *state.App 耦合）。
 type ElicitationHost struct {
-	Reduced bool
-	Labels  Labels
-	Icons   Icons
+	Revision *ui.Signal[uint64]
+	Reduced  bool
+	Labels   Labels
+	Icons    Icons
 
-	// FilterBySession 为 true 时，即使 CurrentSessionID 为空（例如处于欢迎页）也启用会话隔离：
-	// 若活跃请求属于某个具体后台会话（req.SessionID != ""），仅展示跨会话跳转轻提示，避免欢迎页串显敏感表单。
-	FilterBySession bool
+	// FilterBySession 为 true 时，即使 CurrentSessionID 为空（例如处于欢迎页）也启用会话隔离。
+	FilterBySession      bool
+	CurrentSessionID     string
+	CurrentSessionIDFunc func() string
+	OnSwitchSession      func(sessionID string)
+	OnAnswer             func(req mcp.ElicitContext, ans mcp.ElicitAnswer) error
+}
 
-	// CurrentSessionID 为空且 FilterBySession 为 false 时不做会话过滤；启用过滤时仅当 Active.SessionID == CurrentSessionID 才渲染表单卡，
-	// 避免在错误会话或欢迎页中串显其他会话的敏感表单；其他会话存在待答请求时仅展示轻量跳转提示。
-	CurrentSessionID string
-	OnSwitchSession  func(sessionID string)
+type elicitSignals struct {
+	st    *stateext.ElicitationState
+	rev   *ui.Signal[uint64]
+	focus *ui.Signal[string]
+}
 
-	// OnAnswer 在用户点击「提交(accept)」「拒绝提供(decline)」或「取消(cancel)」时触发。
-	// 若为空则回退调用 st.OnResolve。
-	OnAnswer func(req mcp.ElicitContext, ans mcp.ElicitAnswer) error
+var elicitBridge stateBridge[*stateext.ElicitationState, *elicitSignals]
+
+func acquireElicitSignals(st *stateext.ElicitationState) *elicitSignals {
+	return elicitBridge.acquire(st, func() *elicitSignals {
+		st.EnsureInit()
+		return &elicitSignals{st: st, rev: ui.NewSignal[uint64](0), focus: ui.NewSignal(st.FocusField)}
+	})
+}
+
+func (e *elicitSignals) sync() {
+	if e == nil || e.st == nil {
+		return
+	}
+	e.focus.Set(e.st.FocusField)
+	e.rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// SyncElicitationState 在外部宿主入队、切换或重置 ElicitationState 后同步推送至 1.0 信号图。
+func SyncElicitationState(st *stateext.ElicitationState) {
+	if st != nil {
+		elicitBridge.forEach(st, func(sig *elicitSignals) { sig.sync() })
+	}
 }
 
 // BuildElicitationCard 渲染当前活跃的 MCP Elicitation 三出口表单卡；无活跃请求时零渲染，跨会话时仅显示轻提示防止串显。
-func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.ElicitationState, host ElicitationHost) {
-	if st == nil || st.Active == nil {
+func BuildElicitationCard(p theme.Palette, st *stateext.ElicitationState, host ElicitationHost) {
+	if st == nil {
 		return
 	}
 	st.EnsureInit()
-	req := *st.Active
+	sig := acquireElicitSignals(st)
+	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	reduced := host.Reduced || p.Reduced
 
-	title := strings.TrimSpace(req.ServerName)
-	if title == "" {
-		title = req.ServerID
+	type cardKey struct {
+		hasActive bool
+		token     uint64
+		otherSess bool
 	}
-	if title == "" {
-		title = "MCP 连接器"
-	}
-
-	if (host.FilterBySession || host.CurrentSessionID != "") && req.SessionID != "" && req.SessionID != host.CurrentSessionID {
-		buildOtherSessionElicitNotice(c, p, title, req.SessionID, st.QueuedCount, host, ic)
-		return
-	}
-
-	activeToken := st.ActiveToken()
-	resolve := func(ans mcp.ElicitAnswer) {
-		if st.Submitting || st.ActiveToken() != activeToken {
+	ui.DynamicOn(func() cardKey {
+		_ = sig.rev.Get()
+		curSID := host.CurrentSessionID
+		if host.CurrentSessionIDFunc != nil {
+			curSID = host.CurrentSessionIDFunc()
+		}
+		if st.Active == nil {
+			return cardKey{}
+		}
+		other := (host.FilterBySession || curSID != "") && st.Active.SessionID != "" && st.Active.SessionID != curSID
+		return cardKey{hasActive: true, token: st.ActiveToken(), otherSess: other}
+	}, func(ck cardKey) {
+		if !ck.hasActive || st.Active == nil {
 			return
 		}
-		st.Submitting = true
-		var err error
-		if host.OnAnswer != nil {
-			err = host.OnAnswer(req, ans)
-		} else if st.OnResolve != nil {
-			err = st.OnResolve(ans)
-		}
-		st.Submitting = false
-		if err != nil {
-			st.SubmitError = err.Error()
+		req := *st.Active
+		title := firstNonEmpty(req.ServerName, req.ServerID, "MCP 连接器")
+		if ck.otherSess {
+			ui.Dynamic(func() {
+				_ = sig.rev.Get()
+				buildOtherSessionElicitNotice(p, title, req.SessionID, st.QueuedCount, host, ic)
+			})
 			return
 		}
-		st.Close()
-	}
 
-	d := p.DarkMix
-	ui.Column(c.Key("ext-elicit-card")).FillWidth().Radius(p.RDialog).Background(p.Float).
-		Border(1, p.Ink.Alpha(theme.Lerp(0.11, 0.15, d))).Clip().Children(func() {
-		// 顶部标题栏：服务器名 + 排队计数（无底部分隔线）
-		ui.Row(c.Key("ext-elicit-head")).FillWidth().Shrink(0).
-			Padding(10, 14, 4, 14).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, ic.Connectors).Size(15, 15).TextColor(p.Icon).Shrink(0)
-			ui.Text(c, fmt.Sprintf("%s 请求补充信息", title)).FontSize(theme.FontControl).
-				FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			if st.QueuedCount > 0 {
-				display.Badge(c, p, display.BadgeSpec{
-					Text: fmt.Sprintf("+%d 排队", st.QueuedCount),
-					Tone: display.BadgeNeutral,
-				})
+		cardFocus := ui.NewSignal(st.FocusField)
+		ui.Watch(cardFocus.Get, func(cur, _ string) { st.FocusField = cur })
+		ui.Watch(sig.focus.Get, func(cur, _ string) { cardFocus.Set(cur) })
+
+		activeToken := ck.token
+		resolve := func(ans mcp.ElicitAnswer) {
+			if st.Submitting || st.ActiveToken() != activeToken {
+				return
 			}
-		})
+			st.Submitting = true
+			var err error
+			if host.OnAnswer != nil {
+				err = host.OnAnswer(req, ans)
+			} else if st.OnResolve != nil {
+				err = st.OnResolve(ans)
+			}
+			st.Submitting = false
+			if err != nil {
+				st.SubmitError = err.Error()
+				sig.sync()
+				return
+			}
+			st.Close()
+			sig.sync()
+		}
 
-		// 可滚动表单主体
-		layout.NativeScroll(c, p, "ext-elicit-scroll", &st.Scroll, layout.NativeScrollOptions{
-			MaxHeight:   280,
-			GuardNested: true,
-			Reduced:     reduced,
-			TopInset:    2,
-			BottomInset: 2,
-		}, func() {
-			ui.Column(c.Key("ext-elicit-body")).FillWidth().Padding(2, 14, 6, 14).Gap(theme.Space10).Children(func() {
-				if msg := strings.TrimSpace(req.Request.Message); msg != "" {
-					ui.Text(c, msg).FontSize(theme.FontControl).LineHeight(1.45).TextColor(p.Ink)
-				}
-				ui.Text(c, fmt.Sprintf("提交后的内容将发送给连接器「%s」。", title)).
-					FontSize(theme.FontLabel).TextColor(p.InkFaint)
-
-				for _, field := range req.Request.Fields {
-					buildElicitationField(c, p, st, field, reduced)
-				}
-
-				if st.SubmitError != "" {
-					ui.Text(c, st.SubmitError).FontSize(theme.FontCaption).TextColor(p.Danger)
-				}
+		d := p.DarkMix
+		ui.Column().Key("ext-elicit-card").Style(s.Width(s.Fill), s.Radius(p.RDialog), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Overflow(s.Clip)).Children(func() {
+			ui.Row().Key("ext-elicit-head").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 14, 4, 14), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				ui.Icon(ic.Connectors).Style(s.Width(15), s.Height(15), s.TextColor(p.Icon), s.NoShrink(true))
+				ui.Textf("%s 请求补充信息", title).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Show(func() bool { _ = sig.rev.Get(); return st.QueuedCount > 0 }, func() {
+					ui.Dynamic(func() {
+						_ = sig.rev.Get()
+						if st.QueuedCount > 0 {
+							display.Badge(p, display.BadgeSpec{Text: fmt.Sprintf("+%d 排队", st.QueuedCount), Tone: display.BadgeNeutral})
+						}
+					})
+				})
 			})
-		})
-
-		// 底部三出口动作栏：取消 / 拒绝提供 / 提交（无顶部分隔线，紧凑胶囊对齐输入框）
-		ui.Row(c.Key("ext-elicit-actions")).FillWidth().Shrink(0).
-			Padding(4, 14, 10, 14).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-			action.Button(c, p, action.ButtonSpec{
-				Key:        "ext-elicit-cancel",
-				Label:      lbl.ElicitCancel,
-				Tone:       action.ToneGhost,
-				Size:       action.SizeMD,
-				Pill:       true,
-				FontWeight: theme.WeightMedium,
-				Disabled:   st.Submitting,
-				OnClick: func() {
-					resolve(st.CancelAnswer())
-				},
+			layout.NativeScroll(p, "ext-elicit-scroll", st.ScrollState(), layout.NativeScrollOptions{
+				MaxHeight: 280, GuardNested: true, Reduced: reduced, TopInset: 2, BottomInset: 2,
+			}, func() {
+				ui.Column().Key("ext-elicit-body").Style(s.Width(s.Fill), s.Padding(2, 14, 6, 14), s.Gap(theme.Space10)).Children(func() {
+					if msg := strings.TrimSpace(req.Request.Message); msg != "" {
+						ui.Text(msg).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(p.Ink))
+					}
+					ui.Textf("提交后的内容将发送给连接器「%s」。", title).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+					for _, field := range req.Request.Fields {
+						buildElicitationField(p, st, sig, cardFocus, field, reduced)
+					}
+					ui.Show(func() bool { _ = sig.rev.Get(); return st.SubmitError != "" }, func() {
+						ui.Text(func() string { _ = sig.rev.Get(); return st.SubmitError }).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+					})
+				})
 			})
-			ui.Spacer(c)
-			action.Button(c, p, action.ButtonSpec{
-				Key:        "ext-elicit-decline",
-				Label:      lbl.ElicitDecline,
-				Icon:       ic.Close,
-				IconSize:   12.5,
-				Tone:       action.ToneOutline,
-				Size:       action.SizeMD,
-				Pill:       true,
-				FontWeight: theme.WeightMedium,
-				Disabled:   st.Submitting,
-				OnClick: func() {
-					resolve(st.DeclineAnswer())
-				},
-			})
-			action.Button(c, p, action.ButtonSpec{
-				Key:        "ext-elicit-accept",
-				Label:      lbl.ElicitSubmit,
-				Icon:       ic.Check,
-				IconSize:   12.5,
-				Tone:       action.TonePrimary,
-				Size:       action.SizeMD,
-				Pill:       true,
-				FontWeight: theme.WeightMedium,
-				Disabled:   st.Submitting,
-				OnClick: func() {
+			ui.Row().Key("ext-elicit-actions").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 14, 10, 14), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+				action.Button(p, action.ButtonSpec{Key: "ext-elicit-cancel", Label: lbl.ElicitCancel, Tone: action.ToneGhost, Size: action.SizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: st.Submitting, OnClick: func() { resolve(st.CancelAnswer()) }})
+				ui.Spacer()
+				action.Button(p, action.ButtonSpec{Key: "ext-elicit-decline", Label: lbl.ElicitDecline, Icon: ic.Close, IconSize: 12.5, Tone: action.ToneOutline, Size: action.SizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: st.Submitting, OnClick: func() { resolve(st.DeclineAnswer()) }})
+				action.Button(p, action.ButtonSpec{Key: "ext-elicit-accept", Label: lbl.ElicitSubmit, Icon: ic.Check, IconSize: 12.5, Tone: action.TonePrimary, Size: action.SizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: st.Submitting, OnClick: func() {
 					ans, ok := st.TryAccept()
 					if !ok {
+						sig.sync()
 						return
 					}
 					resolve(ans)
-				},
+				}})
 			})
 		})
 	})
 }
 
-func buildElicitationField(c *ui.Context, p theme.Palette, st *stateext.ElicitationState, f content.FormField, reduced bool) {
-	errCode := ""
-	if st.TriedSubmit {
-		errCode = st.Errors[f.Name]
+func buildElicitationField(p theme.Palette, st *stateext.ElicitationState, sig *elicitSignals, cardFocus *ui.Signal[string], f content.FormField, reduced bool) {
+	errCodeFn := func() string {
+		_ = sig.rev.Get()
+		if st.TriedSubmit {
+			return st.Errors[f.Name]
+		}
+		return ""
 	}
 
-	ui.Column(c.Key("ext-elicit-f-" + f.Name)).FillWidth().Gap(theme.Space4).Children(func() {
-		// 标签行 + 必填星号 + 格式/类型提示
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-			label := f.Label
-			if strings.TrimSpace(label) == "" {
-				label = f.Name
-			}
-			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+	ui.Column().Key("ext-elicit-f-"+f.Name).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+			label := firstNonEmpty(f.Label, f.Name)
+			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
 			if f.Required {
-				ui.Text(c, "*").FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Danger)
+				ui.Text("*").Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Danger))
 			}
 			if hint := elicitFieldConstraintHint(f); hint != "" {
-				ui.Text(c, hint).FontSize(theme.FontLabel).TextColor(p.InkFaint)
+				ui.Text(hint).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
 			}
 		})
-
 		if desc := strings.TrimSpace(f.Description); desc != "" {
-			ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
+			ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
 		}
 
 		switch {
 		case f.Type == "boolean":
 			checked, _ := st.Values[f.Name].(bool)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-				form.Switch(c, p, "ext-elicit-bool-"+f.Name, f.Label, checked, reduced, func(next bool) {
+			swSig := ui.NewSignal(checked)
+			ui.Watch(sig.rev.Get, func(_, _ uint64) {
+				v, _ := st.Values[f.Name].(bool)
+				swSig.Set(v)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+				form.Switch(p, "ext-elicit-bool-"+f.Name, f.Label, swSig, reduced, func(next bool) {
 					st.SetBool(f.Name, next)
+					sig.sync()
 				})
-				stateTxt := "关闭"
-				if checked {
-					stateTxt = "开启"
-				}
-				ui.Text(c, stateTxt).FontSize(theme.FontCaption).TextColor(p.InkMuted)
+				ui.Text(func() string {
+					if swSig.Get() {
+						return "开启"
+					}
+					return "关闭"
+				}).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
 			})
 
 		case f.Type == "string" && len(f.Options) > 0:
-			cur, _ := st.Values[f.Name].(string)
-			ui.Row(c.Key("ext-elicit-enum-" + f.Name)).FillWidth().Wrap().Gap(theme.Space6).Children(func() {
+			ui.Row().Key("ext-elicit-enum-"+f.Name).Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 				for _, opt := range f.Options {
 					o := opt
-					action.Chip(c, p, action.ChipSpec{
-						Key:      fmt.Sprintf("ext-elicit-opt-%s-%s", f.Name, o.Value),
-						Label:    o.Label,
-						Selected: cur == o.Value,
-						Accent:   true,
-						Disabled: st.Submitting,
-						OnClick: func() {
-							st.SetOption(f.Name, o.Value)
-						},
+					action.Chip(p, action.ChipSpec{
+						Key: fmt.Sprintf("ext-elicit-opt-%s-%s", f.Name, o.Value), Label: o.Label,
+						SelectedFunc: func() bool { _ = sig.rev.Get(); cur, _ := st.Values[f.Name].(string); return cur == o.Value },
+						Accent:       true,
+						OnClick:      func() { st.SetOption(f.Name, o.Value); sig.sync() },
 					})
 				}
 			})
 
 		default:
-			buildElicitationTextInput(c, p, st, f, errCode != "")
+			buildElicitationTextInput(p, st, sig, cardFocus, f, func() bool { return errCodeFn() != "" })
 		}
 
-		if errCode != "" {
-			ui.Text(c, elicitProblemText(f, errCode)).FontSize(theme.FontCaption).TextColor(p.Danger)
-		}
+		ui.Show(func() bool { return errCodeFn() != "" }, func() {
+			ui.Text(func() string { return elicitProblemText(f, errCodeFn()) }).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+		})
 	})
 }
 
-func buildElicitationTextInput(c *ui.Context, p theme.Palette, st *stateext.ElicitationState, f content.FormField, invalid bool) {
-	draft := st.TextDrafts[f.Name]
-	handle := st.HandleFor(f.Name)
+func buildElicitationTextInput(p theme.Palette, st *stateext.ElicitationState, sig *elicitSignals, cardFocus *ui.Signal[string], f content.FormField, invalidFn func() bool) {
+	valSig := ui.NewSignal(st.TextDrafts[f.Name])
+	ui.Watch(sig.rev.Get, func(_, _ uint64) {
+		valSig.Set(st.TextDrafts[f.Name])
+	})
+	handlePtr := st.HandleFor(f.Name)
 	focusTag := stateext.FocusTagForField(f.Name)
 
 	placeholder := "请输入" + f.Label
@@ -268,58 +275,53 @@ func buildElicitationTextInput(c *ui.Context, p theme.Palette, st *stateext.Elic
 		placeholder = "请输入数字"
 	}
 
-	box := ui.Row(c.Key("ext-elicit-box-"+f.Name)).FillWidth().Height(theme.HeightDefault).
-		Padding(0, theme.Space8).Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
-	border := focusBorderColor(p, handle.Focused(c), box.Hovered())
-	if invalid {
-		border = p.Danger
-	}
-	p.HoverWith(box.Border(1, border), motion.FieldFocus())
-
-	box.Children(func() {
-		in := ui.TextInputBase(c.Key("ext-elicit-in-"+f.Name), &draft).
-			Bind(handle).
-			FocusBind(&st.FocusField, focusTag).
-			Label(f.Label).Placeholder(placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(theme.FontControl).TextColor(p.Ink).Disabled(st.Submitting).
-			Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+	ui.Row().Key("ext-elicit-box-"+f.Name).Style(
+		s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8),
+		s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
+		s.BorderWidth(1), s.BorderColor(p.Line),
+		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		s.FocusWithin(s.BorderColor(p.Accent.Alpha(0.55))),
+		s.When(invalidFn, s.BorderColor(p.Danger)),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+	).Children(func() {
+		inStyle := []s.Attr{s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)}
 		if f.Type == "number" || f.Type == "integer" {
-			in.Font("monospace")
+			inStyle = append(inStyle, s.Font("monospace"))
 		}
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				// 经 FocusBind 置空真正释放 rt.focused。
-				st.BlurField()
-				return true
-			}
-			return false
-		})
-		if in.Changed() {
-			st.SetTextDraft(f.Name, draft)
-		}
+		ui.TextInputBase(valSig).
+			Placeholder(placeholder).
+			OnChange(func() { st.SetTextDraft(f.Name, valSig.Peek()) }).
+			OnTextKey(func(k ui.TextKey) bool {
+				if k.Mods == 0 && k.Key == ui.KeyEscape {
+					st.BlurField()
+					cardFocus.Set("")
+					sig.focus.Set("")
+					return true
+				}
+				return false
+			}).
+			Key("ext-elicit-in-"+f.Name).
+			Ref(handlePtr).
+			FocusBind(cardFocus, focusTag).
+			Label(f.Label).
+			Style(inStyle...).
+			Disabled(st.Submitting).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 	})
 }
 
-func buildOtherSessionElicitNotice(c *ui.Context, p theme.Palette, title, targetSessionID string, queued int, host ElicitationHost, ic Icons) {
+func buildOtherSessionElicitNotice(p theme.Palette, title, targetSessionID string, queued int, host ElicitationHost, ic Icons) {
 	msg := fmt.Sprintf("其他会话有来自「%s」的待补充信息请求", title)
 	if queued > 0 {
 		msg = fmt.Sprintf("%s（另有 %d 条排队）", msg, queued)
 	}
-	ui.Row(c.Key("ext-elicit-other-session")).FillWidth().
-		Padding(theme.Space8, theme.Space12).Gap(theme.Space8).AlignItems(ui.Center).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-		ui.Icon(c, ic.Connectors).Size(14, 14).TextColor(p.Accent).Shrink(0)
-		ui.Text(c, msg).FontSize(theme.FontSmall).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+	ui.Row().Key("ext-elicit-other-session").Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center), s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
+		ui.Icon(ic.Connectors).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.NoShrink(true))
+		ui.Text(msg).Style(s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		if host.OnSwitchSession != nil && strings.TrimSpace(targetSessionID) != "" {
-			action.Button(c, p, action.ButtonSpec{
-				Key:   "ext-elicit-goto-session",
-				Label: "前往处理",
-				Tone:  action.ToneOutline,
-				Size:  action.SizeSM,
-				OnClick: func() {
-					host.OnSwitchSession(targetSessionID)
-				},
+			action.Button(p, action.ButtonSpec{
+				Key: "ext-elicit-goto-session", Label: "前往处理", Tone: action.ToneOutline, Size: action.SizeSM,
+				OnClick: func() { host.OnSwitchSession(targetSessionID) },
 			})
 		}
 	})

@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/llm"
 )
@@ -37,6 +39,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
+	h.notifyAll()
 	now := time.Now().UnixMilli()
 
 	para := strings.Repeat("原生滚动真渲染回归测试段落，用于生成充足的对话内容高度。\n\n", 8)
@@ -65,18 +68,18 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 
 	v := h.app.CurrentView()
 	// 先停在对话顶部并等待滚动条完全淡出，捕获静止基线像素。
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.ScrollTo(0, s.Start)
 	h.tester.Frame()
 	h.settle()
 	for range 80 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if v.ScrollState.MaxY < 600 {
-		t.Fatalf("长对话 MaxY 应大于 600，got=%.1f", v.ScrollState.MaxY)
+	if kit.ScrollMaxY(v.ScrollState) < 600 {
+		t.Fatalf("长对话 MaxY 应大于 600，got=%.1f", kit.ScrollMaxY(v.ScrollState))
 	}
 	cx, cy := float32(480), float32(280)
 	// 先将指针停在目标点并等待 hover/滚动条稳定，确保拉伸前与回弹后的静止帧鼠标态完全一致。
-	h.tester.Move(cx, cy)
+	h.tester.MoveTo(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
 	for range 80 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -85,11 +88,11 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	// 1. 顶部触控板下拉越界：ScrollState.Y 必须保持在 0，对话正文区域像素发生 GPU 下移，松手回弹且淡出后像素完全归位。
 	restRegion := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
 	for range 4 {
-		h.tester.Scroll(cx, cy, 0, -45)
+		h.tester.Scroll(ui.Point{X: cx, Y: cy}, 0, -45)
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if v.ScrollState.Y != 0 {
-		t.Fatalf("顶部橡皮筋越界拉伸绝不可污染 ScrollState.Y，got=%.2f", v.ScrollState.Y)
+	if kit.ScrollY(v.ScrollState) != 0 {
+		t.Fatalf("顶部橡皮筋越界拉伸绝不可污染 ScrollState.Y，got=%.2f", kit.ScrollY(v.ScrollState))
 	}
 	stretchedRegion := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
 	if bytes.Equal(restRegion, stretchedRegion) {
@@ -99,8 +102,8 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	for range 120 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if v.ScrollState.Y != 0 {
-		t.Fatalf("顶部橡皮筋回弹完成后 ScrollState.Y 应仍为 0，got=%.2f", v.ScrollState.Y)
+	if kit.ScrollY(v.ScrollState) != 0 {
+		t.Fatalf("顶部橡皮筋回弹完成后 ScrollState.Y 应仍为 0，got=%.2f", kit.ScrollY(v.ScrollState))
 	}
 	settledRegion := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
 	if !bytes.Equal(restRegion, settledRegion) {
@@ -108,25 +111,25 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	}
 
 	// 2. 长虚拟列表连续外接鼠标滚轮跨未测量行滑行：不得因行高重测被中途腰斩。
-	h.tester.Wheel(cx, cy, 0, 140)
+	h.tester.Wheel(ui.Point{X: cx, Y: cy}, 0, 140, false, 0)
 	h.tester.Advance(48 * time.Millisecond)
-	midY := v.ScrollState.Y
+	midY := kit.ScrollY(v.ScrollState)
 	h.tester.Advance(220 * time.Millisecond)
 	if midY <= 0 || midY >= 138 {
 		t.Fatalf("外接鼠标滚轮中途应平滑推进 (0, 138)，got midY=%.2f", midY)
 	}
-	if math.Abs(float64(v.ScrollState.Y-140)) > 8 {
-		t.Fatalf("长列表外接鼠标滚轮最终应收敛到 ~140，got=%.2f", v.ScrollState.Y)
+	if math.Abs(float64(kit.ScrollY(v.ScrollState)-140)) > 8 {
+		t.Fatalf("长列表外接鼠标滚轮最终应收敛到 ~140，got=%.2f", kit.ScrollY(v.ScrollState))
 	}
 	// 连续滚动穿越更多未测量行，验证位移完整累计。
-	beforeMulti := v.ScrollState.Y
+	beforeMulti := kit.ScrollY(v.ScrollState)
 	for range 4 {
-		h.tester.Wheel(cx, cy, 0, 160)
+		h.tester.Wheel(ui.Point{X: cx, Y: cy}, 0, 160, false, 0)
 		h.tester.Advance(32 * time.Millisecond)
 	}
 	h.tester.Advance(240 * time.Millisecond)
-	if v.ScrollState.Y < beforeMulti+500 {
-		t.Fatalf("长虚拟列表连续滚轮跨未测行不应被截断：before=%.1f after=%.1f", beforeMulti, v.ScrollState.Y)
+	if kit.ScrollY(v.ScrollState) < beforeMulti+500 {
+		t.Fatalf("长虚拟列表连续滚轮跨未测行不应被截断：before=%.1f after=%.1f", beforeMulti, kit.ScrollY(v.ScrollState))
 	}
 
 	// 3. 程序化 ScrollTo 动画中途拨动外接鼠标滚轮必须立即打断滑行。
@@ -136,7 +139,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	if !v.ScrollState.Scrolling() {
 		t.Fatal("ScrollTo 动画中途 st.Scrolling() 应为 true")
 	}
-	h.tester.Wheel(cx, cy, 0, 100)
+	h.tester.Wheel(ui.Point{X: cx, Y: cy}, 0, 100, false, 0)
 	if v.ScrollState.Scrolling() {
 		t.Fatal("外接鼠标滚轮必须能立即打断正在进行的 ScrollTo 动画")
 	}
@@ -148,8 +151,8 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 		vb := h.app.CurrentView()
 		return vb != nil && vb.Id == sB.ID && !vb.Loading && len(vb.Messages) == 4
 	})
-	h.app.CurrentView().ListState.ScrollTo(0, ui.Start)
-	h.tester.Move(cx, cy)
+	h.app.CurrentView().ListEl.ScrollTo(0, s.Start)
+	h.tester.MoveTo(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
 	h.settle()
 	for range 80 {
@@ -162,11 +165,11 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 		va := h.app.CurrentView()
 		return va != nil && va.Id == sA.ID && !va.Loading
 	})
-	h.app.CurrentView().ListState.ScrollTo(0, ui.Start)
+	h.app.CurrentView().ListEl.ScrollTo(0, s.Start)
 	h.tester.Frame()
 	h.settle()
 	for range 4 {
-		h.tester.Scroll(cx, cy, 0, -50)
+		h.tester.Scroll(ui.Point{X: cx, Y: cy}, 0, -50)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	h.app.sessions.OpenSession(sB.ID)
@@ -184,14 +187,14 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Frame()
 	vb := h.app.CurrentView()
-	vb.ListState.ScrollTo(0, ui.Start)
+	vb.ListEl.ScrollTo(0, s.Start)
 	h.tester.Frame()
 	h.settle()
-	beforeRed := vb.ScrollState.Y
-	h.tester.Wheel(cx, cy, 0, 100)
+	beforeRed := kit.ScrollY(vb.ScrollState)
+	h.tester.Wheel(ui.Point{X: cx, Y: cy}, 0, 100, false, 0)
 	h.tester.Frame()
-	if math.Abs(float64(vb.ScrollState.Y-(beforeRed+100))) > 2 {
-		t.Fatalf("减弱动态效果下滚轮应 1 帧直达目标：before=%.1f got=%.1f", beforeRed, vb.ScrollState.Y)
+	if math.Abs(float64(kit.ScrollY(vb.ScrollState)-(beforeRed+100))) > 2 {
+		t.Fatalf("减弱动态效果下滚轮应 1 帧直达目标：before=%.1f got=%.1f", beforeRed, kit.ScrollY(vb.ScrollState))
 	}
 }
 
@@ -199,14 +202,15 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Settings.SettingsOpen = true
+	h.notifyAll()
 	h.tester.Frame()
 	h.settle()
 	for range 80 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
 
-	if h.app.Settings.SettingsScroll.MaxY < 100 {
-		t.Fatalf("设置页应存在足够溢出内容以检验原生滚动，got MaxY=%.1f", h.app.Settings.SettingsScroll.MaxY)
+	if kit.ScrollMaxY(h.app.Settings.SettingsScroll) < 100 {
+		t.Fatalf("设置页应存在足够溢出内容以检验原生滚动，got MaxY=%.1f", kit.ScrollMaxY(h.app.Settings.SettingsScroll))
 	}
 
 	// 依据 settings.go 居中模态弹窗尺寸计算设置内容区精确右缘坐标（1240×760 -> left=32, w=1176, top=57, h=646）。
@@ -221,35 +225,35 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	thumbStartY := dlgTop + 48 + 40
 
 	// 1. 滚动条完全隐藏时，直接点击设置页最右缘（不提前移入唤醒）不得误触发 85% 翻页。
-	h.tester.ClickAt(edgeX, trackBottomY)
+	h.tester.ClickAt(ui.Point{X: edgeX, Y: trackBottomY})
 	h.tester.Advance(250 * time.Millisecond)
-	if h.app.Settings.SettingsScroll.Y > 1 {
-		t.Fatalf("滚动条隐藏期直接点击最右缘不得误触发翻页，got Y=%.1f", h.app.Settings.SettingsScroll.Y)
+	if kit.ScrollY(h.app.Settings.SettingsScroll) > 1 {
+		t.Fatalf("滚动条隐藏期直接点击最右缘不得误触发翻页，got Y=%.1f", kit.ScrollY(h.app.Settings.SettingsScroll))
 	}
 
 	// 2. 指针移入设置内容区最右缘唤醒独立 Overlay 滚动条并推进淡入（>12% 可见），随后点击下方轨道应平滑向下翻页。
-	h.tester.Move(edgeX, trackBottomY)
+	h.tester.MoveTo(ui.Point{X: edgeX, Y: trackBottomY})
 	h.tester.Advance(64 * time.Millisecond)
-	h.tester.ClickAt(edgeX, trackBottomY)
+	h.tester.ClickAt(ui.Point{X: edgeX, Y: trackBottomY})
 	for range 22 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if h.app.Settings.SettingsScroll.Y < 80 {
-		t.Fatalf("右缘唤醒并淡入可见后点击下方轨道应平滑向下翻页，got Y=%.1f", h.app.Settings.SettingsScroll.Y)
+	if kit.ScrollY(h.app.Settings.SettingsScroll) < 80 {
+		t.Fatalf("右缘唤醒并淡入可见后点击下方轨道应平滑向下翻页，got Y=%.1f", kit.ScrollY(h.app.Settings.SettingsScroll))
 	}
 
 	// 3. 在滑块位置按下并向下拖拽，应实时跟手带动设置页滚动，松手后正确清态。
-	h.app.Settings.SettingsScroll.Y = 0
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 0)
 	h.tester.Frame()
-	h.tester.Move(edgeX, thumbStartY)
+	h.tester.MoveTo(ui.Point{X: edgeX, Y: thumbStartY})
 	h.tester.Advance(64 * time.Millisecond)
-	h.tester.Press(edgeX, thumbStartY)
-	h.tester.Move(edgeX, thumbStartY+180)
+	h.tester.Press(ui.Point{X: edgeX, Y: thumbStartY}, 0)
+	h.tester.MoveTo(ui.Point{X: edgeX, Y: thumbStartY + 180})
 	h.tester.Frame()
-	h.tester.Release(edgeX, thumbStartY+180)
+	h.tester.Release(ui.Point{X: edgeX, Y: thumbStartY + 180})
 	h.tester.Frame()
-	if h.app.Settings.SettingsScroll.Y < 60 {
-		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", h.app.Settings.SettingsScroll.Y)
+	if kit.ScrollY(h.app.Settings.SettingsScroll) < 60 {
+		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", kit.ScrollY(h.app.Settings.SettingsScroll))
 	}
 }
 
@@ -275,26 +279,27 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
 	hub.Market.SetFilter(stateext.TabConnectors, stateext.FilterAll)
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabConnectors)
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Frame()
 	h.settle()
 
-	if hub.HubScroll.MaxY < 2000 {
-		t.Fatalf("78 张连接器卡片市场页应产生完整滚动范围 MaxY>=2000，got=%.1f", hub.HubScroll.MaxY)
+	if kit.ScrollMaxY(hub.HubScroll) < 2000 {
+		t.Fatalf("78 张连接器卡片市场页应产生完整滚动范围 MaxY>=2000，got=%.1f", kit.ScrollMaxY(hub.HubScroll))
 	}
 	b := h.tester.Image().Bounds()
 	winW, winH := float32(b.Dx()), float32(b.Dy())
 	cx, cy := winW*0.55, winH*0.55
 
 	// 1. 顶部捕获静止基线并验证外接鼠标顶边滚轮零抽搐（像素 100% 字节一致）。
-	h.tester.Move(cx, cy)
+	h.tester.MoveTo(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
 	for range 80 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	topRestPix := cropImageRegion(h.tester.Image(), 120, 120, int(winW)-40, int(winH)-60)
 	for range 3 {
-		h.tester.Wheel(cx, cy, 0, -40)
+		h.tester.Wheel(ui.Point{X: cx, Y: cy}, 0, -40, false, 0)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	afterWheelPix := cropImageRegion(h.tester.Image(), 120, 120, int(winW)-40, int(winH)-60)
@@ -305,20 +310,20 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	// 2. 中段连续 45 帧触控板滚动并测量真实壳层单帧平均耗时，再拉回顶部撞边回弹。
 	scrollStart := time.Now()
 	for range 45 {
-		h.tester.Scroll(cx, cy, 0, 22)
+		h.tester.Scroll(ui.Point{X: cx, Y: cy}, 0, 22)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	scrollAvg := time.Since(scrollStart) / 45
-	t.Logf("完整桌面壳层 78 连接器卡片中段滚动单帧均值（含无头软件光栅）=%v, Y=%.1f, MaxY=%.1f", scrollAvg, hub.HubScroll.Y, hub.HubScroll.MaxY)
-	if hub.HubScroll.Y < 800 {
-		t.Fatalf("连续触控板向下滚动应推进至 Y>=800，got=%.1f", hub.HubScroll.Y)
+	t.Logf("完整桌面壳层 78 连接器卡片中段滚动单帧均值（含无头软件光栅）=%v, Y=%.1f, MaxY=%.1f", scrollAvg, kit.ScrollY(hub.HubScroll), kit.ScrollMaxY(hub.HubScroll))
+	if kit.ScrollY(hub.HubScroll) < 800 {
+		t.Fatalf("连续触控板向下滚动应推进至 Y>=800，got=%.1f", kit.ScrollY(hub.HubScroll))
 	}
 
 	// 滚回顶部并拉出橡皮筋后等待回弹归零（< 400ms）+ 滚条淡出，随后连续检查 10 帧像素完全静止零微颤。
-	hub.HubScroll.Y = 0
+	kit.EnsureScroll(&hub.HubScroll).ScrollTo(0, 0)
 	h.tester.Frame()
 	for range 3 {
-		h.tester.Scroll(cx, cy, 0, -40)
+		h.tester.Scroll(ui.Point{X: cx, Y: cy}, 0, -40)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	for range 90 {
@@ -340,18 +345,18 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	// 主工作区外框右侧带 CardInset(8)+1px 边框，故市场滚动容器右缘热区位于 winW-14 附近。
 	edgeX := winW - 14
 	startY := float32(110)
-	h.tester.Move(edgeX, startY)
+	h.tester.MoveTo(ui.Point{X: edgeX, Y: startY})
 	h.tester.Frame()
 	h.tester.Advance(64 * time.Millisecond)
-	h.tester.Press(edgeX, startY)
-	h.tester.Move(edgeX, winH*0.72)
+	h.tester.Press(ui.Point{X: edgeX, Y: startY}, 0)
+	h.tester.MoveTo(ui.Point{X: edgeX, Y: winH * 0.72})
 	h.tester.Frame()
-	h.tester.Move(edgeX, winH*0.38)
+	h.tester.MoveTo(ui.Point{X: edgeX, Y: winH * 0.38})
 	h.tester.Frame()
-	h.tester.Release(edgeX, winH*0.38)
+	h.tester.Release(ui.Point{X: edgeX, Y: winH * 0.38})
 	h.tester.Frame()
-	if hub.HubScroll.Y < 300 {
-		t.Fatalf("拖拽市场页右侧 Overlay 滚动条应停在中段位置，got Y=%.1f", hub.HubScroll.Y)
+	if kit.ScrollY(hub.HubScroll) < 300 {
+		t.Fatalf("拖拽市场页右侧 Overlay 滚动条应停在中段位置，got Y=%.1f", kit.ScrollY(hub.HubScroll))
 	}
 	visibleCards := 0
 	for i := range entries {
@@ -360,13 +365,13 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 		}
 	}
 	if visibleCards < 6 {
-		t.Fatalf("拖拽市场页右侧 Overlay 滚动条后视口内必须可见至少 6 张卡片（零白屏），got=%d at Y=%.1f", visibleCards, hub.HubScroll.Y)
+		t.Fatalf("拖拽市场页右侧 Overlay 滚动条后视口内必须可见至少 6 张卡片（零白屏），got=%d at Y=%.1f", visibleCards, kit.ScrollY(hub.HubScroll))
 	}
 }
 
 func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing.T) {
 	var curGesture anim.ScrollGestureInfo
-	restore := anim.SetScrollGestureResolver(func(ev ui.InputEvent) anim.ScrollGestureInfo {
+	restore := anim.SetScrollGestureResolver(func(ev ui.ScrollEvent) anim.ScrollGestureInfo {
 		return curGesture
 	})
 	defer restore()
@@ -374,6 +379,7 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
+	h.notifyAll()
 	now := time.Now().UnixMilli()
 
 	wideTable := strings.Join([]string{
@@ -396,7 +402,7 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 	h.settle()
 
 	v := h.app.CurrentView()
-	v.ListState.ScrollTo(0, ui.Start)
+	v.ListEl.ScrollTo(0, s.Start)
 	h.tester.Frame()
 	h.settle()
 
@@ -405,13 +411,13 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 		t.Fatal("未找到宽表格首行单元格 Row1AlphaValue")
 	}
 	tx, ty := cellRect.X+cellRect.W/2, cellRect.Y+cellRect.H/2
-	h.tester.Move(tx, ty)
+	h.tester.MoveTo(ui.Point{X: tx, Y: ty})
 	h.tester.Frame()
 	for range 80 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if v.ScrollState.MaxY < 200 {
-		t.Fatalf("对话流应产生竖向溢出，got MaxY=%.1f", v.ScrollState.MaxY)
+	if kit.ScrollMaxY(v.ScrollState) < 200 {
+		t.Fatalf("对话流应产生竖向溢出，got MaxY=%.1f", kit.ScrollMaxY(v.ScrollState))
 	}
 
 	x0 := max(0, int(cellRect.X)-20)
@@ -423,7 +429,7 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 	// 1. 平滑滚轮鼠标（Logi Options+ / Mos：Precise=true, Phase=None）竖向顶部越界：严格 0px 位移、零回弹。
 	curGesture = anim.ScrollGestureInfo{Known: true, Precise: true, Phase: anim.ScrollPhaseNone, RealTouchGesture: false}
 	for range 4 {
-		h.tester.Scroll(tx, ty, 0, -45)
+		h.tester.Scroll(ui.Point{X: tx, Y: ty}, 0, -45)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	afterSmoothMouseV := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
@@ -433,7 +439,7 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 
 	// 2. 平滑滚轮鼠标在宽表格左端越界横滚：严格 0px 位移、零回弹。
 	for range 4 {
-		h.tester.Scroll(tx, ty, -45, 0)
+		h.tester.Scroll(ui.Point{X: tx, Y: ty}, -45, 0)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	afterSmoothMouseH := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
@@ -444,7 +450,7 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 	// 3. 真实触控板（Precise=true, Phase=Changed）在宽表格左端越界横划：真实产生 GPU 横向橡皮筋位移，抬手后干净复位。
 	curGesture = anim.ScrollGestureInfo{Known: true, Precise: true, Phase: anim.ScrollPhaseChanged, RealTouchGesture: true}
 	for range 4 {
-		h.tester.Scroll(tx, ty, -45, 0)
+		h.tester.Scroll(ui.Point{X: tx, Y: ty}, -45, 0)
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	stretchedH := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
@@ -452,7 +458,7 @@ func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing
 		t.Fatal("触控板在宽表格左端越界横划应产生真实 GPU 横向橡皮筋位移")
 	}
 	curGesture = anim.ScrollGestureInfo{Known: true, Precise: true, Phase: anim.ScrollPhaseEnded, RealTouchGesture: true}
-	h.tester.Scroll(tx, ty, 0, 0)
+	h.tester.Scroll(ui.Point{X: tx, Y: ty}, 0, 0)
 	for range 90 {
 		h.tester.Advance(16 * time.Millisecond)
 	}

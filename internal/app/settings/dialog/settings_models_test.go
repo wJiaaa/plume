@@ -72,6 +72,7 @@ func TestSettingsModelsEmptyAndAddProviderFlow(t *testing.T) {
 	if err != nil || len(loaded) != 1 || loaded[0].API != llm.APIOpenAIResponses {
 		t.Fatalf("Reload providers = %+v, err=%v", loaded, err)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
@@ -144,12 +145,12 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 
 	// 深色模式 + 窄窗口无崩溃渲染验证
 	h.app.setThemeSource(mygo.ThemeDark)
-	h.tester.SetSize(720, 640)
+	h.tester.Resize(720, 640)
 	h.tester.Frame()
 	h.settle()
 
 	h.app.setThemeSource(mygo.ThemeLight)
-	h.tester.SetSize(1240, 760)
+	h.tester.Resize(1240, 760)
 	h.tester.Frame()
 	h.settle()
 
@@ -251,4 +252,5 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	if !h.tester.HasText("Add provider") {
 		t.Fatal("英文界面应显示 Add provider")
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }

@@ -92,6 +92,7 @@ func TestSettingsModelsFetchApplySwitchesLostDefaultToAdded(t *testing.T) {
 	if !ok || added.ContextWindow != entry.Model.ContextWindow || added.Pricing == nil {
 		t.Fatalf("新加的模型应从目录填值: %+v", added)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
@@ -136,6 +137,7 @@ func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
 	if err != nil || loaded[0].Models[0].Pricing == nil || loaded[0].Models[0].Pricing.Input != 0.5 {
 		t.Fatalf("价格应落盘: %+v, err=%v", loaded, err)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
@@ -169,6 +171,7 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 	if got := setproviders.ProviderImportProblemText(transfer.PreviewProviderImport(`{"kind":"plume.providers","version":9,"providers":[]}`, nil).Problem); got != "这个文件来自更新的版本，先升级 Plume 再导入" {
 		t.Fatalf("too-new 提示 = %q", got)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestSettingsModelsHeader(t *testing.T) {
@@ -177,7 +180,7 @@ func TestSettingsModelsHeader(t *testing.T) {
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsOpen = true
 	for _, size := range [][2]int{{1240, 760}, {760, 500}} {
-		h.tester.SetSize(size[0], size[1])
+		h.tester.Resize(float32(size[0]), float32(size[1]))
 		h.tester.Frame()
 		h.settle()
 		update, hasUpdate := h.tester.Find("立即更新")
@@ -190,6 +193,7 @@ func TestSettingsModelsHeader(t *testing.T) {
 			t.Fatal("设置页不应显示当前模型选择框")
 		}
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestProviderTitleInlineRename(t *testing.T) {
@@ -226,6 +230,7 @@ func TestProviderTitleInlineRename(t *testing.T) {
 			t.Fatalf("结束编辑后应留在设置页并显示 %q，实际 %q", want, h.app.Providers[0].Name)
 		}
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestSettingsModelsCatalogUpdateButtonShowsResult(t *testing.T) {
@@ -255,4 +260,5 @@ func TestSettingsModelsCatalogUpdateButtonShowsResult(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.app.DataDir, "model-catalog.json")); !os.IsNotExist(err) {
 		t.Fatalf("失败的同步不应写缓存: %v", err)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }

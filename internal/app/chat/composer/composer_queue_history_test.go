@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -40,7 +41,7 @@ func (p *stubQueuePlugin) QueueActions(req stateplugins.QueueActionReq, _ locale
 		{
 			Key:   "side-" + req.ItemID,
 			Label: "转到侧边聊",
-			OnClick: func(_ *ui.Context) {
+			OnClick: func() {
 				p.clicks = append(p.clicks, req.ItemID)
 			},
 		},
@@ -60,14 +61,15 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 		CurrentID: "s1",
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.buildComposerFor(c, p, false, cp)
+	tt := ui.NewTester(func() {
+		v.buildComposerFor(p, false, cp)
 	}, 900, 320)
 	tt.Frame()
+	assertCleanReactive(t, tt)
 	if got := composerPlaceholderFor(locales.In(""), true, cp); got != "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）" {
 		t.Fatalf("忙碌占位文案未更新为插话/排下一轮提示，got=%q", got)
 	}
@@ -97,14 +99,14 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 		},
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
 
 	// 无插件动作时直接展示编辑按钮，不显示「更多操作」。
-	tNoPlug := ui.NewTester(func(c *ui.Context) {
-		v.buildQueueStripFor(c, a.Views["s1"], pc, p)
+	tNoPlug := ui.NewTester(func() {
+		v.buildQueueStripFor(a.Views["s1"], pc, p)
 	}, 800, 240)
 	tNoPlug.Frame()
 	if tNoPlug.HasText("更多操作") {
@@ -113,6 +115,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	if !tNoPlug.HasText(locales.In("").ChatEditMessageLabel()) {
 		t.Fatalf("无插件动作时应直接显示编辑按钮，画面=%q", tNoPlug.Texts())
 	}
+	assertCleanReactive(t, tNoPlug)
 
 	// 注册插件动作后，编辑与插件动作收敛进「更多操作」弹层。
 	reg := stateplugins.NewRegistry()
@@ -122,14 +125,14 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	}
 	a.RT = &state.Runtime{Plugins: reg}
 	edited := false
-	v.host.EditQueueItem = func(_ *ui.Context, _ *state.SessionView, id string) {
+	v.host.EditQueueItem = func(_ *state.SessionView, id string) {
 		if id == "q1" {
 			edited = true
 		}
 	}
 
-	tPlug := ui.NewTester(func(c *ui.Context) {
-		v.buildQueueStripFor(c, a.Views["s1"], pc, p)
+	tPlug := ui.NewTester(func() {
+		v.buildQueueStripFor(a.Views["s1"], pc, p)
 	}, 800, 280)
 	tPlug.Frame()
 	if !tPlug.HasText("更多操作") {
@@ -162,6 +165,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	if !edited {
 		t.Fatalf("点击菜单内编辑后应触发 EditQueueItem")
 	}
+	assertCleanReactive(t, tPlug)
 }
 
 func TestComposerHistoryRestoresTextAndAttachments(t *testing.T) {
@@ -343,4 +347,188 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 	if sentCount != 1 || sentDeliver != commands.DeliverySteer || sentLater {
 		t.Fatalf("SteerMode must force DeliverySteer with later=false, got count=%d deliver=%q later=%v", sentCount, sentDeliver, sentLater)
 	}
+}
+
+func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Prefs:     state.DefaultPreferences(),
+		Models: []state.ComposerModel{
+			{Id: "m1", Name: "Model One", SupportsThinking: true},
+			{Id: "m2", Name: "Model Two", SupportsThinking: true},
+		},
+		Views: map[string]*state.SessionView{
+			"s1": {Id: "s1", Cancel: func() {}},
+		},
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	v := newView(a, nil)
+
+	tt := ui.NewTester(func() {
+		v.buildComposerFor(p, false, cp)
+	}, 920, 360)
+	tt.Frame()
+
+	inRect, ok := tt.Find("消息")
+	if !ok {
+		t.Fatalf("未找到输入框，texts=%q", tt.Texts())
+	}
+	tt.ClickAt(inRect.Center())
+	tt.Type("持续输入中")
+	tt.Frame()
+
+	initialHandle := a.Composer.InputHandle
+	if !initialHandle.Valid() {
+		t.Fatalf("期望输入框句柄已绑定且有效")
+	}
+	if !initialHandle.Focused() {
+		t.Fatalf("点击输入后输入框应保持聚焦")
+	}
+
+	// 变更模型列表、排队条、引用芯片与附件，验证 richinput 零重建、零失焦。
+	a.Models = append(a.Models, state.ComposerModel{Id: "m3", Name: "Model Three", SupportsThinking: true})
+	a.Views["s1"].Queue = []session.QueueItem{
+		{ID: "q1", Text: "排队第一条"},
+		{ID: "q2", Text: "排队第二条"},
+	}
+	a.Composer.Quotes = []state.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
+	a.Composer.Attachments = []state.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSettings)
+	tt.Frame()
+	tt.Frame()
+
+	if a.Composer.InputHandle != initialHandle || !initialHandle.Valid() {
+		t.Fatalf("变更工具栏/队列/引用/附件时 richinput 不应重建")
+	}
+	if !initialHandle.Focused() {
+		t.Fatalf("变更工具栏/队列/引用/附件后输入框不应失焦")
+	}
+	if !strings.Contains(a.Composer.Input, "持续输入中") {
+		t.Fatalf("已有输入文本不应丢失：got=%q", a.Composer.Input)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
+	sv := &state.SessionView{
+		Id: "s1",
+		Queue: []session.QueueItem{
+			{ID: "q1", Text: "第一条排队消息"},
+			{ID: "q2", Text: "第二条排队消息"},
+		},
+	}
+	a := &state.App{
+		CurrentID: "s1",
+		Views:     map[string]*state.SessionView{"s1": sv},
+	}
+	var movedID string
+	var movedDelta int
+	v := newView(a, &Host{
+		MoveQueueItem: func(_ *state.SessionView, id string, delta int) {
+			movedID, movedDelta = id, delta
+		},
+	})
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+	pc := v.composerBinding(cp)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+
+	tt := ui.NewTester(func() {
+		v.buildQueueStripFor(sv, pc, p)
+	}, 760, 220)
+	tt.Frame()
+
+	r1, ok1 := tt.Find("第一条排队消息")
+	r2, ok2 := tt.Find("第二条排队消息")
+	if !ok1 || !ok2 {
+		t.Fatalf("未找到排队条项：ok1=%v ok2=%v texts=%q", ok1, ok2, tt.Texts())
+	}
+
+	// 1. 0px 原地单击必须干净清态，不触发排序。
+	tt.ClickAt(r1.Center())
+	if sv.QueueDragID != "" || sv.QueueDragging || movedID != "" {
+		t.Fatalf("0px 单击后应彻底清态且不排序：dragID=%q dragging=%v moved=%q", sv.QueueDragID, sv.QueueDragging, movedID)
+	}
+
+	// 2. 从第一行拖到第二行释放：触发 MoveQueueItem("q1", +1) 并清态。
+	tt.Drag(r1.Center(), r2.Center())
+	if movedID != "q1" || movedDelta != 1 {
+		t.Fatalf("拖拽第一条到第二条应触发 MoveQueueItem(q1, +1)，got id=%q delta=%d", movedID, movedDelta)
+	}
+	if sv.QueueDragID != "" || sv.QueueDragging {
+		t.Fatalf("拖拽释放后应彻底清态：dragID=%q dragging=%v", sv.QueueDragID, sv.QueueDragging)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestUI08DisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testing.T) {
+	makeTester := func(disabled bool) (*pane.ChatPane, *ui.Tester) {
+		a := &state.App{
+			CurrentID: "child-done",
+			Prefs:     state.DefaultPreferences(),
+			Models:    []state.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
+			Views: map[string]*state.SessionView{
+				"child-done": {
+					Id: "child-done",
+					Messages: []*state.ChatMessage{
+						{Id: 1, Mine: true, Done: true, Text: "请帮我分析这份超长业务报告并整理全部关键数据指标"},
+						{Id: 2, Mine: false, Done: true, ModelID: "gemini-2.5-pro", Usage: &llm.Usage{Input: 45000, Output: 3200, Total: 48200}, Text: "已完成分析，核心指标汇总如下。"},
+					},
+				},
+			},
+		}
+		cp := pane.NewChatPane("sub-done", pane.ModeChild)
+		cp.SessionID = "child-done"
+		cp.Child.SteerMode = true
+		cp.Child.ComposerDisabled = disabled
+		cp.Child.ReadOnlyModelBadge = true
+		cp.Child.ModelBadgeTip = "子智能体已结束"
+		p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+		p.Reduced = true
+		v := newView(a, nil)
+
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(340), s.Background(p.Shell)).Children(func() {
+				v.buildComposerFor(p, false, cp)
+			})
+		}, 360, 220)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+		return cp, tt
+	}
+
+	// 对照：运行中可插话态仍正常渲染上下文进度圈
+	activeCP, activeTT := makeTester(false)
+	if !activeCP.ContextBtnHandle.Valid() {
+		t.Fatalf("对照失败：运行中子 Agent 输入框应渲染上下文进度圈按钮")
+	}
+	assertCleanReactive(t, activeTT)
+
+	// UI-08：已结束禁用态子 Agent 输入框严禁渲染右下角无意义的上下文进度圈
+	cp, tt := makeTester(true)
+	if cp.ContextBtnHandle.Valid() {
+		t.Fatalf("UI-08 禁用态子 Agent 输入框不应渲染上下文进度圈按钮")
+	}
+	// 只读模型名仍应清晰呈现（以灰化低饱和形态）
+	if !tt.HasText("Gemini 2.5 Pro") {
+		t.Fatalf("UI-08 禁用态只读模型徽章应保留模型名，texts=%q", tt.Texts())
+	}
+	// 验证图标已被单色灰化（模型徽章左侧小图标区域不应出现高饱和亮蓝色像素 B - R > 45）
+	if r, ok := tt.Find("Gemini 2.5 Pro"); ok {
+		img := tt.Image()
+		x0, x1 := max(0, int(r.X)-24), max(0, int(r.X)-2)
+		y0, y1 := max(0, int(r.Y)), min(img.Bounds().Dy(), int(r.Y+r.H))
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				rr, gg, bb, aa := img.At(x, y).RGBA()
+				if aa > 0x4000 && int(bb>>8)-int(rr>>8) > 45 && int(bb>>8) > 130 && int(gg>>8) < 220 {
+					t.Fatalf("UI-08 禁用态模型图标应灰化去饱和，仍在 (%d,%d) 检测到高饱和蓝像素 rgba=(%d,%d,%d,%d)", x, y, rr>>8, gg>>8, bb>>8, aa>>8)
+				}
+			}
+		}
+	}
+	assertCleanReactive(t, tt)
 }

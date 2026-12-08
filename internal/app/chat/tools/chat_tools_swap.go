@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
@@ -25,88 +25,114 @@ type toolMarks struct {
 	added, removed int
 }
 
-// toolMarkSpans 对齐旧 Marks：和标签同字号，每个记号左边空 6px（.tool-mark），−N 紧跟 +N 时只空 4px（ml-1）；
-// 行数用界面字体的等宽数字（.tool-count），不用等宽字体。
+// toolMarkSpans 对齐旧 Marks：和标签同字号，每个记号左边空 6px（.tool-mark），−N 紧跟 +N 时只空 4px（ml-1）。
 func toolMarkSpans(m locales.Messages, marks toolMarks, fontSize float32, p theme.Palette) []ui.Span {
 	var spans []ui.Span
+	add := func(text string, col s.Color, padLeft float32, tnum bool) {
+		attrs := []s.Attr{s.FontSize(fontSize), s.TextColor(col), s.Padding(0, 0, 0, padLeft)}
+		if tnum {
+			attrs = append(attrs, s.FontFeatures("tnum"))
+		}
+		spans = append(spans, ui.Span{Text: text, Style: s.Of(attrs...)})
+	}
 	switch marks.status {
 	case "failed":
-		spans = append(spans, ui.Span{Text: m.ToolStatusFailed(), Size: fontSize, Color: p.Danger, PaddingStart: 6})
+		add(m.ToolStatusFailed(), p.Danger, 6, false)
 	case "stopped":
-		spans = append(spans, ui.Span{Text: m.ToolStatusStopped(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
+		add(m.ToolStatusStopped(), p.InkFaint, 6, false)
 	case "denied":
-		spans = append(spans, ui.Span{Text: m.ToolStatusCanceled(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
+		add(m.ToolStatusCanceled(), p.InkFaint, 6, false)
 	case "unanswered":
-		unansweredText := "没人回答"
+		t := "没人回答"
 		if strings.EqualFold(strings.TrimSpace(m.ToolStatusUnanswered()), "unanswered") {
-			unansweredText = "No answer"
+			t = "No answer"
 		}
-		spans = append(spans, ui.Span{Text: unansweredText, Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
+		add(t, p.InkFaint, 6, false)
 	}
 	if marks.added > 0 {
-		spans = append(spans, ui.Span{Text: "+" + strconv.Itoa(marks.added), Size: fontSize, Color: p.Ok, Features: "tnum", PaddingStart: 6})
+		add("+"+strconv.Itoa(marks.added), p.Ok, 6, true)
 	}
 	if marks.removed > 0 {
 		gap := float32(6)
 		if marks.added > 0 {
 			gap = 4
 		}
-		spans = append(spans, ui.Span{Text: "−" + strconv.Itoa(marks.removed), Size: fontSize, Color: p.Danger, Features: "tnum", PaddingStart: gap})
+		add("−"+strconv.Itoa(marks.removed), p.Danger, gap, true)
 	}
 	return spans
 }
-
-// toolLabelSpans 对齐旧 LabelWords：动词、点名的对象、附注连成一句行内文字，中间是空格，附注同字号淡一档。
-func toolLabelSpans(lbl ToolCallLabel, verbCol, subjectCol, noteCol ui.Color, fontSize float32) []ui.Span {
+func toolLabelSpans(lbl ToolCallLabel, verbCol, subjectCol, noteCol s.Color, fontSize float32) []ui.Span {
 	spans := make([]ui.Span, 0, 3)
 	if lbl.Verb != "" {
-		spans = append(spans, ui.Span{Text: lbl.Verb, Size: fontSize, Color: verbCol, Features: "tnum"})
+		spans = append(spans, ui.Span{Text: lbl.Verb, Style: s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(verbCol))})
 	}
 	if lbl.Subject != "" {
-		spans = append(spans, ui.Span{Text: " " + lbl.Subject, Size: fontSize, Color: subjectCol, Features: "tnum"})
+		spans = append(spans, ui.Span{Text: " " + lbl.Subject, Style: s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(subjectCol))})
 	}
 	if lbl.Note != "" {
-		spans = append(spans, ui.Span{Text: " " + lbl.Note, Size: fontSize, Color: noteCol, Features: "tnum"})
+		spans = append(spans, ui.Span{Text: " " + lbl.Note, Style: s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(noteCol))})
 	}
 	return spans
 }
 
-// toolWordsSwap 画工具标题或工具行的那句话。swapKey 换了才交叉淡入淡出（跑着→跑完、说明晚到），
-// 同一 swapKey 里字变长（参数流进来、汇总的数在长）只缓宽度。glide 时整句扫光（点名的对象和附注跟着一起扫，
-// 对齐 .plume-glide .tool-label-subject 透明），句尾记号保持各自的颜色画在后面。
-func toolWordsSwap(c *ui.Context, key, swapKey, plain string, glide bool, words, marks []ui.Span, fontSize float32, fadeBg ui.Color, p theme.Palette, reduced bool) {
-	var width, height float32
-	if glide {
-		width, height = c.MeasureText(0, ui.Span{Text: plain, Size: fontSize, Features: "tnum"})
-		if len(marks) > 0 {
-			markW, _ := c.MeasureText(0, marks...)
-			width += markW
-		}
-	} else {
-		all := make([]ui.Span, 0, len(words)+len(marks))
-		all = append(append(all, words...), marks...)
-		words = all
-		width, height = c.MeasureText(0, words...)
-	}
-	draw := func(moving bool) {
-		if glide {
-			anim.PlumeGlideText(c, plain, fontSize, p.InkFaint, p.Ink, reduced)
-			if len(marks) > 0 {
-				ui.RichText(c, marks...).NoWrap().Shrink(0)
-			}
-			return
-		}
-		text := ui.RichText(c, words...)
-		if moving {
-			text.NoWrap()
-		} else {
-			text.SingleLine().Shrink(1).MinWidth(0)
-		}
-	}
-	anim.PlumeSwapContent(c, key, swapKey, width, max(height, fontSize*1.45), anim.SwapStyleSwap, fadeBg, reduced, draw)
+type toolWordsState struct {
+	swapKey, plain string
+	glide          bool
+	words, marks   []ui.Span
 }
 
-// toolSwapKey 对齐旧 ToolGroup 的 swapKey：跑着还是跑完、有没有说明，三者之一变了才算换了一句。
+// toolWordsSwap 画工具标题或工具行的那句话。swapKey 换了才交叉淡入淡出，同一 swapKey 内字变长只缓宽度。
+func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, p theme.Palette, reduced bool) {
+	c := ui.Current()
+	baseStyle := s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
+	swapKeyMemo := ui.NewMemo(func() string { return read().swapKey })
+	widthMemo := ui.NewMemo(func() float32 {
+		st := read()
+		if st.glide {
+			w := c.ShapeText(st.plain, baseStyle, 0).Width
+			if len(st.marks) > 0 {
+				w += c.ShapeRichText(st.marks, baseStyle, 0).Width
+			}
+			return w
+		}
+		all := append(append(make([]ui.Span, 0, len(st.words)+len(st.marks)), st.words...), st.marks...)
+		if len(all) == 0 {
+			return 0
+		}
+		return c.ShapeRichText(all, baseStyle, 0).Width
+	})
+	initSt, initH := ui.Untrack(read), fontSize*1.45
+	if initSt.plain != "" {
+		initH = max(initH, c.ShapeText(initSt.plain, baseStyle, 0).Height)
+	}
+	anim.PlumeSwapContent(key, swapKeyMemo, widthMemo, initH, anim.SwapStyleSwap, reduced, func(moving ui.Reader[bool]) {
+		snap := ui.Untrack(read)
+		same := func() toolWordsState {
+			if cur := read(); cur.swapKey == snap.swapKey {
+				return cur
+			}
+			return snap
+		}
+		combine := func(st toolWordsState) []ui.Span {
+			return append(append(make([]ui.Span, 0, len(st.words)+len(st.marks)), st.words...), st.marks...)
+		}
+		ui.DynamicOn(func() bool { return same().glide }, func(isGlide bool) {
+			if isGlide {
+				anim.PlumeGlideText(func() string { return same().plain }, fontSize, p.InkFaint, p.Ink, reduced)
+				ui.Show(func() bool { return len(same().marks) > 0 }, func() {
+					ui.Spans(func() []ui.Span { return same().marks }).Style(s.NoWrap(true), s.NoShrink(true))
+				})
+				return
+			}
+			ui.Spans(func() []ui.Span { return combine(same()) }).Style(s.Dynamic(func() s.Attr {
+				if moving.Get() {
+					return s.NoWrap(true)
+				}
+				return s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			}))
+		})
+	})
+}
 func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 	key := prefix + ":done"
 	if live {
@@ -119,15 +145,13 @@ func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 }
 
 func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	snap, ok := a.bgJobSnapshotForCall(sessionID, tc)
-	if !ok || (snap.Status != bgjobs.StatusRunning && snap.Status != bgjobs.StatusStopping) {
-		return bgjobs.JobSnapshot{}, false
+	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && (snap.Status == bgjobs.StatusRunning || snap.Status == bgjobs.StatusStopping) {
+		return snap, true
 	}
-	return snap, true
+	return bgjobs.JobSnapshot{}, false
 }
-
 func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	if tc == nil || !tc.Done || (a.RT == nil || a.RT.BgJobs == nil) {
+	if tc == nil || !tc.Done || a.RT == nil || a.RT.BgJobs == nil {
 		return bgjobs.JobSnapshot{}, false
 	}
 	if tc.Name == "bash" || tc.Name == "monitor" {
@@ -140,11 +164,9 @@ func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (
 		if jobID == "" {
 			jobID = strings.TrimSpace(ExtractToolJSONString(tc.EffectiveInput(), "job_id"))
 		}
-		if jobID != "" {
-			for _, snap := range a.RT.BgJobs.List(sessionID) {
-				if snap.ID == jobID {
-					return snap, true
-				}
+		for _, snap := range a.RT.BgJobs.List(sessionID) {
+			if jobID != "" && snap.ID == jobID {
+				return snap, true
 			}
 		}
 	}
@@ -156,26 +178,23 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry
 	if tc == nil {
 		return ""
 	}
-	if tc.Status != "" {
+	if tc.Status != "" || !tc.Done {
 		return tc.Status
 	}
-	if tc.Done {
-		if extractToolJSONBool(tc.Details, "cancelled") {
-			return "stopped"
-		}
-		if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && snap.Status == bgjobs.StatusStopped {
-			return "stopped"
-		}
-		if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") &&
-			a.RT != nil && a.RT.Wakeups != nil && a.RT.Wakeups.IsCallDropped(sessionID, tc.Id) {
-			return "stopped"
-		}
+	if extractToolJSONBool(tc.Details, "cancelled") {
+		return "stopped"
+	}
+	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && snap.Status == bgjobs.StatusStopped {
+		return "stopped"
+	}
+	if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") && a.RT != nil && a.RT.Wakeups != nil && a.RT.Wakeups.IsCallDropped(sessionID, tc.Id) {
+		return "stopped"
 	}
 	return ""
 }
 
-func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
-	en := !strings.HasPrefix(strings.ToLower(c.Locale()), "zh")
+func (a *view) buildSingleBgJobBadge(cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
+	en := !strings.HasPrefix(strings.ToLower(ui.Current().Locale()), "zh")
 	label, fg, bg := "后台运行中", p.Accent, p.AccentDim
 	if en {
 		label = "Running in background"
@@ -195,28 +214,17 @@ func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey
 	if startAt.IsZero() {
 		startAt = fallbackStart
 	}
-	elapsedText := ""
-	if !startAt.IsZero() {
-		elapsed := max(time.Duration(0), c.Now().Sub(startAt))
-		c.After(time.Second - elapsed%time.Second)
-		elapsedText = kit.FormatElapsed(elapsed)
-	}
-	btn := ui.ButtonBase(paneKey(cp, c, "toolgrp-bgbadge-"+groupKey)).Height(20).Padding(0, 7).Radius(p.RSM).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
-	if btn.Hovered() {
-		bg = bg.Alpha(0.85)
-	}
-	p.Hover(btn.Background(bg)).Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
-			if elapsedText != "" {
-				ui.Text(c, elapsedText).FontSize(11).FontFeatures("tnum").TextColor(fg.Alpha(0.85)).SingleLine()
-			}
+	elapsedReader := elapsedClockSignal(startAt)
+	ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-bgbadge-"+groupKey)).Style(s.Height(20), s.Padding(0, 7), s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(bg), s.Hover(s.Background(bg.Alpha(0.85))), theme.HoverAttr(p.Animating)).Label(label).Children(func() {
+		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
+			ui.Show(func() bool { return elapsedReader.Get() != "" }, func() {
+				ui.Text(elapsedReader.Get).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(fg.Alpha(0.85)), s.SingleLine(true))
+			})
 		})
-	})
-	btn.OnClick(func() {
+	}).OnClick(func() {
 		if a.host.OpenTasksPanel != nil {
-			a.host.OpenTasksPanel(c, snap.ID)
+			a.host.OpenTasksPanel(snap.ID)
 		}
 	})
 }
@@ -224,7 +232,6 @@ func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey
 func approvalClaimed(a *state.App, sessionID string) bool {
 	return a != nil && sessionID != "" && a.RT != nil && a.RT.ApprovalClaims != nil && a.RT.ApprovalClaims.IsClaimed(sessionID)
 }
-
 func isUnclaimedDirectChildApproval(a *state.App, parentSID, reqSID string) bool {
 	if a == nil || parentSID == "" || reqSID == "" || parentSID == reqSID || approvalClaimed(a, reqSID) {
 		return false
@@ -232,24 +239,21 @@ func isUnclaimedDirectChildApproval(a *state.App, parentSID, reqSID string) bool
 	child, ok := a.FindSession(reqSID)
 	return ok && child.IsSubsession() && child.ParentID() == parentSID
 }
-
 func approvalJumpTarget(a *state.App, reqSID string) string {
-	if a == nil || reqSID == "" {
-		return reqSID
-	}
-	if s, ok := a.FindSession(reqSID); ok && s.IsSubsession() && s.ParentID() != "" {
-		return s.ParentID()
+	if a != nil && reqSID != "" {
+		if sum, ok := a.FindSession(reqSID); ok && sum.IsSubsession() && sum.ParentID() != "" {
+			return sum.ParentID()
+		}
 	}
 	return reqSID
 }
-
 func approvalSourceLabel(a *state.App, paneSID, reqSID string) string {
 	if reqSID == "" || reqSID == paneSID {
 		return ""
 	}
 	if a != nil {
-		if s, ok := a.FindSession(reqSID); ok {
-			if title := strings.TrimSpace(s.Title); title != "" {
+		if sum, ok := a.FindSession(reqSID); ok {
+			if title := strings.TrimSpace(sum.Title); title != "" {
 				return title
 			}
 		}
@@ -257,26 +261,23 @@ func approvalSourceLabel(a *state.App, paneSID, reqSID string) string {
 	return reqSID
 }
 
-func buildApprovalSourceBadge(c *ui.Context, key, label string, p theme.Palette) {
-	label = strings.TrimSpace(label)
-	if c == nil || label == "" {
+func buildApprovalSourceBadge(key, label string, p theme.Palette) {
+	if label = strings.TrimSpace(label); label == "" {
 		return
 	}
 	prefix := "来自 "
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en") {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ui.Current().Locale())), "en") {
 		prefix = "From "
 	}
-	ui.Box(c.Key(key)).Height(18).Padding(0, 6).Radius(p.RSM).Shrink(0).Center().
-		Background(p.AccentDim).Children(func() {
-		ui.Text(c, prefix+label).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+	ui.Box().Key(key).Style(s.Height(18), s.Padding(0, 6), s.Radius(p.RSM), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Background(p.AccentDim)).Children(func() {
+		ui.Text(prefix+label).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(p.Accent), s.SingleLine(true))
 	})
 }
 
 // collectPaneApprovals 按窗格归属收集当前应展示的审批请求（父窗格自动冒泡未被认领的直接子会话审批），
 // 并过滤已被 ChildPane 认领或已在其他可见分屏中展示的审批以避免误报「其他会话待审批」。
 func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
-	isChild := cp != nil && cp.IsChild()
-	isPopout := cp != nil && cp.IsPopout()
+	isChild, isPopout := cp != nil && cp.IsChild(), cp != nil && cp.IsPopout()
 	visibleIDs := a.Composer.Panes.VisibleSessionIDs()
 	for _, pa := range a.Overlays.Approvals {
 		reqSID := pa.Req.SessionID
@@ -288,56 +289,51 @@ func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive
 		case !isChild && isUnclaimedDirectChildApproval(a, sid, reqSID):
 			current = append(current, pa)
 		case !isChild && !isPopout && other == nil && reqSID != "" && reqSID != sid &&
-			!approvalClaimed(a, reqSID) &&
-			!slices.Contains(visibleIDs, reqSID) &&
-			!slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):
+			!approvalClaimed(a, reqSID) && !slices.Contains(visibleIDs, reqSID) && !slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):
 			other = pa
 		}
 	}
 	return current, other
 }
 
-func approvalExpiryText(c *ui.Context, m locales.Messages, expiresAt time.Time) string {
+func approvalExpirySignal(m locales.Messages, expiresAt time.Time) ui.Reader[string] {
 	if expiresAt.IsZero() {
-		return ""
+		return ui.NewSignal("")
 	}
-	rem := expiresAt.Sub(c.Now())
-	if rem <= 0 {
-		return ""
+	sample := func(now time.Time) (string, time.Duration) {
+		rem := expiresAt.Sub(now)
+		if rem <= 0 {
+			return "", 0
+		}
+		wait := rem % time.Second
+		if wait <= 0 {
+			wait = time.Second
+		}
+		secs := int(rem.Seconds())
+		return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60)), wait
 	}
-	secs := int(rem.Seconds())
-	wait := rem % time.Second
-	if wait <= 0 {
-		wait = time.Second
-	}
-	c.After(wait)
-	return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60))
+	initVal, wait := sample(ui.Current().Now())
+	return startTickerSignal(initVal, wait, sample)
 }
 
 func (a *view) hasAnyBlockingModalForAsk() bool {
 	return a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
 }
-
-func (a *view) isHumanCardPaneActive(c *ui.Context, cp *state.ChatPane) bool {
+func (a *view) isHumanCardPaneActive(cp *state.ChatPane) bool {
 	if cp == nil {
 		return true
 	}
 	if cp.IsChild() {
-		return cp.PaneHandle.FocusWithin(c)
+		return cp.PaneHandle != (ui.Element{}) && cp.PaneHandle.FocusWithin()
 	}
 	return a.IsActivePane(cp)
 }
-
-// canConsumeHumanCardShortcutForPane 焦点与激活窗格守卫：双分屏同时存在卡片时仅激活屏消费快捷键，
-// 同时避免模态、非模态 Popover、输入框或右侧面板/终端聚焦时抢键。
-func (a *view) canConsumeHumanCardShortcutForPane(c *ui.Context, cp *state.ChatPane) bool {
-	if !a.isHumanCardPaneActive(c, cp) || a.hasAnyBlockingModalForAsk() ||
-		(a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()) ||
-		a.Composer.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) ||
-		(a.host.PanelFocusWithin != nil && a.host.PanelFocusWithin(c)) {
-		return false
-	}
-	return true
+func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
+	return a.isHumanCardPaneActive(cp) && !a.hasAnyBlockingModalForAsk() &&
+		(a.host.HasAnyOverlayOpen == nil || !a.host.HasAnyOverlayOpen()) &&
+		(a.Composer.InputHandle == (ui.Element{}) || !a.Composer.InputHandle.Focused()) &&
+		(cp == nil || cp.Composer.InputHandle == (ui.Element{}) || !cp.Composer.InputHandle.Focused()) &&
+		(a.host.PanelFocusWithin == nil || !a.host.PanelFocusWithin())
 }
 
 // ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案（供运行行展示）。
@@ -347,11 +343,10 @@ func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statew
 	}
 	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
-			kind := pa.Kind
-			if kind == "" {
-				kind = statewf.RequestKindApproval
+			if pa.Kind != "" {
+				return pa.Kind, strings.TrimSpace(pa.WaitingText)
 			}
-			return kind, strings.TrimSpace(pa.WaitingText)
+			return statewf.RequestKindApproval, strings.TrimSpace(pa.WaitingText)
 		}
 	}
 	return "", ""
@@ -381,14 +376,13 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	}
 	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
-			if pa.Kind == statewf.RequestKindPlan {
-				return true
-			}
-			if pa.Req.ID != "" && pa.Req.ID == a.Overlays.CollapsedApprovalID {
-				return false
-			}
-			return pa.Kind == statewf.RequestKindQuestion
+			return pa.Kind == statewf.RequestKindPlan || (pa.Kind == statewf.RequestKindQuestion && (pa.Req.ID == "" || pa.Req.ID != a.Overlays.CollapsedApprovalID))
 		}
 	}
 	return false
+}
+
+type groupBadgeSig struct {
+	ids string
+	ws  int
 }

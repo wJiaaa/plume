@@ -28,7 +28,7 @@ type sftpUIState struct {
 	selectedPath  string
 	renamingPath  string
 	renameDraft   string
-	renameH       ui.Handle
+	renameEl      ui.Element
 	pendingDelete *pendingSFTPDelete
 	busy          bool
 	transferring  bool
@@ -53,6 +53,7 @@ func (p *Plugin) cancelSFTPOperation() {
 	}
 	p.sftpState.transferring = false
 	p.sftpState.opGen++
+	p.notifySFTP()
 }
 
 func (p *Plugin) beginSFTPTransfer() (context.Context, context.CancelFunc, uint64) {
@@ -61,10 +62,12 @@ func (p *Plugin) beginSFTPTransfer() (context.Context, context.CancelFunc, uint6
 	p.sftpState.opCancel = cancel
 	p.sftpState.transferring = true
 	p.sftpState.opGen++
+	p.notifySFTP()
 	return ctx, cancel, p.sftpState.opGen
 }
 
 func (p *Plugin) closeSFTPClient() {
+	hadPendingDelete := p.sftpState.pendingDelete != nil
 	p.cancelSFTPOperation()
 	if p.sftpState.client != nil {
 		_ = p.sftpState.client.Close()
@@ -79,6 +82,10 @@ func (p *Plugin) closeSFTPClient() {
 	p.sftpState.pendingDelete = nil
 	p.sftpState.busy = false
 	p.sftpState.errText = ""
+	p.notifySFTP()
+	if hadPendingDelete {
+		p.notifyModals()
+	}
 }
 
 func (p *Plugin) openSFTPForActiveTab() {
@@ -95,6 +102,7 @@ func (p *Plugin) openSFTPForActiveTab() {
 	p.sftpState.sessionID = tab.SessionID
 	p.sftpState.busy = true
 	p.sftpState.errText = ""
+	p.notifySFTP()
 	live := tab.Live
 	sid := tab.SessionID
 
@@ -108,6 +116,7 @@ func (p *Plugin) openSFTPForActiveTab() {
 				if p.sftpState.sessionID == sid {
 					p.sftpState.busy = false
 					p.sftpState.errText = err.Error()
+					p.notifySFTP()
 				}
 			})
 			return
@@ -129,6 +138,7 @@ func (p *Plugin) openSFTPForActiveTab() {
 			if lerr != nil {
 				p.sftpState.errText = lerr.Error()
 			}
+			p.notifySFTP()
 		})
 	}()
 }
@@ -144,6 +154,7 @@ func (p *Plugin) refreshSFTPDir(dir string) {
 	}
 	p.sftpState.busy = true
 	p.sftpState.errText = ""
+	p.notifySFTP()
 	baseCtx := p.pluginBaseCtx()
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
@@ -156,10 +167,12 @@ func (p *Plugin) refreshSFTPDir(dir string) {
 			p.sftpState.busy = false
 			if err != nil {
 				p.sftpState.errText = err.Error()
+				p.notifySFTP()
 				return
 			}
 			p.sftpState.cwd = dir
 			p.sftpState.entries = entries
+			p.notifySFTP()
 		})
 	}()
 }
@@ -199,6 +212,7 @@ func (p *Plugin) uploadLocalPathsAsync(localPaths []string) {
 			if p.sftpState.opGen == gen {
 				p.sftpState.opCancel = nil
 				p.sftpState.transferring = false
+				p.notifySFTP()
 			}
 		})
 		for _, lp := range localPaths {
@@ -228,6 +242,7 @@ func (p *Plugin) downloadSFTPEntryAsync(ent domain.SFTPEntry) {
 			if p.sftpState.opGen == gen {
 				p.sftpState.opCancel = nil
 				p.sftpState.transferring = false
+				p.notifySFTP()
 			}
 		})
 		saved, err := cli.DownloadFile(ctx, ent.Path, domain.DefaultDownloadsDir(), nil)
@@ -244,13 +259,16 @@ func (p *Plugin) commitSFTPRename(ent domain.SFTPEntry) {
 	newName := strings.TrimSpace(p.sftpState.renameDraft)
 	p.sftpState.renamingPath = ""
 	if cli == nil || newName == "" || newName == ent.Name {
+		p.notifySFTP()
 		return
 	}
 	if !domain.IsSafeEntryName(newName) {
 		p.sftpState.errText = domain.ErrUnsafePath.Error()
+		p.notifySFTP()
 		p.notifyToast(domain.ErrUnsafePath.Error(), true)
 		return
 	}
+	p.notifySFTP()
 	newPath := path.Join(path.Dir(ent.Path), newName)
 	baseCtx := p.pluginBaseCtx()
 	go func() {

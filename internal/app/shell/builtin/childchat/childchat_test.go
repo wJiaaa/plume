@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -56,51 +57,51 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	a.Views["child-empty"] = &state.SessionView{Id: "child-empty"}
 
 	cp := New(nil)
-	dark := false
-	readOnly := false
-	currentSID := "child-s1"
-	withAboveSlot := true
+	darkSig := ui.NewSignal(false)
+	readOnlySig := ui.NewSignal(false)
+	currentSIDSig := ui.NewSignal("child-s1")
+	withAboveSlotSig := ui.NewSignal(true)
 	headerClicks := 0
 	aboveClicks := 0
 
-	var compCardRect ui.Rect
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
-		opts := Options{
-			PaneID:    "subagent-detail",
-			SessionID: currentSID,
-			Width:     340,
-			Height:    640,
-			ReadOnly:  readOnly,
-			HeaderSlot: func(c *ui.Context, p theme.Palette) {
-				btn := ui.ButtonBase(c.Key("hdr-slot-btn")).FillWidth().Height(28).Padding(0, 8).
-					Background(p.Card).Label("子智能体头部槽")
-				btn.Children(func() {
-					ui.Text(c, "子智能体头部槽").FontSize(12).TextColor(p.Ink).SingleLine()
-				})
-				btn.OnClick(func() { headerClicks++ })
-			},
-		}
-		if withAboveSlot {
-			opts.AboveComposerSlot = func(c *ui.Context, p theme.Palette) {
-				btn := ui.ButtonBase(c.Key("above-slot-btn")).FillWidth().Height(26).Padding(0, 8).
-					Background(p.Card).Label("输入框上方协作槽")
-				btn.Children(func() {
-					ui.Text(c, "输入框上方协作槽").FontSize(12).TextColor(p.InkMuted).SingleLine()
-				})
-				btn.OnClick(func() { aboveClicks++ })
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+			opts := Options{
+				PaneID:    "subagent-detail",
+				SessionID: currentSIDSig.Get(),
+				Width:     340,
+				Height:    640,
+				ReadOnly:  readOnlySig.Get(),
+				HeaderSlot: func(p theme.Palette) {
+					btn := ui.ButtonBase().Key("hdr-slot-btn").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Background(p.Card)).Label("子智能体头部槽")
+					btn.Children(func() {
+						ui.Text("子智能体头部槽").Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true))
+					})
+					btn.OnClick(func() { headerClicks++ })
+				},
 			}
-		}
-		cp.Build(a, c, p, opts)
-		if sub := cp.Lookup("subagent-detail"); sub != nil {
-			compCardRect = sub.Composer.ComposerHandle.Bounds(c)
-		}
+			if withAboveSlotSig.Get() {
+				opts.AboveComposerSlot = func(p theme.Palette) {
+					btn := ui.ButtonBase().Key("above-slot-btn").Style(s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Background(p.Card)).Label("输入框上方协作槽")
+					btn.Children(func() {
+						ui.Text("输入框上方协作槽").Style(s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true))
+					})
+					btn.OnClick(func() { aboveClicks++ })
+				}
+			}
+			cp.Build(a, p, opts)
+		})
 	}, 340, 640)
 	tester.SetLocale("zh-Hans")
 
 	// 1. 浅色模式 + HeaderSlot + AboveComposerSlot：完整渲染消息流、队列条、插槽与 Electron 对齐边距/QuestionNav。
 	tester.Frame()
 	tester.Frame()
+	var compCardRect ui.Rect
+	if sub := cp.Lookup("subagent-detail"); sub != nil {
+		compCardRect = sub.Composer.ComposerHandle.Bounds()
+	}
 	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "请核查并发锁边界", "后续再补一轮压测"} {
 		if !tester.HasText(want) {
 			t.Fatalf("340x640 浅色子窗格应渲染 %q，实际画面=%q", want, tester.Texts())
@@ -133,8 +134,8 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	}
 
 	// 2. 深色模式 + 默认 BuildChatPaneFor 路径（无 AboveComposerSlot）：零 panic、平滑渲染。
-	dark = true
-	withAboveSlot = false
+	darkSig.Set(true)
+	withAboveSlotSig.Set(false)
 	tester.Frame()
 	tester.Frame()
 	if !tester.HasText("子智能体头部槽") || !tester.HasText("请核查并发锁边界") {
@@ -142,7 +143,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	}
 
 	// 3. 空白子会话：跳过欢迎大卡片，直接呈现输入框与头部槽。
-	currentSID = "child-empty"
+	currentSIDSig.Set("child-empty")
 	tester.Frame()
 	tester.Frame()
 	if _, ok := tester.Find("Plume Logo"); ok {
@@ -153,8 +154,8 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	}
 
 	// 4. ReadOnly 模式：仅渲染消息流，不渲染输入框。
-	currentSID = "child-s1"
-	readOnly = true
+	currentSIDSig.Set("child-s1")
+	readOnlySig.Set(true)
 	tester.Frame()
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); ok {
@@ -194,20 +195,22 @@ func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
 		}
 	}
 
-	sidA := "s-a"
-	claimA := true
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			cp.Build(a, c, p, Options{
-				PaneID:         "side-1",
-				SessionID:      sidA,
-				Width:          340,
-				Height:         520,
-				ClaimApprovals: claimA,
-				OnClaim:        claimFn,
+	sidASig := ui.NewSignal("s-a")
+	claimASig := ui.NewSignal(true)
+	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				cp.Build(a, p, Options{
+					PaneID:         "side-1",
+					SessionID:      sidASig.Get(),
+					Width:          340,
+					Height:         520,
+					ClaimApprovals: claimASig.Get(),
+					OnClaim:        claimFn,
+				})
 			})
-			cp.Build(a, c, p, Options{
+			cp.Build(a, p, Options{
 				PaneID:         "side-2",
 				SessionID:      "s-b",
 				Width:          340,
@@ -229,14 +232,14 @@ func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
 	}
 
 	// side-1 切换会话至 s-c：应先认领新会话再释放旧会话，防引用计数归零闪烁。
-	sidA = "s-c"
+	sidASig.Set("s-c")
 	tester.Frame()
 	if len(events) != 4 || events[2] != "claim:side-1:s-c" || events[3] != "release:side-1:s-a" {
 		t.Fatalf("切换会话应先 claim 新再 release 旧：%v", events)
 	}
 
 	// 关闭 ClaimApprovals 立即释放 side-1 认领。
-	claimA = false
+	claimASig.Set(false)
 	tester.Frame()
 	if len(events) != 5 || events[4] != "release:side-1:s-c" {
 		t.Fatalf("关闭 ClaimApprovals 应释放认领：%v", events)
@@ -264,24 +267,25 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 			gotFiles = append([]string(nil), paths...)
 		},
 	})
-	readOnly := false
-	popout := false
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.ResetVisibleChildPanes()
-		cp.Build(a, c, p, Options{
-			PaneID:    "sidechat-drop-1",
-			SessionID: "s-drop",
-			Width:     360,
-			Height:    520,
-			ReadOnly:  readOnly,
-			Popout:    popout,
-			EmptySlot: func(ec *ui.Context, ep theme.Palette) {
-				ui.Box(ec.Key("empty-slot")).Grow(1).MinHeight(0).FillWidth()
-			},
-			AboveComposerSlot: func(ac *ui.Context, ap theme.Palette) {
-				ui.Box(ac.Key("above-slot")).Height(20).FillWidth()
-			},
+	readOnlySig := ui.NewSignal(false)
+	popoutSig := ui.NewSignal(false)
+	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			cp.Build(a, p, Options{
+				PaneID:    "sidechat-drop-1",
+				SessionID: "s-drop",
+				Width:     360,
+				Height:    520,
+				ReadOnly:  readOnlySig.Get(),
+				Popout:    popoutSig.Get(),
+				EmptySlot: func(ep theme.Palette) {
+					ui.Box().Key("empty-slot").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+				},
+				AboveComposerSlot: func(ap theme.Palette) {
+					ui.Box().Key("above-slot").Style(s.Height(20), s.Width(s.Fill))
+				},
+			})
 		})
 	}, 360, 520)
 
@@ -295,7 +299,7 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	if a.ChildPaneAtPoint(180, 240) != wantPane {
 		t.Fatalf("停靠可写子窗格应登记进 VisibleChildPanes，got=%v rect=%+v", a.ChildPaneAtPoint(180, 240), wantPane.PaneRect)
 	}
-	if taken := tester.DropFiles(180, 240, "/tmp/demo.go"); !taken {
+	if taken := tester.DropFiles(ui.Point{X: 180, Y: 240}, "/tmp/demo.go"); !taken {
 		t.Fatal("可写 ChildPane 应接管拖放文件")
 	}
 	if gotPane != wantPane || len(gotFiles) != 1 || gotFiles[0] != "/tmp/demo.go" {
@@ -303,13 +307,13 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	}
 
 	// 2. 独立弹出窗（Popout=true）：不写入主窗 VisibleChildPanes，但弹出窗内 DropFiles 仍直接命中子窗格。
-	popout = true
+	popoutSig.Set(true)
 	gotPane, gotFiles = nil, nil
 	tester.Frame()
 	if len(a.Composer.VisibleChildPanes) != 0 {
 		t.Fatalf("Popout 子窗格不应污染主窗 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
 	}
-	if taken := tester.DropFiles(180, 240, "/tmp/popout.png"); !taken {
+	if taken := tester.DropFiles(ui.Point{X: 180, Y: 240}, "/tmp/popout.png"); !taken {
 		t.Fatal("独立弹出窗内的可写 ChildPane 仍应直接接管拖放文件")
 	}
 	if gotPane != wantPane || len(gotFiles) != 1 || gotFiles[0] != "/tmp/popout.png" {
@@ -317,15 +321,15 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	}
 
 	// 3. 只读模式（已结束子智能体）：不登记 VisibleChildPanes，也不消费 DropFiles。
-	popout = false
-	readOnly = true
+	popoutSig.Set(false)
+	readOnlySig.Set(true)
 	gotPane, gotFiles = nil, nil
 	tester.Frame()
 	tester.Frame()
 	if len(a.Composer.VisibleChildPanes) != 0 {
 		t.Fatalf("ReadOnly 子窗格不应登记进 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
 	}
-	if taken := tester.DropFiles(180, 240, "/tmp/ro.txt"); taken {
+	if taken := tester.DropFiles(ui.Point{X: 180, Y: 240}, "/tmp/ro.txt"); taken {
 		t.Fatal("ReadOnly 子窗格不应消费拖放文件")
 	}
 	if gotPane != nil || len(gotFiles) != 0 {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
@@ -38,10 +39,9 @@ func (a *app) bindPluginExtendedCapabilities(pluginRT *pluginruntime.Runtime, st
 	}
 	h := &capextHost{app: a, rt: a.RT, store: store, dataDir: a.DataDir}
 	deps := capext.Deps{
-		Store: store, DataDir: a.DataDir, SessionOps: h, StewardOps: capextStewardOps{h},
-		ModelOps: h, MediaOps: sessionops.PluginMediaStore{DataDir: a.DataDir}, GitOps: capextGitOps{}, ChangesOps: h,
-		DesktopOps: a.screenHost,
-		TrashFn:    func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) },
+		Store: store, DataDir: a.DataDir, SessionOps: h, StewardOps: capextStewardOps{h}, ModelOps: h,
+		MediaOps: sessionops.PluginMediaStore{DataDir: a.DataDir}, GitOps: capextGitOps{}, ChangesOps: h,
+		DesktopOps: a.screenHost, TrashFn: func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) },
 	}
 	if a.RT.Agent != nil {
 		deps.Resources = a.RT.Agent.ResourceRouter()
@@ -103,37 +103,24 @@ func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupSchedule
 	if h.rt.Wakeups == nil {
 		return capext.WakeupInfo{}, errors.New("wakeups manager unavailable")
 	}
-	reason := cmp.Or(strings.TrimSpace(req.Reason), "plugin wakeup")
-	var (
-		clamped bool
-		err     error
-		nextAt  string
-		expAt   string
-	)
+	reason, fmtUTC := cmp.Or(strings.TrimSpace(req.Reason), "plugin wakeup"), func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.UTC().Format(time.RFC3339)
+	}
 	if cron := strings.TrimSpace(req.CronExpr); cron != "" {
 		e, cerr := h.rt.Wakeups.CreateCron(req.SessionID, req.CallID, cron, req.Prompt, reason, req.Recurring)
 		if cerr != nil {
 			return capext.WakeupInfo{}, cerr
 		}
-		if !e.NextAt.IsZero() {
-			nextAt = e.NextAt.UTC().Format(time.RFC3339)
-		}
-		if !e.ExpiresAt.IsZero() {
-			expAt = e.ExpiresAt.UTC().Format(time.RFC3339)
-		}
-		return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), CronExpr: e.CronExpr, Recurring: e.Recurring, Prompt: e.Prompt, Reason: e.Reason, NextAt: nextAt, ExpiresAt: expAt}, nil
+		return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), CronExpr: e.CronExpr, Recurring: e.Recurring, Prompt: e.Prompt, Reason: e.Reason, NextAt: fmtUTC(e.NextAt), ExpiresAt: fmtUTC(e.ExpiresAt)}, nil
 	}
 	e, clamped, err := h.rt.Wakeups.ScheduleWakeup(req.SessionID, req.CallID, req.DelaySeconds, req.Prompt, reason)
 	if err != nil {
 		return capext.WakeupInfo{}, err
 	}
-	if !e.NextAt.IsZero() {
-		nextAt = e.NextAt.UTC().Format(time.RFC3339)
-	}
-	if !e.ExpiresAt.IsZero() {
-		expAt = e.ExpiresAt.UTC().Format(time.RFC3339)
-	}
-	return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), Prompt: e.Prompt, Reason: e.Reason, NextAt: nextAt, ExpiresAt: expAt, Clamped: clamped}, nil
+	return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), Prompt: e.Prompt, Reason: e.Reason, NextAt: fmtUTC(e.NextAt), ExpiresAt: fmtUTC(e.ExpiresAt), Clamped: clamped}, nil
 }
 func (h *capextHost) CancelWakeup(_ context.Context, sid, wid string) error {
 	if h.rt.Wakeups == nil {
@@ -152,8 +139,7 @@ func (h *capextHost) DraftSession(ctx context.Context, sid, text string) error {
 }
 func (h *capextHost) SendSession(ctx context.Context, sid, text string) (string, error) {
 	var turnID string
-	err := h.ui(ctx, func() error {
-		var serr error
+	err := h.ui(ctx, func() (serr error) {
 		turnID, serr = h.app.sendToSessionOnUI(sid, text, commands.DeliveryFollowUp)
 		return serr
 	})
@@ -292,17 +278,9 @@ func (h *capextHost) GenerateImage(ctx context.Context, req capext.ModelImageReq
 	if err != nil || len(res.Images) == 0 {
 		return capext.ModelImageResponse{}, cmp.Or(err, errors.New("image generation returned no images"))
 	}
-	mt := cmp.Or(strings.TrimSpace(res.Images[0].MediaType), "image/png")
-	sid := cmp.Or(strings.TrimSpace(req.SessionID), sessionops.ImageGenMediaSessionID)
+	mt, sid := cmp.Or(strings.TrimSpace(res.Images[0].MediaType), "image/png"), cmp.Or(strings.TrimSpace(req.SessionID), sessionops.ImageGenMediaSessionID)
 	ref, err := (sessionops.PluginMediaStore{DataDir: h.dataDir}).Save(ctx, sid, mt, res.Images[0].Data)
-	if err != nil {
-		return capext.ModelImageResponse{}, err
-	}
-	return capext.ModelImageResponse{
-		Images:   []capext.ImageResult{{Ref: ref, MIME: mt}},
-		MediaRef: ref,
-		MIME:     mt,
-	}, nil
+	return capext.ModelImageResponse{Images: []capext.ImageResult{{Ref: ref, MIME: mt}}, MediaRef: ref, MIME: mt}, err
 }
 
 type capextStewardOps struct{ *capextHost }
@@ -331,11 +309,8 @@ func (s capextStewardOps) RespondApproval(ctx context.Context, _, sid, approvalI
 			return fmt.Errorf("request %q is not an approval request: %w", approvalID, os.ErrPermission)
 		}
 		scope := sidebarproj.ScopeForSession(&s.app.App, pa.Req.SessionID)
-		if strings.TrimSpace(scope.DataDir) == "" {
-			scope.DataDir = s.dataDir
-		}
-		isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
-		if pa.Req.IsEscalation || isEsc || isDataDir {
+		scope.DataDir = cmp.Or(strings.TrimSpace(scope.DataDir), s.dataDir)
+		if isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req); pa.Req.IsEscalation || isEsc || isDataDir {
 			return fmt.Errorf("steward cannot approve escalation or protected data-dir request: %w", os.ErrPermission)
 		}
 		chattools.ResolveApproval(&s.app.App, approvalID, dec)
@@ -375,14 +350,12 @@ func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.P
 	}
 	return nil
 }
-
 func (a *app) handleDraftInSessionHostAction(sid, text string, act uischema.HostAction) {
 	var attachPaths []string
 	if rawRefs, ok := act.Payload["attachMediaRefs"].([]any); ok && len(rawRefs) > 0 {
-		ms := sessionops.PluginMediaStore{DataDir: a.DataDir}
 		for _, item := range rawRefs {
 			if ref, _ := item.(string); strings.TrimSpace(ref) != "" {
-				if absPath, _, err := ms.ResolveMediaFile(ref); err == nil {
+				if absPath, _, err := (sessionops.PluginMediaStore{DataDir: a.DataDir}).ResolveMediaFile(ref); err == nil {
 					attachPaths = append(attachPaths, absPath)
 				}
 			}
@@ -395,4 +368,27 @@ func (a *app) handleDraftInSessionHostAction(sid, text string, act uischema.Host
 			win.Focus()
 		}
 	}
+}
+func (b *externalCommandMentionBridge) executeExternalCommand(sessionID, fullName, args string) bool {
+	if fullName == "" || b.rt == nil || b.pluginRT == nil || b.pluginRT.CommandHub() == nil {
+		return false
+	}
+	sid, hub, rt := cmp.Or(strings.TrimSpace(sessionID), b.app.ActiveSessionID()), b.pluginRT.CommandHub(), b.rt
+	cwd := b.app.SessionCWD(sid)
+	rt.Spawn(func() {
+		cmdCtx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), 15*time.Second)
+		resp, _, err := hub.Execute(cmdCtx, fullName, args, sid, cwd)
+		cancel()
+		rt.Dispatch(func() {
+			if err != nil {
+				b.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s: %v", fullName, err), Type: "error"})
+			} else if p := strings.TrimSpace(resp.Prompt); p != "" {
+				b.app.applyComposerDraft(sid, p, false, nil)
+			}
+			if err == nil && strings.TrimSpace(resp.Output) != "" {
+				b.app.PushToast(ui.Toast{Title: strings.TrimSpace(resp.Output), Type: "info"})
+			}
+		})
+	})
+	return true
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -17,6 +18,19 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
+
+func assertCleanSessionSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 type stubNamedPlugin struct {
 	id   string
@@ -107,9 +121,9 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 		t.Fatalf("list sessions: %v", err)
 	}
 	var parentSum session.Summary
-	for _, s := range list {
-		if s.ID == parent.ID {
-			parentSum = s
+	for _, item := range list {
+		if item.ID == parent.ID {
+			parentSum = item
 			break
 		}
 	}
@@ -142,12 +156,8 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.SessionList.HoverCard.SeenThisFrame = true
-		a.SessionList.HoverCard.HoverKind = state.HoverCardSession
-		a.SessionList.HoverCard.HoverID = parentSum.ID
-		a.SessionList.HoverCard.HoverRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
-		BuildSidebarHoverCard(a, h, c, p, 40)
+	tester := ui.NewTester(func() {
+		BuildSidebarHoverCard(a, h, p, 40)
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -169,6 +179,7 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 	if !tester.HasText("侧边聊天") || !tester.HasText("3.2k") {
 		t.Fatalf("悬停卡第二行应按创建插件分格展示「侧边聊天 3.2k」，texts=%q", tester.Texts())
 	}
+	assertCleanSessionSignals(t, tester)
 }
 
 func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *testing.T) {
@@ -208,14 +219,14 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildSessionMenu(a, nil, c, p)
+	tester := ui.NewTester(func() {
+		BuildSessionMenu(a, nil, p)
 	}, 480, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	projTitle := locales.In("zh-Hans").SessionMenuProject()
-	acc, ok := tester.Access(projTitle)
+	acc, ok := tester.AccessNamed(projTitle)
 	if !ok {
 		t.Fatalf("会话菜单应渲染「%s」项，all=%+v", projTitle, tester.AccessAll())
 	}
@@ -228,4 +239,61 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 	if HasRunningSessionOrSubsessions(a, "parent-1") {
 		t.Fatal("隐藏子会话结束后不应再阻断移动项目")
 	}
+	assertCleanSessionSignals(t, tester)
+}
+
+func TestBindSessionRowDragReorderAndZeroPxClickCleanup(t *testing.T) {
+	a := &state.App{
+		SessionList: NewSessionListState(),
+	}
+	a.SessionList.SessRects = map[string]ui.Rect{
+		"proj-1:s1": {X: 0, Y: 0, W: 220, H: 32},
+		"proj-1:s2": {X: 0, Y: 36, W: 220, H: 32},
+	}
+	var clicks int
+	var reorders [][2]int
+
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(220), s.Gap(4)).Children(func() {
+			var row1 ui.Element
+			row1 = ui.ButtonBase().Key("drag-s1").Style(s.Width(220), s.Height(32)).Label("会话一")
+			suppressed := BindSessionRowDrag(a, row1, SessionRowDragSpec{
+				ProjectID: "proj-1",
+				SessionID: "s1",
+				Title:     "会话一",
+				Index:     0,
+				RootIDs:   []string{"s1", "s2"},
+				Shell:     func() ui.Element { return row1 },
+				OnReorder: func(_ string, _ []string, from, to int) {
+					reorders = append(reorders, [2]int{from, to})
+				},
+			})
+			row1.OnClick(func() {
+				if suppressed() {
+					return
+				}
+				clicks++
+			})
+			ui.ButtonBase().Key("drag-s2").Style(s.Width(220), s.Height(32)).Label("会话二")
+		})
+	}, 260, 120)
+	tester.Frame()
+
+	// 1. 0px 原地单击：不应启动拖拽、不应抑制点击、松手后 SessDrag 干净清零。
+	tester.ClickAt(ui.Point{X: 110, Y: 16})
+	tester.Frame()
+	if clicks != 1 || len(reorders) != 0 || a.SessionList.SessDrag.Active || a.SessionList.SessDrag.Started {
+		t.Fatalf("0px 单击应正常触发点击并清态：clicks=%d reorders=%v drag=%+v", clicks, reorders, a.SessionList.SessDrag)
+	}
+
+	// 2. 真实拖动越过第二行中线并松手：触发重排 (0 -> 1)、抑制紧随点击、松手后 SessDrag 彻底清零。
+	tester.Drag(ui.Point{X: 110, Y: 16}, ui.Point{X: 110, Y: 60})
+	tester.Frame()
+	if clicks != 1 || len(reorders) != 1 || reorders[0] != [2]int{0, 1} {
+		t.Fatalf("拖拽重排结果不符：clicks=%d reorders=%v", clicks, reorders)
+	}
+	if a.SessionList.SessDrag.Active || a.SessionList.SessDrag.Started {
+		t.Fatalf("拖拽松手后 SessDrag 必须彻底清零：%+v", a.SessionList.SessDrag)
+	}
+	assertCleanSessionSignals(t, tester)
 }

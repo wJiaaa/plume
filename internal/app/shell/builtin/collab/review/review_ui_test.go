@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -25,6 +26,19 @@ import (
 	reviewdomain "plume/internal/plugin/builtin/collab/review"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在视图/绑定内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖副作用 StaticEffects=%v", se)
+	}
+}
 
 type stubDelegateTool struct {
 	name string
@@ -155,7 +169,7 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 			h.sentViews = append(h.sentViews, view)
 			h.sentPrompts = append(h.sentPrompts, rawText)
 		},
-		OpenFilePreview: func(_ *ui.Context, filePath string) {
+		OpenFilePreview: func(filePath string) {
 			h.openedPaths = append(h.openedPaths, filePath)
 		},
 	})
@@ -240,7 +254,7 @@ func TestSlashReviewCmdKDelegateDiscoveryAndHotDisable(t *testing.T) {
 
 	// 3. 停用子智能体插件后，再次触发 /review 不再单会话自审，而是弹明确提示引导去「设置 › 智能体」开启。
 	h.agentReg.SetPluginEnabled("plume.subagents", false)
-	cmdkZH[0].Run(nil)
+	cmdkZH[0].Run()
 	if len(h.sentPrompts) != 2 || len(h.app.PendingToasts) == 0 || !strings.Contains(h.app.PendingToasts[len(h.app.PendingToasts)-1].Title, "设置 › 智能体") {
 		t.Fatalf("expected Settings › Agents guidance toast without sending prompt when delegate disabled, prompts=%d toasts=%+v", len(h.sentPrompts), h.app.PendingToasts)
 	}
@@ -315,17 +329,21 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 		t.Fatal("expected MatchToolCard true for review_brief")
 	}
 
-	dark := false
-	locale := "zh-Hans"
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		pal.Reduced = true
-		m := locales.In(locale)
-		ui.Column(c.Key("brief-card-root")).Fill().Padding(12).Background(pal.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, pal, m, req)
+	darkSig := ui.NewSignal(false)
+	localeSig := ui.NewSignal("zh-Hans")
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			pal.Reduced = true
+			m := locales.In(localeSig.Get())
+			ui.Column().Key("brief-card-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
+			).Children(func() {
+				h.plugin.BuildToolCard(pal, m, req)
+			})
 		})
 	}, 620, 320)
-	tester.SetLocale(locale)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	for _, want := range []string{
@@ -356,7 +374,7 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 
 	// 验证亮暗双主题正常渲染且背景像素明显切换。
 	lightImg := tester.Image()
-	dark = true
+	darkSig.Set(true)
 	tester.SetDark(true)
 	tester.Frame()
 	darkImg := tester.Image()
@@ -365,7 +383,7 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 	}
 
 	// 切英文文案渲染并验证点击路径行同样触发预览。
-	locale = "en"
+	localeSig.Set("en")
 	tester.SetLocale("en")
 	tester.Frame()
 	for _, want := range []string{"Review Brief", "5 files", "Approved Plan", "Preview intent.md"} {
@@ -379,6 +397,7 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 	if len(h.openedPaths) != 2 {
 		t.Fatalf("clicking intent.md path link should also invoke OpenFilePreview, got %v", h.openedPaths)
 	}
+	assertCleanReactive(t, tester)
 
 	// 验证 pending 态（仅 Input 无 Details）与 error 态均无报错渲染。
 	pendingReq := stateplugins.ToolCardReq{
@@ -396,13 +415,13 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 		Done:      true,
 		IsError:   true,
 	}
-	stateTester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	stateTester := ui.NewTester(func() {
+		pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		pal.Reduced = true
 		m := locales.In("zh-Hans")
-		ui.Column(c.Key("brief-states-root")).Fill().Gap(8).Children(func() {
-			h.plugin.BuildToolCard(c, pal, m, pendingReq)
-			h.plugin.BuildToolCard(c, pal, m, errReq)
+		ui.Column().Key("brief-states-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+			h.plugin.BuildToolCard(pal, m, pendingReq)
+			h.plugin.BuildToolCard(pal, m, errReq)
 		})
 	}, 620, 320)
 	stateTester.SetLocale("zh-Hans")
@@ -412,6 +431,7 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 			t.Fatalf("pending/error ReviewBriefCard missing %q in %q", want, stateTester.Texts())
 		}
 	}
+	assertCleanReactive(t, stateTester)
 
 	// 会话删除事件清理临时简报缓存。
 	h.reg.PublishEvent(stateplugins.SessionEvent{Kind: stateplugins.EventSessionDeleted, SessionID: "s1", Deleted: true})
@@ -426,13 +446,17 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 		t.Fatalf("initial default effort should be medium, got %q", h.plugin.DefaultEffort())
 	}
 
-	dark := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		pal.Reduced = true
-		m := locales.In("zh-Hans")
-		ui.Column(c.Key("settings-root")).Fill().Padding(12).Background(pal.Shell).Children(func() {
-			h.plugin.BuildSettingsBody(c, pal, m)
+	darkSig := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			pal.Reduced = true
+			m := locales.In("zh-Hans")
+			ui.Column().Key("settings-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
+			).Children(func() {
+				h.plugin.BuildSettingsBody(pal, m)
+			})
 		})
 	}, 640, 220)
 	tester.SetLocale("zh-Hans")
@@ -449,6 +473,9 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 	tester.Frame()
 	if h.plugin.DefaultEffort() != reviewdomain.EffortHigh {
 		t.Fatalf("expected effort high after click, got %q", h.plugin.DefaultEffort())
+	}
+	if !tester.HasText("全面多路审阅") {
+		t.Fatalf("expected effort description to update reactively to high, got %q", tester.Texts())
 	}
 
 	h.app.RT.PrefsWriter.Close()
@@ -467,7 +494,7 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 	}
 
 	// 切换暗色主题点击「轻量」并确认零报错。
-	dark = true
+	darkSig.Set(true)
 	tester.SetDark(true)
 	tester.Frame()
 	if err := tester.Click("轻量"); err != nil {
@@ -477,6 +504,7 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 	if h.plugin.DefaultEffort() != reviewdomain.EffortLow {
 		t.Fatalf("expected effort low after dark-mode click, got %q", h.plugin.DefaultEffort())
 	}
+	assertCleanReactive(t, tester)
 
 	// 并发竞态校验。
 	var wg sync.WaitGroup

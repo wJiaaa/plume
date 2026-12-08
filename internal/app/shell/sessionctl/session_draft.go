@@ -10,6 +10,7 @@ import (
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 )
 
@@ -56,6 +57,7 @@ func (s *Controller) SaveCurrentDraft() {
 		if entry := a.Composer.SessionUIStore[key]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
+		a.Signals.Notify(kit.DomainSidebar)
 		return
 	}
 	draft := state.SessionDraft{
@@ -65,6 +67,7 @@ func (s *Controller) SaveCurrentDraft() {
 	}
 	a.Drafts[key] = draft
 	a.SessionUIEntryFor(key).Draft = draft
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 // RestoreDraft 恢复目标会话或项目空白页之前保存的输入草稿。
@@ -89,9 +92,11 @@ func (s *Controller) RestoreDraft(sessionID string) {
 		dst.Input = d.Text
 		dst.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
 		dst.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
+		a.Signals.Notify(kit.DomainComposer)
 		return
 	}
 	dst.Input, dst.Attachments, dst.Quotes = "", nil, nil
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 // DisposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。
@@ -122,6 +127,7 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 	if !wasDisposed && view.Id != "" {
 		shellbuiltin.PublishSessionClosed(a, view.Id)
 	}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 }
 
 // ClearSessionConfirmModals 清理不属于目标会话的撤回/退回确认弹窗。
@@ -144,7 +150,7 @@ func (s *Controller) NotifySessionSwitched(prevID, nextID string) {
 }
 
 // AddQuote 追加一条对话引用签（支持多引用，来自划词引用或整条消息引用）。
-func (s *Controller) AddQuote(c *ui.Context, rawText, from string) {
+func (s *Controller) AddQuote(rawText, from string) {
 	a := s.App
 	text := strings.TrimSpace(rawText)
 	if text == "" {
@@ -163,8 +169,9 @@ func (s *Controller) AddQuote(c *ui.Context, rawText, from string) {
 		From:          from,
 		PendingInsert: true,
 	})
-	if c != nil {
-		a.Composer.InputHandle.Focus(c)
+	a.Signals.Notify(kit.DomainComposer)
+	if a.Composer.InputHandle != (ui.Element{}) {
+		a.Composer.InputHandle.Focus()
 	}
 }
 
@@ -183,10 +190,11 @@ func (s *Controller) RemoveQuote(id string) {
 	}
 	a.Composer.Quotes = next
 	a.Composer.QuoteChips.Version++
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 // QuoteMessage 把一条消息摘要引用到输入框上方。
-func (s *Controller) QuoteMessage(c *ui.Context, msg *state.ChatMessage) {
+func (s *Controller) QuoteMessage(msg *state.ChatMessage) {
 	if msg == nil {
 		return
 	}
@@ -194,5 +202,5 @@ func (s *Controller) QuoteMessage(c *ui.Context, msg *state.ChatMessage) {
 	if msg.Mine {
 		from = "user"
 	}
-	s.AddQuote(c, msg.SpokenText(), from)
+	s.AddQuote(msg.SpokenText(), from)
 }

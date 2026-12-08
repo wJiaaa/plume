@@ -3,13 +3,14 @@ package providers
 
 import (
 	"context"
-	"plume/internal/app/state/kit"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
@@ -63,6 +64,7 @@ func (a *view) startChatGPTOAuth() {
 		return
 	}
 	a.Settings.SettingsModels.ChatgptAuthorizing = true
+	a.Signals.Notify(kit.DomainSettings)
 	oauth := src.OAuth()
 	parentCtx := a.RT.LifeCtx
 	if parentCtx == nil {
@@ -77,6 +79,7 @@ func (a *view) startChatGPTOAuth() {
 			a.Settings.SettingsModels.ChatgptAuthorizing = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			a.ChatgptAccountLabel = formatChatGPTAccountLabel(st)
@@ -87,39 +90,39 @@ func (a *view) startChatGPTOAuth() {
 				Title: locales.ProviderChatGPTConnectedToast(),
 				Type:  "success",
 			})
+			a.Signals.Notify(kit.DomainSettings)
 		})
 	}()
 }
 
 // buildReadOnlyProviderConnectionCard 渲染只读托管通道（如 ChatGPT OAuth 订阅）的连接卡片。
 func (a *view) buildReadOnlyProviderConnectionCard(
-	c *ui.Context,
 	prov llm.ProviderConfig,
 	testing, hasTestRes bool,
 	testRes llm.ProviderTestResult,
 	p theme.Palette,
 	m locales.Messages,
 ) {
-	kit.SettingsSectionBlock(c, m.ProviderConnectionSection(), p, func() {
+	kit.SettingsSectionBlock(m.ProviderConnectionSection(), p, func() {
 		if prov.Route == llm.ProviderRouteChatGPTPlan && a.ChatgptAccountLabel != "" {
-			kit.BuildProviderFieldRow(c, m.ProviderChatGPTAccountLabel(), "", p, func() {
-				ui.Text(c, a.ChatgptAccountLabel).FontSize(theme.FontControl).TextColor(p.Ink).SingleLine()
+			kit.BuildProviderFieldRow(m.ProviderChatGPTAccountLabel(), "", p, func() {
+				ui.Text(a.ChatgptAccountLabel).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true))
 			})
 		}
-		kit.BuildProviderFieldRow(c, "Base URL", m.ProviderReadOnlyHint(), p, func() {
-			ui.Text(c, prov.BaseURL).Font("monospace").FontSize(theme.FontControl).TextColor(p.InkMuted).SingleLine()
+		kit.BuildProviderFieldRow("Base URL", m.ProviderReadOnlyHint(), p, func() {
+			ui.Text(prov.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true))
 		})
-		kit.BuildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
-			ui.Text(c, llm.APIFormatLabel(prov.API)).FontSize(theme.FontControl).TextColor(p.InkMuted).SingleLine()
+		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", p, func() {
+			ui.Text(llm.APIFormatLabel(prov.API)).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true))
 		})
-		ui.Row(c).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m, nil)
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+			a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, p, m, nil)
 			if prov.Route == llm.ProviderRouteChatGPTPlan {
 				switchLabel := m.ProviderChatGPTSwitchAccount()
 				if a.Settings.SettingsModels.ChatgptAuthorizing {
 					switchLabel = m.ProviderChatGPTConnecting()
 				}
-				action.Button(c, p, action.ButtonSpec{
+				action.Button(p, action.ButtonSpec{
 					Key:      "provider-switch-account-" + prov.ID,
 					Label:    switchLabel,
 					Icon:     icons.RefreshCw,
@@ -128,17 +131,17 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 					Disabled: a.chatGPTBusy(),
 					OnClick:  a.startChatGPTOAuth,
 				})
-				action.Button(c, p, action.ButtonSpec{
+				action.Button(p, action.ButtonSpec{
 					Key:     "provider-usage-link-" + prov.ID,
 					Label:   m.ProviderUsageLink(),
 					Icon:    icons.ExternalLink,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeLG,
-					OnClick: func() { c.Services().OpenURL(providers.ChatGPTUsageURL) },
+					OnClick: func() { ui.Current().OpenURL(providers.ChatGPTUsageURL) },
 				})
 			}
 		})
-		a.buildProviderTestFeedback(c, prov.ID, testing, hasTestRes, testRes, p, m)
+		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, p, m)
 	})
 }
 
@@ -253,6 +256,7 @@ func (a *view) deleteChatGPTProvider() {
 	}
 	a.Settings.SettingsModels.ChatgptDeleting = true
 	a.Settings.SettingsModels.SaveError = ""
+	a.Signals.Notify(kit.DomainSettings)
 	parentCtx := a.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -261,6 +265,7 @@ func (a *view) deleteChatGPTProvider() {
 		a.Settings.SettingsModels.ChatgptDeleting = false
 		if err != nil {
 			a.Settings.SettingsModels.SaveError = err.Error()
+			a.Signals.Notify(kit.DomainSettings)
 			return
 		}
 		a.clearProviderTestResult(providers.ChatGPTProviderID)
@@ -276,6 +281,7 @@ func (a *view) deleteChatGPTProvider() {
 			a.selectSettingsProvider(next)
 		}
 		a.notifyPopoutWindows()
+		a.Signals.Notify(kit.DomainSettings)
 	}
 	update := a.RT.DispatchFn()
 	if update == nil {

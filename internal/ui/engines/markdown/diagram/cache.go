@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -189,7 +190,7 @@ func fmtF(v float64) string {
 	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", r), "0"), ".")
 }
 
-func cssRGBA(c ui.Color) string {
+func cssRGBA(c style.Color) string {
 	if c.A == 255 {
 		return fmt.Sprintf("rgb(%d,%d,%d)", c.R, c.G, c.B)
 	}

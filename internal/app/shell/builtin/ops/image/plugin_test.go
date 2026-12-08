@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -22,6 +23,19 @@ import (
 	domain "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanImageSignals(t *testing.T, tr *ui.Tester) {
+	t.Helper()
+	if got := tr.Untracked(); len(got) > 0 {
+		t.Fatalf("expected zero Untracked signal reads, got %v", got)
+	}
+	if got := tr.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("expected zero OwnedWrites, got %v", got)
+	}
+	if got := tr.StaticEffects(); len(got) > 0 {
+		t.Fatalf("expected zero StaticEffects, got %v", got)
+	}
+}
 
 func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 	dir := t.TempDir()
@@ -97,7 +111,7 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 	}
 
 	// 验证流光进度卡、错误卡、完成卡及画廊详情页真渲染不 panic
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	detBytes, _ := json.Marshal(domain.ToolOutputDetails{
 		Prompt:  rec2.Prompt,
@@ -107,22 +121,23 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 	plg.openInGallery(rec2)
 	plg.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventTurnStarted, SessionID: "sess-main"})
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("root")).Fill().Children(func() {
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "call-p", ToolName: domain.ToolName, Done: false, Width: 600,
 				Input: json.RawMessage(`{"aspect_ratio":"16:9","count":2}`),
 			})
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "call-e", ToolName: domain.ToolName, Done: true, IsError: true, Result: "quota exceeded", Width: 600,
 			})
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "call-2", ToolName: domain.ToolName, Done: true, Details: detBytes, Width: 600,
 			})
-			plg.BuildRailPage(c, pal, m, galleryRailPageID, 960, 640)
+			plg.BuildRailPage(pal, m, galleryRailPageID, 960, 640)
 		})
 	}, 960, 640)
 	tester.Frame()
+	assertCleanImageSignals(t, tester)
 
 	// 验证改图草稿回送、跳回对话定位与停止会话
 	plg.sendEditDraftToSession(m, rec2, "make sky purple")

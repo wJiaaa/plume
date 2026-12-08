@@ -3,24 +3,25 @@ package display
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
-	p := theme.Compute(false, ui.Color{}, 0.5)
+	p := theme.Compute(false, style.Color{}, 0.5)
 	if p.Chart2.A == 0 || p.Chart3.A == 0 || p.Chart5.A == 0 {
 		t.Fatal("theme.Compute 应初始化 Chart2/Chart3/Chart5 语义色")
 	}
-	mixed := theme.Mix(p, theme.Compute(true, ui.Color{}, 0.5), 0.5)
+	mixed := theme.Mix(p, theme.Compute(true, style.Color{}, 0.5), 0.5)
 	if mixed.Chart2.A == 0 || mixed.Chart3.A == 0 || mixed.Chart5.A == 0 {
 		t.Fatal("theme.Mix 应连续插值 Chart2/Chart3/Chart5")
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Gap(10).Children(func() {
-			SegmentedBar(c, p, SegmentedBarSpec{
+	tester := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12), style.Gap(10)).Children(func() {
+			SegmentedBar(p, SegmentedBarSpec{
 				Key:   "ctx-seg",
 				Total: 100,
 				Segments: []BarSegment{
@@ -29,7 +30,7 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 					{Key: "msg", Value: 25, Color: p.Chart3},
 				},
 			})
-			DividerRow(c, p, DividerRowSpec{
+			DividerRow(p, DividerRowSpec{
 				Key:    "div-cmp",
 				Text:   "上下文已压缩：20 条整理为 6 条",
 				Detail: "自动压缩完成",
@@ -39,10 +40,11 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 	if !tester.HasText("上下文已压缩：20 条整理为 6 条") {
 		t.Fatalf("DividerRow 文本未渲染：%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestSegmentedBarClampedTinySegmentsNeverOverflow100Pct(t *testing.T) {
-	p := theme.Compute(false, ui.Color{}, 0.5)
+	p := theme.Compute(false, style.Color{}, 0.5)
 	// 1 个 99.5% 大段 + 5 个极小 0.05% 段（钳位 0.8% 后原始和 103.5% > 100%，需经二次归一化不溢出容器）。
 	segs := []BarSegment{
 		{Key: "big", Value: 995, Color: p.Accent},
@@ -66,9 +68,9 @@ func TestSegmentedBarClampedTinySegmentsNeverOverflow100Pct(t *testing.T) {
 	if sumPct > 100.001 {
 		t.Fatalf("钳位后的多极小段经二次归一化后总宽不得超过 100%%，got=%v", sumPct)
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(200).Height(20).Children(func() {
-			SegmentedBar(c, p, SegmentedBarSpec{
+	tester := ui.NewTester(func() {
+		ui.Box().Style(style.Width(200), style.Height(20)).Children(func() {
+			SegmentedBar(p, SegmentedBarSpec{
 				Key:      "ctx-overflow-guard",
 				Height:   6,
 				Gap:      1.5,
@@ -78,6 +80,7 @@ func TestSegmentedBarClampedTinySegmentsNeverOverflow100Pct(t *testing.T) {
 		})
 	}, 240, 40)
 	tester.Frame()
+	assertCleanReactive(t, tester)
 
 	rects := layoutBarPixels(200, 1.5, laid)
 	if len(rects) != len(laid) {

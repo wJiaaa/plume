@@ -4,7 +4,7 @@ package icons
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 func TestFileLookForPriorityAndCategories(t *testing.T) {
@@ -44,7 +44,7 @@ func TestFileLookForPriorityAndCategories(t *testing.T) {
 	// 4. 媒体与扩展名匹配（含图片绿、SVG 琥珀、PDF 红）
 	jpg := FileLookFor("Mac笔记本壁纸.JPG", false, false)
 	svgLook := FileLookFor("logo.svg", false, false)
-	if jpg.Icon != FileImage || jpg.Light != ui.Hex("#2f9268") || jpg.Dark != ui.Hex("#6fce9f") {
+	if jpg.Icon != FileImage || jpg.Light != s.Hex("#2f9268") || jpg.Dark != s.Hex("#6fce9f") {
 		t.Fatalf("jpg 应使用绿色 FileImage，got=%+v", jpg)
 	}
 	if svgLook.Icon != FileImage || svgLook.Light == jpg.Light {

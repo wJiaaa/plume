@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
 	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -91,6 +93,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	entry := h.app.WorkspaceCacheEntryFor(repo)
 	entry.HasGit = true
 	entry.GitStatus = gitutil.Status{IsRepo: true, Root: repo, Branch: "main"}
+	h.app.Signals.Notify()
 
 	h.settle()
 
@@ -100,11 +103,14 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 		t.Fatal("极简主窗口输入框不应再渲染顶部工作区/工作树顶条")
 	}
 
-	barTester := ui.NewTester(func(c *ui.Context) {
-		p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio, c)
-		ui.Column(c).Fill().Background(p.Shell).Padding(16).Children(func() {
-			ui.Box(c).Grow(1)
-			sidebarproj.BuildComposerWorkspaceBarFor(&h.app.App, &h.app.sidebar.projects, c, p, h.app.ActivePane())
+	barTester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			h.app.Signals.Watch(kit.DomainAll)
+			p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+				ui.Box().Style(s.Grow(1))
+				sidebarproj.BuildComposerWorkspaceBarFor(&h.app.App, &h.app.sidebar.projects, p, h.app.ActivePane())
+			})
 		})
 	}, 860, 480)
 	barTester.SetDark(false)
@@ -198,6 +204,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	wtEntry.GitStatus = gitutil.Status{IsRepo: true, Root: wtCWD, Branch: wtBranch}
 	h.app.Workspace.GitStatusPath = wtCWD
 	h.app.Workspace.GitStatus = &wtEntry.GitStatus
+	h.app.Signals.Notify()
 
 	// 打开工作树签菜单触发异步实探并等待 ↑1 ↓1 就绪。
 	settleBar()
@@ -252,8 +259,10 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 		Error:   "fatal: invalid reference: broken-base-branch",
 	})
 	_ = wtPlugin.Activate(nil)
+	barTester.MoveTo(ui.Point{X: 10, Y: 10})
 	h.app.CurrentID = failSID
 	h.app.setThemeSource(mygo.ThemeLight)
+	h.app.Signals.Notify()
 	barTester.SetDark(false)
 	for range 25 {
 		barTester.Advance(16 * time.Millisecond)

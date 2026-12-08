@@ -1,4 +1,4 @@
-// render_controls.go 实现 Slider（严格遵循 MyGo 拖拽 !held + PressCanceled 清态契约）与 Button（send 回发 + 发完标已发送并改值解锁）。
+// render_controls.go 实现 Slider（基于 MyGo 1.0 原生 ui.SliderBase 信号驱动）与 Button（send 回发 + 响应式已发送锁定与改值自动解锁）。
 package nativeui
 
 import (
@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
@@ -14,8 +15,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// renderSlider 实现连续滑杆，严格遵守 MyGo 拖拽契约：累计位移 + 每帧校验 Bounds + !held 与 PressCanceled 必经清态。
-func (r *renderCtx) renderSlider(c *ui.Context, n *ResolvedNode) {
+// renderSlider 基于 MyGo 1.0 原生 ui.SliderBase 实现步进连续滑杆，自动支持指针点击拖拽、键盘方向键步进与跨窗格同步。
+func (r *renderCtx) renderSlider(n *ResolvedNode) {
 	p := r.p
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
@@ -31,80 +32,53 @@ func (r *renderCtx) renderSlider(c *ui.Context, n *ResolvedNode) {
 	}
 	def := propFloat(n.Props, minV, "default", "value")
 	cur := clampStep(toFloat(r.state.EnsureDefault(name, def)), minV, maxV, step)
-	disabled := !r.opts.Interactive || propBool(n.Props, "disabled")
+	disabled := !r.interactive || propBool(n.Props, "disabled")
 	key := r.nextKey("slider")
 
-	ui.Column(c.Key(key + "-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+	valSig := ui.NewSignal(cur)
+	if name != "" {
+		ui.Watch(func() float64 {
+			_ = r.state.Rev()
+			return clampStep(toFloat(r.state.Values[name]), minV, maxV, step)
+		}, func(next, _ float64) {
+			valSig.Set(next)
+		})
+	}
+
+	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			if lbl != "" {
-				ui.Text(c, lbl).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
+				ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
 			}
-			ui.Text(c, formatAny(cur)+unit).FontSize(theme.FontSmall).FontFeatures("tnum").TextColor(p.Ink)
+			ui.Text(func() string { return formatAny(valSig.Get()) + unit }).Style(
+				s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(p.Ink),
+			)
 		})
 
-		track := ui.Box(c.Key(key+"-track")).FillWidth().Height(24).Padding(0, theme.Space8).
-			Focusable().Role(ui.RoleSlider).Label(lbl).Disabled(disabled)
+		trackAttrs := []s.Attr{s.Width(s.Fill), s.Height(24), s.Padding(0, theme.Space8)}
 		if disabled {
-			track.Opacity(0.45)
+			trackAttrs = append(trackAttrs, s.Opacity(0.45))
 		} else {
-			track.Cursor(ui.CursorPointer)
+			trackAttrs = append(trackAttrs, s.Cursor(s.CursorPointer))
 		}
 
+		track := ui.SliderBase(valSig, minV, maxV, ui.SliderOptions{Step: step}).
+			Key(key + "-track").Style(trackAttrs...).Label(lbl).Disabled(disabled)
+		ui.Effect(func() {
+			_ = valSig.Get()
+			track.Repaint()
+		})
 		if !disabled {
-			tr := r.transient()
-			dx, _, held := track.Dragged()
-			if track.PressCanceled() {
-				if tr.SliderDrag == key {
-					tr.SliderDrag = ""
-					tr.SliderAccX = 0
-				}
-			} else if held {
-				b := track.Bounds()
-				usableW := max(float32(1), b.W-theme.Space16)
-				if tr.SliderDrag != key {
-					tr.SliderDrag = key
-					tr.SliderAccX = 0
-					if px, _, ok := track.PointerPosition(); ok && b.W > 0 {
-						ratio := float64(max(float32(0), min(usableW, px-theme.Space8)) / usableW)
-						next := clampStep(minV+ratio*(maxV-minV), minV, maxV, step)
-						tr.SliderStart = float32((next - minV) / (maxV - minV))
-						cur = next
-						if r.state.SetValue(name, next) {
-							r.persist()
-						}
-					} else {
-						tr.SliderStart = float32((cur - minV) / (maxV - minV))
-					}
-				} else if dx != 0 {
-					tr.SliderAccX += dx
-					ratio := float64(tr.SliderStart) + float64(tr.SliderAccX/usableW)
-					next := clampStep(minV+ratio*(maxV-minV), minV, maxV, step)
-					cur = next
-					if r.state.SetValue(name, next) {
-						r.persist()
-					}
-				}
-			} else if tr.SliderDrag == key {
-				tr.SliderDrag = ""
-				tr.SliderAccX = 0
-			}
-			if track.Shortcut(0, ui.KeyLeft) {
-				next := clampStep(cur-step, minV, maxV, step)
-				cur = next
+			track.OnChange(func() {
+				next := clampStep(valSig.Peek(), minV, maxV, step)
 				if r.state.SetValue(name, next) {
 					r.persist()
 				}
-			} else if track.Shortcut(0, ui.KeyRight) {
-				next := clampStep(cur+step, minV, maxV, step)
-				cur = next
-				if r.state.SetValue(name, next) {
-					r.persist()
-				}
-			}
+			})
 		}
-
-		ratio := float32((cur - minV) / (maxV - minV))
 		track.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			curVal := clampStep(valSig.Peek(), minV, maxV, step)
+			ratio := float32((curVal - minV) / (maxV - minV))
 			tx, tw, cy := rect.X+theme.Space8, max(float32(1), rect.W-theme.Space16), rect.Y+rect.H/2
 			painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw, H: 4}, p.Line, 2)
 			painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw * ratio, H: 4}, p.Accent, 2)
@@ -126,7 +100,7 @@ func clampStep(val, minV, maxV, step float64) float64 {
 	return val
 }
 
-func (r *renderCtx) renderButton(c *ui.Context, n *ResolvedNode) {
+func (r *renderCtx) renderButton(n *ResolvedNode) {
 	lbl := propString(n.Props, "label", "text")
 	if lbl == "" {
 		lbl = n.Text
@@ -136,6 +110,7 @@ func (r *renderCtx) renderButton(c *ui.Context, n *ResolvedNode) {
 	}
 	sendTpl := propString(n.Props, "send")
 	primary := propBool(n.Props, "primary")
+	nodeDisabled := propBool(n.Props, "disabled")
 	key := r.nextKey("btn")
 	btnID := propString(n.Props, "id", "name")
 	if btnID == "" {
@@ -146,52 +121,58 @@ func (r *renderCtx) renderButton(c *ui.Context, n *ResolvedNode) {
 	} else if n.EachPath != "" {
 		btnID += "@" + n.EachPath
 	}
-	sent := r.state.IsButtonSent(btnID)
-	disabled := !r.opts.Interactive || propBool(n.Props, "disabled") || sent || strings.TrimSpace(sendTpl) == ""
 
-	tone := action.ToneOutline
-	if primary {
-		tone = action.TonePrimary
-	}
-	if sent {
-		tone = action.ToneSoft
-	}
-	btnLabel := lbl
-	var ic *ui.SVG
-	if sent {
-		btnLabel = r.labels.Sent
-		ic = icons.Check
-	}
-	action.Button(c, r.p, action.ButtonSpec{
-		Key:      key,
-		Label:    btnLabel,
-		Icon:     ic,
-		Tone:     tone,
-		Size:     action.SizeMD,
-		Disabled: disabled,
-		OnClick: func() {
-			if disabled || r.opts.OnSend == nil {
-				return
-			}
-			evalScope := make(map[string]any, len(n.DataScope)+len(r.state.Values)+len(n.LocalScope))
-			for k, v := range n.DataScope {
-				evalScope[k] = v
-			}
-			for k, v := range r.state.Values {
-				evalScope[k] = v
-			}
-			for k, v := range n.LocalScope {
-				evalScope[k] = v
-			}
-			disp, model := buildSendPayloadWithScope(sendTpl, lbl, evalScope, r.state.Values)
-			if disp == "" {
-				return
-			}
-			if !r.opts.OnSend(disp, model) {
-				return
-			}
-			r.state.MarkButtonSent(btnID)
-			r.persist()
-		},
+	sentMemo := ui.NewMemo(func() bool {
+		_ = r.state.Rev()
+		return r.state.IsButtonSent(btnID)
+	})
+
+	ui.DynamicOn(sentMemo.Get, func(sent bool) {
+		disabled := !r.interactive || nodeDisabled || sent || strings.TrimSpace(sendTpl) == ""
+		tone := action.ToneOutline
+		if primary {
+			tone = action.TonePrimary
+		}
+		if sent {
+			tone = action.ToneSoft
+		}
+		btnLabel := lbl
+		var ic *ui.SVG
+		if sent {
+			btnLabel = r.labels.Sent
+			ic = icons.Check
+		}
+		action.Button(r.p, action.ButtonSpec{
+			Key:      key,
+			Label:    btnLabel,
+			Icon:     ic,
+			Tone:     tone,
+			Size:     action.SizeMD,
+			Disabled: disabled,
+			OnClick: func() {
+				if disabled || r.opts.OnSend == nil {
+					return
+				}
+				evalScope := make(map[string]any, len(n.DataScope)+len(r.state.Values)+len(n.LocalScope))
+				for k, v := range n.DataScope {
+					evalScope[k] = v
+				}
+				for k, v := range r.state.Values {
+					evalScope[k] = v
+				}
+				for k, v := range n.LocalScope {
+					evalScope[k] = v
+				}
+				disp, model := buildSendPayloadWithScope(sendTpl, lbl, evalScope, r.state.Values)
+				if disp == "" {
+					return
+				}
+				if !r.opts.OnSend(disp, model) {
+					return
+				}
+				r.state.MarkButtonSent(btnID)
+				r.persist()
+			},
+		})
 	})
 }

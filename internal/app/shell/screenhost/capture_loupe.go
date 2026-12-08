@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -30,7 +31,18 @@ type overlayToast struct {
 	failed bool
 }
 
-func drawCutoutDim(painter *ui.Painter, full, hole ui.Rect, dimColor ui.Color) {
+func drawPainterText(painter *ui.Painter, x, y float32, text string, size float32, col s.Color) {
+	if painter == nil || text == "" {
+		return
+	}
+	layout := painter.ShapeText(text, s.FontSize(size), 0)
+	if layout != nil {
+		painter.Text(layout, x, y, col)
+	}
+}
+
+// drawCutoutDim 用四块矩形精确挖空 hole 区域并对外部施加半透压暗，保留 hole 内部 100% 原始清晰度。
+func drawCutoutDim(painter *ui.Painter, full, hole ui.Rect, dimColor s.Color) {
 	if hole.W <= 0 || hole.H <= 0 {
 		painter.Fill(full, dimColor, 0)
 		return
@@ -68,8 +80,8 @@ func drawWindowSizePill(painter *ui.Painter, full, winRect ui.Rect) {
 		py = winRect.Y + 6
 	}
 	pill := ui.Rect{X: px, Y: py, W: pillW, H: pillH}
-	painter.Fill(pill, ui.RGBA(0, 0, 0, 0.70), 6)
-	painter.Text(px+(pillW-textW)/2, py+4, label, fs, ui.RGB(255, 255, 255))
+	painter.Fill(pill, s.RGBA(0, 0, 0, 0.70), 6)
+	drawPainterText(painter, px+(pillW-textW)/2, py+4, label, fs, s.RGB(255, 255, 255))
 }
 
 func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, py int, pal theme.Palette, m locales.Messages, copied bool) {
@@ -98,15 +110,15 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 	ly = max(bounds.Y+8, ly)
 
 	outer := ui.Rect{X: lx, Y: ly, W: boxW, H: boxH}
-	painter.Shadow(outer, 8, 0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.45))
-	painter.Fill(outer, ui.RGBA(0, 0, 0, 0.80), 8)
+	painter.Shadow(outer, 8, 0, 8, 28, 0, s.RGBA(0, 0, 0, 0.45))
+	painter.Fill(outer, s.RGBA(0, 0, 0, 0.80), 8)
 
 	glassRect := ui.Rect{X: lx, Y: ly, W: boxW, H: loupeGlassPx}
 	cellPx := boxW / float32(loupeSpan)
 	half := loupeSpan / 2
 	painter.Clip(outer, 8, func() {
 		painter.Clip(glassRect, 0, func() {
-			painter.Fill(glassRect, ui.RGB(12, 12, 14), 0)
+			painter.Fill(glassRect, s.RGB(12, 12, 14), 0)
 			for dy := -half; dy <= half; dy++ {
 				for dx := -half; dx <= half; dx++ {
 					cr, cg, cb, _, valid := screencap.SampleColor(src, px+dx, py+dy)
@@ -118,7 +130,7 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 						Y: ly + float32(dy+half)*cellPx,
 						W: cellPx + 0.5,
 						H: cellPx + 0.5,
-					}, ui.RGB(cr, cg, cb), 0)
+					}, s.RGB(cr, cg, cb), 0)
 				}
 			}
 			crossCol := pal.Accent.Alpha(0.90)
@@ -131,35 +143,35 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 				Y: ly + float32(half)*cellPx,
 				W: cellPx, H: cellPx,
 			}
-			painter.Stroke(center, pal.Accent, 0, 1.2)
+			painter.Border(center, pal.Accent, 1.2, 0)
 		})
 	})
-	painter.Fill(ui.Rect{X: lx, Y: ly + loupeGlassPx, W: boxW, H: 1}, ui.RGBA(255, 255, 255, 0.12), 0)
+	painter.Fill(ui.Rect{X: lx, Y: ly + loupeGlassPx, W: boxW, H: 1}, s.RGBA(255, 255, 255, 0.12), 0)
 
 	ry := ly + loupeGlassPx + 5
-	keyCol := ui.RGBA(255, 255, 255, 0.50)
-	valCol := ui.RGBA(255, 255, 255, 0.88)
-	hintCol := ui.RGBA(255, 255, 255, 0.48)
+	keyCol := s.RGBA(255, 255, 255, 0.50)
+	valCol := s.RGBA(255, 255, 255, 0.88)
+	hintCol := s.RGBA(255, 255, 255, 0.48)
 
 	coordVal := fmt.Sprintf("%d, %d", px, py)
-	painter.Text(lx+8, ry, m.ShotLoupeCoord(), 10.5, keyCol)
-	painter.Text(lx+boxW-8-float32(len(coordVal))*5.8, ry, coordVal, 10.5, valCol)
+	drawPainterText(painter, lx+8, ry, m.ShotLoupeCoord(), 10.5, keyCol)
+	drawPainterText(painter, lx+boxW-8-float32(len(coordVal))*5.8, ry, coordVal, 10.5, valCol)
 
 	ry2 := ry + 16
-	painter.Text(lx+8, ry2, m.ShotLoupeColor(), 10.5, keyCol)
+	drawPainterText(painter, lx+8, ry2, m.ShotLoupeColor(), 10.5, keyCol)
 	hexW := float32(len(hex)) * 6.0
 	swatchX := lx + boxW - 8 - hexW - 14
 	swatch := ui.Rect{X: swatchX, Y: ry2 + 2, W: 10, H: 10}
-	painter.Fill(swatch, ui.RGB(r, g, b), 1.5)
-	painter.Stroke(swatch, ui.RGBA(255, 255, 255, 0.30), 1.5, 1)
-	painter.Text(swatchX+14, ry2, hex, 10.5, valCol)
+	painter.Fill(swatch, s.RGB(r, g, b), 1.5)
+	painter.Border(swatch, s.RGBA(255, 255, 255, 0.30), 1, 1.5)
+	drawPainterText(painter, swatchX+14, ry2, hex, 10.5, valCol)
 
 	ry3 := ry2 + 17
 	hint := copyColorHintText(m, copied)
 	hintW := float32(len([]rune(hint))) * 6.2
-	painter.Text(lx+max(float32(6), (boxW-hintW)/2), ry3, hint, 10, hintCol)
+	drawPainterText(painter, lx+max(float32(6), (boxW-hintW)/2), ry3, hint, 10, hintCol)
 
-	painter.Stroke(outer, ui.RGBA(255, 255, 255, 0.25), 8, 1)
+	painter.Border(outer, s.RGBA(255, 255, 255, 0.25), 1, 8)
 }
 
 func copyColorHintText(m locales.Messages, copied bool) string {
@@ -173,31 +185,46 @@ func copyColorHintText(m locales.Messages, copied bool) string {
 	return hint
 }
 
-func buildPickOverlayLayer(c *ui.Context, sess *captureSession, imgB, hoverWinImg image.Rectangle, pal theme.Palette, m locales.Messages, reduced bool) {
-	pickLayer := ui.Box(c.Key("shot-pick-layer")).Absolute().Fill().IgnoreInput(true)
-	enterAlpha := float32(1)
+// buildPickOverlayLayer 渲染独立于底图的压暗、窗口蓝框/尺寸胶囊与 17×17 放大镜层，
+// 对齐旧版 .shot-layer：隐身首帧保持 0 透明度，上屏后按 150ms ease-out 平滑淡入（减少动效时瞬切）。
+func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme.Palette, m locales.Messages, reduced bool) {
+	attrs := []s.Attr{
+		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+	}
+	var enterAlpha *ui.Animated
 	if sess.animateEnter && !reduced {
-		if !sess.revealed.Load() {
-			pickLayer.Jump("shot-enter", 0)
-			enterAlpha = 0
-		} else {
-			enterAlpha = theme.AnimateToOrJump(
-				pickLayer,
-				"shot-enter",
-				1,
-				ui.Animation{Duration: 150 * time.Millisecond, Ease: theme.EasePlumeOut},
-				false,
-			)
-		}
+		enterAlpha = theme.AnimateToOrJump(func() float32 {
+			if sess.revealedSig.Get() {
+				return 1
+			}
+			return 0
+		}, ui.Animation{
+			Duration:  150 * time.Millisecond,
+			Ease:      theme.EasePlumeOut,
+			NonMotion: true,
+		}, func() bool { return false })
+		attrs = append(attrs, ui.LiveOpacity(enterAlpha))
 	}
-	if enterAlpha < 0.999 {
-		pickLayer.Opacity(enterAlpha)
-	}
+
+	pickLayer := ui.Box().Key("shot-pick-layer").Style(attrs...).IgnoreInput(true)
 	pickLayer.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if enterAlpha <= 0.001 {
+		if enterAlpha != nil && enterAlpha.Peek() <= 0.001 {
 			return
 		}
+		var hoverWinImg image.Rectangle
+		if !sess.dragging && sess.hasHover {
+			if mapped, ok := pickWindowRectInImage(sess.res, sess.hoverX, sess.hoverY); ok {
+				hoverWinImg = mapped
+			}
+		}
 		drawPickOverlayLayer(painter, r, sess, imgB, hoverWinImg, pal, m)
+	})
+	ui.Effect(func() {
+		_ = sess.watchUI()
+		if enterAlpha != nil {
+			_ = enterAlpha.Get()
+		}
+		pickLayer.Repaint()
 	})
 }
 
@@ -205,46 +232,57 @@ func drawPickOverlayLayer(painter *ui.Painter, r ui.Rect, sess *captureSession, 
 	switch {
 	case sess.dragging && !sess.selection.Empty():
 		selR := imgRectToOverlay(sess.selection, imgB, r)
-		drawCutoutDim(painter, r, selR, ui.RGBA(0, 0, 0, 0.30))
-		painter.Stroke(ui.Rect{X: selR.X - 1, Y: selR.Y - 1, W: selR.W + 2, H: selR.H + 2}, ui.RGBA(0, 0, 0, 0.35), 0, 1)
-		painter.Stroke(selR, pal.Accent, 0, 1)
+		drawCutoutDim(painter, r, selR, s.RGBA(0, 0, 0, 0.30))
+		painter.Border(ui.Rect{X: selR.X - 1, Y: selR.Y - 1, W: selR.W + 2, H: selR.H + 2}, s.RGBA(0, 0, 0, 0.35), 1, 0)
+		painter.Border(selR, pal.Accent, 1, 0)
 	case !hoverWinImg.Empty():
 		winR := imgRectToOverlay(hoverWinImg, imgB, r)
-		drawCutoutDim(painter, r, winR, ui.RGBA(0, 0, 0, 0.30))
-		painter.Stroke(winR, pal.Accent, 0, 2)
+		drawCutoutDim(painter, r, winR, s.RGBA(0, 0, 0, 0.30))
+		painter.Border(winR, pal.Accent, 2, 0)
 		drawWindowSizePill(painter, r, winR)
 	default:
-		painter.Fill(r, ui.RGBA(0, 0, 0, 0.25), 0)
+		painter.Fill(r, s.RGBA(0, 0, 0, 0.25), 0)
 	}
 	if sess.showLoupe && !sess.dragging && sess.hasHover {
 		drawColorLoupe(painter, r, sess.res.Image, int(sess.hoverX), int(sess.hoverY), pal, m, sess.loupeCopied)
 	}
 }
 
-func buildOverlayToastCard(c *ui.Context, toast *overlayToast) {
+// buildOverlayToastCard 在屏幕正中绘制旧版 144×144 深色毛玻璃确认卡（成功为 44px 对勾，失败为自适应警告卡）。
+func buildOverlayToastCard(toast *overlayToast) {
 	if toast == nil {
 		return
 	}
-	ui.Box(c.Key("shot-toast-host")).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
-		card := ui.Column(c.Key("shot-toast-card")).Center().Gap(8).Radius(14).
-			Background(ui.RGBA(0, 0, 0, 0.75)).Border(1, ui.RGBA(255, 255, 255, 0.14)).
-			Shadow(0, 8, 32, 0, ui.RGBA(0, 0, 0, 0.45))
-		if toast.failed {
-			card.Padding(24, 32).MaxWidth(560)
-		} else {
-			card.Size(144, 144).Padding(16, 16)
+	ui.Box().Key("shot-toast-host").Style(
+		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+		s.Align(s.Center), s.Justify(s.Center),
+	).IgnoreInput(true).Children(func() {
+		attrs := []s.Attr{
+			s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Radius(14),
+			s.Background(s.RGBA(0, 0, 0, 0.75)),
+			s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.14)),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.45)}),
 		}
-		card.Children(func() {
+		if toast.failed {
+			attrs = append(attrs, s.Padding(24, 32), s.MaxWidth(560))
+		} else {
+			attrs = append(attrs, s.Width(144), s.Height(144), s.Padding(16))
+		}
+		ui.Column().Key("shot-toast-card").Style(attrs...).Children(func() {
 			ic := icons.Check
 			if toast.failed {
 				ic = icons.TriangleAlert
 			}
-			ui.Icon(c, ic).Size(44, 44).TextColor(ui.RGB(255, 255, 255))
-			ui.Text(c, toast.text).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).
-				TextColor(ui.RGB(255, 255, 255)).TextAlign(ui.Center)
+			ui.Icon(ic).Style(s.Width(44), s.Height(44), s.TextColor(s.RGB(255, 255, 255)))
+			ui.Text(toast.text).Style(
+				s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium),
+				s.TextColor(s.RGB(255, 255, 255)), s.TextAlign(s.Center),
+			)
 			if strings.TrimSpace(toast.detail) != "" {
-				ui.Text(c, toast.detail).FontSize(theme.FontCaption).
-					TextColor(ui.RGBA(255, 255, 255, 0.78)).TextAlign(ui.Center)
+				ui.Text(toast.detail).Style(
+					s.FontSize(theme.FontCaption),
+					s.TextColor(s.RGBA(255, 255, 255, 0.78)), s.TextAlign(s.Center),
+				)
 			}
 		})
 	})

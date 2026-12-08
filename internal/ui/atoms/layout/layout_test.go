@@ -3,36 +3,57 @@ package layout
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("检测到未追踪的信号读 (Untracked): %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("检测到静态无效副作用 (StaticEffects): %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("检测到非法自写信号 (OwnedWrites): %v", got)
+	}
+}
+
 func TestLayoutComponentsRenderAndInteract(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	toggled := false
 	prefW := float32(260)
+	widthSig := ui.NewSignal(prefW)
+	activeSig := ui.NewSignal(false)
 	var st EdgeResizerState
-	scrollSt := ui.ScrollState{MaxY: 200, Y: 40}
+	scrollSt := ui.NewScrollState()
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Box(c.Key("host")).Fill().Children(func() {
-			SplitPaneToggle(c, p, "split-btn", "切换侧栏", "展开或收起", true, false, true, func() {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Box().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			SplitPaneToggle(p, "split-btn", "切换侧栏", "展开或收起", true, false, true, func() {
 				toggled = true
 			})
-			EdgeResizer(c, &st, EdgeResizerSpec{
+			EdgeResizer(&st, EdgeResizerSpec{
 				Key:          "edge-resizer",
 				Label:        "调整宽度",
 				Enabled:      true,
-				CurWidth:     prefW,
+				Width:        widthSig,
+				Active:       activeSig,
 				MinWidth:     200,
 				MaxWidth:     400,
 				DefaultWidth: 248,
 				PrefWidth:    &prefW,
 				LeftX:        func(w float32) float32 { return w },
 			})
-			VerticalScrollThumb(c, p, "vthumb", &scrollSt, 300, true, true)
+			ui.ScrollView().Key("dummy-sc").TrackScroll(scrollSt).Style(s.Width(100), s.Height(200)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(600))
+			})
+			VerticalScrollThumb(p, "vthumb", scrollSt, float32(300), true, true)
 		})
 	}, 600, 400)
 	tester.Frame()
@@ -42,6 +63,27 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 	}
 	if !toggled {
 		t.Fatal("点击分栏开关按钮未触发 onClick")
+	}
+
+	// 验证 EdgeResizer 拖拽调整宽度与松手清态。
+	tester.Press(ui.Point{X: 264, Y: 180}, 0)
+	if !st.Dragging || !activeSig.Peek() {
+		t.Fatalf("按下 EdgeResizer 后应进入拖拽态：st.Dragging=%v active=%v", st.Dragging, activeSig.Peek())
+	}
+	tester.MoveTo(ui.Point{X: 304, Y: 180})
+	tester.Release(ui.Point{X: 304, Y: 180})
+	if st.Dragging {
+		t.Fatalf("松手后 EdgeResizer 应清除拖拽态：st.Dragging=%v", st.Dragging)
+	}
+	if !activeSig.Peek() {
+		t.Fatal("松手时指针仍在分栏线热区上，Active 应保持悬停活跃")
+	}
+	tester.MoveTo(ui.Point{X: 10, Y: 10})
+	if activeSig.Peek() {
+		t.Fatal("移出热区后 EdgeResizer 的 Active 应恢复为 false")
+	}
+	if widthSig.Peek() != 300 || prefW != 300 {
+		t.Fatalf("拖拽 +40px 后宽度应更新为 300：sig=%.1f prefW=%.1f", widthSig.Peek(), prefW)
 	}
 
 	if sb := ScrollbarStyle(p); sb.ThumbWidth != 4 || sb.TrackWidth != 8 {
@@ -59,4 +101,5 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 	if g := EdgeFadeGradient(p.Shell, 90); g.Angle != 90 || len(g.Stops) != 8 {
 		t.Fatalf("水平渐隐梯度异常：angle=%v stops=%d", g.Angle, len(g.Stops))
 	}
+	assertCleanReactive(t, tester)
 }

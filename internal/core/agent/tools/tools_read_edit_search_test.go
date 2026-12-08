@@ -67,6 +67,12 @@ func TestReadOutlineImageBMPLongLineAndPersistMtime(t *testing.T) {
 	if pngOut.IsError || len(pngOut.Images) != 1 || pngOut.Images[0].MediaType != "image/png" {
 		t.Fatalf("PNG 读取应返回多模态图片块：%+v", pngOut)
 	}
+	if pngOut.Images[0].Path == "" || pngOut.Images[0].Data != "" {
+		t.Fatalf("有 DataDir 时 read 读图应落盘 session-media 返回 Path 而非塞内联 base64：%+v", pngOut.Images[0])
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "session-media", pngOut.Images[0].Path)); err != nil {
+		t.Fatalf("read 落盘图片文件应存在于 session-media/：err=%v path=%q", err, pngOut.Images[0].Path)
+	}
 
 	// 3. 长行 >2000 字窗口与 char_offset/char_limit。
 	longLine := strings.Repeat("A", 2500) + "TARGET_MARKER" + strings.Repeat("B", 500)

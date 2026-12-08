@@ -2,6 +2,7 @@
 package feedback
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -12,10 +13,10 @@ type EmptySpec struct {
 	Key       string
 	Icon      *ui.SVG
 	IconSize  float32
-	IconColor ui.Color
+	IconColor s.Color
 	Title     string
 	Subtitle  string
-	SubColor  ui.Color
+	SubColor  s.Color
 	SubSize   float32
 	Gap       float32
 	PadBottom float32
@@ -23,17 +24,17 @@ type EmptySpec struct {
 }
 
 // EmptyState 渲染居中对齐的空状态或异常占位组件。
-func EmptyState(c *ui.Context, p theme.Palette, spec EmptySpec) {
+func EmptyState(p theme.Palette, spec EmptySpec) {
 	iconSize := spec.IconSize
 	if iconSize <= 0 {
 		iconSize = 28
 	}
 	iconColor := spec.IconColor
-	if iconColor == (ui.Color{}) {
+	if !iconColor.IsSet() {
 		iconColor = p.InkFaint
 	}
 	subColor := spec.SubColor
-	if subColor == (ui.Color{}) {
+	if !subColor.IsSet() {
 		subColor = p.InkMuted
 	}
 	subSize := spec.SubSize
@@ -45,17 +46,20 @@ func EmptyState(c *ui.Context, p theme.Palette, spec EmptySpec) {
 		gap = theme.Space10
 	}
 
-	col := ui.Column(c.Key(spec.Key)).Grow(1).MinHeight(0).FillWidth().Center().Gap(gap).
-		Padding(0, theme.Space24, spec.PadBottom, theme.Space24)
+	col := ui.Column().Key(spec.Key).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Gap(gap), s.Padding(0, theme.Space24, spec.PadBottom, theme.Space24),
+	)
 	col.Children(func() {
 		if spec.Icon != nil {
-			ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(iconColor)
+			ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColor))
 		}
 		if spec.Title != "" {
-			ui.Text(c, spec.Title).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			ui.Text(spec.Title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 		}
 		if spec.Subtitle != "" {
-			ui.Text(c, spec.Subtitle).FontSize(subSize).TextColor(subColor).TextAlign(ui.Center)
+			ui.Text(spec.Subtitle).Style(s.FontSize(subSize), s.TextColor(subColor), s.TextAlign(s.Center))
 		}
 		if spec.Actions != nil {
 			spec.Actions()

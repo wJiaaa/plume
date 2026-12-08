@@ -11,23 +11,25 @@ import (
 )
 
 // BuildSettingsBody 在插件设置页展示运行计时与完成绿框留存两个原生开关。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil || p == nil || !p.enabled.Load() {
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+	if p == nil || !p.enabled.Load() {
 		return
 	}
-	reduced := p.app != nil && p.app.ReduceMotion(c)
+	reduced := p.app != nil && p.app.ReduceMotion()
 	cfg := p.currentSettings()
-	kit.SettingsSectionBlock(c, m.SessionCardsSettingsSection(), pal, func() {
-		kit.SettingsRow(c, m.SessionCardsShowTimerTitle(), m.SessionCardsShowTimerDetail(), pal, func() {
-			kit.SettingsSwitch(c, "session-cards-show-timer", m.SessionCardsShowTimerTitle(), cfg.EffectiveShowTimer(), reduced, pal, func(on bool) {
+	showTimerSig := ui.NewSignal(cfg.EffectiveShowTimer())
+	clearOnViewSig := ui.NewSignal(cfg.EffectiveClearDoneOnView())
+	kit.SettingsSectionBlock(m.SessionCardsSettingsSection(), pal, func() {
+		kit.SettingsRow(m.SessionCardsShowTimerTitle(), m.SessionCardsShowTimerDetail(), pal, func() {
+			kit.SettingsSwitch("session-cards-show-timer", m.SessionCardsShowTimerTitle(), showTimerSig, reduced, pal, func(on bool) {
 				updated := p.updateSettings(func(s *domain.Settings) {
 					s.ShowTimer = domain.BoolPtr(on)
 				})
 				p.saveSettings(updated)
 			})
 		})
-		kit.SettingsRow(c, m.SessionCardsClearOnViewTitle(), m.SessionCardsClearOnViewDetail(), pal, func() {
-			kit.SettingsSwitch(c, "session-cards-clear-on-view", m.SessionCardsClearOnViewTitle(), cfg.EffectiveClearDoneOnView(), reduced, pal, func(on bool) {
+		kit.SettingsRow(m.SessionCardsClearOnViewTitle(), m.SessionCardsClearOnViewDetail(), pal, func() {
+			kit.SettingsSwitch("session-cards-clear-on-view", m.SessionCardsClearOnViewTitle(), clearOnViewSig, reduced, pal, func(on bool) {
 				updated := p.updateSettings(func(s *domain.Settings) {
 					s.ClearDoneOnView = domain.BoolPtr(on)
 				})

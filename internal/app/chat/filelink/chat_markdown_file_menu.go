@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -19,7 +19,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func FileKindSVGAndColor(ext string, p theme.Palette) (*ui.SVG, ui.Color) {
+func FileKindSVGAndColor(ext string, p theme.Palette) (*ui.SVG, s.Color) {
 	lower := strings.ToLower(ext)
 	col := theme.FileExtColor(lower, p)
 	switch lower {
@@ -38,12 +38,15 @@ func FileKindSVGAndColor(ext string, p theme.Palette) (*ui.SVG, ui.Color) {
 	}
 }
 
-// applyTooltipLook 给 markdown Preview 浮层套上 Satin 实体卡片外观（p.float + 1px 边框 + 浮层轻影），
+// applyTooltipLook 给 markdown Preview 浮层套上 Satin 实体卡片外观（p.Float + 1px 边框 + 浮层轻影），
 // 确保浅/深色下文字对比清晰且不与反色 Tooltip 底色冲突。
-func applyTooltipLook(c *ui.Context, tip ui.Element, p theme.Palette) {
-	t := c.Theme()
-	tip.MaxWidth(t.Space(80)).Padding(6, 10).Radius(p.RBtn).
-		Background(p.Float).Border(1, p.LineFloat).TextColor(p.Ink).FontSize(t.FontSize - 1)
+func applyTooltipLook(tip ui.Element, p theme.Palette) {
+	t := ui.Current().Theme()
+	tip.Style(
+		s.MaxWidth(t.Space(80)), s.Padding(6, 10), s.Radius(p.RBtn),
+		s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat),
+		s.TextColor(p.Ink), s.FontSize(t.FontSize-1),
+	)
 	p.ApplyPopoverShadow(tip)
 }
 
@@ -53,8 +56,10 @@ func (a *view) openLocalPathChecked(p string) {
 	}
 }
 
-func (a *view) openFilePreviewFromContext(c *ui.Context, target string, line int, fromPopout bool) {
-	a.host.OpenFilePreviewAtLine(c, target, line)
+func (a *view) openFilePreviewFromContext(target string, line int, fromPopout bool) {
+	if a.host.OpenFilePreviewAtLine != nil {
+		a.host.OpenFilePreviewAtLine(target, line)
+	}
 	if fromPopout {
 		if a.RT != nil && a.RT.HasDispatch() {
 			a.RT.Dispatch(func() {})
@@ -66,27 +71,29 @@ func (a *view) openFilePreviewFromContext(c *ui.Context, target string, line int
 }
 
 // buildFileRefPreviewTooltip 渲染文件签悬停出口条：展示完整相对路径（含行号）与直达操作提示。
-func (a *view) buildFileRefPreviewTooltip(c *ui.Context, p theme.Palette, dest, cwd string) func(tip ui.Element) {
-	return a.buildFileRefPreviewTooltipFor(c, p, dest, cwd, a.ActiveSessionID())
+func (a *view) buildFileRefPreviewTooltip(p theme.Palette, dest, cwd string) func(tip ui.Element) {
+	return a.buildFileRefPreviewTooltipFor(p, dest, cwd, a.ActiveSessionID())
 }
 
-func (a *view) buildFileRefPreviewTooltipFor(c *ui.Context, p theme.Palette, dest, cwd, sessionID string) func(tip ui.Element) {
+func (a *view) buildFileRefPreviewTooltipFor(p theme.Palette, dest, cwd, sessionID string) func(tip ui.Element) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
-	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
-		shown := markdown.FormatPathWithLine(raw, line, 0)
-		hint := m.MdFileHoverMultipleHint(len(cands))
+	makeTip := func(shown, hint string) func(tip ui.Element) {
 		return func(tip ui.Element) {
-			applyTooltipLook(c, tip, p)
+			applyTooltipLook(tip, p)
 			tip.Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, shown).FontSize(12).FontWeight(500).TextColor(p.Ink)
-					ui.Text(c, hint).FontSize(11).TextColor(p.InkFaint)
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text(shown).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.Ink))
+					ui.Text(hint).Style(s.FontSize(11), s.TextColor(p.InkFaint))
 				})
 			})
 		}
 	}
-	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRefFor 与非阻塞 preferredEditorCached，严禁同步磁盘 I/O。
-	ref := a.resolveWorkspaceFileRefFor(cwd, sessionID, dest, c.Services())
+	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
+		return makeTip(markdown.FormatPathWithLine(raw, line, 0), m.MdFileHoverMultipleHint(len(cands)))
+	}
+	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRefFor 与非阻塞 PreferredEditorCachedFor，严禁同步磁盘 I/O。
+	ref := a.resolveWorkspaceFileRefFor(cwd, sessionID, dest, c)
 	if !ref.Ok {
 		return nil
 	}
@@ -100,36 +107,29 @@ func (a *view) buildFileRefPreviewTooltipFor(c *ui.Context, p theme.Palette, des
 	} else if ed, ok := kit.PreferredEditorCachedFor(a.Prefs.PreferredEditor); ok {
 		hint = hint + " · " + ed.Name
 	}
-	return func(tip ui.Element) {
-		applyTooltipLook(c, tip, p)
-		tip.Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, shown).FontSize(12).FontWeight(500).TextColor(p.Ink)
-				ui.Text(c, hint).FontSize(11).TextColor(p.InkFaint)
-			})
-		})
-	}
+	return makeTip(shown, hint)
 }
 
 // handleMarkdownLinkClick 处理对话内文件签、同名候选签与外链点击，所有系统调用均检查错误。
-func (a *view) handleMarkdownLinkClick(c *ui.Context, dest, cwd string) {
-	a.handleMarkdownLinkClickFor(c, dest, cwd, a.ActiveSessionID())
+func (a *view) handleMarkdownLinkClick(dest, cwd string) {
+	a.handleMarkdownLinkClickFor(dest, cwd, a.ActiveSessionID())
 }
 
-func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID string) {
+func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
 		safe := a.filterSafeCandidatePaths(cands)
 		if len(safe) == 0 {
 			return
 		}
 		a.CloseTransientPopovers()
-		paneID := state.WindowPopoutPaneID(c)
+		paneID := a.WindowPopoutPaneID()
 		a.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{
 			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
 			Candidates: safe,
 		}
+		a.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
@@ -141,7 +141,7 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 			a.openLocalPathChecked(ref.AbsPath)
 			return
 		}
-		a.openFilePreviewFromContext(c, ref.AbsPath, ref.Line, state.WindowPopout(c) != nil)
+		a.openFilePreviewFromContext(ref.AbsPath, ref.Line, a.WindowPopout() != nil)
 		return
 	}
 	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
@@ -155,32 +155,35 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		} else {
-			c.Services().OpenURL(dest)
+			ui.Current().OpenURL(dest)
 		}
 	}
 }
 
 // buildMarkdownLinkContextMenu 渲染文件签右键菜单（含「所选编辑器打开」「打开方式▸」与复制路径 Toast）及外链动态浏览器名菜单。
-func (a *view) buildMarkdownLinkContextMenu(c *ui.Context, m *ui.Menu, dest, cwd string) {
-	a.buildMarkdownLinkContextMenuFor(c, m, dest, cwd, a.ActiveSessionID())
+func (a *view) buildMarkdownLinkContextMenu(m *ui.Menu, dest, cwd string) {
+	a.buildMarkdownLinkContextMenuFor(m, dest, cwd, a.ActiveSessionID())
 }
 
-func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, cwd, sessionID string) {
+func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID string) {
+	c := ui.Current()
 	msgs := locales.In(c.Locale())
-	svc := c.Services()
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
 		for _, cand := range a.filterSafeCandidatePaths(cands) {
 			target := cand
-			label := a.host.PreviewRelPath(target)
-			if m.Item(label).Chosen() {
-				a.openFilePreviewFromContext(c, target, line, state.WindowPopout(c) != nil)
+			label := target
+			if a.host.PreviewRelPath != nil {
+				label = a.host.PreviewRelPath(target)
 			}
+			m.Item(label).OnClick(func() {
+				a.openFilePreviewFromContext(target, line, a.WindowPopout() != nil)
+			})
 		}
 		m.Separator()
-		if m.Item(msgs.MdContextCopyRelPath()).Chosen() {
-			svc.WriteClipboard(markdown.FormatPathWithLine(raw, line, 0))
+		m.Item(msgs.MdContextCopyRelPath()).OnClick(func() {
+			c.WriteClipboard(markdown.FormatPathWithLine(raw, line, 0))
 			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedPathToast(), Type: "success"})
-		}
+		})
 		m.Separator()
 		m.EditItems()
 		return
@@ -190,24 +193,27 @@ func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, 
 		absText := markdown.FormatPathWithLine(ref.AbsPath, ref.Line, ref.EndLine)
 		isBundle := IsAppBundlePath(ref.AbsPath)
 		if ref.IsDir {
-			if !isBundle && m.Item(msgs.MdContextOpen()).Chosen() {
-				a.openLocalPathChecked(ref.AbsPath)
+			if !isBundle {
+				m.Item(msgs.MdContextOpen()).OnClick(func() {
+					a.openLocalPathChecked(ref.AbsPath)
+				})
 			}
 		} else {
-			if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
-				a.openFilePreviewFromContext(c, ref.AbsPath, ref.Line, state.WindowPopout(c) != nil)
-			}
+			m.Item(msgs.MdContextOpenInFiles()).OnClick(func() {
+				a.openFilePreviewFromContext(ref.AbsPath, ref.Line, a.WindowPopout() != nil)
+			})
 			if !isBundle {
 				if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
-					item := m.Item(msgs.MdContextOpenInEditor(prefEd.Name))
-					if prefEd.MenuIcon != nil {
-						item.Icon(prefEd.MenuIcon)
+					ed := prefEd
+					item := m.Item(msgs.MdContextOpenInEditor(ed.Name))
+					if ed.MenuIcon != nil {
+						item.Icon(ed.MenuIcon)
 					}
-					if item.Chosen() {
-						if err := kit.OpenPathInEditor(prefEd, ref.AbsPath, ref.Line); err != nil {
+					item.OnClick(func() {
+						if err := kit.OpenPathInEditor(ed, ref.AbsPath, ref.Line); err != nil {
 							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 						}
-					}
+					})
 				}
 				editors := kit.DetectInstalledEditors()
 				m.Submenu(msgs.MdContextOpenWith(), func(sub *ui.Menu) {
@@ -217,33 +223,33 @@ func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, 
 						if editorChoice.MenuIcon != nil {
 							item.Icon(editorChoice.MenuIcon)
 						}
-						if item.Chosen() {
+						item.OnClick(func() {
 							if err := kit.OpenPathInEditor(editorChoice, ref.AbsPath, ref.Line); err != nil {
 								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 							}
-						}
+						})
 					}
 					if len(editors) > 0 {
 						sub.Separator()
 					}
-					if sub.Item(msgs.MdContextOpenDefault()).Chosen() {
+					sub.Item(msgs.MdContextOpenDefault()).OnClick(func() {
 						a.openLocalPathChecked(ref.AbsPath)
-					}
+					})
 				})
 			}
 		}
-		if m.Item(msgs.SettingsRevealInFinder()).Chosen() {
+		m.Item(msgs.SettingsRevealInFinder()).OnClick(func() {
 			mygo.Shell.ShowItemInFolder(ref.AbsPath)
-		}
+		})
 		m.Separator()
-		if m.Item(msgs.MdContextCopyRelPath()).Chosen() {
-			svc.WriteClipboard(relText)
+		m.Item(msgs.MdContextCopyRelPath()).OnClick(func() {
+			c.WriteClipboard(relText)
 			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedPathToast(), Type: "success"})
-		}
-		if m.Item(msgs.MdContextCopyAbsPath()).Chosen() {
-			svc.WriteClipboard(absText)
+		})
+		m.Item(msgs.MdContextCopyAbsPath()).OnClick(func() {
+			c.WriteClipboard(absText)
 			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedPathToast(), Type: "success"})
-		}
+		})
 		m.Separator()
 		m.EditItems()
 		return
@@ -253,13 +259,13 @@ func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, 
 		if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
 			browserLabel = msgs.MdContextOpenInBrowserName(bn)
 		}
-		if m.Item(browserLabel).Chosen() {
-			svc.OpenURL(dest)
-		}
-		if m.Item(msgs.MdContextCopyLink()).Chosen() {
-			svc.WriteClipboard(dest)
+		m.Item(browserLabel).OnClick(func() {
+			c.OpenURL(dest)
+		})
+		m.Item(msgs.MdContextCopyLink()).OnClick(func() {
+			c.WriteClipboard(dest)
 			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedLinkToast(), Type: "success"})
-		}
+		})
 		m.Separator()
 	}
 	m.EditItems()
@@ -281,63 +287,98 @@ func (a *view) filterSafeCandidatePaths(cands []string) []string {
 }
 
 // buildFileCandidatesPopover 当同名模糊文件签被点击时弹出可滚动候选路径列表，供用户直达目标文件。
-func (a *view) buildFileCandidatesPopover(c *ui.Context, p theme.Palette) {
-	st := a.Overlays.FileCandidatesMenu
-	if st == nil || len(st.Candidates) == 0 {
-		return
-	}
-	m := locales.In(c.Locale())
-	winW, winH := c.Size()
-	cardW := min(float32(460), max(float32(280), winW-40))
-	listMaxH := min(float32(320), max(float32(140), winH-200))
-	scrimAlpha := kit.LerpFloat32(0.22, 0.38, p.DarkMix)
+func (a *view) buildFileCandidatesPopover(p theme.Palette) {
+	menuMemo := ui.NewMemoFunc(func() *state.FileCandidatesMenuState {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		st := a.Overlays.FileCandidatesMenu
+		if st == nil || len(st.Candidates) == 0 {
+			return nil
+		}
+		return st
+	}, func(x, y *state.FileCandidatesMenuState) bool {
+		return x == y
+	})
 
-	ui.Overlay(c, func() {
-		backdrop := p.Motion(
-			ui.Box(c.Key("fcand-backdrop")).Absolute().Fill().Background(ui.RGBA(0, 0, 0, scrimAlpha)),
-			motion.BackdropFade(),
+	ui.DynamicOn(menuMemo.Get, func(st *state.FileCandidatesMenuState) {
+		if st == nil || len(st.Candidates) == 0 {
+			return
+		}
+		a.renderFileCandidatesPopover(st, p)
+	})
+}
+
+func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState, p theme.Palette) {
+	c := ui.Current()
+	m := locales.In(c.Locale())
+	winSize := c.Size()
+	reduced := a.ReduceMotion() || p.Reduced
+	scrimAlpha := kit.LerpFloat32(0.22, 0.38, p.DarkMix)
+	backdropAttr := theme.DialogBackdropAttr(reduced)
+	closeMenu := func() {
+		a.Overlays.FileCandidatesMenu = nil
+		a.Signals.Notify(kit.DomainOverlays)
+	}
+
+	ui.Overlay(func() {
+		backdrop := ui.Box().Key("fcand-backdrop").Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Background(s.RGBA(0, 0, 0, scrimAlpha)), backdropAttr,
 		)
-		backdropPressed := backdrop.Pressed()
-		card := ui.Column(c.Key("fcand-card")).Absolute().Left((winW-cardW)/2).Top(max(float32(64), winH*0.20)).
-			Width(cardW).Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Padding(12).Gap(6).
-			Modal().Role(ui.RoleDialog).Label(m.MdFileCandidatesTitle())
-		p.Motion(card, motion.Dialog())
+		backdrop.OnPress(func(down bool) {
+			if down {
+				closeMenu()
+			}
+		})
+
+		cardW := func() float32 { return min(float32(460), max(float32(280), winSize.Get().Width-40)) }
+		card := ui.Column().Key("fcand-card").Style(
+			s.Position(s.Absolute),
+			s.Left(func() s.Length { return s.Px((winSize.Get().Width - cardW()) / 2) }),
+			s.Top(func() s.Length { return s.Px(max(float32(64), winSize.Get().Height*0.20)) }),
+			s.Width(func() s.Length { return s.Px(cardW()) }),
+			s.Radius(p.RDialog), s.Background(p.Float),
+			s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Padding(12), s.Gap(6), backdropAttr,
+		).Modal().Role(ui.RoleDialog).Label(m.MdFileCandidatesTitle())
+		theme.AttachDialogEnterScale(card, reduced)
 		p.CacheLayer(card)
 		kit.ApplyDialogShadow(card, p)
+		card.OverlayShortcut(0, ui.KeyEscape, closeMenu)
 
-		if backdropPressed || card.OverlayShortcut(0, ui.KeyEscape) {
-			a.Overlays.FileCandidatesMenu = nil
-		}
 		card.Children(func() {
-			ui.Text(c, m.MdFileCandidatesTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Ink)
-			ui.Text(c, markdown.FormatPathWithLine(st.Raw, st.Line, 0)).FontSize(12).TextColor(p.InkFaint)
-			layout.NativeScroll(c, p, "fcand-scroll", nil, layout.NativeScrollOptions{
+			ui.Text(m.MdFileCandidatesTitle()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.Ink))
+			ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(p.InkFaint))
+			listMaxH := min(float32(320), max(float32(140), winSize.Peek().Height-200))
+			layout.NativeScroll(p, "fcand-scroll", nil, layout.NativeScrollOptions{
 				MaxHeight:   listMaxH,
-				Reduced:     a.ReduceMotion(c),
+				Reduced:     reduced,
 				TopInset:    4,
 				BottomInset: 4,
 			}, func() {
-				ui.Column(c).FillWidth().Gap(2).Padding(4, 0, 0, 0).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(4, 0, 0, 0)).Children(func() {
 					for _, cand := range st.Candidates {
 						target := cand
-						rel := a.host.PreviewRelPath(target)
-						btn := ui.ButtonBase(c.Key("fcand-item-"+target)).FillWidth().Height(30).Padding(0, 8).
-							Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(rel)
-						if btn.Hovered() {
-							btn.Background(p.CardHover)
+						rel := target
+						if a.host.PreviewRelPath != nil {
+							rel = a.host.PreviewRelPath(target)
 						}
-						p.Hover(btn).Children(func() {
-							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						btn := ui.ButtonBase().Key("fcand-item-"+target).Style(
+							s.Width(s.Fill), s.Height(30), s.Padding(0, 8),
+							s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
+							s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
+							theme.HoverAttr(p.Animating),
+						).Label(rel)
+						btn.Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 								ic, col := FileKindSVGAndColor(filepath.Ext(target), p)
-								ui.Icon(c, ic).Size(13.5, 13.5).TextColor(col).Shrink(0)
-								ui.Text(c, rel).FontSize(12.5).TextColor(p.Ink).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
+								ui.Icon(ic).Style(s.Width(13.5), s.Height(13.5), s.TextColor(col), s.NoShrink(true))
+								ui.Text(rel).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle()
 							})
 						})
 						btn.OnClick(func() {
 							line := st.Line
-							fromPopout := state.WindowPopout(c) != nil || a.IsPopoutPaneID(st.PaneID)
-							a.Overlays.FileCandidatesMenu = nil
-							a.openFilePreviewFromContext(c, target, line, fromPopout)
+							fromPopout := a.WindowPopout() != nil || a.IsPopoutPaneID(st.PaneID)
+							closeMenu()
+							a.openFilePreviewFromContext(target, line, fromPopout)
 						})
 					}
 				})

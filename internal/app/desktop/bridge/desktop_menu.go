@@ -2,12 +2,12 @@
 package bridge
 
 import (
-	_ "embed"
 	"runtime"
 
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -37,6 +37,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.Overlays.CmdKOpen = false
 							a.CloseTransientPopovers()
 							a.Settings.SettingsOpen = true
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -68,6 +69,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
 							if host.OpenSession != nil {
 								host.OpenSession("")
 							}
@@ -82,6 +84,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 						window.Update(func() {
 							if a.Overlays.CmdKOpen {
 								a.Overlays.CmdKOpen = false
+								a.Signals.Notify(kit.DomainOverlays)
 								showMain()
 								return
 							}
@@ -94,6 +97,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.Overlays.CmdKOpen = true
 							a.Overlays.CmdKQuery = ""
 							a.Overlays.CmdKActive = 0
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -145,8 +149,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
 							if host.TogglePanelKindShortcut != nil {
-								host.TogglePanelKindShortcut(nil, state.PanelTerminal)
+								host.TogglePanelKindShortcut(state.PanelTerminal)
 							}
+							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -164,8 +169,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
 							if host.TogglePanelKindShortcut != nil {
-								host.TogglePanelKindShortcut(nil, state.PanelFiles)
+								host.TogglePanelKindShortcut(state.PanelFiles)
 							}
+							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -183,8 +189,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
 							if host.TogglePanelKindShortcut != nil {
-								host.TogglePanelKindShortcut(nil, state.PanelGit)
+								host.TogglePanelKindShortcut(state.PanelGit)
 							}
+							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
 							showMain()
 						})
 					},

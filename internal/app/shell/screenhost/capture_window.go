@@ -60,16 +60,20 @@ type captureSession struct {
 	loupeCopied  bool
 	animateEnter bool
 	revealed     atomic.Bool
+	phaseSig     *ui.Signal[capturePhase]
+	uiRev        *ui.Signal[uint64]
+	revealedSig  *ui.Signal[bool]
 
-	dragging   bool
-	dragKind   selDragKind
-	dragHandle SelHandle
-	dragStartX float32
-	dragStartY float32
-	dragOrig   ui.Rect
-	dragAccumX float32
-	dragAccumY float32
-	selection  image.Rectangle
+	dragging     bool
+	dragKind     selDragKind
+	dragHandle   SelHandle
+	dragStartX   float32
+	dragStartY   float32
+	dragStartWin ui.Point
+	dragOrig     ui.Rect
+	dragAccumX   float32
+	dragAccumY   float32
+	selection    image.Rectangle
 
 	croppedImg *image.NRGBA
 	croppedBmp *ui.Bitmap
@@ -79,6 +83,44 @@ type captureSession struct {
 
 	doneOnce sync.Once
 	doneCh   chan captureOutcome
+}
+
+func (sess *captureSession) initSignals() {
+	if sess == nil {
+		return
+	}
+	if sess.phaseSig == nil {
+		sess.phaseSig = ui.NewSignal(sess.phase)
+	}
+	if sess.uiRev == nil {
+		sess.uiRev = ui.NewSignal[uint64](0)
+	}
+	if sess.revealedSig == nil {
+		sess.revealedSig = ui.NewSignal(sess.revealed.Load())
+	}
+}
+
+func (sess *captureSession) setPhase(ph capturePhase) {
+	if sess == nil {
+		return
+	}
+	sess.phase = ph
+	if sess.phaseSig != nil {
+		sess.phaseSig.Set(ph)
+	}
+}
+
+func (sess *captureSession) watchUI() uint64 {
+	if sess == nil || sess.uiRev == nil {
+		return 0
+	}
+	return sess.uiRev.Get()
+}
+
+func (sess *captureSession) bump() {
+	if sess != nil && sess.uiRev != nil {
+		sess.uiRev.Set(sess.uiRev.Peek() + 1)
+	}
 }
 
 func (sess *captureSession) resolve(out captureOutcome) {
@@ -142,6 +184,7 @@ func (s *Service) CaptureInteractive(ctx context.Context, pluginID string, req c
 		animateEnter:  true,
 		doneCh:        make(chan captureOutcome, 1),
 	}
+	sess.initSignals()
 	s.postUI(func() { s.openCaptureOverlayWindow(sess) })
 
 	var out captureOutcome
@@ -229,7 +272,7 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 		DisableMove:   true,
 		DisableShadow: true,
 		SkipTaskbar:   true,
-		Content:       ui.View(func(c *ui.Context) { s.buildCaptureOverlayView(c, sess) }),
+		Content:       ui.View(func() { s.buildCaptureOverlayView(sess) }),
 	}
 	s.activeCapture.Store(sess)
 
@@ -262,6 +305,9 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 		return s.activeCapture.Load() == sess
 	}, func() {
 		sess.revealed.Store(true)
+		if sess.revealedSig != nil {
+			sess.revealedSig.Set(true)
+		}
 		if sh, ok := win.(interface{ Show() }); ok {
 			sh.Show()
 		}

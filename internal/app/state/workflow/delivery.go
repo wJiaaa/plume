@@ -29,7 +29,7 @@ type DeliveryEntry struct {
 	PreviewFocus       bool
 	DismissedFocusPath string
 	PreviewDiff        *editor.DiffState
-	RowHandles         map[string]*ui.Handle
+	RowHandles         map[string]*ui.Element
 }
 
 // DeliveryCache 按 sessionID:turnSeq 缓存文件交付卡状态。
@@ -50,7 +50,7 @@ func (c *DeliveryCache) Entry(key string) *DeliveryEntry {
 	}
 	e, ok := c.Entries[key]
 	if !ok {
-		e = &DeliveryEntry{TurnKey: key, RowHandles: map[string]*ui.Handle{}}
+		e = &DeliveryEntry{TurnKey: key, RowHandles: map[string]*ui.Element{}}
 		c.Entries[key] = e
 	}
 	return e
@@ -96,8 +96,35 @@ type ReviewPanelState struct {
 	Summary    filechanges.Summary
 	OpenFiles  map[string]bool
 	DiffStates map[string]*editor.DiffState
-	Scroll     ui.ScrollState
+	Scroll     *ui.ScrollState
 	Undoing    bool
+}
+
+func ensureScroll(dst **ui.ScrollState) *ui.ScrollState {
+	if *dst == nil {
+		*dst = ui.NewScrollState()
+	}
+	return *dst
+}
+
+func resetScroll(dst **ui.ScrollState) {
+	ensureScroll(dst).ScrollTo(0, 0)
+}
+
+// ScrollState 返回审核面板的非空滚动状态（首次访问时惰性创建）。
+func (s *ReviewPanelState) ScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.Scroll)
+}
+
+// ResetScroll 将审核面板滚动位置安全复位至顶部（未初始化时先创建滚动状态）。
+func (s *ReviewPanelState) ResetScroll() {
+	if s == nil {
+		return
+	}
+	resetScroll(&s.Scroll)
 }
 
 // RevertWithFilesState 保存撤回消息或编辑重发时的文件预演结果与双按钮确认弹窗状态。

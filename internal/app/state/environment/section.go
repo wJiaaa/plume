@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -52,7 +52,7 @@ type SectionSnapshot struct {
 	HasContent bool
 	Running    bool
 	Attention  string
-	Render     func(c *ui.Context, p theme.Palette)
+	Render     func(p theme.Palette)
 }
 
 func placeRank(place Place) int {
@@ -172,6 +172,6 @@ func HasAnyVisibleContent(prefs Prefs, sections []SectionSnapshot) bool {
 
 // CardSurfaceColor 计算环境卡片的实底表面色（55% Float + 45% Shell），
 // 对齐 Electron 版 color-mix(in srgb, var(--plume-float) 55%, var(--plume-shell))。
-func CardSurfaceColor(p theme.Palette) ui.Color {
+func CardSurfaceColor(p theme.Palette) s.Color {
 	return p.Float.Mix(p.Shell, 0.45)
 }

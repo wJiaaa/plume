@@ -83,7 +83,7 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	h.settle()
 
 	// 2. 在已有会话输入框键入 /cl -> 弹出 /clear 菜单 -> 首次 Enter 仅补全，再按 Enter 执行回到新对话。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("/cl")
@@ -104,7 +104,7 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, proj.ID)
 
 	// 3. 输入 @al 扫描工作区文件并点击补全。
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("@al")
@@ -126,8 +126,9 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
+	h.notifyAll()
 	h.tester.Frame()
-	if err := h.tester.Click("消息"); err != nil {
+	if err := h.tester.Focus("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("$code")
@@ -206,6 +207,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Sessions = list
+	h.notifyAll()
 	h.settle()
 
 	// 2. 验证同组父子嵌套与折叠展开。
@@ -279,7 +281,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 
 func TestPerSessionPanelPersistence(t *testing.T) {
 	h := newHarness(t)
-	h.tester.SetSize(1280, 760)
+	h.tester.Resize(1280, 760)
 	h.settle()
 
 	workDir := t.TempDir()
@@ -302,7 +304,7 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	h.applyUntil("加载 A", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, sampleFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, sampleFile)
 	h.settle()
 	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0].Kind != state.PanelPreview {
 		t.Fatalf("会话 A 应打开文件预览标签：open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
@@ -403,7 +405,7 @@ func TestPopoutSessionAndPanelWindows(t *testing.T) {
 		t.Fatalf("同一会话再次打开应复用并 Focus 已有窗口：len=%d focused=%d", len(created), created[0].focused)
 	}
 	sw := h.app.Panels.SessionWindows[s1.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
+	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.Frame()
 	if !swTester.HasText("独立窗会话") || !swTester.HasText("独立窗口里的消息") {
 		t.Fatalf("独立会话窗口应渲染标题和消息，画面上是 %q", swTester.Texts())
@@ -426,14 +428,14 @@ func TestPopoutSessionAndPanelWindows(t *testing.T) {
 	workDir := t.TempDir()
 	f := filepath.Join(workDir, "note.md")
 	_ = os.WriteFile(f, []byte("# Hello Popout\n"), 0o600)
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, f)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, f)
 	tabID := h.app.ActivePanelTab().Id
-	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, nil, tabID)
+	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, tabID)
 	if len(h.app.Panels.PanelTabs) != 0 || h.app.Panels.PanelOpen || len(h.app.Panels.PanelWindows) != 1 {
 		t.Fatalf("弹出唯一面板标签后主面板应收起并创建面板独立窗：tabs=%d open=%v pws=%d", len(h.app.Panels.PanelTabs), h.app.Panels.PanelOpen, len(h.app.Panels.PanelWindows))
 	}
 	pw := h.app.Panels.PanelWindows[0]
-	pwTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildPanelWindowView(&h.app.App, &h.app.desktop.windows, c, pw) }, 720, 560)
+	pwTester := ui.NewTester(func() { deskwin.BuildPanelWindowView(&h.app.App, &h.app.desktop.windows, pw) }, 720, 560)
 	pwTester.Frame()
 	if !pwTester.HasText("note.md") {
 		t.Fatalf("独立面板窗应显示面板标题 note.md，画面上是 %q", pwTester.Texts())
@@ -514,14 +516,15 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 
 	// 2. 常规设置页滚动到底部切换「开机时启动」，联动刷新托盘菜单。
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.notifyAll()
 	h.settle()
-	h.tester.Scroll(500, 400, 0, 800)
+	h.tester.Scroll(ui.Point{X: 500, Y: 400}, 0, 800)
 	h.settle()
 	swInfo, ok := h.tester.AccessByRole(ui.RoleSwitch, "开机时启动")
 	if !ok {
 		t.Fatalf("常规页应显示开机时启动开关，当前节点：%v", h.tester.AccessAll())
 	}
-	h.tester.ClickAt(swInfo.Bounds.X+swInfo.Bounds.W/2, swInfo.Bounds.Y+swInfo.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: swInfo.Bounds.X + swInfo.Bounds.W/2, Y: swInfo.Bounds.Y + swInfo.Bounds.H/2})
 	h.settle()
 	if !loginOn || trayRefreshes == 0 {
 		t.Fatalf("切换开机自启应更新状态并刷新托盘：loginOn=%v refreshes=%d", loginOn, trayRefreshes)
@@ -560,6 +563,7 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	// 进入常规设置页：仅查询一次系统开机启动状态。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.notifyAll()
 	h.settle()
 	if readCalls != 1 {
 		t.Fatalf("首次进入常规设置页应仅查询 1 次 openAtLogin，实际 %d 次", readCalls)
@@ -567,7 +571,7 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 
 	// 连续上下滚动多帧：不得再次触发系统查询。
 	for _, dy := range []float32{80, 80, 80, 80, -100, -100} {
-		h.tester.Scroll(500, 400, 0, dy)
+		h.tester.Scroll(ui.Point{X: 500, Y: 400}, 0, dy)
 		h.settle()
 	}
 	if readCalls != 1 {
@@ -576,14 +580,14 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 
 	// 滚动到底部切换开关：直接更新缓存并让托盘命中新状态，不额外查询。
 	for range 3 {
-		h.tester.Scroll(500, 400, 0, 360)
+		h.tester.Scroll(ui.Point{X: 500, Y: 400}, 0, 360)
 		h.settle()
 	}
 	swInfo, ok := h.tester.AccessByRole(ui.RoleSwitch, "开机时启动")
 	if !ok {
 		t.Fatalf("常规页应显示开机时启动开关")
 	}
-	h.tester.ClickAt(swInfo.Bounds.X+swInfo.Bounds.W/2, swInfo.Bounds.Y+swInfo.Bounds.H/2)
+	h.tester.ClickAt(ui.Point{X: swInfo.Bounds.X + swInfo.Bounds.W/2, Y: swInfo.Bounds.Y + swInfo.Bounds.H/2})
 	h.settle()
 	if !loginOn || !trayReadValue || readCalls != 1 {
 		t.Fatalf("切换开关应更新状态且复用缓存：loginOn=%v trayReadValue=%v readCalls=%d", loginOn, trayReadValue, readCalls)
@@ -591,9 +595,11 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 
 	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。
 	h.app.Settings.SettingsSection = state.SecAppearance
+	h.notifyAll()
 	h.settle()
 	loginOn = false
 	h.app.Settings.SettingsSection = state.SecGeneral
+	h.notifyAll()
 	h.settle()
 	if readCalls != 2 {
 		t.Fatalf("重新进入常规设置页应刷新 1 次 openAtLogin，实际共调用 %d 次", readCalls)
@@ -764,6 +770,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecArchived
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("未归属项目") {
 		t.Fatalf("已归档页应默认按项目折叠分组展示，画面上是 %q", h.tester.Texts())
@@ -775,15 +782,17 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	if !h.tester.HasText("归档会话 00") {
 		t.Fatalf("已归档虚拟列表展开后应渲染首屏条目，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.Scroll(600, 420, 0, 240)
+	h.tester.Scroll(ui.Point{X: 600, Y: 420}, 0, 240)
 	h.settle()
 	h.app.Settings.ArchivedQuery = "归档会话 79"
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中第 79 条，画面上是 %q", h.tester.Texts())
 	}
 	h.app.Settings.SettingsOpen = false
 	h.app.Settings.ArchivedQuery = ""
+	h.notifyAll()
 
 	// 2. 项目文件树虚拟化：展开目录与滚动正常。
 	projDir := t.TempDir()
@@ -791,7 +800,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(projDir, fmt.Sprintf("file_%02d.go", i)), []byte("package demo\n"), 0o644)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
-	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files, nil)
+	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
 	h.applyUntil("等待文件树根目录加载", func() bool {
 		tab := h.app.FindPanelTabByKind(state.PanelFiles)
 		return tab != nil && tab.Files != nil && len(tab.Files.Roots) > 0 && len(tab.Files.Roots[0].Children) == 40
@@ -822,6 +831,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	gitTab := &state.PanelTab{Id: h.app.Panels.NextPanelTabID, Kind: state.PanelGit, Git: gitSt}
 	h.app.Panels.PanelTabs = append(h.app.Panels.PanelTabs, gitTab)
 	h.app.Panels.ActivePanelTabID = gitTab.Id
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("mod_00.go") {
 		t.Fatalf("虚拟化 Git 列表应渲染改动项，画面上是 %q", h.tester.Texts())
@@ -840,8 +850,8 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 	h.app.Views["pop-1"] = view
 	sw := &state.SessionPopoutWindow{SessionID: "pop-1"}
-	popTester := ui.NewTester(func(c *ui.Context) {
-		deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw)
+	popTester := ui.NewTester(func() {
+		deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw)
 	}, 760, 560)
 	for range 4 {
 		popTester.Frame()

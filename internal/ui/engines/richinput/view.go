@@ -1,10 +1,12 @@
-// view.go 提供富文本对话输入框组件入口 View、主题工厂 ComposerTheme 与键盘/高度/链接装配。
+// view.go 提供富文本对话输入框组件入口 View 与 MyGo 1.0 Retained 高度/双向同步/链接装配。
 // 本文件仅依赖 mygo/ui、mygo/ui/richtext 与 theme.Palette，零业务层耦合。
 package richinput
 
 import (
+	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -18,7 +20,7 @@ const (
 	defaultMaxLines           = 8
 )
 
-// Options 配置富文本输入框的视觉参数、高度约束、词元高亮与键盘事件回调。
+// Options 配置富文本输入框的视觉参数、高度约束、响应式词元/芯片/幽灵建议与交互回调。
 type Options struct {
 	Key               string
 	Label             string
@@ -30,99 +32,36 @@ type Options struct {
 	MinLines          int
 	MaxLines          int
 	MaxHeight         float32
+	MaxHeightFunc     func() float32 // 可选动态最大高度上限（优先于 MaxHeight）
 	PadTop            float32
 	PadRight          float32
 	PadBottom         float32
 	PadLeft           float32
 	AutoFocus         bool
-	Handle            *ui.Handle
+	Ref               *ui.Element // 持有挂载后的底层 richtext 编辑器元素
 	TokenMatcher      TokenMatcher
-	TokensVersion     int
-	Chips             []InlineChip
-	ChipsVersion      int
+	TokensVersion     func() int          // 可选响应式词元版本号
+	Chips             func() []InlineChip // 可选响应式内联芯片清单
+	ChipsVersion      func() int          // 可选响应式芯片版本号
 	OnChipClick       func(id string, rect ui.Rect)
 	OnChipContextMenu func(id string, m *ui.Menu)
 	OnKey             func(key ui.Key, mods ui.Modifiers) bool
 	OnPasteImage      func() bool
 	OnSubmit          func(later bool)
 	Menu              func(m *ui.Menu)
-	GhostSuggestion   string
+	GhostSuggestion   func() string // 可选响应式幽灵建议文案
 	GhostHint         string
 	OnAcceptGhost     func(suggestion string)
 }
 
-type pointerModState struct {
-	down      ui.Modifiers
-	up        ui.Modifiers
-	composing bool
-}
-
-// ComposerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
-// 明暗代码块底色通过连续 p.DarkMix + theme.Lerp 插值，严禁布尔硬切。
-func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
-	if fontSize <= 0 {
-		fontSize = defaultFontSize
-	}
-	if codeFont == "" {
-		codeFont = "monospace"
-	}
-	codeSize := float32(0.90)
-	if codeFontSize > 0 {
-		codeSize = codeFontSize / fontSize
-	}
-	h1 := richtext.HeadingStyle{
-		Size:       (fontSize + 4) / fontSize,
-		Weight:     600,
-		Color:      p.Ink,
-		Top:        0.06,
-		Bottom:     0.04,
-		LineHeight: 1.3,
-	}
-	h2 := richtext.HeadingStyle{
-		Size:       (fontSize + 2) / fontSize,
-		Weight:     600,
-		Color:      p.Ink,
-		Top:        0.06,
-		Bottom:     0.04,
-		LineHeight: 1.3,
-	}
-	h3 := richtext.HeadingStyle{
-		Size:       1.0,
-		Weight:     600,
-		Color:      p.Ink,
-		Top:        0.04,
-		Bottom:     0.03,
-		LineHeight: 1.3,
-	}
-	return &richtext.Theme{
-		Text:                p.Ink,
-		Muted:               p.InkFaint,
-		Link:                p.Accent,
-		Caret:               p.Ink,
-		Selection:           p.Accent.Alpha(0.22),
-		CodeFont:            codeFont,
-		CodeSize:            codeSize,
-		Code:                p.Ink,
-		CodeBackground:      p.CardHover,
-		CodeBlockBackground: p.Ink.Alpha(theme.Lerp(0.04, 0.05, p.DarkMix)),
-		CodeBlockRadius:     0.43,
-		CodeBlockPadding:    [2]float32{0.57, 0.28},
-		Headings:            [6]richtext.HeadingStyle{h1, h2, h3, h3, h3, h3},
-		Indent:              1.3,
-		Marker:              p.InkFaint,
-		Checkbox:            p.Accent,
-		Checkmark:           p.OnAccent,
-		QuoteBar:            p.Line,
-		QuoteText:           p.InkMuted,
-		QuoteBarWidth:       2,
-		ParagraphSpacing:    0,
-	}
-}
-
-// View 渲染自适应高度的富文本对话输入框并返回底层 richtext.EditorBase 元素（供查询 Focused/Changed）。
-func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options) ui.Element {
+// View 渲染自适应高度的富文本对话输入框并返回底层 richtext 编辑器元素。
+func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opts Options) ui.Element {
+	c := ui.Current()
 	if st == nil {
 		st = &State{}
+	}
+	if pal == nil {
+		pal = ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 	}
 	fontSize := opts.FontSize
 	if fontSize <= 0 {
@@ -132,35 +71,54 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 	if lineHeight <= 0 {
 		lineHeight = defaultLineHeight
 	}
-	minLines := opts.MinLines
-	if minLines <= 0 {
+	minLines := max(1, opts.MinLines)
+	if opts.MinLines <= 0 {
 		minLines = defaultMinLines
 	}
 	maxLines := opts.MaxLines
 	if maxLines <= 0 {
 		maxLines = defaultMaxLines
 	}
-	if maxLines < minLines {
-		maxLines = minLines
-	}
+	maxLines = max(maxLines, minLines)
 	lineH := fontSize * lineHeight
 	minH := float32(minLines) * lineH
-	maxH := float32(maxLines) * lineH
-	if opts.MaxHeight > 0 {
-		maxH = max(minH, min(maxH, opts.MaxHeight))
-	}
+	lineMaxH := float32(maxLines) * lineH
+	initMaxH := ui.Untrack(func() float32 { return opts.maxHeight(minH, lineMaxH) })
 
 	doc := st.EnsureDoc()
-	availW := st.lastAvailW
-	if wb := st.wrapHandle.Bounds(c); wb.W > 0 {
-		availW = max(1, wb.W-opts.PadLeft-opts.PadRight)
-	}
-	st.rememberChipMetrics(availW, fontSize, lineHeight)
-	if !st.initialized {
-		st.SyncExternalWithChips(value, opts.Chips, availW, fontSize, lineHeight)
-	}
-	if len(opts.Chips) > 0 {
-		st.SyncChipsInDoc(opts.Chips, false, availW, fontSize, lineHeight, value)
+	st.ensureSignals()
+	initPal := pal.Peek()
+	st.renderPalette = initPal
+
+	initAvailW := st.lastAvailW
+	st.rememberChipMetrics(initAvailW, fontSize, lineHeight)
+	initChips := ui.Untrack(opts.chips)
+	var pendingInitSync bool
+	ui.Untrack(func() struct{} {
+		if !st.initialized {
+			var initVal string
+			if value != nil {
+				initVal = value.Peek()
+			}
+			st.SyncExternalWithChips(&initVal, initChips, initAvailW, fontSize, lineHeight)
+		}
+		if len(initChips) > 0 {
+			var syncVal string
+			if value != nil {
+				syncVal = value.Peek()
+			}
+			if st.SyncChipsInDoc(initChips, false, initAvailW, fontSize, lineHeight, &syncVal) && value != nil && value.Peek() != syncVal {
+				pendingInitSync = true
+			}
+		}
+		return struct{}{}
+	})
+	if pendingInitSync && value != nil {
+		c.Post(func() {
+			if value.Peek() != st.LastSyncedMD {
+				value.Set(st.LastSyncedMD)
+			}
+		})
 	}
 
 	padX := min(opts.PadLeft, opts.PadRight)
@@ -169,20 +127,16 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 	const editorMinPadY float32 = 1.0 / 256.0
 	useEditorPadX := padX > 0
 
-	h := minH
-	if ch, ok := doc.ContentHeight(); ok {
-		if useEditorPadX {
-			ch -= 2 * editorMinPadY
-		}
-		h = max(minH, min(ch, maxH))
-		st.LastHeight = h
-	} else if st.LastHeight >= minH && st.LastHeight <= maxH {
-		h = st.LastHeight
+	initH := minH
+	if st.LastHeight >= minH && st.LastHeight <= initMaxH {
+		initH = st.LastHeight
 	} else {
-		st.LastHeight = h
+		st.LastHeight = initH
 	}
-	// 订阅可见段落盒变化，使 richtext 在首帧绘制或内容增高后自动触发重排收敛。
-	_ = doc.VisibleParagraphs()
+	heightSig := ui.NewSignal(initH)
+	composingSig := ui.NewSignal(false)
+	hoverChipRev := ui.NewSignal(0)
+	themeRev := ui.NewSignal(0)
 
 	key := opts.Key
 	if key == "" {
@@ -192,47 +146,78 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 	if resolvedCodeFont == "" {
 		resolvedCodeFont = "monospace"
 	}
-	svc := c.Services()
 
-	wrap := ui.Box(c.Key(key + "-wrap")).FillWidth().Bind(&st.wrapHandle)
+	var wrap, ed ui.Element
+	var modsDown, modsUp ui.Modifiers
+	curMaxH := initMaxH
+	heightPostPending := false
+
+	currentAvailW := func() float32 {
+		if wrap.Valid() {
+			if wb := wrap.Bounds(); wb.W > 0 {
+				w := max(float32(1), wb.W-opts.PadLeft-opts.PadRight)
+				st.rememberChipMetrics(w, fontSize, lineHeight)
+				return w
+			}
+		}
+		return st.lastAvailW
+	}
+
+	syncDocToValue := func() {
+		ver := ui.Untrack(doc.Version)
+		if ver == st.LastDocVersion {
+			if value != nil && st.initialized && value.Peek() != st.LastSyncedMD {
+				value.Set(st.LastSyncedMD)
+			}
+			return
+		}
+		st.pruneDrawnChips()
+		md := SerializeMarkdown(ui.Untrack(doc.Text))
+		st.LastSyncedMD = md
+		st.LastDocVersion = ver
+		st.initialized = true
+		if value != nil && value.Peek() != md {
+			value.Set(md)
+		}
+	}
+
+	syncHeightNow := func() {
+		ch, ok := doc.ContentHeight()
+		if !ok {
+			return
+		}
+		if useEditorPadX {
+			ch -= 2 * editorMinPadY
+		}
+		next := max(minH, min(ch, curMaxH))
+		st.LastHeight = next
+		if math.Abs(float64(next-heightSig.Peek())) > 0.5 {
+			heightSig.Set(next)
+		}
+	}
+
+	wrapPad := s.Padding(opts.PadTop, opts.PadRight, opts.PadBottom, opts.PadLeft)
 	if useEditorPadX {
-		wrap.Padding(opts.PadTop, opts.PadRight-padX, opts.PadBottom, opts.PadLeft-padX)
-	} else {
-		wrap.Padding(opts.PadTop, opts.PadRight, opts.PadBottom, opts.PadLeft)
+		wrapPad = s.Padding(opts.PadTop, opts.PadRight-padX, opts.PadBottom, opts.PadLeft-padX)
 	}
-	st.renderPalette = p
-	st.drawnChips = st.drawnChips[:0]
-	if !wrap.Hovered() && st.hoveredChipID != "" {
-		st.hoveredChipID = ""
-	}
-	modState := ui.Local(wrap, "richinput-mods", func() pointerModState { return pointerModState{} })
-	wrapBounds := st.wrapHandle.Bounds(c)
-	wrap.ObserveInput(func(ev ui.InputEvent) {
-		wx, wy := wrapBounds.X+ev.X, wrapBounds.Y+ev.Y
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			modState.down = ev.Mods
-			modState.up = ev.Mods
-			if ev.Button == 1 {
-				if id, _, ok := st.hitChipAtWindowPoint(wx, wy); ok {
-					st.contextChipID = id
-				} else {
-					st.contextChipID = ""
-				}
-			}
-		case ui.InputPointerMove:
-			nextHover := ""
-			if id, _, ok := st.hitChipAtWindowPoint(wx, wy); ok {
-				nextHover = id
-			}
-			if nextHover != st.hoveredChipID {
-				st.hoveredChipID = nextHover
-				svc.Invalidate()
-			}
-		case ui.InputPointerUp:
-			modState.up = ev.Mods
-		case ui.InputCompose, ui.InputText:
-			updateIMEComposingFromEvent(modState, ev, svc)
+	wrap = ui.Box().Key(key+"-wrap").Ref(&wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad)
+	wireWrapInteractions(st, wrap, &ed, composingSig, hoverChipRev, &modsDown, &modsUp)
+	wrap.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+		ch, ok := doc.ContentHeight()
+		if !ok {
+			return
+		}
+		if useEditorPadX {
+			ch -= 2 * editorMinPadY
+		}
+		next := max(minH, min(ch, curMaxH))
+		st.LastHeight = next
+		if !heightPostPending && math.Abs(float64(next-heightSig.Peek())) > 0.5 {
+			heightPostPending = true
+			c.Post(func() {
+				heightPostPending = false
+				heightSig.Set(next)
+			})
 		}
 	})
 
@@ -248,49 +233,33 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		menuFn(m)
 	}
 
-	rtTheme := ComposerTheme(p, fontSize, resolvedCodeFont, opts.CodeFontSize)
+	rtTheme := ComposerTheme(initPal, fontSize, resolvedCodeFont, opts.CodeFontSize)
 	if useEditorPadX {
 		rtTheme.Padding = [2]float32{padX, editorMinPadY}
 	}
-
-	var ed ui.Element
-	var composing bool
-	showGhost := canShowGhostSuggestion(doc, value, opts, modState.composing)
 	effectivePlaceholder := opts.Placeholder
-	if showGhost {
+	if opts.GhostSuggestion != nil {
 		effectivePlaceholder = ""
 	}
+
 	editorOpts := richtext.EditorOptions{
 		Label:       opts.Label,
 		Placeholder: effectivePlaceholder,
-		Font:        ui.Font{Size: fontSize, LineHeight: lineHeight},
+		FontSize:    fontSize,
+		LineHeight:  lineHeight,
 		Theme:       rtTheme,
 		Menu:        resolvedMenu,
+		OnChange: func() {
+			_ = TryConvertInlineLink(doc)
+			syncDocToValue()
+			syncHeightNow()
+		},
 		OnKey: func(k ui.Key, mods ui.Modifiers) bool {
-			if opts.OnKey != nil && opts.OnKey(k, mods) {
-				return true
-			}
-			if k == ui.KeyTab && mods == 0 && !composing && !modState.composing && canShowGhostSuggestion(doc, value, opts, false) {
-				return acceptGhostSuggestion(st, value, opts, availW, fontSize, lineHeight)
-			}
-			if (k == ui.KeyC || k == ui.KeyX) && mods == ui.Cmd && handleChipCopyOrCut(doc, svc, k == ui.KeyX) {
-				return true
-			}
-			if k == ui.KeyV && mods == ui.Cmd && opts.OnPasteImage != nil && opts.OnPasteImage() {
-				return true
-			}
-			if k == ui.KeyEnter && (mods == 0 || mods == ui.Cmd) && opts.OnSubmit != nil {
-				st.SyncExternalWithChips(value, opts.Chips, availW, fontSize, lineHeight)
-				opts.OnSubmit(mods == ui.Cmd)
-				return true
-			}
-			if k == ui.KeyEnter && mods == ui.Shift {
-				return handleShiftEnter(doc)
-			}
-			return false
+			return handleEditorKey(c, st, doc, value, composingSig, opts, currentAvailW, fontSize, lineHeight, syncDocToValue, k, mods)
 		},
 		OnCommand: func(name string) bool {
-			if (name == "copy" || name == "cut") && handleChipCopyOrCut(doc, svc, name == "cut") {
+			if (name == "copy" || name == "cut") && handleChipCopyOrCut(doc, c, name == "cut") {
+				syncDocToValue()
 				return true
 			}
 			return name == "paste" && opts.OnPasteImage != nil && opts.OnPasteImage()
@@ -302,95 +271,114 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 				}
 				return
 			}
-			if (modState.down|modState.up)&ui.Cmd == 0 {
+			if (modsDown|modsUp)&ui.Cmd == 0 {
 				return
 			}
 			if isAllowedLinkURL(url) {
-				svc.OpenURL(url)
+				c.OpenURL(url)
 			}
 		},
-		Spans: func(paraIndex int, style richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
-			if len(spans) == 0 {
-				syncIMEComposingFromEmptyDoc(modState, paraIndex, doc, "", svc)
-				return spans
-			}
-			spans = normalizeChipObjectSpans(spans)
-			if style.CodeBlock {
-				return spans
-			}
-			// 删除线正文按旧版 composer.css（.plume-md-del）降为次级墨色，弱化已划掉文字的视觉权重。
-			for i := range spans {
-				if spans[i].Strikethrough && spans[i].Color.A == 0 {
-					spans[i].Color = p.InkMuted
-				}
-			}
-			var sb strings.Builder
-			for _, s := range spans {
-				sb.WriteString(s.Text)
-			}
-			text := sb.String()
-			syncIMEComposingFromEmptyDoc(modState, paraIndex, doc, text, svc)
-			if text == "" {
-				return spans
-			}
-			var tokens []TokenSpan
-			if opts.TokenMatcher != nil {
-				tokens = append(tokens, opts.TokenMatcher(paraIndex, style, text)...)
-			}
-			tokens = append(tokens, FindMentionByteRanges(text)...)
-			tokens = append(tokens, FindURLByteRanges(text)...)
-			tokens = append(tokens, FindMarkdownSyntaxByteRanges(text)...)
-			if len(tokens) == 0 {
-				return spans
-			}
-			return ApplyTokenSpans(spans, tokens, resolvedCodeFont, p)
+		Spans: func(paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+			return styleEditorSpans(c, doc, composingSig, initPal, pal.Peek(), resolvedCodeFont, opts.TokenMatcher, paraIndex, pStyle, spans)
 		},
-		SpansVersion: opts.TokensVersion ^ (opts.ChipsVersion << 11) ^ (st.chipsLayoutGen << 3),
+		SpansVersion: func() int {
+			return opts.tokensVersion() ^ (opts.chipsVersion() << 11) ^ (st.chipsVersion() << 3) ^ (hoverChipRev.Get() << 7) ^ (themeRev.Get() << 15)
+		},
 	}
 
-	focusHandle := opts.Handle
-	if focusHandle == nil {
-		focusHandle = &st.editorHandle
-	}
 	wrap.Children(func() {
-		// MyGo v0.10.0 的 e.Clip() 仅裁剪子节点而不裁剪 e.Draw(v.paint)，外包紧贴视口的裁剪盒防文本溢出。
-		ui.Box(c.Key(key + "-clip")).FillWidth().Clip().Children(func() {
+		ui.Box().Key(key+"-clip").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			if useEditorPadX {
-				ed = richtext.Editor(c.Key(key), doc, editorOpts).
-					Radius(0).Background(ui.Color{}).Border(0, ui.Color{}).MinHeight(0).
-					FillWidth().Height(h + 2*editorMinPadY)
+				ed = richtext.Editor(doc, editorOpts).Key(key).Style(
+					s.Radius(0), s.Background(s.Transparent), s.BorderWidth(0), s.MinHeight(0),
+					s.Width(s.Fill),
+					s.Height(func() s.Length { return s.Px(heightSig.Get() + 2*editorMinPadY) }),
+				)
 			} else {
-				ed = richtext.EditorBase(c.Key(key), doc, editorOpts).FocusRing(false).FillWidth().Height(h)
+				ed = richtext.EditorBase(doc, editorOpts).Key(key).FocusRing(false).Style(
+					s.Width(s.Fill),
+					s.Height(func() s.Length { return s.Px(heightSig.Get()) }),
+				)
 			}
 			if opts.AutoFocus {
 				ed.AutoFocus()
 			}
-			ed.Bind(focusHandle)
-		})
-		if !ed.Focused() && modState.composing {
-			modState.composing = false
-		}
-		composing = ed.Composing() || modState.composing
-		if canShowGhostSuggestion(doc, value, opts, composing) {
-			buildGhostSuggestionOverlay(c, key, p, opts, fontSize, lineHeight)
-		} else if !composing && ed.Focused() {
-			if hint := ActiveMarkdownSyntaxHint(doc); hint != "" {
-				buildActiveSyntaxBadge(c, key, hint, p, opts.PadRight, opts.PadBottom)
+			ed.Ref(&st.editorEl)
+			if opts.Ref != nil {
+				ed.Ref(opts.Ref)
 			}
+			// 严禁覆写 ed.OnFocus：MyGo 1.0 Element.OnFocus 为单槽覆盖，会冲掉 richtext.Editor 内置的焦点与光标闪烁回调。
+			ui.Watch(ed.Focused, func(in, _ bool) {
+				if !in && composingSig.Peek() {
+					composingSig.Set(false)
+				}
+			})
+		})
+
+		ui.Show(func() bool {
+			return canShowGhostOrPlaceholder(doc, value, opts, composingSig.Get())
+		}, func() {
+			buildGhostSuggestionOverlay(key, pal, opts, fontSize, lineHeight)
+		})
+
+		ui.Show(func() bool {
+			return !composingSig.Get() && !canShowGhostSuggestion(doc, value, opts, false) &&
+				ed.Focused() && ActiveMarkdownSyntaxHint(doc) != ""
+		}, func() {
+			buildActiveSyntaxBadge(key, func() string { return ActiveMarkdownSyntaxHint(doc) }, pal, opts.PadRight, opts.PadBottom)
+		})
+	})
+
+	// 响应式监听主题、外部字符串、文档版本、芯片清单与容器尺寸变化。
+	ui.Watch(pal.Get, func(next, _ theme.Palette) {
+		st.renderPalette = next
+		themeRev.Set(themeRev.Peek() + 1)
+	})
+	if value != nil {
+		ui.Watch(value.Get, func(next, _ string) {
+			if next != st.LastSyncedMD {
+				st.SetMarkdownWithChips(next, nil, ui.Untrack(opts.chips), currentAvailW(), fontSize, lineHeight)
+				syncHeightNow()
+			}
+		})
+	}
+	ui.Watch(func() uint64 { return doc.Version() }, func(_, _ uint64) {
+		syncDocToValue()
+		syncHeightNow()
+	})
+	ui.Watch(st.chipsVersion, func(_, _ int) {
+		if value != nil && st.initialized && value.Peek() != st.LastSyncedMD {
+			value.Set(st.LastSyncedMD)
 		}
 	})
-	if wrap.Pressed() && !ed.Focused() {
-		focusHandle.Focus(c)
+	if opts.MaxHeightFunc != nil {
+		ui.Watch(func() float32 { return opts.maxHeight(minH, lineMaxH) }, func(next, _ float32) {
+			curMaxH = next
+			syncHeightNow()
+		})
 	}
-
-	wasInSync := doc.Version() == st.LastDocVersion
-	if ed.Changed() || !wasInSync {
-		if TryConvertInlineLink(doc) {
-			if wasInSync {
-				st.SyncExternal(value)
+	if opts.Chips != nil || opts.ChipsVersion != nil {
+		wrapSize := wrap.Size()
+		ui.Watch(func() int {
+			_ = wrapSize.Get()
+			chips := opts.chips()
+			return opts.chipsVersion() ^ len(chips)
+		}, func(_, _ int) {
+			chips := ui.Untrack(opts.chips)
+			if len(chips) > 0 {
+				var out string
+				if value != nil {
+					out = value.Peek()
+				}
+				if st.SyncChipsInDoc(chips, false, currentAvailW(), fontSize, lineHeight, &out) && value != nil && value.Peek() != out {
+					value.Set(out)
+				}
 			}
-			c.Invalidate()
-		}
+		})
 	}
+	ui.OnCleanup(func() {
+		st.wrapEl = ui.Element{}
+		st.editorEl = ui.Element{}
+	})
 	return ed
 }
