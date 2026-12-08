@@ -111,7 +111,7 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 	}
 	// 在释放 L1 锁 h.mu 之后再清零并派发 Steward 回调，彻底杜绝回调重入 Host 方法引发自锁或 ABBA 死锁。
 	if h.steward != nil {
-		h.steward.clear()
+		h.steward.Clear()
 	}
 
 	go h.runCloseOnce(doneCh, insts, startCancels)

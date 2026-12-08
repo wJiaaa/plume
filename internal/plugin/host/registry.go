@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/host/steward"
 	"plume/internal/plugin/host/trust"
 	"plume/internal/plugin/host/uibatch"
 )
@@ -196,7 +196,7 @@ type Host struct {
 	launcher   SandboxLauncher
 	clock      Clock
 	uiBatch    *UIBatch
-	steward    *stewardController
+	steward    *steward.Controller
 	localTrust *trust.LocalTrustStore
 	capGate    *capgate.Gate
 	lifeCtx    context.Context
@@ -335,7 +335,7 @@ func New(cfg Config) *Host {
 		launcher:           cfg.Launcher,
 		clock:              cfg.Clock,
 		uiBatch:            cfg.UIBatch,
-		steward:            newStewardController(),
+		steward:            steward.New(),
 		localTrust:         cfg.LocalTrust,
 		lifeCtx:            lifeCtx,
 		lifeCancel:         lifeCancel,
