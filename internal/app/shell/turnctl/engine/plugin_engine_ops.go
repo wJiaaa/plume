@@ -120,14 +120,70 @@ func (e *PluginTurnEngine) CompactSession(ctx context.Context, req CompactReques
 	}
 	nowMs := time.Now().UnixMilli()
 	run := session.CompactionRun{
-		ID: fmt.Sprintf("cmp-engine-%d", time.Now().UnixNano()), At: nowMs, AfterSeq: -1,
-		Manual: true, Note: trimmedNote, Status: "done", Via: "engine",
+		ID: cmp.Or(strings.TrimSpace(req.RunID), fmt.Sprintf("cmp-engine-%d", time.Now().UnixNano())), At: nowMs, AfterSeq: req.AfterSeq,
+		Manual: req.Manual, Note: trimmedNote, Status: "done", Via: "engine",
 	}
-	return CompactResult{
-		Compacted: true,
-		Run:       run,
-		Estimate:  &session.ContextEstimate{Messages: usedTokens, WindowTokens: windowTokens, At: nowMs, Compacted: true},
-	}, nil
+	est := &session.ContextEstimate{Messages: usedTokens, WindowTokens: windowTokens, At: nowMs, Compacted: true}
+	if e.cfg.Store != nil {
+		if saveErr := e.cfg.Store.UpdateContext(context.WithoutCancel(ctx), sid, func(cur *session.ContextRecord) {
+			cur.Runs = append(cur.Runs, run)
+			if est.WindowTokens == 0 && cur.Estimate != nil && cur.Estimate.WindowTokens > 0 {
+				est.WindowTokens = cur.Estimate.WindowTokens
+			}
+			cp := *est
+			cur.Estimate = &cp
+		}); saveErr != nil {
+			return CompactResult{}, saveErr
+		}
+	}
+	return CompactResult{Compacted: true, Run: run, Estimate: est}, nil
+}
+
+// GenerateTitle 通过外部引擎 action="title"（ReadOnly=true）生成并清洗会话标题。
+func (e *PluginTurnEngine) GenerateTitle(ctx context.Context, sessionID, firstText string) (string, error) {
+	if e == nil || e.cfg.Runner == nil {
+		return "", errors.New("plugin engine runner unavailable")
+	}
+	sid, trimmed := strings.TrimSpace(sessionID), strings.TrimSpace(firstText)
+	if sid == "" || trimmed == "" {
+		return "", nil
+	}
+	if runes := []rune(trimmed); len(runes) > MaxTitleInputRunes {
+		trimmed = string(runes[:MaxTitleInputRunes])
+	}
+	pluginID, engineID, ok := e.resolveTarget()
+	if !ok {
+		return "", fmt.Errorf("plugin engine provider %q not found", cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	turnID := NextTurnID("eng-title", sid)
+	sem := make(chan struct{}, 1)
+	var eventTitle string
+	var textBuf strings.Builder
+	stopCancelWatch := WatchCancel(ctx, e.cfg.Runner, pluginID, turnID, sid)
+	res, runErr := e.cfg.Runner.RunEngineTurn(ctx, pluginID, pluginapi.EngineTurnRequest{
+		TurnID: turnID, SessionID: sid, EngineID: engineID,
+		ModelID: e.cfg.Model.ModelID, Text: trimmed, ReadOnly: true, Action: "title",
+	}, func(ev pluginapi.EngineTurnEvent) {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		if ev.Kind == "session_title" {
+			eventTitle = cmp.Or(strings.TrimSpace(ev.Text), eventTitle)
+		} else if ev.Kind == "text" && ev.Text != "" {
+			textBuf.WriteString(ev.Text)
+		}
+	})
+	stopCancelWatch()
+	if runErr != nil {
+		return "", runErr
+	}
+	if ctx.Err() != nil || res.StopReason == "aborted" {
+		return "", ctx.Err()
+	}
+	if res.StopReason == "error" {
+		return "", errors.New(cmp.Or(strings.TrimSpace(res.ErrorMessage), "plugin engine auto-title failed"))
+	}
+	return CleanSessionTitle(cmp.Or(eventTitle, textBuf.String(), res.Text)), nil
 }
 
 // RunOneshotText 通过外部引擎 action="oneshot"（ReadOnly=true）执行隔离单轮文本生成并返回真实 Token 用量。

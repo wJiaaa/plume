@@ -340,7 +340,7 @@ func TestEngineWiringProcStdioRoutingAndInstanceCloseCleanup(t *testing.T) {
 
 	// 1. 验证外部引擎注册至一等公民 AgentRegistry 且不再向 providers.Registry 注入假供应商。
 	provID := extproviders.AgentID(pluginID, "coder")
-	if gotPID, gotEID, ok := rt.ResolveEngineProvider(provID, ""); !ok || gotPID != pluginID || gotEID != "coder" {
+	if gotPID, gotEID, ok := rt.ResolveEngineProvider(provID); !ok || gotPID != pluginID || gotEID != "coder" {
 		t.Fatalf("ResolveEngineProvider(%q) = (%q, %q, %v)", provID, gotPID, gotEID, ok)
 	}
 	if len(reg.Providers()) != 0 {

@@ -33,7 +33,7 @@ type stubSubagentEngineRunner struct {
 	onStream func(onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
 }
 
-func (r *stubSubagentEngineRunner) ResolveEngine(_, _ string) (string, string, bool) {
+func (r *stubSubagentEngineRunner) ResolveEngine(string) (string, string, bool) {
 	return "com.plumeai.codex", "codex", true
 }
 func (r *stubSubagentEngineRunner) BindTurnToolContext(string, *agent.ToolContext) {}

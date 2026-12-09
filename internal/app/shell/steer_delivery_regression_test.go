@@ -9,6 +9,7 @@ import (
 	"time"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -344,12 +345,22 @@ func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 	view := h.app.Views[s.ID]
 	view.Messages[len(view.Messages)-1].FinishedAt = now.Add(-30 * time.Second)
 
-	// 1. 正常空闲达到 ≥75% 有效输入阈值：经 DeliveryBus.OnIdle + AcquireIdleJob 触发 L1 热缓存压缩。
+	// 1. 正常空闲达到 ≥75% 有效输入阈值：经 DeliveryBus.OnIdle + AcquireIdleJob 与统一 TurnEngine 触发 L1 热缓存压缩。
+	compactFor := func(mdl agent.Model) turnhost.CompactFn {
+		eng := turnengine.NewDefaultHarnessEngine(h.app.RT.Agent, mdl, "stub", "stub", nil)
+		return func(ctx context.Context, req turnhost.CompactExecRequest) (bool, session.CompactionRun, *session.ContextEstimate, error) {
+			res, err := eng.CompactSession(ctx, turnengine.CompactRequest{
+				SessionID: req.SessionID, WindowTokens: req.WindowTokens, Manual: req.Manual, IdleOnly: req.IdleOnly,
+				Note: req.Note, LastReqAt: req.LastReqAt, AfterSeq: req.AfterSeq, RunID: req.RunID,
+			})
+			return res.Compacted, res.Run, res.Estimate, err
+		}
+	}
 	scheduled := turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
 		App:          &h.app.App,
 		View:         view,
 		Agent:        h.app.RT.Agent,
-		Model:        compactStubModel{},
+		RunCompact:   compactFor(compactStubModel{}),
 		WindowTokens: 32_000,
 		UsedTokens:   26_000,
 		Update:       h.app.RT.DispatchFn(),
@@ -396,7 +407,7 @@ func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 		App:          &h.app.App,
 		View:         v2,
 		Agent:        h.app.RT.Agent,
-		Model:        idleModel,
+		RunCompact:   compactFor(idleModel),
 		WindowTokens: 32_000,
 		UsedTokens:   26_000,
 		Update:       h.app.RT.DispatchFn(),

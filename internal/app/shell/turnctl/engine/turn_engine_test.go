@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -94,10 +95,10 @@ func newTestRunner() *testRunner {
 	}
 }
 
-func (r *testRunner) ResolveEngine(providerID, _ string) (string, string, bool) {
+func (r *testRunner) ResolveEngine(agentID string) (string, string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if pair, ok := r.resolveMap[providerID]; ok {
+	if pair, ok := r.resolveMap[agentID]; ok {
 		return pair[0], pair[1], true
 	}
 	return "", "", false
@@ -584,5 +585,78 @@ func TestExternalUserPresetFilteringAndDynamicMCPToolsPrompt(t *testing.T) {
 	}
 	if len(runner.mcpBindCalls) != 1 || !runner.mcpBindCalls[0].planMode || !runner.mcpBindCalls[0].readOnly || runner.mcpBindCalls[0].pluginID != "plug.a" || runner.mcpBindCalls[0].instanceGen != 3 {
 		t.Fatalf("expected persisted PlanMode + pluginID + instanceGen passed to BindTurnMCPBridge: %+v", runner.mcpBindCalls)
+	}
+}
+
+type stubTitleGenModel struct{ reply llm.Message }
+
+func (m stubTitleGenModel) Stream(_ context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+	return m.reply, nil
+}
+
+func TestTurnEngineUnifiedGenerateTitleAndCompactPersistence(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	sum, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateContext(ctx, sum.ID, func(rec *session.ContextRecord) {
+		rec.Estimate = &session.ContextEstimate{Messages: 40000, WindowTokens: 200000, At: time.Now().UnixMilli()}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. DefaultHarnessEngine.GenerateTitle 复用统一 workflow 标题清洗。
+	k := agent.NewKernel(st, nil)
+	defEng := NewDefaultHarnessEngine(k, stubTitleGenModel{reply: llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "标题：「统一压缩与标题管线」"}},
+		StopReason: llm.StopDone,
+	}}, "openai", "gpt-5", nil)
+	gotDefTitle, err := defEng.GenerateTitle(ctx, sum.ID, "请帮我把压缩和自动标题都统一收口到 TurnEngine 抽象里")
+	if err != nil || gotDefTitle != "统一压缩与标题管线" {
+		t.Fatalf("DefaultHarnessEngine.GenerateTitle = (%q, %v)", gotDefTitle, err)
+	}
+
+	// 2. PluginTurnEngine.GenerateTitle 走 action="title" (ReadOnly=true) 并清洗输出。
+	runner := newTestRunner()
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		switch req.Action {
+		case "title":
+			if !req.ReadOnly {
+				t.Errorf("title action must be ReadOnly")
+			}
+			emit(pluginapi.EngineTurnEvent{Kind: "session_title", Text: "```text\n标题：外部引擎统一标题。\n```"})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+		case "compact":
+			emit(pluginapi.EngineTurnEvent{Kind: "compaction", UsedTokens: 5200, WindowTokens: 0})
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+		default:
+			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+		}
+	}
+	plugEng := NewPluginTurnEngine(PluginEngineConfig{
+		Runner: runner, Store: st,
+		Model: state.ComposerModel{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
+	})
+	gotPlugTitle, err := plugEng.GenerateTitle(ctx, sum.ID, "请帮我整理外部引擎的标题生成路由")
+	if err != nil || gotPlugTitle != "外部引擎统一标题" {
+		t.Fatalf("PluginTurnEngine.GenerateTitle = (%q, %v)", gotPlugTitle, err)
+	}
+
+	// 3. PluginTurnEngine.CompactSession 对称持久化 Run 与 Estimate，并继承已有 WindowTokens。
+	cRes, err := plugEng.CompactSession(ctx, CompactRequest{
+		SessionID: sum.ID, Manual: true, Note: "保留关键决定", AfterSeq: 7, RunID: "cmp-custom-1",
+	})
+	if err != nil || !cRes.Compacted || cRes.Run.ID != "cmp-custom-1" || cRes.Run.AfterSeq != 7 {
+		t.Fatalf("PluginTurnEngine.CompactSession = (%+v, %v)", cRes, err)
+	}
+	if cRes.Estimate == nil || !cRes.Estimate.Compacted || cRes.Estimate.Messages != 5200 || cRes.Estimate.WindowTokens != 200000 {
+		t.Fatalf("CompactSession must inherit persisted WindowTokens=200000: %+v", cRes.Estimate)
+	}
+	persisted, err := st.Context(ctx, sum.ID)
+	if err != nil || len(persisted.Runs) != 1 || persisted.Runs[0].ID != "cmp-custom-1" || persisted.Estimate == nil || persisted.Estimate.WindowTokens != 200000 {
+		t.Fatalf("CompactSession did not persist normalized context: rec=%+v err=%v", persisted, err)
 	}
 }

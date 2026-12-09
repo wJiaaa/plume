@@ -83,7 +83,7 @@ func NewPluginTurnEngine(cfg PluginEngineConfig) *PluginTurnEngine {
 	}
 	if cfg.PluginID == "" || cfg.EngineID == "" {
 		if cfg.Runner != nil {
-			if pid, eid, ok := cfg.Runner.ResolveEngine(cmp.Or(cfg.AgentID, cfg.Model.ProviderID), cmp.Or(cfg.Model.PluginID, cfg.Model.ManagedBy)); ok {
+			if pid, eid, ok := cfg.Runner.ResolveEngine(cmp.Or(cfg.AgentID, cfg.Model.ProviderID)); ok {
 				cfg.PluginID, cfg.EngineID = pid, eid
 			}
 		}
@@ -277,7 +277,7 @@ func (e *PluginTurnEngine) resolveTarget() (string, string, bool) {
 	if e.cfg.Runner == nil {
 		return "", "", false
 	}
-	return e.cfg.Runner.ResolveEngine(cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID), cmp.Or(e.cfg.Model.PluginID, e.cfg.Model.ManagedBy))
+	return e.cfg.Runner.ResolveEngine(cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
 }
 
 func (e *PluginTurnEngine) resolveStore(k *agent.Kernel) *session.Store {

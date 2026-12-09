@@ -118,8 +118,8 @@ type fakePluginEngineBackend struct {
 	turnRes          *pluginapi.EngineTurnResult
 }
 
-func (f *fakePluginEngineBackend) ResolveEngineProvider(p, m string) (string, string, bool) {
-	return "plug." + p, "eng." + m, true
+func (f *fakePluginEngineBackend) ResolveEngineProvider(agentID string) (string, string, bool) {
+	return "plug." + agentID, "eng." + agentID, true
 }
 func (f *fakePluginEngineBackend) BindTurnToolContext(string, *agent.ToolContext) {}
 func (f *fakePluginEngineBackend) UnbindTurnToolContext(string)                   {}

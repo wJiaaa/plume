@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/harness"
@@ -30,6 +31,9 @@ type CompactRequest struct {
 	WindowTokens int
 	Manual       bool
 	IdleOnly     bool
+	LastReqAt    time.Time
+	AfterSeq     int
+	RunID        string
 	ProviderID   string
 	Pricing      *llm.ModelPricing
 	OnCompaction func(session.CompactionRun)
@@ -52,6 +56,7 @@ type TurnEngine interface {
 	SteerTurn(ctx context.Context, sessionID, turnID, prompt string) error
 	CancelTurn(ctx context.Context, sessionID, turnID string) error
 	CompactSession(ctx context.Context, req CompactRequest) (CompactResult, error)
+	GenerateTitle(ctx context.Context, sessionID, firstText string) (string, error)
 	RunOneshotText(ctx context.Context, sessionID, cwd, modelID, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
 	OnSessionTruncated(ctx context.Context, sessionID string, keptTurns int) error
 	OnSessionForked(ctx context.Context, srcSessionID, dstSessionID string, keptTurns int) error
@@ -60,7 +65,7 @@ type TurnEngine interface {
 
 // Runner 解耦 turnctl/engine 与插件运行时，直接共享 pkg/pluginapi 零依赖值类型，杜绝中间镜像胶水。
 type Runner interface {
-	ResolveEngine(providerID, managedBy string) (pluginID, engineID string, ok bool)
+	ResolveEngine(agentID string) (pluginID, engineID string, ok bool)
 	BindTurnToolContext(turnID string, tc *agent.ToolContext)
 	UnbindTurnToolContext(turnID string)
 	RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
@@ -194,6 +199,7 @@ func (e *DefaultHarnessEngine) CompactSession(ctx context.Context, req CompactRe
 		IdleOnly:     req.IdleOnly,
 		Note:         req.Note,
 		Reason:       req.Reason,
+		LastReqAt:    req.LastReqAt,
 		ProviderID:   cmp.Or(strings.TrimSpace(req.ProviderID), e.providerID),
 		ModelID:      cmp.Or(strings.TrimSpace(req.ModelID), e.modelID),
 		Pricing:      req.Pricing,
@@ -204,6 +210,22 @@ func (e *DefaultHarnessEngine) CompactSession(ctx context.Context, req CompactRe
 		return CompactResult{}, err
 	}
 	return CompactResult{Compacted: res.Compacted, Run: res.Run, Estimate: res.Record.Estimate}, nil
+}
+
+// GenerateTitle 经统一 workflow.GenerateTitleTextWithMeta 生成并清洗会话标题，同时按真实用量记账。
+func (e *DefaultHarnessEngine) GenerateTitle(ctx context.Context, sessionID, firstText string) (string, error) {
+	if e == nil || e.model == nil {
+		return "", errors.New("default harness model unavailable")
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	var recordSpend workflow.TitleSpendRecorder
+	if e.kernel != nil {
+		recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
+			// 单次标题生成记账失败不覆盖标题文本返回。
+			_ = e.kernel.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+		}
+	}
+	return workflow.GenerateTitleTextWithMeta(ctx, e.model, sessionID, firstText, e.providerID, e.modelID, e.pricing, recordSpend)
 }
 
 // RunOneshotText 直连宿主 LLM 完成单轮无历史纯文本生成（不写对话消息），并在返回用量时单次记账。
@@ -268,7 +290,7 @@ func (e *DefaultHarnessEngine) OnSessionDeleted(_ context.Context, _ string) err
 
 // RuntimeBackend 抽象 *pluginruntime.Runtime 暴露的外部引擎底层能力，零中间结构体直接复用 pkg/pluginapi 值类型。
 type RuntimeBackend interface {
-	ResolveEngineProvider(providerID, managedBy string) (string, string, bool)
+	ResolveEngineProvider(agentID string) (string, string, bool)
 	BindTurnToolContext(turnID string, tc *agent.ToolContext)
 	UnbindTurnToolContext(turnID string)
 	RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
@@ -312,8 +334,8 @@ func NewRuntimeRunnerFromBackend(b RuntimeBackend) Runner {
 	return &RuntimeRunner{rt: b}
 }
 
-func (r *RuntimeRunner) ResolveEngine(p, m string) (string, string, bool) {
-	return r.rt.ResolveEngineProvider(p, m)
+func (r *RuntimeRunner) ResolveEngine(agentID string) (string, string, bool) {
+	return r.rt.ResolveEngineProvider(agentID)
 }
 func (r *RuntimeRunner) BindTurnToolContext(id string, tc *agent.ToolContext) {
 	r.rt.BindTurnToolContext(id, tc)

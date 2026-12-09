@@ -689,7 +689,6 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/storage/applog",
         "plume/internal/infra/storage/prefs",
         "plume/internal/plugin/cli",
-        "plume/internal/plugin/harness",
         "plume/internal/plugin/runtime",
         "plume/internal/plugin/runtime/capext",
         "plume/internal/plugin/runtime/extproviders",
@@ -1113,7 +1112,6 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/filechanges",
         "plume/internal/core/workspace/project",
         "plume/internal/infra/locales",
-        "plume/internal/plugin/harness",
         "plume/internal/plugin/runtime",
         "plume/internal/plugin/runtime/extproviders",
         "plume/internal/plugin/runtime/mcpbridge",
@@ -1195,7 +1193,6 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/filechanges",
         "plume/internal/core/workspace/project/scripts",
         "plume/internal/infra/locales",
-        "plume/internal/plugin/harness",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/turnhost/marketops": {

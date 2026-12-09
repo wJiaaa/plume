@@ -9,9 +9,8 @@ import (
 	"log"
 	"strings"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-
 	turnengine "plume/internal/app/shell/turnctl/engine"
+	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/enginecaps"
@@ -152,16 +151,44 @@ func (t *Controller) HandleEngineSessionForked(ctx context.Context, sourceSessio
 	t.SyncBarrier().OnSessionForked(ctx, sourceSessionID, forkedSessionID)
 }
 
-func (t *Controller) buildEngineCompactFunc(sid string, mdl state.ComposerModel) func(ctx context.Context, note string) (session.CompactionRun, *session.ContextEstimate, error) {
-	if !enginecaps.IsExternalEngine(mdl) {
+func (t *Controller) buildCompactFunc(sid string, mdl state.ComposerModel) turnhost.CompactFn {
+	if t == nil || t.App == nil {
 		return nil
 	}
-	cwd := ""
-	if t != nil && t.App != nil {
-		cwd = t.App.SessionCWD(sid)
+	var (
+		store     *session.Store
+		turnAgent *agent.Kernel
+		turnModel agent.Model
+		pricing   *llm.ModelPricing
+	)
+	if t.App.RT != nil {
+		store, turnAgent = t.App.RT.Store, t.App.RT.Agent
 	}
-	return func(ctx context.Context, note string) (session.CompactionRun, *session.ContextEstimate, error) {
-		return t.executeEngineCompact(ctx, sid, cwd, mdl, note)
+	cwd := t.App.SessionCWD(sid)
+	if !enginecaps.IsExternalEngine(mdl) {
+		turnModel = t.createTurnModelIfNeeded(mdl)
+		pricing = sidebarsess.ResolveComposerModelPricing(t.App, t.SidebarSess, mdl)
+	}
+	eng := t.TurnEngineFor(mdl, store, turnAgent, turnModel, pricing, nil)
+	return func(ctx context.Context, req turnhost.CompactExecRequest) (bool, session.CompactionRun, *session.ContextEstimate, error) {
+		res, err := eng.CompactSession(ctx, turnengine.CompactRequest{
+			SessionID:    req.SessionID,
+			CWD:          cwd,
+			ModelID:      mdl.ModelID,
+			Note:         req.Note,
+			WindowTokens: req.WindowTokens,
+			Manual:       req.Manual,
+			IdleOnly:     req.IdleOnly,
+			LastReqAt:    req.LastReqAt,
+			AfterSeq:     req.AfterSeq,
+			RunID:        req.RunID,
+			ProviderID:   mdl.ProviderID,
+			Pricing:      pricing,
+		})
+		if err != nil {
+			return false, session.CompactionRun{}, nil, err
+		}
+		return res.Compacted, res.Run, res.Estimate, nil
 	}
 }
 
@@ -185,6 +212,7 @@ func (t *Controller) executeEngineCompact(ctx context.Context, sessionID, cwd st
 		ModelID:   model.ModelID,
 		Note:      note,
 		Manual:    true,
+		AfterSeq:  -1,
 	})
 	if err != nil {
 		return session.CompactionRun{}, nil, err
@@ -224,8 +252,9 @@ func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, fir
 	if runes := []rune(trimmedText); len(runes) > turnengine.MaxTitleInputRunes {
 		trimmedText = string(runes[:turnengine.MaxTitleInputRunes])
 	}
-	a, rt, runner := t.App, t.App.RT, t.EngineRunner
+	a, rt := t.App, t.App.RT
 	store, parentCtx := rt.Store, cmp.Or(rt.LifeCtx, context.Background())
+	eng := t.TurnEngineFor(model, store, rt.Agent, nil, nil, nil)
 	notify := updateAndNotify
 	if notify == nil {
 		notify = rt.DispatchFn()
@@ -256,36 +285,17 @@ func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, fir
 		if titleCtx.Err() != nil {
 			return
 		}
-		pluginID, engineID, ok := runner.ResolveEngine(cmp.Or(model.AgentID, model.ProviderID), cmp.Or(model.PluginID, model.ManagedBy))
-		if !ok {
-			return
-		}
-		turnID := turnengine.NextTurnID("eng-title", sid)
-		req := pluginapi.EngineTurnRequest{TurnID: turnID, SessionID: sid, EngineID: engineID, ModelID: model.ModelID, Text: trimmedText, ReadOnly: true, Action: "title"}
-		sem := make(chan struct{}, 1)
-		var eventTitle string
-		var textBuf strings.Builder
-		stopCancelWatch := turnengine.WatchCancel(titleCtx, runner, pluginID, turnID, sid)
-		res, runErr := runner.RunEngineTurn(titleCtx, pluginID, req, func(ev pluginapi.EngineTurnEvent) {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if ev.Kind == "session_title" {
-				eventTitle = cmp.Or(strings.TrimSpace(ev.Text), eventTitle)
-			} else if ev.Kind == "text" && ev.Text != "" {
-				textBuf.WriteString(ev.Text)
-			}
-		})
-		stopCancelWatch()
+		rawTitle, runErr := eng.GenerateTitle(titleCtx, sid, trimmedText)
 		if runErr != nil {
 			if titleCtx.Err() == nil {
 				log.Printf("plume: engine auto-title failed for session %q: %v", sid, runErr)
 			}
 			return
 		}
-		if titleCtx.Err() != nil || res.StopReason == "error" || res.StopReason == "aborted" {
+		if titleCtx.Err() != nil || rawTitle == "" {
 			return
 		}
-		if _, _, err := t.ApplyEngineSessionTitle(titleCtx, store, view, sid, cmp.Or(eventTitle, textBuf.String(), res.Text), notify); err != nil && titleCtx.Err() == nil {
+		if _, _, err := t.ApplyEngineSessionTitle(titleCtx, store, view, sid, rawTitle, notify); err != nil && titleCtx.Err() == nil {
 			log.Printf("plume: apply engine auto-title failed for session %q: %v", sid, err)
 		}
 	}()

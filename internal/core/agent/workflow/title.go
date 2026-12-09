@@ -36,21 +36,20 @@ func GenerateTitle(ctx context.Context, store *session.Store, model TitleModel, 
 	return GenerateTitleWithMeta(ctx, store, model, sessionID, firstUserText, "", "", nil, nil)
 }
 
-// GenerateTitleWithMeta 在自动生成会话标题时透传供应商/模型标识、定价与记账回调，确保无论标题是否采纳均能准确计入账本。
-func GenerateTitleWithMeta(
+// GenerateTitleTextWithMeta 使用指定模型生成并清洗会话标题文本（不落盘），供内置默认代理与自动标题复用。
+func GenerateTitleTextWithMeta(
 	ctx context.Context,
-	store *session.Store,
 	model TitleModel,
 	sessionID, firstUserText, providerID, modelID string,
 	pricing *llm.ModelPricing,
 	recordSpend TitleSpendRecorder,
-) (session.Summary, bool, error) {
+) (string, error) {
 	collapsed := collapseSpaces(firstUserText)
 	if len([]rune(collapsed)) <= 12 {
-		return session.Summary{}, false, nil
+		return "", nil
 	}
 	if model == nil {
-		return session.Summary{}, false, errors.New("auto-title generation requires a model")
+		return "", errors.New("auto-title generation requires a model")
 	}
 	trimmed := strings.TrimSpace(firstUserText)
 	if tRunes := []rune(trimmed); len(tRunes) > 4000 {
@@ -93,12 +92,27 @@ func GenerateTitleWithMeta(
 	}
 	// RequireComplete：只接受正常完成的标题回复，拒绝 length/error/aborted 并返回诊断错误供上层记日志。
 	if err != nil {
-		return session.Summary{}, false, err
+		return "", err
 	}
 	if reply.StopReason != "" && reply.StopReason != llm.StopDone {
-		return session.Summary{}, false, fmt.Errorf("auto-title stopped with reason %q", reply.StopReason)
+		return "", fmt.Errorf("auto-title stopped with reason %q", reply.StopReason)
 	}
-	cleaned := CleanGeneratedTitle(reply.Text())
+	return CleanGeneratedTitle(reply.Text()), nil
+}
+
+// GenerateTitleWithMeta 在自动生成会话标题时透传供应商/模型标识、定价与记账回调，确保无论标题是否采纳均能准确计入账本。
+func GenerateTitleWithMeta(
+	ctx context.Context,
+	store *session.Store,
+	model TitleModel,
+	sessionID, firstUserText, providerID, modelID string,
+	pricing *llm.ModelPricing,
+	recordSpend TitleSpendRecorder,
+) (session.Summary, bool, error) {
+	cleaned, err := GenerateTitleTextWithMeta(ctx, model, sessionID, firstUserText, providerID, modelID, pricing, recordSpend)
+	if err != nil {
+		return session.Summary{}, false, err
+	}
 	if cleaned == "" || store == nil {
 		return session.Summary{}, false, nil
 	}

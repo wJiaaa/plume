@@ -72,8 +72,8 @@ func newMockEngineRunner() *mockEngineRunner {
 
 func (m *mockEngineRunner) AgentRegistry() *extproviders.AgentRegistry { return m.agentReg }
 
-func (m *mockEngineRunner) ResolveEngine(providerID, managedBy string) (string, string, bool) {
-	if providerID == "" && managedBy == "" {
+func (m *mockEngineRunner) ResolveEngine(agentID string) (string, string, bool) {
+	if agentID == "" {
 		return "", "", false
 	}
 	return m.pluginID, m.engineID, true

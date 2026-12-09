@@ -195,12 +195,9 @@ func (t *Controller) ExecuteBuiltinCompact(note string, setText func(string)) {
 	t.ExecuteCompactForSession(t.App.CurrentID, note, func() { chatcomposer.ClearComposerDraft(t.App, t.ChatComposer, setText) }, nil)
 }
 
-// ExecuteCompactForSession 对指定会话执行上下文压缩。
+// ExecuteCompactForSession 对指定会话经统一 TurnEngine 执行上下文压缩。
 func (t *Controller) ExecuteCompactForSession(sessionID, note string, clearDraft func(), pushToast func(ui.Toast)) {
-	a := t.App
-	turnhost.ExecuteCompactForSessionWithEngine(a, t.TurnHost, sessionID, note, func(mdl state.ComposerModel) agent.Model {
-		return setproviders.CreateTurnModel(a, mdl)
-	}, t.buildEngineCompactFunc, clearDraft, pushToast)
+	turnhost.ExecuteCompactForSession(t.App, t.TurnHost, sessionID, note, t.buildCompactFunc, clearDraft, pushToast)
 }
 
 // TruncateAndRunTurn 从指定消息序号截断历史并原位启动新一轮对话。

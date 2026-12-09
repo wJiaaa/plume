@@ -394,7 +394,7 @@ func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
 		return
 	}
 	turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
-		App: a, View: view, Agent: a.RT.Agent, Model: setproviders.CreateTurnModel(a, mdl),
+		App: a, View: view, Agent: a.RT.Agent, RunCompact: t.buildCompactFunc(view.Id, mdl),
 		WindowTokens: mdl.ContextTokens, UsedTokens: used, Update: a.RT.DispatchFn(),
 	})
 }

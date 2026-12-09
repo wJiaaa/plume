@@ -181,11 +181,11 @@ func TestPluginEnginePR4ExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
 
 type selectiveEngineRunner struct{ *mockEngineRunner }
 
-func (s selectiveEngineRunner) ResolveEngine(providerID, managedBy string) (string, string, bool) {
-	if providerID != "eng-test-coder" {
+func (s selectiveEngineRunner) ResolveEngine(agentID string) (string, string, bool) {
+	if agentID != "eng-test-coder" {
 		return "", "", false
 	}
-	return s.mockEngineRunner.ResolveEngine(providerID, managedBy)
+	return s.mockEngineRunner.ResolveEngine(agentID)
 }
 
 func TestResolveEngineLifecycleTargetSafetyCases(t *testing.T) {

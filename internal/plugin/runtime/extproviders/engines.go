@@ -255,13 +255,13 @@ func (r *AgentRegistry) buildExternalAgentInfoLocked(pid, version string, d plug
 }
 
 // ResolveProvider 按规范 AgentID 将外部引擎解析为精确的 (pluginID, engineID)。
-func (r *AgentRegistry) ResolveProvider(providerID, _ string) (pluginID, engineID string, ok bool) {
+func (r *AgentRegistry) ResolveProvider(agentID string) (pluginID, engineID string, ok bool) {
 	if r == nil {
 		return "", "", false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if tgt, exists := r.byAgent[strings.TrimSpace(providerID)]; exists {
+	if tgt, exists := r.byAgent[strings.TrimSpace(agentID)]; exists {
 		return tgt.pluginID, tgt.engineID, true
 	}
 	return "", "", false

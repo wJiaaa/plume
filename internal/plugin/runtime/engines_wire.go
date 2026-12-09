@@ -163,12 +163,12 @@ func (rt *Runtime) ProcStdio() *procstdio.Manager {
 	return rt.procMgr
 }
 
-// ResolveEngineProvider 根据外部引擎 AgentID 与托管标记解析对应的外部引擎插件与引擎标识。
-func (rt *Runtime) ResolveEngineProvider(providerID, managedBy string) (pluginID, engineID string, ok bool) {
+// ResolveEngineProvider 根据规范 AgentID 解析对应的外部引擎插件与引擎标识。
+func (rt *Runtime) ResolveEngineProvider(agentID string) (pluginID, engineID string, ok bool) {
 	if rt == nil || rt.agentReg == nil {
 		return "", "", false
 	}
-	return rt.agentReg.ResolveProvider(providerID, managedBy)
+	return rt.agentReg.ResolveProvider(agentID)
 }
 
 // RunEngineTurn 直接使用 pkg/pluginapi 值类型发起外部执行引擎流式回合，零中间镜像拷贝。

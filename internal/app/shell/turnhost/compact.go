@@ -2,7 +2,6 @@
 package turnhost
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/plugin/harness"
 )
 
 // IsCompactCommandInput 判断输入是否为 `/compact` 或 `@compact` 压缩命令。
@@ -36,19 +34,33 @@ func ParseAtCompactCommand(trimmed string) (string, bool) {
 	return commands.ParseAtCompactCommand(trimmed)
 }
 
-// ManualCompactDeps 汇集手动压缩所需的宿主视图、模型、Toast 路由与异步刷新回调。
+// CompactExecRequest 描述单次会话上下文压缩（手动或空闲）传给统一执行器的入参。
+type CompactExecRequest struct {
+	SessionID    string
+	WindowTokens int
+	Manual       bool
+	IdleOnly     bool
+	Note         string
+	LastReqAt    time.Time
+	AfterSeq     int
+	RunID        string
+}
+
+// CompactFn 执行一次会话上下文压缩（由上层经统一 TurnEngine.CompactSession 装配，对内置与外部引擎零区分）。
+type CompactFn func(ctx context.Context, req CompactExecRequest) (compacted bool, run session.CompactionRun, est *session.ContextEstimate, err error)
+
+// ManualCompactDeps 汇集手动压缩所需的宿主视图、统一压缩执行器、Toast 路由与异步刷新回调。
 type ManualCompactDeps struct {
 	App            *state.App
 	View           *state.SessionView
 	Agent          *agent.Kernel
-	Model          agent.Model
+	RunCompact     CompactFn
 	WindowTokens   int
 	Note           string
 	HasAttachments bool
 	ClearDraft     func()
 	PushToast      func(ui.Toast)
 	Update         func(func())
-	CompactEngine  func(ctx context.Context, note string) (session.CompactionRun, *session.ContextEstimate, error)
 }
 
 // IdleCompactDeps 汇集会话回归空闲后触发热缓存 L1 自动分叉压缩所需的依赖。
@@ -56,7 +68,7 @@ type IdleCompactDeps struct {
 	App          *state.App
 	View         *state.SessionView
 	Agent        *agent.Kernel
-	Model        agent.Model
+	RunCompact   CompactFn
 	WindowTokens int
 	UsedTokens   int
 	Update       func(func())
@@ -88,28 +100,13 @@ func latestReplySeqAndFinishedAt(msgs []*state.ChatMessage) (int, time.Time) {
 	return afterSeq, lastReqAt
 }
 
-// ExecuteCompactForSession 按目标 sessionID 解析会话视图、模型与专属草稿附件上下文并启动手动压缩。
+// ExecuteCompactForSession 按目标 sessionID 解析会话视图、模型与专属草稿附件上下文，经统一 CompactFn 启动手动压缩。
 func ExecuteCompactForSession(
 	a *state.App,
 	h *Host,
 	sessionID string,
 	note string,
-	createModel func(state.ComposerModel) agent.Model,
-	clearDraft func(),
-	pushToast func(ui.Toast),
-) {
-	ExecuteCompactForSessionWithEngine(a, h, sessionID, note, createModel, nil, clearDraft, pushToast)
-}
-
-// ExecuteCompactForSessionWithEngine 按目标 sessionID 解析会话视图、模型与专属草稿附件上下文并启动手动压缩；
-// 若 buildEngineCompact 为当前会话模型返回非 nil 执行器，则分流至外部引擎原生压缩并跳过本地模型构建。
-func ExecuteCompactForSessionWithEngine(
-	a *state.App,
-	h *Host,
-	sessionID string,
-	note string,
-	createModel func(state.ComposerModel) agent.Model,
-	buildEngineCompact func(sid string, mdl state.ComposerModel) func(ctx context.Context, note string) (session.CompactionRun, *session.ContextEstimate, error),
+	buildCompact func(sid string, mdl state.ComposerModel) CompactFn,
 	clearDraft func(),
 	pushToast func(ui.Toast),
 ) {
@@ -117,20 +114,15 @@ func ExecuteCompactForSessionWithEngine(
 		return
 	}
 	view := sessionops.ResolveSessionView(a, sessionID)
-	var turnModel agent.Model
-	var compactEngine func(ctx context.Context, note string) (session.CompactionRun, *session.ContextEstimate, error)
+	var runCompact CompactFn
 	windowTokens := 128_000
 	if view != nil && view.Id != "" {
-		if mdl, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id); ok {
-			if mdl.ContextTokens > 0 {
-				windowTokens = mdl.ContextTokens
-			}
-			if buildEngineCompact != nil {
-				compactEngine = buildEngineCompact(view.Id, mdl)
-			}
-			if compactEngine == nil && createModel != nil {
-				turnModel = createModel(mdl)
-			}
+		mdl, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id)
+		if ok && mdl.ContextTokens > 0 {
+			windowTokens = mdl.ContextTokens
+		}
+		if buildCompact != nil {
+			runCompact = buildCompact(view.Id, mdl)
 		}
 	}
 	hasAtt := view != nil && sessionops.SessionHasDraftAttachments(a, view.Id)
@@ -138,24 +130,26 @@ func ExecuteCompactForSessionWithEngine(
 		App:            a,
 		View:           view,
 		Agent:          a.RT.Agent,
-		Model:          turnModel,
+		RunCompact:     runCompact,
 		WindowTokens:   windowTokens,
 		Note:           note,
 		HasAttachments: hasAtt,
 		ClearDraft:     clearDraft,
 		PushToast:      pushToast,
 		Update:         a.RT.DispatchFn(),
-		CompactEngine:  compactEngine,
 	})
 }
 
-// RunManualCompaction 校验运行态、加载/截断/并发压缩互斥与附件/引文限制，并执行手动上下文压缩。
+// RunManualCompaction 校验运行态、加载/截断/并发压缩互斥与附件/引文限制，并经统一 RunCompact 执行手动上下文压缩。
 func RunManualCompaction(d ManualCompactDeps) bool {
-	if d.App == nil || (d.Agent == nil && d.CompactEngine == nil) {
+	if d.App == nil {
 		return false
 	}
 	if d.View == nil || d.View.Id == "" {
 		emitCompactToast(d, ui.Toast{Title: locales.CompactNothingToCompact()})
+		return false
+	}
+	if d.RunCompact == nil {
 		return false
 	}
 	if d.View.Disposed || d.View.Loading || d.View.Truncating || d.View.Cancel != nil || d.View.Compacting {
@@ -194,23 +188,23 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 	deskwin.NotifyPopoutWindows(d.App)
 	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 	var parentCtx context.Context
-	var store *session.Store
 	if d.App.RT != nil {
 		parentCtx = d.App.RT.LifeCtx
-		store = d.App.RT.Store
 	}
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	compactEngine, agentRef, modelRef, rawNote := d.CompactEngine, d.Agent, d.Model, d.Note
+	runCompact, rawNote := d.RunCompact, d.Note
 	runWork := func() (bool, session.CompactionRun, *session.ContextEstimate, error) {
-		if compactEngine == nil {
-			res, err := harness.NewDefaultHarness(agentRef).Compact(parentCtx, modelRef, harness.CompactOptions{
-				SessionID: sid, WindowTokens: windowTokens, Manual: true, Note: rawNote, LastReqAt: lastReqAt,
-			})
-			return res.Compacted, res.Run, res.Record.Estimate, err
-		}
-		return runEngineManualCompaction(parentCtx, store, sid, runID, afterSeq, rawNote, trimmedNote, compactEngine)
+		return runCompact(parentCtx, CompactExecRequest{
+			SessionID:    sid,
+			WindowTokens: windowTokens,
+			Manual:       true,
+			Note:         rawNote,
+			LastReqAt:    lastReqAt,
+			AfterSeq:     afterSeq,
+			RunID:        runID,
+		})
 	}
 	apply := func(compacted bool, run session.CompactionRun, est *session.ContextEstimate, err error) {
 		finishManualCompaction(d, sid, runID, compacted, run, est, err)
@@ -227,43 +221,6 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		d.Update(func() { apply(compacted, run, est, err) })
 	}()
 	return true
-}
-
-func runEngineManualCompaction(parentCtx context.Context, store *session.Store, sid, runID string, afterSeq int, rawNote, trimmedNote string, compactEngine func(ctx context.Context, note string) (session.CompactionRun, *session.ContextEstimate, error)) (bool, session.CompactionRun, *session.ContextEstimate, error) {
-	run, est, err := compactEngine(parentCtx, rawNote)
-	if err != nil {
-		return false, session.CompactionRun{}, nil, err
-	}
-	run.ID = cmp.Or(run.ID, runID)
-	run.At = cmp.Or(run.At, time.Now().UnixMilli())
-	if run.AfterSeq < 0 || (run.AfterSeq == 0 && afterSeq > 0) {
-		run.AfterSeq = afterSeq
-	}
-	run.Manual = true
-	run.Note = cmp.Or(run.Note, trimmedNote)
-	run.Status = cmp.Or(run.Status, "done")
-	run.Via = cmp.Or(run.Via, "engine")
-	if est != nil {
-		cp := *est
-		cp.Compacted = true
-		cp.At = cmp.Or(cp.At, run.At)
-		est = &cp
-	} else {
-		est = &session.ContextEstimate{Compacted: true, At: run.At}
-	}
-	if store != nil && sid != "" {
-		if saveErr := store.UpdateContext(context.WithoutCancel(parentCtx), sid, func(cur *session.ContextRecord) {
-			cur.Runs = append(cur.Runs, run)
-			if est.WindowTokens == 0 && cur.Estimate != nil && cur.Estimate.WindowTokens > 0 {
-				est.WindowTokens = cur.Estimate.WindowTokens
-			}
-			cp := *est
-			cur.Estimate = &cp
-		}); saveErr != nil {
-			return false, session.CompactionRun{}, nil, saveErr
-		}
-	}
-	return true, run, est, nil
 }
 
 func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bool, run session.CompactionRun, est *session.ContextEstimate, err error) {
@@ -309,7 +266,7 @@ func ShouldScheduleIdleCompaction(windowTokens, usedTokens int) bool {
 // ScheduleIdleCompaction 在会话回归空闲且上下文达到热缓存预压水位（≥75% 有效输入）时，
 // 经 DeliveryBus.OnIdleOrDefer + AcquireIdleJob 启动可抢占的 L1 热缓存后台分叉压缩；遇用户开口即让位，失败静默撤回。
 func ScheduleIdleCompaction(d IdleCompactDeps) bool {
-	if d.App == nil || d.View == nil || d.View.Id == "" || d.View.Disposed || d.Agent == nil || d.Model == nil {
+	if d.App == nil || d.View == nil || d.View.Id == "" || d.View.Disposed || d.Agent == nil || d.RunCompact == nil {
 		return false
 	}
 	if d.View.Cancel != nil || d.View.Compacting || len(d.View.Queue) > 0 || len(d.View.Messages) <= 6 {
@@ -322,7 +279,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	if !ShouldScheduleIdleCompaction(windowTokens, d.UsedTokens) {
 		return false
 	}
-	_, lastReqAt := latestReplySeqAndFinishedAt(d.View.Messages)
+	afterSeq, lastReqAt := latestReplySeqAndFinishedAt(d.View.Messages)
 	if lastReqAt.IsZero() {
 		return false
 	}
@@ -331,6 +288,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	runCompact := d.RunCompact
 	startIdle := func() {
 		// 再次校验视图未进入运行/压缩/弃置状态，防 OnIdle 滞后回调竞态。
 		if d.View.Disposed || d.View.Cancel != nil || d.View.Compacting || d.View.Truncating || len(d.View.Queue) > 0 || d.App.Views[sid] != d.View {
@@ -354,13 +312,18 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 			deskwin.NotifyPopoutWindows(d.App)
 			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 		}
+		idleReq := CompactExecRequest{
+			SessionID:    sid,
+			WindowTokens: windowTokens,
+			IdleOnly:     true,
+			LastReqAt:    lastReqAt,
+			AfterSeq:     afterSeq,
+		}
 		if d.Update == nil {
 			defer release()
-			res, err := harness.NewDefaultHarness(d.Agent).Compact(jobCtx, d.Model, harness.CompactOptions{
-				SessionID: sid, WindowTokens: windowTokens, IdleOnly: true, LastReqAt: lastReqAt,
-			})
+			compacted, run, est, err := runCompact(jobCtx, idleReq)
 			if err == nil {
-				applyResult(res.Compacted, res.Run, res.Record.Estimate)
+				applyResult(compacted, run, est)
 			}
 			return
 		}
@@ -368,13 +331,11 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 		go func() {
 			defer doneTurn()
 			defer release()
-			res, err := harness.NewDefaultHarness(d.Agent).Compact(jobCtx, d.Model, harness.CompactOptions{
-				SessionID: sid, WindowTokens: windowTokens, IdleOnly: true, LastReqAt: lastReqAt,
-			})
-			if err != nil || !res.Compacted || jobCtx.Err() != nil {
+			compacted, run, est, err := runCompact(jobCtx, idleReq)
+			if err != nil || !compacted || jobCtx.Err() != nil {
 				return
 			}
-			d.Update(func() { applyResult(res.Compacted, res.Run, res.Record.Estimate) })
+			d.Update(func() { applyResult(compacted, run, est) })
 		}()
 	}
 	// 已空闲时在主线程同步启动；若尚在运行态，则经 OnIdleOrDefer 延后并通过 d.Update 切回主线程，零共享状态零竞态。

@@ -275,15 +275,15 @@ func TestAgentRegistryBuiltinExternalLifecycleAndNoFakeProviderInjection(t *test
 	if len(revModels) != 1 || revModels[0].Model.MaxOutputTokens != 4096 {
 		t.Fatalf("expected reviewer maxOutputTokens clamped to 4096, got %+v", revModels)
 	}
-	// ResolveProvider 仅按规范 AgentID 精确解析，绝不通过 managedBy 猜测。
-	if pid, eid, ok := ar.ResolveProvider(coderID, ""); !ok || pid != dualPluginID || eid != "coder" {
+	// ResolveProvider 仅按规范 AgentID 精确解析。
+	if pid, eid, ok := ar.ResolveProvider(coderID); !ok || pid != dualPluginID || eid != "coder" {
 		t.Fatalf("ResolveProvider(coderID) = (%q, %q, %v)", pid, eid, ok)
 	}
-	if _, _, ok := ar.ResolveProvider("unknown", hostModePluginID); ok {
-		t.Fatal("ResolveProvider must not guess by managedBy when AgentID is unknown")
+	if _, _, ok := ar.ResolveProvider("unknown"); ok {
+		t.Fatal("ResolveProvider must not match unknown AgentID")
 	}
-	if _, _, ok := ar.ResolveProvider("unknown", dualPluginID); ok {
-		t.Fatal("multi-engine plugin must not ambiguously resolve by managedBy alone")
+	if _, _, ok := ar.ResolveProvider(dualPluginID); ok {
+		t.Fatal("ResolveProvider must not match bare pluginID without engine suffix")
 	}
 
 	// OnProviderChanged 失效缓存并派发 OnChanged 回调；RemovePlugin 彻底移除但保留内置代理。

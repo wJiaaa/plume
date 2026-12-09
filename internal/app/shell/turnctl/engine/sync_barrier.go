@@ -329,7 +329,7 @@ func InspectRetainedAgentContinuity(runner Runner, records []session.Record) Ret
 			aid := cmp.Or(strings.TrimSpace(rec.FromPlugin), strings.TrimSpace(m.Provider))
 			mpid, meid, mok := "", "", false
 			if aid != "" && aid != extproviders.DefaultHarnessID {
-				mpid, meid, mok = runner.ResolveEngine(aid, "")
+				mpid, meid, mok = runner.ResolveEngine(aid)
 			}
 			if !mok {
 				validSequence = false
