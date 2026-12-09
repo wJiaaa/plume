@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -191,12 +192,9 @@ func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, r
 			if visRound < 0 {
 				visRound = sn.startRound
 			}
-			pos := 0
-			for i, q := range qs {
-				if q.roundIdx > visRound {
-					break
-				}
-				pos = i
+			pos := sort.Search(len(qs), func(i int) bool { return qs[i].roundIdx > visRound }) - 1
+			if pos < 0 {
+				pos = 0
 			}
 			return pos
 		})

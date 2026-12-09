@@ -231,41 +231,38 @@ type SessionView struct {
 	// LastStop 记录本会话最近一轮非正常结束的原因，供转录尾部 ResumeRow 精确呈现。
 	LastStop *session.TurnStop
 	// CompactionRuns 记录展示在转录流中的压缩状态行；Compacting 防止并发重复压缩或压缩期间启动新轮。
-	CompactionRuns []session.CompactionRun
-	Compacting     bool
-	// ContextEstimate 保存最近一次主请求或压缩后的 7 段上下文 token 估算。
-	ContextEstimate *session.ContextEstimate
-	// ContextMemExpanded 控制上下文弹层内「记忆与项目指令」文件明细折叠态。
+	CompactionRuns     []session.CompactionRun
+	Compacting         bool
+	ContextEstimate    *session.ContextEstimate
 	ContextMemExpanded bool
 
 	TranscriptViewport
-	// groupExpanded 按工具组/思考块稳定 key 记住开合状态（对齐旧 Plume useTranscriptDisclosure）。
-	GroupExpanded map[string]bool
-	// 排队条拖拽换位状态。
-	QueueDragID     string
-	QueueDragFrom   int
-	QueueDragTo     int
-	QueueDragStartY float32
-	QueueDragDeltaY float32
-	QueueDragging   bool
-	// 最近完成的工具名与完成时间（供运行行在 2s 内延续语境，对齐 TOOL_HOLD_MS）；ActiveToolStep 供 HandedOffStrip 实时展示当前步。
+	GroupExpanded      map[string]bool
+	QueueDragID        string
+	QueueDragFrom      int
+	QueueDragTo        int
+	QueueDragStartY    float32
+	QueueDragDeltaY    float32
+	QueueDragging      bool
 	ActiveToolStep     string
 	LastToolName       string
 	LastToolSummary    string
 	LastToolFinishedAt time.Time
-	// turnRun 承载当前活跃回合的运行行速率、心电图与静默计时状态。
-	TurnRun TurnRunMetrics
-	// PermOverride 保存本会话因计划批准而获得的会话级权限覆写（零值表示沿用全局偏好），纯主线程读写，零锁。
-	PermOverride agent.PermissionMode
-	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
-	TouchedFiles map[string]bool
-	// transcriptCache 按轻量签名缓存 buildTranscriptItems 结果，避免每帧全量扫描历史消息与重算回合统计。
+	TurnRun            TurnRunMetrics
+	PermOverride       agent.PermissionMode
+	TouchedFiles       map[string]bool
+	// transcriptCache / RoundWeights 按轻量签名缓存虚拟列表与回合权重，避免每帧全量扫描。
 	TranscriptCacheValid bool
 	TranscriptCacheSig   uint64
 	TranscriptCacheCount int
 	TranscriptCacheItems []TranscriptItem
-	NativeUI             SessionNativeUIStates
-	// TurnVersions 按回合用户消息序号保存重试产生的多版本助手回复快照（支持 < 1 / 2 > 切换）。
+	RoundWeights         struct {
+		Valid  bool
+		Sig    uint64
+		Count  int
+		Values []int
+	}
+	NativeUI     SessionNativeUIStates
 	TurnVersions map[int]*TurnVersionHistory
 }
 

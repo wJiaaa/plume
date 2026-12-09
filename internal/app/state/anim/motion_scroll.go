@@ -29,6 +29,12 @@ func PlumeSubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.Scrollbar
 // NativeScrollOptions 透传 L2 原子层原生滚动与独立 Overlay 滚动块配置。
 type NativeScrollOptions = layout.NativeScrollOptions
 
+// ResizeScrollAnchor 透传 L2 原子层虚拟列表宽度拖拽重排阅读锚点锁定器。
+type ResizeScrollAnchor = layout.ResizeScrollAnchor
+
+// NewResizeScrollAnchor 创建用于虚拟列表宽度拖拽重排的阅读锚点锁定器。
+func NewResizeScrollAnchor() *ResizeScrollAnchor { return layout.NewResizeScrollAnchor() }
+
 // NativeScrollHorizontalOptions 透传 L2 原子层横向原生滚动配置。
 type NativeScrollHorizontalOptions = layout.NativeScrollHorizontalOptions
 
@@ -124,6 +130,11 @@ func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) S
 // ApplyStickyFadeMask 透传 layout.ApplyStickyFadeMask 按量化键防抖更新 GPU Alpha 遮罩。
 func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx float32) {
 	layout.ApplyStickyFadeMask(el, key, viewH, topClearPx, topFadePx, botFadePx)
+}
+
+// ApplyStickyFadeMaskWithBottomCutout 透传 layout.ApplyStickyFadeMaskWithBottomCutout 支持底部悬浮输入区挖空。
+func ApplyStickyFadeMaskWithBottomCutout(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx, botClearPx float32) {
+	layout.ApplyStickyFadeMaskWithBottomCutout(el, key, viewH, topClearPx, topFadePx, botFadePx, botClearPx)
 }
 
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。

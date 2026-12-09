@@ -5,6 +5,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -15,7 +16,31 @@ type addMenuOverlayKey struct {
 	anchorID uint64
 }
 
-// buildPanelAddMenu 画点击「+」后贴在其下方的添加面板菜单（对齐旧 Plume PanelAddMenu）：
+// openNewStartTab 响应右侧面板顶栏「+」按钮：像浏览器新标签页一样打开/切入居中「开始」新标签页并自动聚焦搜索框。
+func (a *view) openNewStartTab() {
+	a.CloseTransientPopovers()
+	a.Panels.PanelOpen = true
+	a.Panels.StartPane.Query = ""
+	a.Panels.StartPane.CloseMenus()
+	if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelStart {
+		// 清理既有非激活空开始页并在最右侧新建激活一个全新的开始新标签页，避免堆积重复「开始」页。
+		kept := a.Panels.PanelTabs[:0]
+		for _, tab := range a.Panels.PanelTabs {
+			if tab.Kind == state.PanelStart {
+				continue
+			}
+			kept = append(kept, tab)
+		}
+		a.Panels.PanelTabs = kept
+		a.newStartTab()
+	}
+	a.Panels.PanelHeader.RevealActiveTab = true
+	a.syncPanelPersistence()
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
+	focusElementDeferred(&a.Panels.StartPane.QueryHandle)
+}
+
+// buildPanelAddMenu 画添加面板弹出菜单（保留兼容入口供快捷键/显式打开场景使用）。
 // 展示图标、名称与右侧快捷键，已打开的单实例面板置灰不可重复添加；支持方向键/Home/End/Enter/Esc 与快捷键尾键直达。
 func (a *view) buildPanelAddMenu(p theme.Palette) {
 	ui.DynamicOn(func() addMenuOverlayKey {

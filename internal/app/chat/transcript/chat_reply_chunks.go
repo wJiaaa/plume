@@ -101,7 +101,7 @@ func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp
 	if v == nil {
 		return nil, 0, 0, 0, nil
 	}
-	roundWeights = transcriptRoundWeights(v.Messages)
+	roundWeights = transcriptRoundWeightsCached(v)
 	totalRounds = len(roundWeights)
 	blockingBg, stripFollowup, rtVer, rtFn := transcriptAppBuildFlags(a, v, isChild)
 	if vp == nil {

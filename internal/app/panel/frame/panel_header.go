@@ -93,7 +93,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 				ui.Row().Key("panel-top-inner").Style(
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
-				).DragWindow().Children(func() {
+				).Children(func() {
 					a.buildPanelHeaderControls(p, mode.compact, func() bool { return false })
 				})
 			})
@@ -102,7 +102,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 		topRow := ui.Row().Key("panel-top-row").Style(
 			s.Width(func() s.Length { return s.Px(1 + metricsMemo.Get().innerW) }),
 			s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-		).DragWindow()
+		)
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if a := metricsMemo.Peek().dividerAlpha; a > 0.005 {
 				painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, p.LineFloat.Alpha(a), 0)
@@ -131,7 +131,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					s.Width(func() s.Length { return s.Px(metricsMemo.Get().fullClipW) }),
 					s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center),
 					s.Padding(func() s.Edges { return s.Pad(0, 0, 0, metricsMemo.Get().leftPad) }),
-				).DragWindow().IgnoreInput(func() bool {
+				).IgnoreInput(func() bool {
 					_ = a.Signals.Watch(kit.DomainPanel)
 					return !a.Panels.PanelOpen
 				}).Children(func() {
@@ -140,15 +140,6 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 			})
 		})
 	})
-}
-
-func (a *view) hasAddablePanel(m locales.Messages) bool {
-	for _, entry := range a.availablePanelCatalog(a.currentPanelSessionID(), m) {
-		if entry.multiple || a.FindPanelTabByKind(entry.kind) == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
@@ -200,51 +191,22 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, maxMoving
 			a.bindPanelTabFadeMask(wrap, scrollSt, wrapSize)
 		})
 
-		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainPanel)
-			_ = a.Signals.Watch(kit.DomainPlugins)
-			if !a.hasAddablePanel(m) {
-				return
-			}
-			kit.IconButton(p, kit.IconButtonSpec{
-				Key:              "panel-add-tab",
-				Icon:             icons.Plus,
-				Label:            m.PanelAddLabel(),
-				Tooltip:          m.PanelAddLabel(),
-				TooltipPlacement: kit.TooltipBottom,
-				Size:             22,
-				IconSize:         13,
-				Radius:           p.RBtn,
-				Active:           a.Panels.PanelAddMenuOpen,
-				HasExpanded:      true,
-				Expanded:         a.Panels.PanelAddMenuOpen,
-				ShrinkZero:       true,
-				Ref:              &a.Panels.PanelAddBtnHandle,
-				OnClick: func() {
-					next := !a.Panels.PanelAddMenuOpen
-					a.CloseTransientPopovers()
-					a.Panels.PanelAddMenuOpen = next
-					a.Panels.PanelAddMenuIdx = -1
-					a.Signals.Notify(kit.DomainPanel)
-					if !next {
-						a.Signals.Notify(kit.DomainOverlays)
-						return
-					}
-					// 延后到同帧 Post 通知浮层域，确保「+」按钮因 Active 态重建写回新 Ref 后再挂载 Popover 锚点。
-					if c := currentUIContext(); c != nil {
-						c.Post(func() {
-							a.Signals.Notify(kit.DomainOverlays)
-							focusElementDeferred(&a.Panels.PanelAddMenuHandle)
-						})
-					} else {
-						a.Signals.Notify(kit.DomainOverlays)
-					}
-				},
-			})
+		kit.IconButton(p, kit.IconButtonSpec{
+			Key:              "panel-add-tab",
+			Icon:             icons.Plus,
+			Label:            m.PanelAddLabel(),
+			Tooltip:          m.PanelAddLabel(),
+			TooltipPlacement: kit.TooltipBottom,
+			Size:             22,
+			IconSize:         13,
+			Radius:           p.RBtn,
+			ShrinkZero:       true,
+			Ref:              &a.Panels.PanelAddBtnHandle,
+			OnClick:          func() { a.openNewStartTab() },
 		})
 	})
 
-	ui.Spacer().Style(s.MinWidth(4))
+	ui.Spacer().Style(s.MinWidth(4), s.Height(s.Fill)).DragWindow()
 
 	ui.Dynamic(func() {
 		_ = a.Signals.Watch(kit.DomainPanel)

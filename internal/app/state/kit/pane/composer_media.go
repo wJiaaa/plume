@@ -20,13 +20,14 @@ type MediaBitmapEntry struct {
 
 // MediaBitmapCache 以张数 + 像素字节双重预算 LRU 缓存已解码的会话图片，并记录异步加载/生成中与失败项。
 type MediaBitmapCache struct {
-	Order      *list.List
-	Entries    map[string]*list.Element
-	TotalBytes int64
-	Loading    map[string]bool
-	Generating map[string]bool
-	Failed     map[string]bool
-	Version    *ui.Signal[uint64]
+	Order       *list.List
+	Entries     map[string]*list.Element
+	TotalBytes  int64
+	Loading     map[string]bool
+	Generating  map[string]bool
+	Failed      map[string]bool
+	Version     *ui.Signal[uint64]
+	KeyVersions map[string]*ui.Signal[uint64]
 }
 
 // Init 惰性初始化位图缓存内部容器。
@@ -46,6 +47,9 @@ func (c *MediaBitmapCache) Init() {
 	if c.Failed == nil {
 		c.Failed = map[string]bool{}
 	}
+	if c.KeyVersions == nil {
+		c.KeyVersions = map[string]*ui.Signal[uint64]{}
+	}
 }
 
 // EnsureVersion 惰性返回媒体位图局部变更版本号信号，供缩略图格局部响应而不轰炸全局 DomainOverlays。
@@ -54,6 +58,27 @@ func (c *MediaBitmapCache) EnsureVersion() *ui.Signal[uint64] {
 		c.Version = ui.NewSignal[uint64](0)
 	}
 	return c.Version
+}
+
+// EnsureKeyVersion 返回单张图片专属的细粒度就绪版本号信号，消除多图场景的全局广播重建风暴。
+func (c *MediaBitmapCache) EnsureKeyVersion(key string) *ui.Signal[uint64] {
+	c.Init()
+	sig := c.KeyVersions[key]
+	if sig == nil {
+		sig = ui.NewSignal[uint64](0)
+		c.KeyVersions[key] = sig
+	}
+	return sig
+}
+
+// BumpKey 仅唤醒订阅指定单图键的槽位，不触发同屏其他已就绪图片的重算或重建。
+func (c *MediaBitmapCache) BumpKey(key string) {
+	if c.KeyVersions == nil || key == "" {
+		return
+	}
+	if sig := c.KeyVersions[key]; sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 }
 
 // Bump 在主线程递增媒体位图版本号信号，驱动等待中的局部缩略图格就地刷新。
@@ -87,9 +112,9 @@ func (c *MediaBitmapCache) Get(key string) (*ui.Bitmap, bool) {
 	return el.Value.(*MediaBitmapEntry).Bmp, true
 }
 
-// Put 写入或更新已解码位图，并在超出张数或默认 96 MiB 像素预算时按 LRU 淘汰最久未用条目。
+// Put 写入或更新已解码位图，并在超出张数或默认 192 MiB 像素预算时按 LRU 淘汰最久未用条目。
 func (c *MediaBitmapCache) Put(key string, bmp *ui.Bitmap, limit int) {
-	c.PutWithBudget(key, bmp, limit, 96<<20)
+	c.PutWithBudget(key, bmp, limit, 192<<20)
 }
 
 // PutWithBudget 按张数上限与总 RGBA 字节预算写入并淘汰最久未用位图。
@@ -117,6 +142,7 @@ func (c *MediaBitmapCache) PutWithBudget(key string, bmp *ui.Bitmap, maxCount in
 		ent := tail.Value.(*MediaBitmapEntry)
 		c.Order.Remove(tail)
 		delete(c.Entries, ent.Key)
+		delete(c.KeyVersions, ent.Key)
 		c.TotalBytes -= ent.Bytes
 	}
 	if c.TotalBytes < 0 {

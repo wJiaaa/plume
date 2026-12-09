@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -370,7 +371,7 @@ func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
 }
 
 // buildFloatingApprovalOverlay 将审批/问答卡提升至主对话列底部绝对定位浮动覆盖层（悬于输入区正上方，0px 挤压消息流视口）。
-func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette) {
+func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, readDockW func() float32) {
 	dockHSig, colWFn, maxW, isCompactPad, toolsHost := cp.EnsureComposerDockH(), cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout(), a.host.Tools
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
@@ -380,7 +381,8 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette) 
 		return tools.HasVisibleApprovalBannerFor(a.App, cp)
 	}, func() {
 		ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
-			s.Position(s.Absolute), s.Left(0), s.Right(0), s.ZIndex(35), s.Justify(s.Center),
+			s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
+			s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
 			s.Bottom(func() s.Length { return s.Px(dockHSig.Get() + 8) }),
 			s.Dynamic(func() s.Attr {
 				a.watchDomains(kit.DomainLayout)

@@ -1,4 +1,4 @@
-// mygo_driver.go 实现基于 MyGo v0.10.0 WebView 的 BrowserDriver 适配：
+// mygo_driver.go 实现基于 MyGo v1.0 WebView 的 BrowserDriver 适配：
 // 独立持久化分区 mygo.NewSession("plume-browser")、强制 Untrusted:true、弹出窗跨窗 WebView 工厂切换、
 // 真弹窗安全守卫、Cookie 同步接收器、站点数据清理以及无 WebView 优雅降级。
 package browser

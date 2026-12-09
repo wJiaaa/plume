@@ -64,6 +64,7 @@ type Options struct {
 
 	images     sync.Map // ImageScope + URL → *imageEntry
 	imageCount atomic.Int32
+	imageBytes atomic.Int64
 	imageClock atomic.Int64
 	imgSubsMu  sync.Mutex
 	imgSubs    map[*viewState]func()
@@ -76,6 +77,7 @@ func (o *Options) ClearImages() {
 	}
 	o.images.Clear()
 	o.imageCount.Store(0)
+	o.imageBytes.Store(0)
 	o.imageRevision.Add(1)
 	o.notifyImageChange()
 }

@@ -312,7 +312,7 @@ func CoverCropRect(bmpW, bmpH int, dstW, dstH float32) ui.Rect {
 }
 
 // PaintFlightImage 以零 Transform 的纯 GPU 解析圆角裁切绘制飞行中的图片，
-// 自动按 Cover 裁切保持原图比例不拉伸，并避免 MyGo v0.10.0 大坐标变换裁切触发 CPU ClipMask。
+// 自动按 Cover 裁切保持原图比例不拉伸，并避免大坐标变换裁切触发 CPU ClipMask。
 func PaintFlightImage(p *ui.Painter, src ui.ImageSource, dst ImageFlightRect, alpha float32) {
 	if p == nil || src == nil || !dst.Valid() || alpha <= imageFlightEpsilon {
 		return

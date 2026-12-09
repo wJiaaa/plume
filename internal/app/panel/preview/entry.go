@@ -210,7 +210,10 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
 			Selectable()
 		wrap.Children(func() {
-			listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+			anchor := layout.NewResizeScrollAnchor()
+			var listEl *ui.ListElement[int, int]
+			listEl = ui.List(indices, func(i int) int { return i }, func(i int, row ui.ListRow) {
+				anchor.TrackRow(row.Index, row.Element())
 				topPad, botPad := float32(16), float32(0)
 				if i > 0 {
 					topPad = prep.ChunkTopGap(i, st.Md.Theme)
@@ -225,12 +228,21 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 						markdown.ViewChunk(prep, i, &st.Md).Key(fmt.Sprintf("prev-md-chunk-%d-%d-%d", tab.Id, st.ContentGen, i))
 					})
 				})
-			}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
+			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(1).OnWidth(anchor.OnWidth)
+			listEl.HoldRow(func() (int, float32, bool) {
+				return anchor.Resolve(listEl.Bounds, listEl.Visible, func() float32 { return ui.Untrack(scrollSt.Y) }, nil)
+			})
+			ui.Watch(scrollSt.Scrolling, func(scrolling, _ bool) {
+				if scrolling {
+					anchor.ClearLock()
+				}
+			})
 			listEl.Key(fmt.Sprintf("prev-md-list-%d-%d", tab.Id, st.ContentGen)).
 				TrackScroll(scrollSt).Scrollbars(false).
 				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 			layout.AttachNativeListPhysics(p, fmt.Sprintf("prev-md-scroll-%d-%d", tab.Id, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
 				Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+				OnScrollEvent: func(_ ui.ScrollEvent) { anchor.ClearLock() },
 			})
 		})
 		return

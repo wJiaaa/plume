@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -103,10 +104,12 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 			inputSig.Set(pc.draft.Input)
 		}
 	}
-	outer = ui.Row().Key(pc.scoped("composer-dock"))
+	outer = ui.Row().Key(pc.scoped("composer-dock")).PassThrough(true)
 	outerSize = outer.Size()
 	pc.cp.EnsureComposerDockH()
-	ui.Watch(outerSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerDockH(sz.Height) })
+	if !centered {
+		ui.Watch(outerSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerDockH(sz.Height) })
+	}
 	outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
 		a.watchDomains(kit.DomainLayout)
 		switch {
@@ -255,15 +258,8 @@ func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM loca
 	if pendingFocus {
 		c.Post(func() { pc.draft.PendingFocus = false })
 	}
-	hasHumanCard := false
-	if sid := pc.sid(); sid != "" {
-		for _, pa := range a.Overlays.Approvals {
-			if pa != nil && pa.Req.SessionID == sid {
-				hasHumanCard = true
-				break
-			}
-		}
-	}
+	sid := pc.sid()
+	hasHumanCard := sid != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, palSig, richinput.Options{
 		Key: pc.scoped("composer-input"), Label: initM.ChatComposerLabel(),
 		Placeholder: composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp),

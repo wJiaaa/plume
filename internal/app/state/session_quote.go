@@ -146,7 +146,7 @@ const (
 	// 短中回复继续保持单视图渲染，仅长回复拆为多行以摊薄单帧排版成本。
 	ReplyChunkMinBytes     = 2500
 	ReplyChunkMinBlocks    = 8
-	ReplyChunkTargetWeight = 4
+	ReplyChunkTargetWeight = 2
 )
 
 // SpokenText 返回供用户气泡展示、复制、编辑与导航的正文；用户消息优先 DisplayText 并兜底剥离附件块。
@@ -347,42 +347,39 @@ func (s *SelectionQuoteState) ObserveRootInput(ev ui.InputEvent, now time.Time, 
 	}
 }
 
-func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32) {
+func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button == 0 && !s.ClickingCard {
 			s.Pressing, s.Dismissed, s.KeyboardPending, s.HasAnchor = true, false, false, false
 			s.Clicks, s.DownMods, s.DownLocalX, s.DownDocY, s.ReadyAt = ev.Clicks, ev.Mods, ev.X, ev.Y+scrollY, time.Time{}
+			return true
 		}
 	case ui.InputKeyDown:
 		if ev.Mods&ui.Shift != 0 || (ev.Mods == ui.Cmd && ev.Key == ui.KeyA) {
 			s.KeyboardPending = true
+			return true
 		}
 	case ui.InputCommand:
 		if ev.Text == "selectAll" {
 			s.KeyboardPending = true
+			return true
 		}
 	}
+	return false
 }
-
 func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 		s.HasAnchor, s.AnchorLocalX, s.AnchorTopDocY, s.AnchorSpanH = s.PrevSnapshot.HasAnchor, s.PrevSnapshot.AnchorLocalX, s.PrevSnapshot.AnchorTopDocY, s.PrevSnapshot.AnchorSpanH
 		s.ReadyAt, s.Dismissed, s.ClickingCard = s.PrevSnapshot.ReadyAt, s.PrevSnapshot.Dismissed, true
 	}
 }
-
-// ChatWorkspaceRoot 返回经过安全校验的散聊临时工作区根目录（默认 ~/Plume/Workspaces）。
 func (a *App) ChatWorkspaceRoot() string {
 	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot, a.DataDir)
 }
-
-// IsChatWorkspacePath 判断指定路径是否属于散聊临时工作区目录。
 func (a *App) IsChatWorkspacePath(path string) bool {
 	return workspace.IsChatWorkspacePath(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
 }
-
-// HasContent 判断草稿是否包含非空白文本、附件或引用。
 func (d SessionDraft) HasContent() bool {
 	return strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0
 }

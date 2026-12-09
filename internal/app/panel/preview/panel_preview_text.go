@@ -19,8 +19,8 @@ const (
 	previewBinarySniffBytes      = 8192
 	previewMaxHighlightLineBytes = 4096
 	previewMdChunkMinBytes       = 8 * 1024
-	previewMdChunkMinBlocks      = 12
-	previewMdChunkTargetWeight   = 4
+	previewMdChunkMinBlocks      = 8
+	previewMdChunkTargetWeight   = 1
 )
 
 // preparePreviewMarkdown 对达到阈值的大型 Markdown 预拆分为顶层块文档，供 ui.List 虚拟化渲染。
