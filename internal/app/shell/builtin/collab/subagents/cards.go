@@ -355,7 +355,7 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 		}
 		st, av := taskIslandState(t.State, waiting), p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars)
 		items = append(items, agentstatus.AgentItem{
-			ID: t.ID, Title: desc, Role: t.Agent, Variant: string(av.Shape), Avatar: av,
+			ID: t.ID, Title: desc, Role: t.Agent, Variant: string(display.MascotVariantForAvatar(av)), Avatar: av,
 			MascotState: p.mascotStateForTask(t, waiting, act), State: st,
 			Activity: rowAct, ActivityKind: agentstatus.InferActivityKind(st, act), StatusBadge: badge,
 			Elapsed: elapsed, CallsText: callsText, CanStop: t.State.IsActive() && !t.IsProviderNative(),

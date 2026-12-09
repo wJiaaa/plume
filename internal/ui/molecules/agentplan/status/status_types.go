@@ -81,7 +81,7 @@ type AgentItem struct {
 	ID           string
 	Title        string
 	Role         string
-	Variant      string // 预留 #005 四大家族形态标识（如 "pebble"/"cloud"/"droplet"/"sprout"），待集成期直通 mascot.Variant
+	Variant      string // Arc 四大家族形态标识（"pebble"/"ghost"/"cube"/"pixel"，亦兼容 16 种历史 AvatarShape 字符串）
 	Avatar       display.Avatar
 	MascotState  mascot.State
 	State        State

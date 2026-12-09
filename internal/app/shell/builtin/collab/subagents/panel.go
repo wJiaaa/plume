@@ -18,6 +18,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/mascot"
@@ -218,6 +219,7 @@ func (p *Plugin) buildPanelBodyFlow(pal theme.Palette, msg msgBundle, req statep
 type detailHeaderSnap struct {
 	id, agent, desc, badge, statusText, liveAct, colorName string
 	state                                                  domain.TaskState
+	variant                                                mascot.Variant
 	mascotSt                                               mascot.State
 	waiting, canStop                                       bool
 }
@@ -265,18 +267,13 @@ func (p *Plugin) buildSingleAgentDetailHeader(
 			act = p.liveTaskActivity(sel, msg)
 		}
 		av := p.taskAvatar(req.SessionID, sel.ID, sel.Agent, p.avatarMapFor(req.CWD))
-		colName := string(av.Color)
-		if colName == "" {
-			colName = "blue"
-		}
+		colName := chooseStr(av.Color != "", string(av.Color), "blue")
 		desc := chooseStr(strings.TrimSpace(sel.Description) != "", strings.TrimSpace(sel.Description), msg.DefaultTaskTitle)
 		badge := chooseStr(waiting, msg.StatusWaitingApproval, chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(sel.State)))
 		return detailHeaderSnap{
-			id: sel.ID, agent: sel.Agent, desc: desc, badge: badge,
-			statusText: msg.headerMetaLine(sel.State, metrics),
-			liveAct:    act, colorName: colName, state: sel.State,
-			mascotSt: p.mascotStateForTask(sel, waiting, act),
-			waiting:  waiting, canStop: sel.State.IsActive() && !sel.IsProviderNative(),
+			id: sel.ID, agent: sel.Agent, desc: desc, badge: badge, statusText: msg.headerMetaLine(sel.State, metrics),
+			liveAct: act, colorName: colName, variant: display.MascotVariantForAvatar(av), state: sel.State,
+			mascotSt: p.mascotStateForTask(sel, waiting, act), waiting: waiting, canStop: sel.State.IsActive() && !sel.IsProviderNative(),
 		}
 	})
 
@@ -286,12 +283,15 @@ func (p *Plugin) buildSingleAgentDetailHeader(
 	)
 	row.OnHover(hdrHover.Set)
 	row.Children(func() {
-		ui.DynamicOn(func() string { return snapMemo.Get().colorName }, func(colorName string) {
-			if colorName == "" {
+		ui.DynamicOn(func() [2]string {
+			sn := snapMemo.Get()
+			return [2]string{sn.colorName, string(sn.variant)}
+		}, func(mk [2]string) {
+			if mk[0] == "" {
 				return
 			}
 			mascot.WithPalette(pal, func() mascot.State { return snapMemo.Get().mascotSt }, mascot.Options{
-				Key: hdrKey + "-mascot-" + colorName, Size: 26, ColorName: colorName,
+				Key: hdrKey + "-mascot-" + mk[1] + "-" + mk[0], Variant: mascot.Variant(mk[1]), Size: 26, ColorName: mk[0],
 				ReducedFn: mascotReducedFn, HostHovered: hdrHover.Get,
 				LabelFn: func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc },
 			})

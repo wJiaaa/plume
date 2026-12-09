@@ -5,6 +5,7 @@ package status
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -25,8 +26,21 @@ const (
 type pillMascotSlot struct {
 	id        string
 	colorName string
-	variant   string // 预留 #005 四大家族形态标识，待集成期直通 mascot.Options.Variant
+	variant   mascot.Variant
 	state     mascot.State
+}
+
+// resolveMascotVariant 将 AgentItem.Variant 映射为四大 Arc Mascot 家族：
+// 优先经 mascot.ParseVariant 直认规范家族名，否则经 display.MascotVariantForShape 兼容全部 16 种历史 shape 字符串，
+// 为空时回退至 Avatar.Shape 对应的家族。
+func resolveMascotVariant(rawVariant string, av display.Avatar) mascot.Variant {
+	if trimmed := strings.TrimSpace(rawVariant); trimmed != "" {
+		if v, ok := mascot.ParseVariant(trimmed); ok {
+			return v
+		}
+		return display.MascotVariantForShape(display.AvatarShape(trimmed))
+	}
+	return display.MascotVariantForAvatar(av)
 }
 
 func selectPillMascots(items []AgentItem) []pillMascotSlot {
@@ -66,7 +80,7 @@ func selectPillMascots(items []AgentItem) []pillMascotSlot {
 			out = append(out, pillMascotSlot{
 				id:        it.ID,
 				colorName: col,
-				variant:   it.Variant,
+				variant:   resolveMascotVariant(it.Variant, it.Avatar),
 				state:     mascot.NormalizeState(it.MascotState),
 			})
 		}
@@ -87,7 +101,7 @@ func pillMascotsSignature(slots []pillMascotSlot) string {
 		if i > 0 {
 			sig += "|"
 		}
-		sig += sl.id + ":" + sl.colorName + ":" + sl.variant
+		sig += sl.id + ":" + sl.colorName + ":" + string(sl.variant)
 	}
 	return sig
 }
@@ -112,7 +126,6 @@ func buildPillMascotCluster(
 		slots := selectPillMascots(ui.Untrack(snapMemo.Get).Items)
 		if len(slots) == 1 {
 			sl := slots[0]
-			// #005 集成点：待 mascot.Options.Variant 合入后直传 sl.variant。
 			mascot.WithPalette(p, func() mascot.State {
 				for _, it := range snapMemo.Get().Items {
 					if it.ID == sl.id {
@@ -121,7 +134,8 @@ func buildPillMascotCluster(
 				}
 				return sl.state
 			}, mascot.Options{
-				Key:          key + "-m0-" + sl.id,
+				Key:          key + "-m0-" + sl.id + "-" + string(sl.variant),
+				Variant:      sl.variant,
 				Size:         pillMascotSize,
 				ColorName:    sl.colorName,
 				ReducedFn:    readReduced,
@@ -156,7 +170,6 @@ func buildPillMascotCluster(
 					}
 				}
 				ui.Box().Key(fmt.Sprintf("%s-c%d-%s", key, i, sl.id)).Style(attrs...).Children(func() {
-					// #005 集成点：待 mascot.Options.Variant 合入后直传 sl.variant。
 					mascot.WithPalette(p, func() mascot.State {
 						for _, it := range snapMemo.Get().Items {
 							if it.ID == sl.id {
@@ -165,7 +178,8 @@ func buildPillMascotCluster(
 						}
 						return sl.state
 					}, mascot.Options{
-						Key:          fmt.Sprintf("%s-mc%d-%s", key, i, sl.id),
+						Key:          fmt.Sprintf("%s-mc%d-%s-%s", key, i, sl.id, sl.variant),
+						Variant:      sl.variant,
 						Size:         pillMascotSize,
 						ColorName:    sl.colorName,
 						ReducedFn:    readReduced,
@@ -194,7 +208,7 @@ func pillMascotClusterWidth(items []AgentItem) float32 {
 func buildAvatarMascotRow(
 	key string,
 	avatar display.Avatar,
-	_ string, // 预留 #005 variant 透传口，待集成期直通 mascot.Options.Variant
+	rawVariant string,
 	stateFn func() mascot.State,
 	hostHover *ui.Signal[bool],
 	readReduced func() bool,
@@ -207,6 +221,7 @@ func buildAvatarMascotRow(
 	}
 	return mascot.WithPalette(p, stateFn, mascot.Options{
 		Key:          key,
+		Variant:      resolveMascotVariant(rawVariant, avatar),
 		Size:         22,
 		ColorName:    colorName,
 		ReducedFn:    readReduced,

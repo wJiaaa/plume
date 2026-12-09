@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/tokens/icons"
@@ -125,7 +126,7 @@ func buildAgentListRow(
 	labels Labels,
 	cb Callbacks,
 ) {
-	rowHover, initItem := ui.NewSignal(false), ui.Untrack(itemMemo.Get)
+	rowHover := ui.NewSignal(false)
 	rowR := max(float32(8), p.RCard-2)
 	wrap := ui.Row().Key(rowKey+"-wrap").Style(
 		s.Width(s.Fill), s.Height(agentRowHeight), s.Radius(rowR), s.Align(s.Center), s.Gap(4), s.Padding(0, 4, 0, 0), s.NoShrink(true),
@@ -166,9 +167,18 @@ func buildAgentListRow(
 		})
 		mainBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(9)).Children(func() {
-				buildAvatarMascotRow(rowKey+"-mascot", initItem.Avatar, initItem.Variant, func() mascot.State {
-					return mascot.NormalizeState(itemMemo.Get().MascotState)
-				}, rowHover, readReduced, paused, p)
+				ui.DynamicOn(func() [2]string {
+					it := itemMemo.Get()
+					col := string(it.Avatar.Color)
+					if col == "" {
+						col = "blue"
+					}
+					return [2]string{col, string(resolveMascotVariant(it.Variant, it.Avatar))}
+				}, func(mk [2]string) {
+					buildAvatarMascotRow(rowKey+"-mascot-"+mk[1]+"-"+mk[0], display.Avatar{Color: display.AvatarColor(mk[0])}, mk[1], func() mascot.State {
+						return mascot.NormalizeState(itemMemo.Get().MascotState)
+					}, rowHover, readReduced, paused, p)
+				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Text(func() string { return itemMemo.Get().Title }).Style(
