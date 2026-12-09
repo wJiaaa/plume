@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -85,7 +86,22 @@ func (a *view) buildSidebarDefaultChatBody(p theme.Palette, m locales.Messages, 
 	ui.Box().Key(keyPrefix+"sidebar-scroll-host").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		anim.NativeScroll(p, keyPrefix+"sidebar-scroll", scroll, anim.NativeScrollOptions{
 			Reduced: reduced, TopInset: 4, BottomInset: 4,
-			OnScrollElement: sticky.AttachScroll,
+			OnScrollElement: func(sc ui.Element) {
+				sticky.AttachScroll(sc)
+				edgefade.Attach(sc, func() edgefade.Spec {
+					tc := float32(math.Ceil(float64(sticky.TopClear.Get())))
+					tf, bf := sticky.TopFade.Get(), sticky.BotFade.Get()
+					if scroll != nil {
+						if tc <= 0.5 && tf > 0.5 {
+							tf = min(tf, max(float32(0), scroll.Y()))
+						}
+						if bf > 0.5 {
+							bf = min(bf, max(float32(0), scroll.MaxY()-scroll.Y()))
+						}
+					}
+					return edgefade.Spec{TopClear: tc, TopFade: tf, BottomFade: bf}
+				})
+			},
 		}, func() {
 			// 用结构签名保活子树：拖拽期间不销毁正在按住的节点，避免指针捕获中断。
 			ui.DynamicOn(func() uint64 {
@@ -175,7 +191,7 @@ func (a *view) buildSidebarDefaultChatBody(p theme.Palette, m locales.Messages, 
 				c.Post(sticky.Sync)
 			})
 		})
-		a.buildSidebarStickyOverlay(sticky, p, m, keyPrefix, stickyBg, vibrantOuter)
+		a.buildSidebarStickyOverlay(sticky, p, m, keyPrefix)
 	})
 }
 

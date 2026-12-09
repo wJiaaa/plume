@@ -17,6 +17,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -102,6 +103,7 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 		TopInset:    4,
 		BottomInset: 4,
 		OnScrollElement: func(sc ui.Element) {
+			edgefade.AttachVerticalScroll(sc, scroll, 14, 22)
 			ui.Watch(sc.Size().Get, func(sz, _ ui.Size) {
 				if sz.Height > 0 {
 					scrollTopYSig.Set(sc.Bounds().Y)

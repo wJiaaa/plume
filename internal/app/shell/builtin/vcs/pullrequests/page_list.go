@@ -15,6 +15,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -38,8 +39,7 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 		}
 		return [2]uint64{p.pageRev.Get(), pv}
 	}
-	kp := req.KeyPrefix
-	reduced := req.ReducedMotion || pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+	kp, reduced := req.KeyPrefix, req.ReducedMotion || pal.Reduced || (p.app != nil && p.app.ReduceMotion())
 	scrollPtr := &p.listScroll
 	if kp != "" {
 		scrollPtr = &p.drawerScroll
@@ -89,7 +89,7 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 			})
 		})
 
-		// 2. 中部可滚动区：复用主侧栏与 SSH 同款吸顶毛玻璃底板、可折叠分组与悬停操作浮现动效。
+		// 2. 中部可滚动区：复用主侧栏与 SSH 同款纯 GPU 真 Alpha 上下边缘渐隐、吸顶底板与可折叠分组。
 		var scrollEl ui.Element
 		scrollTopY := func() float32 {
 			if scrollEl.Valid() {
@@ -99,7 +99,7 @@ func (p *Plugin) BuildRailPageSidebar(pal theme.Palette, m locales.Messages, req
 		}
 		layout.NativeScroll(pal, kp+"pr-list-scroll", scroll, layout.NativeScrollOptions{
 			Reduced: reduced, TopInset: 4, BottomInset: 4,
-			OnScrollElement: func(sc ui.Element) { scrollEl = sc },
+			OnScrollElement: func(sc ui.Element) { scrollEl = sc; edgefade.AttachVerticalScroll(sc, scroll, 14, 22) },
 		}, func() {
 			type listState struct {
 				rev [2]uint64

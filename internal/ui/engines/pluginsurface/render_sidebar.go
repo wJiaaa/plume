@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
@@ -19,9 +20,10 @@ func (st *State) BuildPageSidebarPane(p Palette, scrollKey, keyPrefix, owner, sl
 	scroll := ui.NewScrollState()
 	host.Children(func() {
 		layout.NativeScroll(p, scrollKey, scroll, layout.NativeScrollOptions{
-			Reduced:     reduced,
-			TopInset:    4,
-			BottomInset: 4,
+			Reduced:         reduced,
+			TopInset:        4,
+			BottomInset:     4,
+			OnScrollElement: func(sc ui.Element) { edgefade.AttachVerticalScroll(sc, scroll, 14, 22) },
 		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10, 8, 10), s.Gap(theme.Space8)).Children(func() {
 				if st == nil || st.rev == nil {

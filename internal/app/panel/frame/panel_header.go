@@ -189,7 +189,7 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact, inCardHeader b
 					})
 				})
 			})
-			a.buildPanelTabEdgeFades(p, inCardHeader, scrollSt, wrapSize)
+			a.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize)
 		})
 
 		kit.IconButton(p, kit.IconButtonSpec{
