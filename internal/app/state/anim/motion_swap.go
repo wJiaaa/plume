@@ -12,21 +12,47 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// SwapStyle 描述一种换句动画的节奏：宽度弹簧时长、新句入场时长/曲线/位移及是否允许收缩。
+// SwapStyle 描述一种换句动画的节奏：宽度弹簧时长、新旧句错峰入退场时长/曲线/位移及是否允许收缩。
 type SwapStyle struct {
 	slot       string
 	widthDur   time.Duration
 	enterDur   time.Duration
 	enterEase  ui.Easing
 	enterY     float32
+	exitDur    time.Duration
+	exitEase   ui.Easing
+	exitY      float32
+	afterExits bool
 	shrinkable bool
 }
 
 var (
-	// SwapStyleSwap 对齐 Arc motionTokens：旧项 100ms 轻抬淡出、新项 160ms 轻落淡入，宽度无过冲弹簧（260ms, bounce=0）。
-	SwapStyleSwap = SwapStyle{slot: "swap-w", widthDur: 260 * time.Millisecond, enterDur: 160 * time.Millisecond, enterEase: ui.CubicBezier(0.22, 1, 0.36, 1), enterY: 2.5, shrinkable: true}
-	// SwapStyleRoll 对齐 RollWords：新词从上方 4px 轻落（180ms），宽度临界阻尼弹簧平滑自适应。
-	SwapStyleRoll = SwapStyle{slot: "roll-w", widthDur: 260 * time.Millisecond, enterDur: 180 * time.Millisecond, enterEase: ui.CubicBezier(0.22, 1, 0.36, 1), enterY: -4}
+	// SwapStyleSwap 错峰净滚出/滚入：旧句 70ms 向上 5px 淡尽后，新句再由下方 5px 150ms 轻柔滑入，
+	// 任意中间帧严格分离零原地叠字；宽度无过冲临界阻尼弹簧（260ms, bounce=0）。
+	SwapStyleSwap = SwapStyle{
+		slot:       "swap-w",
+		widthDur:   260 * time.Millisecond,
+		enterDur:   150 * time.Millisecond,
+		enterEase:  ui.CubicBezier(0.22, 1, 0.36, 1),
+		enterY:     5,
+		exitDur:    70 * time.Millisecond,
+		exitEase:   ui.CubicBezier(0.4, 0, 1, 1),
+		exitY:      -5,
+		afterExits: true,
+		shrinkable: true,
+	}
+	// SwapStyleRoll 对齐 RollWords：旧词 70ms 向下 5px 淡尽后，新词再由上方 5px 160ms 轻落，宽度弹簧平滑自适应。
+	SwapStyleRoll = SwapStyle{
+		slot:       "roll-w",
+		widthDur:   260 * time.Millisecond,
+		enterDur:   160 * time.Millisecond,
+		enterEase:  ui.CubicBezier(0.22, 1, 0.36, 1),
+		enterY:     -5,
+		exitDur:    70 * time.Millisecond,
+		exitEase:   ui.CubicBezier(0.4, 0, 1, 1),
+		exitY:      5,
+		afterExits: true,
+	}
 )
 
 // PlumeSwapContent 画一格会换句的内容：swapKey 变了才交叉淡入淡出（借助 MyGo 1.0 DynamicOn + Enter/Exit），
@@ -98,16 +124,29 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 
 	swapLayerAttr := s.Attr{}
 	if !reduced {
+		exitDur := st.exitDur
+		if exitDur <= 0 {
+			exitDur = 70 * time.Millisecond
+		}
+		exitEase := st.exitEase
+		if exitEase == nil {
+			exitEase = ui.CubicBezier(0.4, 0, 1, 1)
+		}
+		exitY := st.exitY
+		if exitY == 0 && st.enterY != 0 {
+			exitY = -st.enterY
+		}
 		swapLayerAttr = s.Of(
 			ui.Animate(&ui.Transition{
 				Animation:    ui.Animation{Duration: st.enterDur, Ease: st.enterEase},
 				Opacity:      true,
 				Pose:         true,
-				ExitDuration: 100 * time.Millisecond,
-				ExitEase:     ui.CubicBezier(0.22, 1, 0.36, 1),
+				ExitDuration: exitDur,
+				ExitEase:     exitEase,
+				AfterExits:   st.afterExits,
 			}),
 			s.Enter(s.Y(st.enterY), s.Opacity(0)),
-			s.Exit(s.Y(-st.enterY), s.Opacity(0)),
+			s.Exit(s.Y(exitY), s.Opacity(0)),
 		)
 	}
 
@@ -128,7 +167,8 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 	})
 }
 
-// plumeAnimatedText 是一句纯文字的换句：按 swapKey 换句，同一 swapKey 里字变了只缓宽度。
+// plumeAnimatedText 是一句纯文字的换句：按 swapKey 错峰换句并隔离旧句快照（退场期冻结旧文案防重影），
+// 同一 swapKey 里字变了仅平滑缓动宽度。
 func plumeAnimatedText[K, T ui.StringValue](
 	key string,
 	swapKey K,
@@ -139,7 +179,8 @@ func plumeAnimatedText[K, T ui.StringValue](
 	st SwapStyle,
 	reduced bool,
 ) {
-	readText, _, _ := stringValueReader(text)
+	readKey, _, keyStatic := stringValueReader(swapKey)
+	readText, _, textStatic := stringValueReader(text)
 	c := ui.Current()
 	fontStyle := s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
 	initStr := ui.Untrack(readText)
@@ -155,11 +196,27 @@ func plumeAnimatedText[K, T ui.StringValue](
 	})
 
 	PlumeSwapContent(key, swapKey, textW, boxH, st, reduced, func(moving ui.Reader[bool]) {
+		// 为当前 swapKey 实例建立独立文案快照：仅同键期间跟随文案更新，切键退场期严格冻结旧句文案防止窜入新句重影。
+		scopedText := readText
+		if !keyStatic && !textStatic {
+			ownKey := ui.Untrack(readKey)
+			frozen := ui.Untrack(readText)
+			scopedText = func() string {
+				if readKey() == ownKey {
+					frozen = readText()
+				}
+				return frozen
+			}
+		}
 		if glide {
-			PlumeGlideText(text, fontSize, baseCol, litCol, reduced)
+			if textStatic {
+				PlumeGlideText(text, fontSize, baseCol, litCol, reduced)
+			} else {
+				PlumeGlideText(scopedText, fontSize, baseCol, litCol, reduced)
+			}
 			return
 		}
-		ui.Text(text).Style(
+		textStyle := s.Of(
 			s.FontSize(fontSize),
 			s.FontFeatures("tnum"),
 			s.TextColor(baseCol),
@@ -170,15 +227,21 @@ func plumeAnimatedText[K, T ui.StringValue](
 				return s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			}),
 		)
+		if textStatic {
+			ui.Text(text).Style(textStyle)
+			return
+		}
+		ui.Text(scopedText).Style(textStyle)
 	})
 }
 
-// PlumeRollText 对齐旧 Plume RollWords：rollKey 换了才滚，同一 rollKey 里字变了只缓宽度。
+// PlumeRollText 对齐旧 Plume RollWords：rollKey 换了才错峰滚动切换，同一 rollKey 里字变了只缓宽度。
 func PlumeRollText[K, T ui.StringValue](key string, rollKey K, text T, fontSize float32, baseCol, litCol s.Color, glide, reduced bool) {
 	plumeAnimatedText(key, rollKey, text, fontSize, baseCol, litCol, glide, SwapStyleRoll, reduced)
 }
 
-// PlumeSwapText 对齐旧 Plume SwapText：swapKey 换了才原地交叉淡入淡出，同一 swapKey 里字变了只缓宽度。
+// PlumeSwapText 渲染可平滑换句的单行文字：swapKey 变更时旧句冻结快照 70ms 净滚出后新句 150ms 净滚入（零原地叠字），
+// 同一 swapKey 内文字增减仅缓动容器宽度；glide 控制扫光效果，reduced 控制减弱动效瞬切。
 func PlumeSwapText[K, T ui.StringValue](key string, swapKey K, text T, fontSize float32, baseCol, litCol s.Color, glide, reduced bool) {
 	plumeAnimatedText(key, swapKey, text, fontSize, baseCol, litCol, glide, SwapStyleSwap, reduced)
 }

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -62,6 +61,11 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		sid = sv.Id
 	}
 
+	// 在首次 computeSnap 写入 TurnRun 前记录已有回合键：同回合因工具胶囊追加触发 embedded-tail 迁移重挂时跳过 0->1 到达淡入，防止单帧骤暗。
+	priorTurnKey, priorTurnActive := 0, false
+	if sv != nil && !sv.TurnRun.StartedAt.IsZero() {
+		priorTurnKey, priorTurnActive = sv.TurnRun.TurnKey, true
+	}
 	clockTick := ui.NewSignal(uint64(0))
 	var fallbackRun state.TurnRunMetrics
 	computeSnap := func(now time.Time) runningViewSnap {
@@ -211,27 +215,32 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		mode    uint8
 		turnKey int
 	}
+	firstMount := true
 	ui.DynamicOn(func() modeKey { sn := snapMemo.Get(); return modeKey{mode: sn.mode, turnKey: sn.turnKey} }, func(mk modeKey) {
+		skipArrivalFade := firstMount && priorTurnActive && priorTurnKey == mk.turnKey
+		firstMount = false
 		switch mk.mode {
 		case 0:
-			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(s.Height(28), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				anim.DrawStatusSpinner(14, p.InkMuted, reduced)
 				ui.Text(func() string { return snapMemo.Get().waitText }).Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true))
 			})
 		case 1:
-			ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("run-slot-%d", mk.turnKey))).Style(s.Height(28))
+			ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("run-slot-%d", mk.turnKey))).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true))
 		default:
-			a.renderRunningActiveRow(cp, mk.turnKey, p, reduced, snapMemo)
+			a.renderRunningActiveRow(cp, mk.turnKey, p, reduced, skipArrivalFade, snapMemo)
 		}
 	})
 }
 
-func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, p theme.Palette, reduced bool, snapMemo *ui.Memo[runningViewSnap]) {
+func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, p theme.Palette, reduced, skipArrivalFade bool, snapMemo *ui.Memo[runningViewSnap]) {
 	rowHovered := ui.NewSignal(false)
 	row := ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("run-%d", turnKey))).Style(
-		s.Width(s.Fill), s.MinHeight(28), s.Wrap(true), s.Align(s.Center),
+		s.Width(s.Fill), s.MinHeight(28), s.NoShrink(true), s.Wrap(true), s.Align(s.Center),
 	).OnHover(rowHovered.Set)
-	anim.AnimateArrivalFade(row, motion.DurationSmall, motion.EaseOut, reduced)
+	if !skipArrivalFade {
+		anim.AnimateArrivalFade(row, motion.DurationSmall, motion.EaseOut, reduced)
+	}
 
 	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
 	said := map[string]string{}
@@ -352,43 +361,4 @@ func latestTurnCall(turnMsgs []*state.ChatMessage, sv *state.SessionView) latest
 		return latestCallInfo{name: sv.LastToolName, summary: sv.LastToolSummary, finishedAt: sv.LastToolFinishedAt, ok: true}
 	}
 	return latestCallInfo{}
-}
-
-// RunningRowShouldHide 判断当前步正文是否应让运行行隐去（对齐 running-line.ts looksLikeAnswer || leadsTheTurn）。
-func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) bool {
-	if m == nil || m.Done || len(m.ToolCalls) > 0 {
-		return false
-	}
-	trimmed := strings.TrimSpace(m.Text)
-	if trimmed == "" {
-		return false
-	}
-	if strings.Contains(trimmed, "\n") || utf8.RuneCountInString(trimmed) > runningAnswerChars {
-		return true
-	}
-	for _, tm := range turnMsgs {
-		if len(tm.ToolCalls) > 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。
-func turnOutputTokens(turnMsgs []*state.ChatMessage, m *state.ChatMessage, draftChars int) int {
-	tokens := 0
-	if draftChars > 0 {
-		tokens += int(math.Round(float64(draftChars) / charsPerToken))
-	}
-	for _, tm := range turnMsgs {
-		if tm == m {
-			continue
-		}
-		if tm.OutputTokens > 0 {
-			tokens += tm.OutputTokens
-		} else if _, _, cDraft := replyActiveBytesAndChars(tm); cDraft > 0 {
-			tokens += int(math.Round(float64(cDraft) / charsPerToken))
-		}
-	}
-	return tokens
 }

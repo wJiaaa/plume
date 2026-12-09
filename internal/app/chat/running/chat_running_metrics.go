@@ -329,3 +329,42 @@ func nextRunningWake(elapsed, quietFor time.Duration, awaiting bool) time.Durati
 	}
 	return wait
 }
+
+// RunningRowShouldHide 判断当前步正文是否应让运行行隐去（对齐 running-line.ts looksLikeAnswer || leadsTheTurn）。
+func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) bool {
+	if m == nil || m.Done || len(m.ToolCalls) > 0 {
+		return false
+	}
+	trimmed := strings.TrimSpace(m.Text)
+	if trimmed == "" {
+		return false
+	}
+	if strings.Contains(trimmed, "\n") || utf8.RuneCountInString(trimmed) > runningAnswerChars {
+		return true
+	}
+	for _, tm := range turnMsgs {
+		if len(tm.ToolCalls) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。
+func turnOutputTokens(turnMsgs []*state.ChatMessage, m *state.ChatMessage, draftChars int) int {
+	tokens := 0
+	if draftChars > 0 {
+		tokens += int(math.Round(float64(draftChars) / charsPerToken))
+	}
+	for _, tm := range turnMsgs {
+		if tm == m {
+			continue
+		}
+		if tm.OutputTokens > 0 {
+			tokens += tm.OutputTokens
+		} else if _, _, cDraft := replyActiveBytesAndChars(tm); cDraft > 0 {
+			tokens += int(math.Round(float64(cDraft) / charsPerToken))
+		}
+	}
+	return tokens
+}
