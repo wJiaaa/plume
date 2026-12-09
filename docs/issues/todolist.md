@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 00:30`  
-> **最新基线**：`HEAD=4b830190` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；已修复 21 项缺陷并完成 7 项产品需求纯 MyGo 1.0 响应式移植、验收与全量门禁终验 PASS）  
+> **最后更新时间**：`2026-12-10 02:10`  
+> **最新基线**：`HEAD=f25649ac` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；已修复 22 项缺陷并完成 8 项产品需求纯 MyGo 1.0 响应式落地、无损融合上游零重建语言热切换与 Windows 并发治理并完成全量门禁与 2× 真机终验 PASS）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **24 项已核实任务**（`P0 × 12` / `P1 × 7` / `P2 × 5`）—— **21 项已修复并验收通过（`#001`–`#021`）**，**2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建），**1 项待分批排查治理**（`#024` 原 400 行硬限时期遗留压行代码可读性恢复）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **25 项已核实任务**（`P0 × 13` / `P1 × 7` / `P2 × 5`）—— **22 项已修复并验收通过（`#001`–`#021`、`#025`）**，**2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建），**1 项待分批排查治理**（`#024` 原 400 行硬限时期遗留压行代码可读性恢复，协同需求 `#009` 在批次 9 治理）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -35,6 +35,7 @@
 | `#022` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo `editor.View` / `editor.DiffView` 挂载时在构建体内读语言，切换语言整窗视图重建（上游） | 已核实（插桩 `langInBody` 置位栈 + 源码：`ui/editor/mount.go:66`、`diffmount.go:42`、`diffparts.go:60/146/160`），Plume 侧无无副作用绕法 | [022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md](2026-12-10/022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md) |
 | `#023` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo 全局语言读取计数不分 goroutine，后台读取被记到主线程构建体，切换语言概率性整窗重建（上游） | 已核实（插桩按 goroutine 分栈抓到跨 goroutine 误记 + 源码：`internal/reactive/owner.go:352/362`、`outside.go:35`） | [023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md](2026-12-10/023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md) |
 | `#024` | `2026-12-10 00:27` | **P2** | `[ ] 待排查治理` | — | 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复 | 已核实（全仓 1,679 生产文件扫描：402 个 380–400 行压线文件贡献 52.4% 超长行，单文件门禁已放宽至 650 行，待按域分批展开） | [024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md) |
+| `#025` | `2026-12-09 23:36` | **P0** | `[x] 已修复` | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 多智能体并发 7.3GB 内存/365% CPU 崩溃、计划卡与胶囊倒置压盖、过度设计蓝框违背 Arc 原版、步骤明细未默认收起及胶囊撞字 | 已核实并验收 PASS（8 并发压测 `TotalAlloc -95.3%` 至 `28.11MB`、`repeatHit=99.8%`、`ListTasks=0B`；3 组真机 Metal `sample` `waitLast=0/syncAtlas=0/clipMasker=0/main_thread_lstat=0`；双主题 2× 实机全 7 项硬指标 PASS） | [025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md](2026-12-09/025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md) |
 
 ---
 
@@ -251,6 +252,13 @@
 - **待办**：
   - [ ] 分批清理 `internal/app/{chat,shell,sidebar,panel,desktop,state}` 及底座引擎/插件中的历史压行代码，保持 ≤ 650 行与零行为变更。
 
+### `#025` 多智能体并发 7.3GB 内存/365% CPU 崩溃、计划卡与胶囊倒置压盖、过度设计蓝框违背 Arc 原版、步骤明细未默认收起及胶囊撞字（`2026-12-09 23:36`｜P0｜`[x] 已修复`）
+- **详情文档**：[025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md](2026-12-09/025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md)
+- **核心现象**：8 路并发子智能体 3 分钟内存飙至 7.3GB / CPU 365.8% 卡死；计划卡与胶囊位置倒置并被输入框压盖；宽屏历史纯 `todo_write` 漂浮右上角压盖正文；计划卡存在黑粗进度条/蓝框大盒且进行中步骤未默认收起；右侧计划面板堆砌三 Tab 流水账、转圈 spinner 与假完成；胶囊短语撞耗时、正文 7 条大卡片挤死标题、跨轮沿用旧 Goal/误标新增与瞬态空白文案帧。
+- **修复与验收（`b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac`）**：
+  - [x] `diagnostics` 两级 LRU 去重缓存 + 异步批量落盘队列（融合只读 WAL 与会话版本号）、`subagents.Store` 不可变快照零分配、`filelink` 异步探测与 `workspace` 有界缓存+零磁盘 `lstat` 热路径；8 并发×25 轮压测 `elapsed=134.65ms`、`TotalAlloc=28.11MB (-95.3%)`、`HeapAlloc(afterGC)=2.83MB (+2.12MB)`、`repeatHit=99.8%`、`dropped=0`，3 组真机 Metal `sample` 全部 `waitLast=0 / syncAtlas=0 / clipMasker=0 / main_thread_lstat=0`。
+  - [x] 修正尾区顺序 `正文 → 胶囊 → 操作栏`，计划卡（含宽屏历史纯 `todo_write`）统一收口底部输入框正上方停靠区（居中齐平 `760px/960px`、`0px` 压盖、19 子项展开零裁切）；胶囊改正上方极简锚定 Popover（`0.0px` 不顶飞、`leaked=0` 防撞字）；计划卡三删 + 双重默认收起；右侧 `panel/plan` 砍掉监控后台与转圈 spinner 换 3×2 六点脉冲；正文子智能体改 24px 无边框轻量单行；跨轮重置 + 消空帧，协同需求 `#008` 通过双主题 2× 真机终验 PASS。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -277,3 +285,4 @@
 | **批次 6（已完成并验收 PASS：死锁根治、弹窗退场恢复与 Arc 精细复刻打磨）** | **`#015` + `#016` + `#017`**（协同需求 `#004` + `#005`） | `b5e0ef24` / `96280f34` / `d275553c` / `9c642177` / `c9d22b97` / `f3c9e434` | 全部 5 路 commit + `#005↔#016` 四大家族 `Variant` 联动合入 `f3c9e434`：`make check`、`make check-sdk`、浏览器 `-race -count=5` 与批次 6 全部 24 包 `-race` 全绿；严格 120FPS 基准 `avg 0.14ms / 0.16ms / 0.86ms`（`previewDrift=0.0px`）；高帧率 16ms 逐帧动效审计与真机后台 Metal `sample`（`waitLast=0` / `syncAtlas=0`）全部 **PASS** |
 | **批次 7（已完成并验收 PASS：纯 MyGo 1.0 响应式移植 + 统一计划模式与 TodoList + 回合锚定/对齐/圆角/弹窗双向丝滑/脉冲加载 + 极简命令浮层与滚动/IME 根治）** | **`#018` + `#019` + `#020`**（协同需求 `#006` + `#007`） | `fc3f50d4` / `b765393b` / `d86b6ee8` / `4ed6cd45` / `727aa119` / `f49f400d` | 全部 6 个纯 MyGo 1.0 响应式移植提交落地 `f49f400d`：`make check`（1699 文件 ≤400 行 / 217 包 ≤12 / 405 `shell` 单测 + Windows 交叉编译）、`make check-sdk`、23 核心包 `-race`、严格 120FPS 基准 4/4 达标（`0.35ms / 0.17ms / 1.20ms / 1.59ms`）、双轨 16ms 2× Retina 逐帧审计与真机后台 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）全部 **PASS** |
 | **批次 8（已完成并验收 PASS：Windows 10 高并发卡顿与隐藏态截图死锁全量治理）** | **`#021`** | `3f04e5fb` | 5 期治理一次性落地：`PanelTrace` 按会话版本与 `ui.Memo` 索引快照、`diagnostics.Store` 脱敏缓存与只读 WAL、`web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 零子进程遍历与去 60 FPS `guardLoop`；改动包 `-race -count=3`、`make check-fast`、`make check-sdk`、`make test` 全绿，Windows 10 4C/4T 十会话全量与 A/B 真机前后对照 **PASS** |
+| **批次 8B（已完成并验收 PASS：8 并发内存/CPU 根治、极致极简去过度设计、主线程零 `lstat` 与上游零重建 i18n 无损融合）** | **`#025`**（协同需求 `#008` + 需求 `#009` 阶段 A 零新增压行把关） | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 8 并发内存压测 `TotalAlloc=28.11MB (-95.3%) / HeapAlloc=+2.12MB / repeatHit=99.8% / ListTasks=0B`；3 组真机 Metal `sample` 全部 `waitLast=0 / syncAtlas=0 / clipMasker=0 / main_thread_lstat=0`；双主题 2× 真机逐项亲审全 7 项硬指标 **VERDICT: PASS**；无损融合上游 `2964a156` 零重建语言热切换与 Windows 并发治理，全量 `make check`、`make check-sdk`、严格 120FPS 4/4（`0.16ms / 0.17ms / 0.88ms / 1.02ms`）、重点包 `-race` 与 `make merge-parity` 全部 **PASS** |
