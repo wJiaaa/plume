@@ -103,7 +103,6 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, _ float
 		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() {
 		layout.NativeScroll("scheduled-page-scroll", kit.EnsureScroll(&p.pageScroll), layout.NativeScrollOptions{
-			ReducedFn:   reducedFn,
 			TopInset:    6,
 			BottomInset: 6,
 		}, func() {
@@ -129,7 +128,7 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, _ float
 								)
 							})
 						})
-						buildHeaderAddButton(r, readText, reducedFn, func() {
+						buildHeaderAddButton(r, readText, func() {
 							p.createTaskImmediately(ui.Untrack(readText))
 						})
 					})
@@ -164,22 +163,18 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, _ float
 		})
 	})
 
-	// 4. 页内浮层：时间选择下拉弹层与删除确认弹窗按各自状态细粒度门控（受 HasRailPageOverlay 保护，Escape 先关浮层不离页）。
-	type timeMenuKey struct {
-		taskID string
-		part   timePickerPart
-		en     bool
-	}
-	ui.DynamicOn(func() timeMenuKey {
+	// 4. 页内浮层：时间选择下拉弹层（受控完整退场）与删除确认弹窗按各自状态细粒度门控（受 HasRailPageOverlay 保护，Escape 先关浮层不离页）。
+	overlay.PopoverHostKeyed(func() string {
 		_ = p.watchOverlay()
 		if p.openTimeMenu == nil {
-			return timeMenuKey{}
+			return ""
 		}
-		return timeMenuKey{taskID: p.openTimeMenu.taskID, part: p.openTimeMenu.part, en: readText().English}
-	}, func(k timeMenuKey) {
-		if k.taskID == "" {
-			return
+		lang := "zh"
+		if readText().English {
+			lang = "en"
 		}
+		return p.openTimeMenu.taskID + ":" + string(rune('0'+p.openTimeMenu.part)) + ":" + lang
+	}, overlay.PopoverHostOptions{}, func(string) {
 		p.buildTimeFieldPopover(ui.Untrack(readText), st.List())
 	})
 
@@ -202,7 +197,7 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, _ float
 	})
 }
 
-func buildHeaderAddButton(r ui.Reader[theme.Palette], readText func() uiText, reducedFn func() bool, onClick func()) {
+func buildHeaderAddButton(r ui.Reader[theme.Palette], readText func() uiText, onClick func()) {
 	btn := ui.ButtonBase().Key("scheduled-new-task-btn").Group().Style(
 		s.Width(26), s.Height(26),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
@@ -220,7 +215,7 @@ func buildHeaderAddButton(r ui.Reader[theme.Palette], readText func() uiText, re
 		theme.HoverOf(r),
 	).Label(func() string { return readText().NewBtn }).Tooltip(func() string { return readText().NewBtn })
 	btn.Children(func() {
-		action.AnimatedIconGroup("scheduled-new-task-ico", icons.Plus, 12, s.Color{}, ui.Untrack(reducedFn))
+		action.AnimatedIconGroup("scheduled-new-task-ico", icons.Plus, 12, s.Color{})
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)

@@ -114,14 +114,14 @@ func renderCommandMenuRow(r ui.Reader[theme.Palette], spec CommandMenuSpec, idx 
 	}
 	// 键盘上下切项不加背景色过渡，保证焦点高亮零延迟跟手。
 	row := ui.ButtonBase().Key(rowKey).Style(
-		s.Width(s.Fill), s.Height(rowH), s.Padding(0, 10), s.Cursor(s.CursorPointer),
+		s.Width(s.Fill), s.Height(rowH), s.Padding(0, 10), s.Radius(PopoverRowRadius()), s.Cursor(s.CursorPointer),
 		s.Dynamic(func() s.Attr {
 			cur := r.Get()
 			bg := s.Transparent
 			if isActive() {
 				bg = cur.CardHover
 			}
-			return s.Of(s.Radius(PopoverRowRadius(cur)), s.Background(bg), s.Pressed(s.Background(cur.Elevated)))
+			return s.Of(s.Background(bg), s.Pressed(s.Background(cur.Elevated)))
 		}),
 	).Role(ui.RoleMenuItem).Label(label)
 	if spec.OnHover != nil {

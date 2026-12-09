@@ -24,7 +24,7 @@ func BuildMemoryOverlays(st *State, host Host) {
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
-	ui.Show(st.projectMenuSig, func() {
+	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildWorkspacePopover(st, host, lbl, ic)
 	})
 	ui.Show(st.previewOpenSig, func() {
@@ -58,13 +58,14 @@ func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 			for _, raw := range host.Projects {
 				pr := raw
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "memory-ws-opt-" + pr.ID,
-					Title:    pr.Name,
-					Subtitle: compactDisplayPath(pr.RootPath),
-					Label:    lbl.WorkspaceLabel + " · " + pr.Name,
-					Icon:     ic.Folder,
-					IconSize: 14,
-					Selected: pr.RootPath == wsRoot,
+					Key:              "memory-ws-opt-" + pr.ID,
+					Title:            pr.Name,
+					Subtitle:         compactDisplayPath(pr.RootPath),
+					Label:            lbl.WorkspaceLabel + " · " + pr.Name,
+					Icon:             ic.Folder,
+					IconSize:         14,
+					Selected:         pr.RootPath == wsRoot,
+					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.SelectWorkspace(pr.RootPath)
 						Reload(st, host)

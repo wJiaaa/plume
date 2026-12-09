@@ -43,14 +43,26 @@ func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
 		return rate + buffered/followReleaseTailMs
 	}
 	window := max(FollowReleaseMs, min(followGapMaxMs, gap))
-	normal := min(followChaseLag, rate*window)
-	return max(rate, min(buffered, normal)/window) + max(0.0, buffered-normal)/FollowReleaseMs
+	return max(rate, min(buffered, min(followChaseLag, rate*window))/window) + max(0.0, buffered-min(followChaseLag, rate*window))/FollowReleaseMs
 }
 
-// buildGrowingReply 画一条回复正文：live（还在写、或写完后 followTail 内）时按释放层和第一级弹簧追向真实高度，返回追平信号。
-func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readLive func() bool, body func() ui.Element) ui.Reader[bool] {
+// onGrowingReplyPinWrite 仅用于包内回归测试观测离底期间是否零 60fps 改写 pinnedHSig，生产环境恒为 nil。
+var onGrowingReplyPinWrite func(key string, h float32)
+
+// buildGrowingReply 画一条回复正文：live（还在写、或写完后 followTail 内）且处于底部跟随时按释放层和第一级弹簧追向真实高度；
+// 用户一旦滚离底部或拖拽滚动条立即释放自然高度并停掉 60fps 帧循环，回底后无缝恢复。
+func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
 	initLive := readLive != nil && ui.Untrack(readLive)
 	settledSig, pinnedHSig := ui.NewSignal(!initLive), ui.NewSignal(float32(-1))
+	setPinnedH := func(v float32) {
+		if pinnedHSig.Peek() != v {
+			pinnedHSig.Set(v)
+			if onGrowingReplyPinWrite != nil {
+				onGrowingReplyPinWrite(key, v)
+			}
+		}
+	}
+	isFollowing := func() bool { return readFollow == nil || ui.Untrack(readFollow) }
 	wrap := ui.Column().Key(key).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
 		if h := pinnedHSig.Get(); h >= 0 {
 			return s.Height(s.Px(h))
@@ -66,6 +78,10 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 		return settledSig
 	}
 	c, st := ui.Current(), &replyGrowth{seenLive: true}
+	resetGrowth := func(clearSeen bool) {
+		st.ramp, st.release, st.catching = display.Spring{At: st.natural}, st.natural, false
+		st.seenLive = st.seenLive && !clearSeen
+	}
 	var step func(time.Time) bool
 	loop := ui.OnFrame(func(f ui.Frame) bool { return step != nil && step(f.Now) })
 	loop.Stop()
@@ -77,37 +93,38 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 			st.endedAt = now
 		}
 		output := live || (st.seenLive && now.Sub(st.endedAt) < followTail)
-		if host.Valid() {
-			if measured := float64(host.LayoutBounds().H); measured > 0 {
-				if st.measured {
-					st.addFlow(now, measured-st.natural)
-				} else {
-					st.ramp, st.release = display.Spring{At: measured}, measured
-				}
-				st.natural, st.measured = measured, true
+		if host.Valid() && host.LayoutBounds().H > 0 {
+			measured := float64(host.LayoutBounds().H)
+			if st.measured {
+				st.addFlow(now, measured-st.natural)
+			} else {
+				st.ramp, st.release = display.Spring{At: measured}, measured
 			}
+			st.natural, st.measured = measured, true
 		}
 		natural, dt := st.natural, 16.0
 		if !st.at.IsZero() {
 			dt = min(50, max(0, float64(now.Sub(st.at))/float64(time.Millisecond)))
 		}
 		st.at = now
+		if !isFollowing() {
+			resetGrowth(!output)
+			setPinnedH(-1)
+			kit.SetSignalIfChanged(settledSig, !live)
+			return false
+		}
 		settled, pinned, pending := true, false, natural-st.ramp.At
 		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
 		// 流式输出期间 Markdown 临时块重排导致高度小幅回缩（<=48px）时维持单调高水位防整屏下坠抖动，待输出结束再贴合真实高。
 		if st.measured && live && !a.ReduceMotion() && pending < 0 && -pending <= 48 {
 			pinned = true
 		} else if !st.measured || !active || a.ReduceMotion() || pending < 0 || pending > followJumpMax {
-			st.ramp, st.release, st.catching = display.Spring{At: natural}, natural, false
-			if !output {
-				st.seenLive = false
-			}
+			resetGrowth(!output)
 		} else {
 			rate := st.outputRate(now)
 			omega := followStiffness(rate)
 			if natural > st.release {
-				buffered := natural - st.release
-				var adv float64
+				buffered, adv := natural-st.release, 0.0
 				switch {
 				case rate >= followReleaseFastRate:
 					adv = (buffered + rate*FollowReleaseMs) * (1 - math.Exp(-dt/FollowReleaseMs))
@@ -133,33 +150,52 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 			if natural-st.ramp.At >= 0.5 {
 				settled, st.catching = false, true
 			} else {
-				st.ramp, st.release, st.catching = display.Spring{At: natural}, natural, false
-				if !output {
-					pinned, st.seenLive = false, false
-				}
+				resetGrowth(!output)
+				pinned = live
 			}
 		}
 		nextPin := float32(-1)
 		if pinned {
 			nextPin = float32(st.ramp.At)
 		}
-		setIfChanged(pinnedHSig, nextPin)
-		setIfChanged(settledSig, settled)
-		return !settled || output
+		setPinnedH(nextPin)
+		kit.SetSignalIfChanged(settledSig, settled)
+		return !settled || live
 	}
 	ensureLoop := func() {
-		if host.Valid() && !loop.Running() {
+		if host.Valid() && !loop.Running() && isFollowing() {
 			loop.Start()
 		}
 	}
 	ensureLoop()
 	host.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		if st.seenLive && !loop.Running() && r.H > 0 && math.Abs(float64(r.H)-st.natural) >= 0.5 {
+		if isFollowing() && st.seenLive && !loop.Running() && r.H > 0 && math.Abs(float64(r.H)-st.natural) >= 0.5 {
 			c.Post(ensureLoop)
 		}
 	})
 	ui.Watch(readLive, func(_, _ bool) { ensureLoop() })
-	ui.OnCleanup(func() { loop.Stop() })
+	if readFollow != nil {
+		ui.Watch(readFollow, func(follow, _ bool) {
+			if !follow {
+				loop.Stop()
+				resetGrowth(false)
+				setPinnedH(-1)
+				if readLive == nil || !ui.Untrack(readLive) {
+					kit.SetSignalIfChanged(settledSig, true)
+				}
+				return
+			}
+			if host.Valid() && host.LayoutBounds().H > 0 {
+				st.natural, st.measured = float64(host.LayoutBounds().H), true
+			}
+			resetGrowth(false)
+			st.at = time.Time{}
+			if st.seenLive || (readLive != nil && ui.Untrack(readLive)) {
+				ensureLoop()
+			}
+		})
+	}
+	ui.OnCleanup(loop.Stop)
 	return settledSig
 }
 func (st *replyGrowth) addFlow(now time.Time, grew float64) {
@@ -177,13 +213,10 @@ func (st *replyGrowth) addFlow(now time.Time, grew float64) {
 		if !st.lastGrow.IsZero() {
 			if iv := float64(now.Sub(st.lastGrow)) / float64(time.Millisecond); iv > followGapResetMs {
 				st.gap = 0
+			} else if iv > 0 && st.gap == 0 {
+				st.gap = min(followGapMaxMs, iv)
 			} else if iv > 0 {
-				clamped := min(followGapMaxMs, iv)
-				if st.gap == 0 {
-					st.gap = clamped
-				} else {
-					st.gap += followGapAlpha * (clamped - st.gap)
-				}
+				st.gap += followGapAlpha * (min(followGapMaxMs, iv) - st.gap)
 			}
 		}
 		st.lastGrow = now
@@ -210,7 +243,7 @@ func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int
 	}
 	return -1
 }
-func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem) {
+func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem, readReleaseGen ...func() uint64) {
 	if vp == nil {
 		return
 	}
@@ -239,17 +272,23 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 			}
 		}
 	}
-	if vp.PendingScrollToEnd {
-		vp.PendingScrollToEnd = false
-		if listEl := vp.ListEl; listEl != nil {
-			listEl.ScrollToEnd()
-			if c := ui.Current(); c != nil {
-				c.Post(func() {
-					if vp.ListEl == listEl && vp.PendingJumpMsgID == 0 && vp.PendingAnchorKey == "" && !vp.Returning && vp.HoldUntil.IsZero() && (vp.ScrollState == nil || !vp.ScrollState.Scrolling()) {
-						listEl.ScrollToEnd()
-					}
-				})
-			}
+	if !vp.PendingScrollToEnd {
+		return
+	}
+	vp.PendingScrollToEnd = false
+	if listEl := vp.ListEl; listEl != nil {
+		var getGen func() uint64
+		var startGen uint64
+		if len(readReleaseGen) > 0 && readReleaseGen[0] != nil {
+			getGen, startGen = readReleaseGen[0], readReleaseGen[0]()
+		}
+		listEl.ScrollToEnd()
+		if c := ui.Current(); c != nil {
+			c.Post(func() {
+				if (getGen == nil || getGen() == startGen) && vp.ListEl == listEl && vp.PendingJumpMsgID == 0 && vp.PendingAnchorKey == "" && !vp.Returning && vp.HoldUntil.IsZero() && (vp.ScrollState == nil || !vp.ScrollState.Scrolling()) {
+					listEl.ScrollToEnd()
+				}
+			})
 		}
 	}
 }
@@ -258,80 +297,45 @@ func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.Transc
 		return false
 	}
 	hasLater, atEnd, scrolling := endRound < totalRounds, vp.ListEl != nil && vp.ListEl.AtEnd(), vp.ScrollState != nil && vp.ScrollState.Scrolling()
-	atBottom := !hasLater && (atEnd || distanceToBottom <= 2)
 	if hasLater || (!atEnd && viewH > 0 && distanceToBottom > viewH) {
 		vp.WindowLeftBottom = true
 	}
-	if vp.WindowLeftBottom && atBottom && !holding && !vp.Returning && !scrolling {
-		minTurns := kit.DefaultTranscriptWindowTurns
-		if len(roundWeights) > 0 {
-			minTurns = kit.DefaultWindowSizeForWeights(roundWeights)
-		}
-		if endRound-startRound <= minTurns {
-			vp.WindowLeftBottom = false
-			return false
-		}
-		firstVis := 0
-		if vp.ListEl != nil {
-			firstVis, _ = vp.ListEl.Visible()
-		}
-		if visRound := firstVisibleTranscriptRound(items, firstVis); visRound > startRound+1 {
-			if keepCount := max(minTurns, totalRounds-max(startRound, visRound-1)); keepCount < endRound-startRound {
-				vp.Window.KeepLastWithMin(keepCount, minTurns)
-				vp.WindowLeftBottom = false
-				return true
-			}
-		}
+	if !vp.WindowLeftBottom || !(!hasLater && (atEnd || distanceToBottom <= 2)) || holding || vp.Returning || scrolling {
+		return false
+	}
+	minTurns, firstVis := kit.DefaultTranscriptWindowTurns, 0
+	if len(roundWeights) > 0 {
+		minTurns = kit.DefaultWindowSizeForWeights(roundWeights)
+	}
+	if endRound-startRound <= minTurns {
+		vp.WindowLeftBottom = false
+		return false
+	}
+	if vp.ListEl != nil {
+		firstVis, _ = vp.ListEl.Visible()
+	}
+	if visRound := firstVisibleTranscriptRound(items, firstVis); visRound < 0 || visRound <= startRound+1 {
+		return false
+	} else if keepCount := max(minTurns, totalRounds-max(startRound, visRound-1)); keepCount < endRound-startRound {
+		vp.Window.KeepLastWithMin(keepCount, minTurns)
+		vp.WindowLeftBottom = false
+		return true
 	}
 	return false
 }
-func setIfChanged[T comparable](sig *ui.Signal[T], v T) {
-	if sig.Peek() != v {
-		sig.Set(v)
-	}
-}
-func watchIntervalTicker(c *ui.Context, interval time.Duration, activeFn, keepGoing func() bool, onTick func(time.Time)) {
-	var cancel, arm func()
-	stop := func() {
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-	}
-	arm = func() {
-		if cancel != nil {
-			return
-		}
-		cancel = c.After(interval, func() {
-			cancel = nil
-			if keepGoing == nil || keepGoing() {
-				onTick(c.Now())
-				if keepGoing == nil || keepGoing() {
-					arm()
-				}
-			}
-		})
-	}
-	ui.OnCleanup(stop)
-	ui.Watch(activeFn, func(active, _ bool) {
-		if active {
-			arm()
-		} else {
-			stop()
-		}
-	})
-}
 
-type replyRowMeta struct {
-	showActions, isLastRound, isTurnTail, running bool
-	userSeq                                       int
-	stats                                         *state.TurnFooterStats
-}
-type replyActionSig struct {
-	show, last, run, hasStats bool
-	userSeq                   int
-	stats                     state.TurnFooterStats
-}
+type (
+	replyRowMeta struct {
+		showActions, isLastRound, isTurnTail, running bool
+		userSeq                                       int
+		stats                                         *state.TurnFooterStats
+	}
+	replyActionSig struct {
+		show, last, run, hasStats bool
+		userSeq                   int
+		stats                     state.TurnFooterStats
+	}
+)
 
 func replyActionSigOf(rm replyRowMeta) replyActionSig {
 	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
@@ -339,6 +343,14 @@ func replyActionSigOf(rm replyRowMeta) replyActionSig {
 		sig.hasStats, sig.stats = true, *rm.stats
 	}
 	return sig
+}
+func snapReplyMeta(sn transcriptSnap, key string) replyRowMeta {
+	for i := len(sn.items) - 1; i >= 0; i-- {
+		if it := sn.items[i]; it.Key == key {
+			return replyRowMeta{it.ShowActions, it.IsLastRound, it.IsTurnTail, sn.tail.running, it.UserSeq, it.TurnStats}
+		}
+	}
+	return replyRowMeta{running: sn.tail.running}
 }
 func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
 	for i := len(sn.items) - 1; i >= 0; i-- {
@@ -348,40 +360,19 @@ func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
 	}
 	return state.TranscriptItem{}, false
 }
-func snapReplyMeta(sn transcriptSnap, key string) replyRowMeta {
-	if it, ok := snapItemByKey(sn, key); ok {
-		return replyRowMeta{it.ShowActions, it.IsLastRound, it.IsTurnTail, sn.tail.running, it.UserSeq, it.TurnStats}
-	}
-	return replyRowMeta{running: sn.tail.running}
-}
-func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
-	if !followSet {
-		return true
-	}
-	if prev.Spring == next.Spring && prev.Duration == next.Duration {
-		return false
-	}
-	if prev.Spring.Duration > 0 && next.Spring.Duration > 0 {
-		return prev.Spring.Duration-next.Spring.Duration >= 15*time.Millisecond || next.Spring.Duration-prev.Spring.Duration >= 15*time.Millisecond
-	}
-	if prev.Spring.Stiffness > 0 && next.Spring.Stiffness > 0 {
-		r := next.Spring.Stiffness / prev.Spring.Stiffness
-		return r > 1.06 || r < 0.94
-	}
-	return true
-}
 
-// buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主（满足父节点 laid==true 契约），实时回写高度联动留白并平滑跟移 Bottom。
+// buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主，退场期冻结 Bottom 与槽高防下坠和反向拽飞。
 func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() float32) {
-	dockHSig, colWFn, maxW, isCompactPad, toolsHost := cp.EnsureComposerDockH(), cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout(), a.host.Tools
+	dockHSig, floatHSig, exitingSig, toolsHost := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH(), cp.EnsureApprovalExiting(), a.host.Tools
+	colWFn, maxW, isCompactPad := cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout()
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
-	cp.EnsureApprovalFloatH()
-	bottomReader := cards.SmoothFloatingDockBottom(dockHSig, 8, a.reducedReader(theme.Reader()))
+	bottomReader := cards.SmoothFloatingDockBottomWithFreeze(dockHSig, floatHSig, exitingSig, 8, a.reducedReader(theme.Reader()))
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
-		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }), s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
+		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
+		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
 		s.Dynamic(func() s.Attr {
 			a.watchDomains(kit.DomainLayout)
 			if isCompactPad {
@@ -393,8 +384,9 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 	).PassThrough(true).Children(func() {
 		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).PassThrough(true)
 		colSize := cardCol.Size()
-		cardCol.Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, cp) })
+		minH := cards.FrozenFloatMinHeight(exitingSig, colSize, floatHSig)
+		cardCol.Style(s.MinHeight(func() s.Length { return s.Px(minH.Get()) })).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, cp) })
 		ui.Watch(colSize.Get, func(sz, _ ui.Size) { cp.SetApprovalFloatH(sz.Height) })
-		ui.OnCleanup(func() { cp.SetApprovalFloatH(0) })
+		ui.OnCleanup(func() { cp.SetApprovalFloatH(0); cp.SetApprovalExiting(false) })
 	})
 }

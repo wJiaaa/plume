@@ -180,7 +180,6 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 	scrollSt := kit.EnsureScroll(&a.Settings.SettingsModels.ProviderListScroll)
 	ui.Column().Key("models-provider-pane").Style(paneAttrs...).Children(func() {
 		anim.NativeScroll("models-provider-scroll", scrollSt, anim.NativeScrollOptions{
-			ReducedFn:   a.ReduceMotion,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {

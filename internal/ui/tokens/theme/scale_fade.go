@@ -280,26 +280,14 @@ func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content 
 	paintScaleFade(p, box, content, inset, scale, 1)
 }
 
-// DialogBackdropAttr 返回弹窗遮罩/容器淡入淡出样式属性；reduced 为 true 时单帧瞬切。
-func DialogBackdropAttr(reduced bool) s.Attr {
-	if reduced {
-		return s.Attr{}
-	}
-	return dialogBackdropFadeAttr
+// ApplyDialogBackdrop 为模态遮罩/容器施加实时响应 ReduceMotion 的标准淡入淡出。
+func ApplyDialogBackdrop(el ui.Element) ui.Element {
+	return el.Style(LiveDialogBackdrop())
 }
 
-// ApplyDialogBackdrop 为模态遮罩/容器施加标准淡入淡出。
-func ApplyDialogBackdrop(el ui.Element, reduced bool) ui.Element {
-	if reduced {
-		return el
-	}
-	el.Style(DialogBackdropAttr(false))
-	return el
-}
-
-// AttachDialogEnterScale 为弹窗卡片挂载 200ms 原地微缩放（0.98 → 1）入场效果。
-func AttachDialogEnterScale(card ui.Element, reduced bool) ui.Element {
-	if reduced {
+// AttachDialogEnterScale 为弹窗卡片挂载 200ms 原地微缩放（0.98 → 1）入场效果（实时尊重当前窗口 ReduceMotion）。
+func AttachDialogEnterScale(card ui.Element) ui.Element {
+	if Peek().Reduced {
 		return card
 	}
 	c := ui.Current()

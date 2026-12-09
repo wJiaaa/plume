@@ -277,7 +277,7 @@ func (p *Plugin) buildTaskCard(r ui.Reader[theme.Palette], readText func() uiTex
 				},
 			})
 
-			form.Switch(keyPrefix+"-enabled", ui.Untrack(readText).EnabledAriaLabel, draft.enabledSig, false, func(on bool) {
+			form.Switch(keyPrefix+"-enabled", ui.Untrack(readText).EnabledAriaLabel, draft.enabledSig, func(on bool) {
 				if st := p.Store(); st != nil {
 					if updated, err := st.SetEnabled(taskID, on); err == nil {
 						draft.syncedUpdatedAt = updated.UpdatedAt

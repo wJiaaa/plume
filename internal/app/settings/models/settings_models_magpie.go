@@ -33,7 +33,6 @@ func (a *view) buildMagpieManagedEditor(m locales.Messages) {
 	winSize := ui.Current().Size()
 
 	anim.NativeScroll("provider-editor-magpie", scrollSt, anim.NativeScrollOptions{
-		ReducedFn:   a.ReduceMotion,
 		TopInset:    6,
 		BottomInset: 6,
 	}, func() {
@@ -197,7 +196,7 @@ func (a *view) buildMagpieHeading(m locales.Messages) {
 		})
 
 		if a.Gateway.Connected {
-			kit.SettingsSwitch("magpie-enable", m.ProviderEnable(), enabledSig, a.ReduceMotion(), func(on bool) {
+			kit.SettingsSwitch("magpie-enable", m.ProviderEnable(), enabledSig, func(on bool) {
 				setproviders.ToggleMagpieEnabled(a.App, a.host.Providers, on)
 			})
 			action.IconButton(action.IconSpec{

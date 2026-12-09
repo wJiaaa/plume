@@ -210,7 +210,6 @@ func (p *Plugin) BuildGeneralSettingsRows(m locales.Messages) {
 		return
 	}
 	readTxt := readStringsForUI(currentUIContext(), m)
-	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	revSig := p.mountUISignal()
 	ui.Show(func() bool {
 		_ = revSig.Get()
@@ -224,7 +223,7 @@ func (p *Plugin) BuildGeneralSettingsRows(m locales.Messages) {
 				toggleLabel = "Toggle: " + txt.settingsOffersName
 			}
 			kit.SettingsRow(txt.settingsOffersName, txt.settingsOffersDesc, func() {
-				kit.SettingsSwitch("spawnsession-offers-switch", toggleLabel, checkedSig, appReduced, func(next bool) {
+				kit.SettingsSwitch("spawnsession-offers-switch", toggleLabel, checkedSig, func(next bool) {
 					p.SetOffersEnabled(next)
 				})
 			})

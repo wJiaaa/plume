@@ -1,9 +1,11 @@
 package form
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -118,4 +120,51 @@ func TestSliderAndSelectComponents(t *testing.T) {
 		}
 		assertNoReactiveIssues(t, tester)
 	}
+}
+
+func TestSelectDropdownChevronRotationAndOpenFunc(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	openSig := ui.NewSignal(false)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Box().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			theme.With(p, func() {
+				Select(SelectSpec{
+					Key:      "sel-rotate",
+					Label:    "语言",
+					Value:    "简体中文",
+					Width:    180,
+					OpenFunc: openSig.Get,
+					OnClick:  func() { openSig.Set(!openSig.Peek()) },
+				})
+			})
+		})
+	}, 260, 80)
+
+	tt.Frame()
+	closedPix := bytes.Clone(tt.Image().Pix)
+
+	openSig.Set(true)
+	tt.Advance(75 * time.Millisecond)
+	midOpenPix := bytes.Clone(tt.Image().Pix)
+	tt.Advance(140 * time.Millisecond)
+	tt.Frame()
+	openPix := bytes.Clone(tt.Image().Pix)
+
+	if bytes.Equal(closedPix, openPix) {
+		t.Fatal("form.Select 展开后箭头与高亮边框应与闭合态不同")
+	}
+	if bytes.Equal(closedPix, midOpenPix) || bytes.Equal(openPix, midOpenPix) {
+		t.Fatal("form.Select 展开 75ms 应处于 DropdownChevron 0°→180° 平滑过渡途中")
+	}
+
+	openSig.Set(false)
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	if !bytes.Equal(closedPix, tt.Image().Pix) {
+		t.Fatal("form.Select 关闭落定后应完整还原闭合态像素")
+	}
+	assertNoReactiveIssues(t, tt)
 }

@@ -112,7 +112,7 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 				return cur.Icon
 			}
 			ui.Box().Style(s.TextColor(iconCol), s.NoShrink(true)).Children(func() {
-				kit.AnimatedIcon(paneScopedKey(cp, "effort-brain"), icons.Brain, 14, s.Color{}, activeHover, ui.Untrack(readRed))
+				kit.AnimatedIcon(paneScopedKey(cp, "effort-brain"), icons.Brain, 14, s.Color{}, activeHover)
 			})
 			if !iconOnly {
 				ui.DynamicOn(scopeMemo.Get, func(scope string) {
@@ -122,7 +122,7 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 						ui.DynamicOn(func() string { return snapMemo.Get().optVal }, func(val string) {
 							lblBox := ui.Box().Key(paneScopedKey(cp, "effort-trigger-label-"+val))
 							if !ui.Untrack(readRed) {
-								pal.Peek().Motion(lblBox, roll)
+								theme.ApplyMotion(lblBox, roll)
 							}
 							lblBox.Children(func() {
 								ui.Text(func() string { return snapMemo.Get().optLabel }).Style(
@@ -132,9 +132,12 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 						})
 					})
 				})
-				ui.Box().Style(s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })), s.NoShrink(true)).Children(func() {
-					kit.AnimatedIcon(paneScopedKey(cp, "effort-chev"), icons.ChevronDown, 12, s.Color{}, activeHover, ui.Untrack(readRed))
-				})
+				kit.DropdownChevron(
+					paneScopedKey(cp, "effort-chev"),
+					func() bool { return snapMemo.Get().menuOpen },
+					12,
+					theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted }),
+				)
 			}
 		})
 		btn.OnClick(func() {
@@ -157,11 +160,11 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 
 // buildThinkingMenu 画点开推理强度按钮后的点阵滑杆弹层。
 func (a *view) buildThinkingMenu() {
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSettings)
 		return a.Overlays.ThinkingMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		if len(a.Models) == 0 {
 			a.Overlays.ThinkingMenuOpen = false
 			return
@@ -208,7 +211,7 @@ func (a *view) buildThinkingMenu() {
 		kit.Popover(kit.PopoverSpec{
 			Key: "thinking-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
 			Placement: kit.PopoverTop, Align: kit.PopoverAlignCenter, Width: kit.PopoverWidthDefault,
-			Surface: kit.PopoverSurfacePanel, Role: ui.RoleGroup, Label: initMsgs.EffortTitle(),
+			Surface: kit.PopoverSurfacePanel, ClosePolicy: kit.PopoverKeepOpen, Role: ui.RoleGroup, Label: initMsgs.EffortTitle(),
 			OnClose: func() {
 				a.Overlays.ThinkingMenuOpen = false
 				a.Overlays.ThinkingHelpOpen = false
@@ -230,7 +233,7 @@ func (a *view) buildThinkingMenu() {
 							})
 							box := ui.Box().Key("effort-menu-val-" + string(opt.Value))
 							if !ui.Untrack(readRed) {
-								pal.Peek().Motion(box, roll)
+								theme.ApplyMotion(box, roll)
 							}
 							box.Children(func() {
 								ui.Text(func() string { return opt.Label(readMsgs()) }).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(valCol), s.SingleLine(true))
@@ -263,7 +266,7 @@ func (a *view) buildThinkingMenu() {
 							opt := options[idx]
 							box := ui.Box().Key("effort-detail-" + string(opt.Value)).Style(s.Width(s.Fill))
 							if !ui.Untrack(readRed) {
-								pal.Peek().Motion(box, roll)
+								theme.ApplyMotion(box, roll)
 							}
 							box.Children(func() {
 								ui.Text(func() string { return opt.Detail(readMsgs()) }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkFaintCol))

@@ -34,9 +34,6 @@ func BuildWebSearchPage(st *WebSearchState, host WebSearchHost) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	locale := c.Locale()
-	en := isEnglishLocale(locale)
-	lbl := host.Labels.ResolveForLocale(locale)
 	ic := host.Icons.Resolve()
 	reducedFn := func() bool { return host.Reduced || theme.ReducedOf(r)() }
 
@@ -49,43 +46,47 @@ func BuildWebSearchPage(st *WebSearchState, host WebSearchHost) {
 		}
 	}
 
-	ui.Column().Key("websearch-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
-		ui.Column().Key("websearch-header").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-			ui.Text(lbl.WebTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
-			ui.Text(lbl.WebSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
-		})
+	ui.DynamicOn(c.Locale, func(locale string) {
+		en := isEnglishLocale(locale)
+		lbl := host.Labels.ResolveForLocale(locale)
+		ui.Column().Key("websearch-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
+			ui.Column().Key("websearch-header").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+				ui.Text(lbl.WebTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+				ui.Text(lbl.WebSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+			})
 
-		ui.DynamicOn(st.rev.Get, func(_ uint64) {
-			ensureWebSearchLoaded(st, host)
-			routing := resolveWebSearchRouting(st.View, en)
-			buildWebSearchStatus(st, host, routing, en, lbl, ic)
-			if st.LoadError != "" {
-				feedback.Banner(feedback.BannerSpec{
-					Key: "websearch-load-error", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.LoadError,
-				})
-			}
-			if st.ActionError != "" {
-				feedback.Banner(feedback.BannerSpec{
-					Key: "websearch-action-error", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.ActionError,
-				})
-			}
-		})
+			ui.DynamicOn(st.rev.Get, func(_ uint64) {
+				ensureWebSearchLoaded(st, host)
+				routing := resolveWebSearchRouting(st.View, en)
+				buildWebSearchStatus(st, host, routing, en, lbl, ic)
+				if st.LoadError != "" {
+					feedback.Banner(feedback.BannerSpec{
+						Key: "websearch-load-error", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.LoadError,
+					})
+				}
+				if st.ActionError != "" {
+					feedback.Banner(feedback.BannerSpec{
+						Key: "websearch-action-error", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.ActionError,
+					})
+				}
+			})
 
-		buildWebSearchSection("websearch-group-keyed", lbl.KeyedGroupTitle, func() {
-			for _, spec := range keyedSpecs {
-				buildProviderRow(st, host, spec, en, reducedFn, lbl, ic)
-			}
-		})
+			buildWebSearchSection("websearch-group-keyed", lbl.KeyedGroupTitle, func() {
+				for _, spec := range keyedSpecs {
+					buildProviderRow(st, host, spec, en, reducedFn, lbl, ic)
+				}
+			})
 
-		buildWebSearchSection("websearch-group-keyless", lbl.KeylessGroupTitle, func() {
-			for _, spec := range keylessSpecs {
-				buildProviderRow(st, host, spec, en, reducedFn, lbl, ic)
-			}
-		})
+			buildWebSearchSection("websearch-group-keyless", lbl.KeylessGroupTitle, func() {
+				for _, spec := range keylessSpecs {
+					buildProviderRow(st, host, spec, en, reducedFn, lbl, ic)
+				}
+			})
 
-		ui.Row().Key("websearch-trust-note").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
-			ui.Icon(ic.Info).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.Margin(2, 0, 0, 0), s.NoShrink(true))
-			ui.Text(lbl.TrustNote).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaint), s.Grow(1), s.MinWidth(0))
+			ui.Row().Key("websearch-trust-note").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
+				ui.Icon(ic.Info).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+				ui.Text(lbl.TrustNote).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaint), s.Grow(1), s.MinWidth(0))
+			})
 		})
 	})
 }

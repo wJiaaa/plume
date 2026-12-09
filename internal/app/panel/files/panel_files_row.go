@@ -35,7 +35,6 @@ type fileListItem struct {
 func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], m locales.Messages) {
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	rowEls := map[string]ui.Element{}
 
 	itemsMemo := ui.NewMemoFunc(func() []fileListItem {
@@ -115,7 +114,6 @@ func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState
 			cancelDragHoverTimer(st)
 		})
 		anim.AttachNativeListPhysics(fmt.Sprintf("files-tree-list-%d", tab.Id), treeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-			ReducedFn:   reducedFn,
 			TopInset:    4,
 			BottomInset: 4,
 		})

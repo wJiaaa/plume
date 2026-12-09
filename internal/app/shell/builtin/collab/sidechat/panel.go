@@ -224,7 +224,6 @@ func (p *Plugin) buildCloseConfirmDialog(m locales.Messages, st *closeTabConfirm
 	r := theme.Reader()
 	readTr := readSideMessages(currentUIContext(), m)
 	tr := ui.Untrack(readTr)
-	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	dontAskSig := ui.NewSignal(st.DontAsk)
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		DialogKey:    "sidechat-close-confirm",
@@ -259,7 +258,7 @@ func (p *Plugin) buildCloseConfirmDialog(m locales.Messages, st *closeTabConfirm
 					})
 				})
 				lblBtn.OnClick(func() { toggleDontAsk(!dontAskSig.Peek()) })
-				sw := form.Switch("sidechat-close-dontask-sw", tr.CloseConfirmDontAsk()+" switch", dontAskSig, appReduced, toggleDontAsk)
+				sw := form.Switch("sidechat-close-dontask-sw", tr.CloseConfirmDontAsk()+" switch", dontAskSig, toggleDontAsk)
 				sw.Label(func() string { return readTr().CloseConfirmDontAsk() + " switch" })
 			})
 		},

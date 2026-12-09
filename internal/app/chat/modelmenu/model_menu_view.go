@@ -25,7 +25,7 @@ func (a *view) buildModelMenu() {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.ModelMenuOpen
 	})
-	ui.Show(openMemo, func() {
+	kit.PopoverHost(openMemo.Get, kit.PopoverHostOptions{}, func() {
 		a.buildModelMenuOpen()
 	})
 }
@@ -284,9 +284,11 @@ func (a *view) buildModelMenuCard(
 		Role:         ui.RoleMenu,
 		Label:        initMsgs.ModelMenuTitle(),
 		ScrollState:  scroll,
-		NoExit:       true,
 		HandleEscape: true,
 		OnClose:      a.closeModelMenu,
+	}
+	if ui.Untrack(readRed) {
+		spec.MotionPreset = kit.PopoverMotionInstant
 	}
 	if mode.searchable {
 		spec.Height = modelMenuMaxHeight
@@ -298,7 +300,7 @@ func (a *view) buildModelMenuCard(
 	}
 	if mode.railed {
 		spec.Aside = func() {
-			a.buildModelRail(pal, readMsgs, housesMemo, hasStarredMemo, pickSel, pickSig, resetList, readRed)
+			a.buildModelRail(pal, readMsgs, housesMemo, hasStarredMemo, pickSel, pickSig, resetList)
 		}
 	}
 	if mode.notice != "" {

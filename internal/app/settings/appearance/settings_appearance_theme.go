@@ -86,7 +86,6 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 		groupTitle = m.SettingsAppearanceDarkThemeGroup()
 		presets = darkAppearancePresets
 	}
-	reduced := a.ReduceMotion()
 
 	kit.SettingsSectionBlock(groupTitle, func() {
 		presetTitle := m.SettingsAppearancePresetLabel()
@@ -185,7 +184,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRow(m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), func() {
 				vibSig := watchAppearanceSignal(a, func() bool { return a.Prefs.VibrancyEnabled() })
-				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), vibSig, reduced, func(on bool) {
+				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), vibSig, func(on bool) {
 					if a.host.SetWindowVibrancy != nil {
 						a.host.SetWindowVibrancy(on)
 					}
@@ -249,7 +248,9 @@ func (a *view) buildColorFieldWithPicker(key, label string, readHex func() strin
 		return
 	}
 	openSig := watchAppearanceSignal(a, func() bool { return a.Settings.ColorPickerKey == key })
-	ui.Show(openSig, func() { a.renderColorPickerPopover(*anchor, key, label, hexSig, onChange) })
+	overlay.PopoverHost(openSig.Get, overlay.PopoverHostOptions{}, func() {
+		a.renderColorPickerPopover(*anchor, key, label, hexSig, onChange)
+	})
 }
 
 func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, hexSig *ui.Signal[string], onChange func(string)) {
@@ -273,7 +274,7 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, he
 	overlay.Popover(overlay.PopoverSpec{
 		Key: "popover-" + key, Anchor: anchor,
 		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-		Width: 248, Surface: overlay.SurfacePanel, Role: ui.RoleDialog, Label: label,
+		Width: 248, Surface: overlay.SurfacePanel, ClosePolicy: overlay.KeepOpen, Role: ui.RoleDialog, Label: label,
 		OnClose: func() {
 			if a.Settings.ColorPickerKey == key {
 				a.Settings.ColorPickerKey = ""

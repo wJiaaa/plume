@@ -32,7 +32,7 @@ func (a *view) buildPanelToggle(top, right float32) {
 		}
 		return m.PanelToggleOpen()
 	}
-	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, a.ReduceMotion(), func() {
+	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, func() {
 		a.togglePanel()
 	}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
 }
@@ -184,7 +184,6 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 				Role(ui.RoleTabList).Label(func() string { return msgsFn().PanelTabListLabel() }).
 				Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.MinWidth(0), s.Align(s.Center))
 			overX := layout.AttachNativeHorizontalPhysics(scroll, scrollSt, layout.NativeScrollHorizontalOptions{
-				ReducedFn: isReduced,
 				OnScroll: func(ev ui.ScrollEvent) bool {
 					return a.handlePanelTabScrollInput(ev, ui.Untrack(isReduced))
 				},
@@ -214,7 +213,7 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 					})
 				})
 			})
-			a.buildPanelTabEdgeFades(inCardHeader, scrollSt, wrapSize)
+			a.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize)
 		})
 
 		addLabelFn := func() string { return msgsFn().PanelAddLabel() }
@@ -292,9 +291,9 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 				theme.AttachTooltip(btn, fullLabelFn, theme.TooltipBottom)
 				btn.Children(func() {
 					ui.Show(maximizedMemo, func() {
-						kit.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig, a.ReduceMotion())
+						kit.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig)
 					}, func() {
-						kit.AnimatedIcon("panel-max-ico-max", icons.Maximize2, 12, s.Color{}, hoverSig, a.ReduceMotion())
+						kit.AnimatedIcon("panel-max-ico-max", icons.Maximize2, 12, s.Color{}, hoverSig)
 					})
 				})
 				btn.OnClick(func() { a.togglePanelMaximized() })

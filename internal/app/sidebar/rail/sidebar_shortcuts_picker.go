@@ -21,10 +21,10 @@ func (a *view) buildSidebarShortcutsPicker() {
 	a.buildSidebarShortcutContextMenu()
 
 	st := &a.SessionList.Shortcuts
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.TopNavPickerOpen || st.PickerOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		anchor := st.TopAnchorHandle
 		fallback := ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
 		if st.TopNavPickerOpen || !anchor.Valid() {
@@ -39,20 +39,16 @@ func (a *view) buildSidebarShortcutsPicker() {
 func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.Point) {
 	c := ui.Current()
 	r := theme.Reader()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	spec := kit.PopoverSpec{
 		Key: "sidebar-nav-customizer", Anchor: anchor, Placement: kit.PopoverRight, Align: kit.PopoverAlignStart,
-		Width: 280, MaxHeight: 460, Surface: kit.PopoverSurfaceMenu, Role: ui.RoleDialog,
-		Label: "自定义侧栏导航", NoExit: true, OnClose: a.closeUnifiedNavCustomizer,
+		Width: 280, MaxHeight: 460, Surface: kit.PopoverSurfaceMenu, ClosePolicy: kit.PopoverKeepOpen,
+		Role: ui.RoleDialog, Label: "自定义侧栏导航", OnClose: a.closeUnifiedNavCustomizer,
 	}
 	if !anchor.Valid() {
-		spec.Anchor = ui.Element{}
-		spec.FromPoint = true
-		spec.Point = fallback
-		spec.Placement = kit.PopoverRight
+		spec.Anchor, spec.FromPoint, spec.Point, spec.Placement = ui.Element{}, true, fallback, kit.PopoverRight
 	}
 
 	spec.Body = func(_ ui.Element) {
@@ -106,7 +102,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 					ui.Text("自定义侧栏导航").Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted), s.SingleLine(true))
 					ui.Spacer()
 					if a.Prefs.HasCustomSidebarTopNav() || a.Prefs.HasCustomSidebarShortcuts() {
-						a.buildNavPillAction(r, "nav-cust-reset", "恢复默认", "恢复默认", false, reduced, func() {
+						a.buildNavPillAction(r, "nav-cust-reset", "恢复默认", "恢复默认", false, func() {
 							a.Prefs.ResetAllSidebarNav()
 							a.SavePreferences()
 							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
@@ -116,7 +112,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 
 				a.buildNavCustomizerSectionHeader(r, "顶部导航栏", "常驻横向胶囊")
 				for i, it := range topNavPinned {
-					a.buildNavPinnedRow(r, "top", it, i, len(topNavPinned), topIDs, reduced)
+					a.buildNavPinnedRow(r, "top", it, i, len(topNavPinned), topIDs)
 				}
 
 				kit.PopoverMenuSeparator()
@@ -128,7 +124,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 					})
 				} else {
 					for i, it := range listPinned {
-						a.buildNavPinnedRow(r, "list", it, i, len(listPinned), listIDs, reduced)
+						a.buildNavPinnedRow(r, "list", it, i, len(listPinned), listIDs)
 					}
 				}
 
@@ -136,7 +132,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 					kit.PopoverMenuSeparator()
 					a.buildNavCustomizerSectionHeader(r, "未固定功能", "点击添加到对应位置")
 					for _, it := range available {
-						a.buildNavAvailableRow(r, it, reduced)
+						a.buildNavAvailableRow(r, it)
 					}
 				}
 			})
@@ -156,7 +152,7 @@ func (a *view) buildNavCustomizerSectionHeader(r ui.Reader[theme.Palette], title
 }
 
 func (a *view) buildNavPinnedRow(
-	r ui.Reader[theme.Palette], zone string, it sidebarShortcutItem, idx, total int, ids []string, reduced bool,
+	r ui.Reader[theme.Palette], zone string, it sidebarShortcutItem, idx, total int, ids []string,
 ) {
 	isTop := zone == "top"
 	rowKey := "nav-cust-" + zone + "-" + it.ID
@@ -164,10 +160,9 @@ func (a *view) buildNavPinnedRow(
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(rowKey).Style(
 		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space6, 0, theme.Space8),
-		s.Align(s.Center), s.Gap(theme.Space6),
+		s.Align(s.Center), s.Gap(theme.Space6), s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(
-				s.Radius(kit.PopoverRowRadius(cur)),
 				s.Hover(s.Background(cur.CardHover.Alpha(0.65))),
 				theme.HoverAttr(cur.Animating),
 			)
@@ -190,7 +185,7 @@ func (a *view) buildNavPinnedRow(
 			minIdx = 1
 		}
 		if idx > minIdx {
-			a.buildNavRowMiniIcon(r, rowKey+"-up", icons.ChevronUp, "上移 "+it.Title, false, reduced, func() {
+			a.buildNavRowMiniIcon(r, rowKey+"-up", icons.ChevronUp, "上移 "+it.Title, false, func() {
 				if isTop {
 					a.Prefs.MoveSidebarTopNav(ids, idx, idx-1)
 				} else {
@@ -203,7 +198,7 @@ func (a *view) buildNavPinnedRow(
 			ui.Box().Style(s.Width(20), s.Height(20), s.NoShrink(true))
 		}
 		if idx < total-1 {
-			a.buildNavRowMiniIcon(r, rowKey+"-down", icons.ChevronDown, "下移 "+it.Title, false, reduced, func() {
+			a.buildNavRowMiniIcon(r, rowKey+"-down", icons.ChevronDown, "下移 "+it.Title, false, func() {
 				if isTop {
 					a.Prefs.MoveSidebarTopNav(ids, idx, idx+1)
 				} else {
@@ -221,7 +216,7 @@ func (a *view) buildNavPinnedRow(
 			otherSlot, moveLabel = state.RailNavSlotTopBar, "移至顶部导航 "+it.Title
 		}
 		if it.NavPlacement.AllowsSlot(otherSlot) {
-			a.buildNavRowMiniIcon(r, rowKey+"-move", icons.ArrowRightLeft, moveLabel, false, reduced, func() {
+			a.buildNavRowMiniIcon(r, rowKey+"-move", icons.ArrowRightLeft, moveLabel, false, func() {
 				a.moveNavItemToOtherSlot(it.ID, isTop)
 			})
 		} else {
@@ -236,13 +231,13 @@ func (a *view) buildNavPinnedRow(
 		if !isTop {
 			rmLabel = "从侧栏移出 " + it.Title
 		}
-		a.buildNavRowMiniIcon(r, rowKey+"-rm", icons.Close, rmLabel, true, reduced, func() {
+		a.buildNavRowMiniIcon(r, rowKey+"-rm", icons.Close, rmLabel, true, func() {
 			a.removeNavItemFromSlot(it.ID, isTop)
 		})
 	})
 }
 
-func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], it sidebarShortcutItem, reduced bool) {
+func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], it sidebarShortcutItem) {
 	rowKey := "nav-cust-avail-" + it.ID
 	allowTop := it.NavPlacement.AllowsSlot(state.RailNavSlotTopBar)
 	allowList := it.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList)
@@ -250,10 +245,9 @@ func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], it sidebarShortc
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key(rowKey).Style(
 		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space6, 0, theme.Space8),
-		s.Align(s.Center), s.Gap(theme.Space6),
+		s.Align(s.Center), s.Gap(theme.Space6), s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(
-				s.Radius(kit.PopoverRowRadius(cur)),
 				s.Hover(s.Background(cur.CardHover.Alpha(0.65))),
 				theme.HoverAttr(cur.Animating),
 			)
@@ -267,19 +261,19 @@ func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], it sidebarShortc
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		if allowTop {
-			a.buildNavPillAction(r, rowKey+"-add-top", "顶栏", it.Title+" · 加入顶部导航", false, reduced, func() {
+			a.buildNavPillAction(r, rowKey+"-add-top", "顶栏", it.Title+" · 加入顶部导航", false, func() {
 				a.moveNavItemToOtherSlot(it.ID, false)
 			})
 		}
 		if allowList {
-			a.buildNavPillAction(r, rowKey+"-add-list", "快捷", it.Title+" · 加入快捷列表", false, reduced, func() {
+			a.buildNavPillAction(r, rowKey+"-add-list", "快捷", it.Title+" · 加入快捷列表", false, func() {
 				a.moveNavItemToOtherSlot(it.ID, true)
 			})
 		}
 	})
 }
 
-func (a *view) buildNavRowMiniIcon(r ui.Reader[theme.Palette], key string, ic *ui.SVG, label string, danger, reduced bool, onClick func()) {
+func (a *view) buildNavRowMiniIcon(r ui.Reader[theme.Palette], key string, ic *ui.SVG, label string, danger bool, onClick func()) {
 	btn := ui.ButtonBase().Key(key).Style(
 		s.Width(20), s.Height(20), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -296,12 +290,12 @@ func (a *view) buildNavRowMiniIcon(r ui.Reader[theme.Palette], key string, ic *u
 		}),
 	).Label(label)
 	theme.AttachTooltip(btn, label, theme.TooltipTop)
-	theme.ApplyPressMotion(btn, reduced)
+	theme.ApplyPressMotion(btn)
 	btn.Children(func() { ui.Icon(ic).Style(s.Width(12), s.Height(12)) })
 	btn.OnClick(onClick)
 }
 
-func (a *view) buildNavPillAction(r ui.Reader[theme.Palette], key, text, label string, danger, reduced bool, onClick func()) {
+func (a *view) buildNavPillAction(r ui.Reader[theme.Palette], key, text, label string, danger bool, onClick func()) {
 	btn := ui.ButtonBase().Key(key).Style(
 		s.Height(20), s.Padding(0, theme.Space6), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -317,7 +311,7 @@ func (a *view) buildNavPillAction(r ui.Reader[theme.Palette], key, text, label s
 			)
 		}),
 	).Label(label)
-	theme.ApplyPressMotion(btn, reduced)
+	theme.ApplyPressMotion(btn)
 	btn.Children(func() {
 		ui.Text(text).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 	})
@@ -325,10 +319,17 @@ func (a *view) buildNavPillAction(r ui.Reader[theme.Palette], key, text, label s
 }
 
 func (a *view) buildSidebarShortcutContextMenu() {
-	ui.DynamicOn(func() *state.SidebarShortcutMenuState {
+	var lastMenu *state.SidebarShortcutMenuState
+	kit.PopoverHostKeyed(func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.SessionList.Shortcuts.ContextMenu
-	}, func(menu *state.SidebarShortcutMenuState) {
+		menu := a.SessionList.Shortcuts.ContextMenu
+		if menu == nil {
+			return ""
+		}
+		lastMenu = menu
+		return menu.ItemID + "@" + string(menu.Slot)
+	}, kit.PopoverHostOptions{}, func(string) {
+		menu := lastMenu
 		if menu == nil {
 			return
 		}

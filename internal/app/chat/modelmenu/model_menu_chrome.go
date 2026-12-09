@@ -68,7 +68,7 @@ func (a *view) buildModelMenuSearch(
 func (a *view) buildModelRail(
 	pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, housesMemo *ui.Memo[[]kit.ModelBrand],
 	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick],
-	pickSig *ui.Signal[state.ModelRailPick], resetList func(), readRed func() bool,
+	pickSig *ui.Signal[state.ModelRailPick], resetList func(),
 ) {
 	selectPick := func(next state.ModelRailPick) {
 		a.Overlays.ModelMenuPick = next
@@ -92,7 +92,7 @@ func (a *view) buildModelRail(
 		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
 	).Children(func() {
 		anim.NativeScroll("model-rail-scroll", nil, anim.NativeScrollOptions{
-			HideScrollbar: true, ReducedFn: readRed,
+			HideScrollbar: true,
 		}, func() {
 			ui.Column().Style(s.Padding(6), s.Gap(2), s.Align(s.Center)).Children(func() {
 				allAct := func() bool { return pickSel.Is(state.RailPickAll) }

@@ -19,8 +19,7 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("memory-files-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Dynamic(func() {
-			_ = st.pageRev.Get()
+		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			wsRoot, wsName := activeWorkspace(st, host)
 			hasProjectData := st.HasProject && (len(st.Project.LearnedEntries) > 0 || strings.TrimSpace(st.Project.SummaryRaw) != "")
 

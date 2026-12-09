@@ -385,7 +385,7 @@ func (p *Plugin) buildAgentRowControls(r ui.Reader[theme.Palette], readSM func()
 				ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(palDanger(r)))
 			})
 		})
-		form.Switch("subagents-sw-"+name, fmt.Sprintf(ui.Untrack(readSM).enableNamed, name), enabledSig, p.appReducedStatic(), func(on bool) {
+		form.Switch("subagents-sw-"+name, fmt.Sprintf(ui.Untrack(readSM).enableNamed, name), enabledSig, func(on bool) {
 			_ = store.SetDisabled(name, !on)
 			p.bumpUI(kit.DomainSettings, kit.DomainPlugins)
 		}).Label(func() string { return fmt.Sprintf(readSM().enableNamed, name) })

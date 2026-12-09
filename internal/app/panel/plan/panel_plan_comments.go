@@ -30,7 +30,6 @@ func (a *view) buildPlanReviewCommentBar(
 ) {
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -98,7 +97,6 @@ func (a *view) buildPlanReviewCommentBar(
 			layout.NativeScroll(fmt.Sprintf("plan-cm-scroll-%d", tabID), cmScroll, layout.NativeScrollOptions{
 				MaxHeight:   160,
 				GuardNested: true,
-				ReducedFn:   func() bool { return a.ReduceMotion() || reducedFn() },
 				TopInset:    4,
 				BottomInset: 4,
 			}, func() {

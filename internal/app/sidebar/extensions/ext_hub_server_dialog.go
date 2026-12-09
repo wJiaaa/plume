@@ -21,7 +21,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	ui.Show(sig.ServerEditorOpen, func() {
 		ed := &st.ServerEditor
@@ -38,7 +38,7 @@ func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-srv-ed-backdrop", DialogKey: "ext-srv-ed-dialog",
 			Label: title, Width: stateext.ServerEditorWidth,
-			BlockCloseFunc: sig.ServerEditorSaving.Peek, ReducedFn: reducedFn,
+			BlockCloseFunc: sig.ServerEditorSaving.Peek,
 			OnEscape: func() bool {
 				if isInputFocused() {
 					ed.FocusField = "dialog"
@@ -55,8 +55,8 @@ func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, 
 						ui.Icon(ic.Connectors).Style(s.Width(16), s.Height(16), s.TextColor(lc.InkMuted), s.NoShrink(true))
 						ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink))
 					})
-					layout.NativeScroll("ext-srv-ed-scroll", nil, layout.NativeScrollOptions{ReducedFn: reducedFn, TopInset: 4, BottomInset: 4}, func() {
-						buildServerEditorFields(lc, ed, sig, lbl, ic, reducedFn)
+					layout.NativeScroll("ext-srv-ed-scroll", nil, layout.NativeScrollOptions{TopInset: 4, BottomInset: 4}, func() {
+						buildServerEditorFields(lc, ed, sig, lbl, ic)
 					})
 					ui.Show(func() bool { return sig.ServerEditorError.Get() != "" }, func() {
 						ui.Text(sig.ServerEditorError).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(lc.Danger))
@@ -77,8 +77,7 @@ func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, 
 	})
 }
 
-func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorState, sig *extmarket.HubSignals, lbl Labels, ic Icons, reducedFn func() bool) {
-	initReduced := ui.Untrack(reducedFn)
+func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorState, sig *extmarket.HubSignals, lbl Labels, ic Icons) {
 	transportSig := ui.NewSignal(ed.Transport)
 	trIdxSig := ui.NewSignal(transportIndex(ed.Transport))
 	varsRev := ui.NewSignal[uint64](0)
@@ -114,7 +113,7 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 				scopeSig := ui.NewSignal(scopeInit)
 				ui.Column().Style(s.Gap(theme.Space4)).Children(func() {
 					ui.Text("配置作用域").Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
-					form.Segmented("ext-srv-scope", scopeSig, []string{"用户级", "项目级"}, true, initReduced, func(sel int) {
+					form.Segmented("ext-srv-scope", scopeSig, []string{"用户级", "项目级"}, true, func(sel int) {
 						if sel == 1 {
 							ed.Scope = store.ScopeProject
 						} else {
@@ -125,7 +124,7 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 			}
 			ui.Column().Style(s.Gap(theme.Space4)).Children(func() {
 				ui.Text("传输协议").Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
-				form.Segmented("ext-srv-transport", trIdxSig, []string{"stdio", "http", "sse"}, true, initReduced, func(sel int) {
+				form.Segmented("ext-srv-transport", trIdxSig, []string{"stdio", "http", "sse"}, true, func(sel int) {
 					ed.Transport = indexToTransport(sel)
 					transportSig.Set(ed.Transport)
 					clearErr()
@@ -210,9 +209,9 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			buildExtSwitchRow("ext-srv-sw-pinned", lbl.ConnectorPinned+"（Pinned）", "直接向模型暴露全部工具，跳过按需搜索代理。", pinnedSig, initReduced, false, func(on bool) { ed.Pinned = on })
-			buildExtSwitchRow("ext-srv-sw-persess", lbl.ConnectorPerSession+"（PerSession）", "每个会话启动独立进程与上下文，不跨会话复用。", perSessSig, initReduced, true, func(on bool) { ed.PerSession = on })
-			buildExtSwitchRow("ext-srv-sw-ro", lbl.ConnectorTrustRO, "信任服务端声明的只读非破坏性注解以减少重复审批。", trustSig, initReduced, true, func(on bool) { ed.TrustReadOnly = on })
+			buildExtSwitchRow("ext-srv-sw-pinned", lbl.ConnectorPinned+"（Pinned）", "直接向模型暴露全部工具，跳过按需搜索代理。", pinnedSig, false, func(on bool) { ed.Pinned = on })
+			buildExtSwitchRow("ext-srv-sw-persess", lbl.ConnectorPerSession+"（PerSession）", "每个会话启动独立进程与上下文，不跨会话复用。", perSessSig, true, func(on bool) { ed.PerSession = on })
+			buildExtSwitchRow("ext-srv-sw-ro", lbl.ConnectorTrustRO, "信任服务端声明的只读非破坏性注解以减少重复审批。", trustSig, true, func(on bool) { ed.TrustReadOnly = on })
 		})
 	})
 }
@@ -293,7 +292,7 @@ func buildModalFocusInput(key string, valPtr *string, ref *ui.Element, focusSig 
 	return valSig
 }
 
-func buildExtSwitchRow(key, title, detail string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+func buildExtSwitchRow(key, title, detail string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
 	lc := extmarket.NewLiveColors()
 	attrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
@@ -306,7 +305,7 @@ func buildExtSwitchRow(key, title, detail string, checked *ui.Signal[bool], redu
 				ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(lc.InkFaint))
 			}
 		})
-		form.Switch(key, title, checked, reduced, onChange)
+		form.Switch(key, title, checked, onChange)
 	})
 }
 

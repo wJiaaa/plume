@@ -28,12 +28,10 @@ func BuildPage(st *State, host Host) {
 
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
-	r := theme.Reader()
-	reduced := host.Reduced || ui.Untrack(theme.ReducedOf(r))
 
 	ui.Column().Key("hooks-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		buildHeader(host, lbl, ic)
-		buildScopeBar(st, host, lbl, ic, reduced)
+		buildScopeBar(st, host, lbl, ic)
 		if lbl.BoundaryBannerTitle != "" || lbl.BoundaryBannerDetail != "" {
 			feedback.Banner(feedback.BannerSpec{
 				Key:    "hooks-engine-boundary-banner",
@@ -44,8 +42,7 @@ func BuildPage(st *State, host Host) {
 			})
 		}
 
-		ui.Dynamic(func() {
-			_ = st.pageRev.Get()
+		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			grouped := entriesByEvent(st)
 			totalCount := 0
 			for _, items := range grouped {
@@ -125,9 +122,9 @@ func buildHeader(host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildScopeBar(st *State, host Host, lbl Labels, ic Icons, reduced bool) {
+func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 	ui.Row().Key("hooks-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-		form.Segmented("hooks-scope-seg", st.scopeSegSig, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, reduced, func(scopeIdx int) {
+		form.Segmented("hooks-scope-seg", st.scopeSegSig, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, func(scopeIdx int) {
 			if scopeIdx == 1 {
 				if proj := selectedProject(st, host.Projects); proj != nil {
 					st.SelectProject(proj.ID)

@@ -268,7 +268,6 @@ func (a *view) buildSessionDeleteDialog() {
 func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette], c *ui.Context) {
 	wsPath := st.ChatWorkspacePath
 	removeSig := ui.NewSignal(st.DeleteChatWorkspace)
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -290,7 +289,7 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 		ui.Text(wsPath).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text("同时删除临时工作区文件（默认保留）").Style(s.FontSize(12), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
-			kit.SettingsSwitch("delete-chat-ws-toggle", "同时删除临时工作区文件", removeSig, reduced, func(on bool) {
+			kit.SettingsSwitch("delete-chat-ws-toggle", "同时删除临时工作区文件", removeSig, func(on bool) {
 				st.DeleteChatWorkspace = on
 			})
 		})

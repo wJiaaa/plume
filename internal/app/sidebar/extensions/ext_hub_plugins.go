@@ -138,7 +138,7 @@ func buildPluginReserveCard(lc extmarket.LiveColors, st *stateext.HubState, entr
 	})
 }
 
-func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, readItem func() (stateext.ConnectorItem, bool), lbl Labels, ic Icons, reduced bool) {
+func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, readItem func() (stateext.ConnectorItem, bool), lbl Labels, ic Icons) {
 	initItem, ok := readItem()
 	if !ok {
 		return
@@ -183,7 +183,7 @@ func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, si
 					ui.Text(lbl.ConnectorTrustRO).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink))
 					ui.Text("开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。").Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 				})
-				form.Switch("ext-conn-trust-ro-"+serverID, lbl.ConnectorTrustRO+" "+initItem.Config.Name, trustSig, reduced, func(next bool) {
+				form.Switch("ext-conn-trust-ro-"+serverID, lbl.ConnectorTrustRO+" "+initItem.Config.Name, trustSig, func(next bool) {
 					if host.OnToggleTrustReadOnly != nil {
 						if !applyHubErr(st, host.OnToggleTrustReadOnly(serverID, next)) {
 							if cur, ok := readItem(); ok {
@@ -239,7 +239,7 @@ func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, si
 						ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted), s.MaxLines(2))
 					}
 				})
-				form.Switch("ext-conn-tool-allow-"+subject, lbl.ConnectorAlwaysAllow+" "+t.RawName, allowSig, reduced, func(next bool) {
+				form.Switch("ext-conn-tool-allow-"+subject, lbl.ConnectorAlwaysAllow+" "+t.RawName, allowSig, func(next bool) {
 					if host.OnToggleToolAlwaysAllow == nil {
 						return
 					}

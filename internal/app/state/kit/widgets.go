@@ -67,13 +67,13 @@ func IconButton(spec IconButtonSpec) ui.Element {
 }
 
 // AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
-func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H, reduced bool) {
-	action.AnimatedIcon(key, icon, size, fg, hovered, reduced)
+func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H) {
+	action.AnimatedIcon(key, icon, size, fg, hovered)
 }
 
 // AnimatedIconGroup 渲染跟随外层 .Group() 悬停态的 Lucide Animated 矢量图标。
-func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color, reduced bool) {
-	action.AnimatedIconGroup(key, icon, size, fg, reduced)
+func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
+	action.AnimatedIconGroup(key, icon, size, fg)
 }
 
 // ActionButton 渲染标准文字/图标操作按钮。
@@ -116,13 +116,13 @@ func BuildEdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 }
 
 // SplitPaneToggleButton 渲染侧栏/右侧面板折叠切换按钮。
-func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide, reduced bool, onClick func()) ui.Element {
-	return layout.SplitPaneToggle(key, label, tip, open, rightSide, reduced, onClick)
+func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide bool, onClick func()) ui.Element {
+	return layout.SplitPaneToggle(key, label, tip, open, rightSide, onClick)
 }
 
 // PlumeSwitch 渲染带平滑滑动旋钮的布尔开关。
-func PlumeSwitch(key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) ui.Element {
-	return form.Switch(key, label, checked, reduced, onChange)
+func PlumeSwitch(key, label string, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
+	return form.Switch(key, label, checked, onChange)
 }
 
 // DrawWhiteKnob 绘制开关或滑块上的白色高光圆钮。
@@ -130,10 +130,11 @@ func DrawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix fl
 	form.DrawWhiteKnob(painter, rect, radius, darkMix)
 }
 
-// SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认本地化清除标签）。
+// SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
 func SearchInputBox(spec SearchInputSpec) ui.Element {
-	if spec.ClearLabel == "" {
-		spec.ClearLabel = locales.In(ui.Current().Locale()).CommonClearSearch()
+	if spec.ClearLabel == "" && spec.ClearLabelFunc == nil {
+		c := ui.Current()
+		spec.ClearLabelFunc = func() string { return locales.In(c.Locale()).CommonClearSearch() }
 	}
 	return form.SearchBox(spec)
 }
@@ -285,4 +286,78 @@ func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress boo
 	if bumpProgress && st.Progress != nil {
 		st.Progress.Set(st.Progress.Peek() + 1)
 	}
+}
+
+// SetSignalIfChanged 仅在新值与当前信号值不同时写入，避免无意义触发下游响应式更新。
+func SetSignalIfChanged[T comparable](sig *ui.Signal[T], v T) {
+	if sig.Peek() != v {
+		sig.Set(v)
+	}
+}
+
+// StartIntervalTicker 在当前响应式作用域内按固定间隔触发回调，卸载时自动取消定时器。
+func StartIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func() bool, onTick func(time.Time)) {
+	var cancel, arm func()
+	arm = func() {
+		cancel = c.After(interval, func() {
+			cancel = nil
+			onTick(c.Now())
+			if keepGoing == nil || keepGoing() {
+				arm()
+			}
+		})
+	}
+	arm()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+}
+
+// ShouldUpdateFollowAnim 判断跟底弹簧动画参数是否发生显著变化，避免同参重复覆盖重置虚拟列表动画。
+func ShouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
+	if !followSet {
+		return true
+	}
+	if prev.Spring == next.Spring && prev.Duration == next.Duration {
+		return false
+	}
+	if prev.Spring.Duration > 0 && next.Spring.Duration > 0 {
+		return prev.Spring.Duration-next.Spring.Duration >= 15*time.Millisecond || next.Spring.Duration-prev.Spring.Duration >= 15*time.Millisecond
+	}
+	if prev.Spring.Stiffness > 0 && next.Spring.Stiffness > 0 {
+		r := next.Spring.Stiffness / prev.Spring.Stiffness
+		return r > 1.06 || r < 0.94
+	}
+	return true
+}
+
+// AttachFollowListPhysics 为带自动跟底语义的虚拟列表统一挂载原生滚轮物理、Overlay 滚动条与拖拽脱离回调，
+// 保证向上滚动与滑块按压第 0 帧立刻通知脱离跟底，并将拖拽态实时写入 userDragging 信号。
+func AttachFollowListPhysics(
+	key string, wrap, listEl ui.Element, st *ui.ScrollState,
+	userDragging *ui.Signal[bool], topInset, bottomInset float32,
+	onScrollAny, onReleaseFollow func(),
+) {
+	layout.AttachNativeListPhysics(key, wrap, listEl, st, layout.NativeScrollOptions{
+		TopInset: topInset, BottomInset: bottomInset,
+		OnScrollEvent: func(ev ui.ScrollEvent) {
+			if onScrollAny != nil {
+				onScrollAny()
+			}
+			if ev.DY < 0 && onReleaseFollow != nil {
+				onReleaseFollow()
+			}
+		},
+		OnUserDrag: onReleaseFollow,
+		OnDragState: func(on bool) {
+			if userDragging != nil {
+				userDragging.Set(on)
+			}
+			if on && onReleaseFollow != nil {
+				onReleaseFollow()
+			}
+		},
+	})
 }

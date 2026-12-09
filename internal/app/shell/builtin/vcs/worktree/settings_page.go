@@ -30,7 +30,6 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		p.refreshManagedListAsync()
 	}
 
-	appReduced := p.app != nil && p.app.ReduceMotion()
 	rootSig := ui.NewSignal(p.settings.rootDraft)
 	keepSig := ui.NewSignal(p.settings.keepDraft)
 	fetchSig := ui.NewSignal(cfg.FetchFirst)
@@ -60,7 +59,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	})
 
 	ui.Column().Key("wt-settings-root").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
-		p.buildSettingsConfigCard(r, c, rootSig, keepSig, fetchSig, autoCleanSig, appReduced)
+		p.buildSettingsConfigCard(r, c, rootSig, keepSig, fetchSig, autoCleanSig)
 		p.buildSettingsManagedList(r, c)
 	})
 }
@@ -69,7 +68,6 @@ func (p *Plugin) buildSettingsConfigCard(
 	r ui.Reader[theme.Palette], c *ui.Context,
 	rootSig, keepSig *ui.Signal[string],
 	fetchSig, autoCleanSig *ui.Signal[bool],
-	appReduced bool,
 ) {
 	initM := wtLocNow(c)
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -138,7 +136,7 @@ func (p *Plugin) buildSettingsConfigCard(
 				ui.Text(wtLocFn(c, locales.Messages.WtSettingsFetchLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				ui.Text(wtLocFn(c, locales.Messages.WtSettingsFetchDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			})
-			form.Switch("wt-cfg-fetch-switch", initM.WtSettingsFetchLabel(), fetchSig, appReduced, func(next bool) {
+			form.Switch("wt-cfg-fetch-switch", initM.WtSettingsFetchLabel(), fetchSig, func(next bool) {
 				updated := p.currentConfig()
 				updated.FetchFirst = next
 				p.saveConfig(updated)
@@ -153,7 +151,7 @@ func (p *Plugin) buildSettingsConfigCard(
 				ui.Text(wtLocFn(c, locales.Messages.WtSettingsAutoCleanLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				ui.Text(wtLocFn(c, locales.Messages.WtSettingsAutoCleanDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			})
-			form.Switch("wt-cfg-autoclean-switch", initM.WtSettingsAutoCleanLabel(), autoCleanSig, appReduced, func(next bool) {
+			form.Switch("wt-cfg-autoclean-switch", initM.WtSettingsAutoCleanLabel(), autoCleanSig, func(next bool) {
 				updated := p.currentConfig()
 				updated.AutoClean = next
 				p.saveConfig(updated)

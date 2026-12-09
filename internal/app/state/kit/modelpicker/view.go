@@ -19,7 +19,7 @@ func BuildPopover(st *State, spec Spec) {
 		return
 	}
 	st.ensureSignals()
-	ui.Show(st.openSig.Get, func() {
+	kit.PopoverHost(st.openSig.Get, kit.PopoverHostOptions{}, func() {
 		buildPopoverOpen(st, spec)
 	})
 }
@@ -94,7 +94,6 @@ func buildPopoverCard(
 ) {
 	c := ui.Current()
 	r := theme.Reader()
-	readReduced := func() bool { return spec.Reduced || r.Get().Reduced }
 	scroll := st.EnsureScroll()
 	readFollowLabel := func() string {
 		if spec.FollowDefaultLabelFunc != nil {
@@ -238,7 +237,6 @@ func buildPopoverCard(
 	}
 
 	rc := &pickerRenderCtx{
-		p:             r.Peek(),
 		r:             r,
 		c:             c,
 		st:            st,
@@ -246,7 +244,6 @@ func buildPopoverCard(
 		rowGroupLabel: rowGroupLabel,
 		searchable:    mode.searchable,
 		reduced:       spec.Reduced,
-		readReduced:   readReduced,
 		selectedMemo:  selectedMemo,
 		layoutMemo:    layoutMemo,
 		activeSel:     activeSel,

@@ -34,7 +34,6 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	}
 	p.ensureSignals()
 	c, r := ui.Current(), theme.Reader()
-	appReduced := p.app != nil && p.app.ReduceMotion()
 
 	acctsMemo := ui.NewMemoFunc(func() []domain.AccountView {
 		_ = p.settingsRev.Get()
@@ -88,14 +87,14 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		ui.Show(func() bool { return len(acctsMemo.Get()) > 0 }, func() {
 			ui.Column().Key("pr-settings-acct-list").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 				ui.For(acctsMemo, func(a domain.AccountView) string { return a.ID }, func(acct domain.AccountView) {
-					p.buildAccountCard(r, c, acct, appReduced)
+					p.buildAccountCard(r, c, acct)
 				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a domain.AccountView, appReduced bool) {
+func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a domain.AccountView) {
 	meta := forge.MetaFor(a.Platform)
 	curM := prLocNow(c)
 	tokText, tokTone := curM.PrSettingsTokenSaved(), display.BadgeSuccess
@@ -123,7 +122,7 @@ func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a d
 			})
 
 			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				form.Switch("pr-acct-sw-"+a.ID, a.DisplayTitle(), enabledSig, appReduced, func(next bool) {
+				form.Switch("pr-acct-sw-"+a.ID, a.DisplayTitle(), enabledSig, func(next bool) {
 					svc := p.Service()
 					if svc == nil {
 						return

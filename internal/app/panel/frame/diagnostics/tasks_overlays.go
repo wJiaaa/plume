@@ -84,7 +84,6 @@ func buildForceKillDialog(st *statediag.JobsPanelState, host TasksHost, bridge *
 
 func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	closeModal := func() {
 		st.CloseFullLog()
@@ -197,7 +196,6 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 				box.Children(func() {
 					layout.NativeScroll("diag-fulllog-scroll", st.FullLogScrollState(), layout.NativeScrollOptions{
 						AlwaysShowBar: true,
-						ReducedFn:     func() bool { return host.Reduced || reducedFn() },
 						TopInset:      2,
 						BottomInset:   2,
 					}, func() {

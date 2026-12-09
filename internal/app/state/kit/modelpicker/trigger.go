@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -83,6 +82,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 			return s.Of(
 				s.Radius(cur.RBtn), s.BorderColor(cur.Line), s.Background(cur.Card),
 				s.Hover(s.Background(cur.CardHover)),
+				s.Pressed(s.Background(cur.Elevated)),
 				s.When(openSig,
 					s.Background(cur.CardHover),
 					s.BorderColor(cur.Accent.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))),
@@ -106,7 +106,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 				s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 			)
-			ui.Icon(icons.ChevronDown).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+			kit.DropdownChevron(spec.Key+"-chev", openSig, 14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 		})
 	})
 

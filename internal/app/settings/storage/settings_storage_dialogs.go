@@ -86,14 +86,19 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 
 func (a *view) buildStorageAndArchiveConfirmDialogs() {
 	c := ui.Current()
-	ui.DynamicOn(func() *state.StoragePurgeConfirmState {
+	type purgeKey struct {
+		pc  *state.StoragePurgeConfirmState
+		loc string
+	}
+	ui.DynamicOn(func() purgeKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.StoragePurgeConfirm
-	}, func(pc *state.StoragePurgeConfirmState) {
+		return purgeKey{pc: a.Overlays.StoragePurgeConfirm, loc: c.Locale()}
+	}, func(k purgeKey) {
+		pc := k.pc
 		if pc == nil {
 			return
 		}
-		m := locales.In(c.Locale())
+		m := locales.In(k.loc)
 		detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
 		if pc.Days > 0 {
 			detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
@@ -129,14 +134,19 @@ func (a *view) buildStorageAndArchiveConfirmDialogs() {
 		})
 	})
 
-	ui.DynamicOn(func() int {
+	type batchKey struct {
+		count int
+		loc   string
+	}
+	ui.DynamicOn(func() batchKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return len(a.Overlays.ArchivedBatchDeleteIDs)
-	}, func(count int) {
+		return batchKey{count: len(a.Overlays.ArchivedBatchDeleteIDs), loc: c.Locale()}
+	}, func(k batchKey) {
+		count := k.count
 		if count == 0 {
 			return
 		}
-		m := locales.In(c.Locale())
+		m := locales.In(k.loc)
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "arch-bdel-backdrop",
 			DialogKey:    "arch-bdel-confirm",

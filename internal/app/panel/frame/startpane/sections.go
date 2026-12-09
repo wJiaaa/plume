@@ -135,7 +135,6 @@ func buildSectionItemRow(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	itemKey := item.Key
 	if itemKey == "" {
 		itemKey = fmt.Sprintf("row-%d", idx)
@@ -147,9 +146,10 @@ func buildSectionItemRow(
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(
 				s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
-				theme.HoverAttr(cur.Animating), theme.PressMotionAttr(reduced || reducedFn()),
+				theme.HoverAttr(cur.Animating),
 			)
 		}),
+		theme.LivePressMotion(),
 	)
 	if item.Tooltip != "" {
 		theme.AttachTooltip(row, item.Tooltip, theme.TooltipLeft)
@@ -173,7 +173,7 @@ func buildSectionItemRow(
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Box().Style(iconAttrs...).Children(func() {
-				action.AnimatedIconGroup(rowKey+"-ic", icon, 14, s.Color{}, reduced)
+				action.AnimatedIconGroup(rowKey+"-ic", icon, 14, s.Color{})
 			})
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				titleEl := ui.Text(item.Title).Style(
@@ -216,7 +216,6 @@ func buildBrowserFallbackRow(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	trimmed := strings.TrimSpace(query)
 	icon := icons.Search
 	text := lbl.SearchInBrowser(trimmed)
@@ -230,9 +229,10 @@ func buildBrowserFallbackRow(
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(
 				s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
-				theme.HoverAttr(cur.Animating), theme.PressMotionAttr(reduced || reducedFn()),
+				theme.HoverAttr(cur.Animating),
 			)
 		}),
+		theme.LivePressMotion(),
 	)
 
 	row.Children(func() {
@@ -241,7 +241,7 @@ func buildBrowserFallbackRow(
 				s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
 			).Children(func() {
-				action.AnimatedIconGroup(keyPrefix+"panel-start-fallback-ic", icon, 15, s.Color{}, reduced)
+				action.AnimatedIconGroup(keyPrefix+"panel-start-fallback-ic", icon, 15, s.Color{})
 			})
 			ui.Text(text).Style(s.FontSize(theme.FontBody), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			ui.Icon(icons.ExternalLink).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))

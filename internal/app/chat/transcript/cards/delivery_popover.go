@@ -194,7 +194,6 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 		return
 	}
 	c, pal := ui.Current(), theme.Reader()
-	readRed := reducedReader(a, pal, false)
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	curP := pal.Peek()
 	wantKey := f.Path + ":" + entry.Signature
@@ -236,7 +235,7 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
 			}),
 		)
-		curP.Motion(pop, kit.PopoverMotion(kit.PopoverTop))
+		theme.ApplyMotion(pop, kit.PopoverMotion(kit.PopoverTop))
 
 		pop.Children(func() {
 			ui.Row().Style(
@@ -265,7 +264,7 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 				}
 			})
 			layout.NativeScroll("delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
-				MaxHeight: 372, GuardNested: true, ReducedFn: readRed, TopInset: 4, BottomInset: 4,
+				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: 4,
 			}, func() {
 				diffEl := editor.DiffView(mountedDS).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
 				if h.PlumeEditorTheme != nil && theme.IsBound() {

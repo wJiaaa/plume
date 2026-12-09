@@ -120,7 +120,6 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	reducedFn := theme.ReducedOf(r)
 	sig := acquirePendingHooksSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
@@ -144,7 +143,6 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 			Label:          lbl.PendingHooksTitle,
 			Width:          stateext.PendingHooksDialogWidth,
 			BlockCloseFunc: sig.busy.Peek,
-			ReducedFn:      reducedFn,
 			OnClose:        func() { st.CloseDialog(); sig.sync() },
 			Body: func() {
 				ui.Column().Key("ext-pending-hooks-shell").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
@@ -190,7 +188,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 					})
 
 					layout.NativeScroll("ext-pending-hooks-scroll", st.ScrollState(), layout.NativeScrollOptions{
-						MinHeight: 120, MaxHeight: 360, Grow: true, TopInset: 4, BottomInset: 4, ReducedFn: reducedFn,
+						MinHeight: 120, MaxHeight: 360, Grow: true, TopInset: 4, BottomInset: 4,
 					}, func() {
 						ui.Column().Key("ext-pending-hooks-list").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 							ui.For(fpsMemo, func(fp string) string { return fp }, func(fp string) {

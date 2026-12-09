@@ -147,7 +147,7 @@ func (p *Plugin) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 		extra := req.ExtraCount
 		readExtra = func() int { return extra }
 	}
-	p.buildOfferCard(locales.Messages{}, req.PaneID, offer, readExtra)
+	p.buildOfferCard(locales.Messages{}, req.PaneID, offer, readExtra, req.HostManagedMotion)
 	return true
 }
 

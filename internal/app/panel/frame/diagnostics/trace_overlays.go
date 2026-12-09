@@ -30,10 +30,10 @@ func BuildTraceOverlays(st *statediag.TracePanelState, host TraceHost) {
 		return all
 	}
 
-	ui.Show(bridge.filterMenuOpen, func() {
+	overlay.PopoverHost(bridge.filterMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
 		buildTraceFilterPopover(st, bridge, resolveEntries, lbl)
 	})
-	ui.Show(bridge.exportMenuOpen, func() {
+	overlay.PopoverHost(bridge.exportMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
 		buildTraceExportPopover(st, host, bridge, resolveEntries, lbl)
 	})
 }
@@ -59,8 +59,7 @@ func buildTraceFilterPopover(
 			bridge.filterMenuOpen.Set(false)
 		},
 		Body: func(ui.Element) {
-			ui.Dynamic(func() {
-				_ = bridge.rev.Get()
+			ui.DynamicOn(bridge.rev.Get, func(_ uint64) {
 				counts := statediag.SourceCounts(resolveEntries())
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "diag-filter-src-all",

@@ -58,7 +58,7 @@ func BuildMemoryPage(st *State, host Host) {
 			})
 		})
 
-		buildSwitchesCard(r, st, host, lbl, ui.Untrack(reducedFn))
+		buildSwitchesCard(r, st, host, lbl)
 
 		ui.Show(func() bool { return !st.projectEnabledSig.Get() }, func() {
 			feedback.Banner(feedback.BannerSpec{
@@ -70,8 +70,7 @@ func BuildMemoryPage(st *State, host Host) {
 			})
 		})
 
-		ui.Dynamic(func() {
-			_ = st.pageRev.Get()
+		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			if st.LoadError != "" {
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-load-error",
@@ -95,7 +94,7 @@ func BuildMemoryPage(st *State, host Host) {
 	})
 }
 
-func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, reduced bool) {
+func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels) {
 	autoSumDisabledReason := strings.TrimSpace(host.AutoSummarizeDisabledReason)
 	ui.Column().Key("memory-switches-card").Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -103,17 +102,17 @@ func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Lab
 			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		buildSwitchRow(r, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, "", st.userEnabledSig, reduced, false, func(on bool) {
+		buildSwitchRow(r, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, "", st.userEnabledSig, false, func(on bool) {
 			next := st.Settings
 			next.UserEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(r, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, "", st.projectEnabledSig, reduced, true, func(on bool) {
+		buildSwitchRow(r, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, "", st.projectEnabledSig, true, func(on bool) {
 			next := st.Settings
 			next.ProjectEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(r, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, reduced, true, func(on bool) {
+		buildSwitchRow(r, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, true, func(on bool) {
 			if autoSumDisabledReason != "" {
 				return
 			}
@@ -124,7 +123,7 @@ func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Lab
 	})
 }
 
-func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail, disabledReason string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail, disabledReason string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
 	disabled := strings.TrimSpace(disabledReason) != ""
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -147,7 +146,7 @@ func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail, disabledReas
 				)
 			}
 		})
-		sw := form.SwitchDisabled(key, "开关："+title, checked, disabled, reduced, onChange)
+		sw := form.SwitchDisabled(key, "开关："+title, checked, disabled, onChange)
 		if disabled {
 			sw.Tooltip(disabledReason)
 		}
@@ -173,8 +172,7 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lb
 			}),
 		).Children(func() {
 			buildAddUserMemoryBar(r, st, host, lbl, ic)
-			ui.Dynamic(func() {
-				_ = st.pageRev.Get()
+			ui.DynamicOn(st.pageRev.Get, func(uint64) {
 				userPrompted := userLatestPromptedAt(st.UserEntries)
 				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-user",

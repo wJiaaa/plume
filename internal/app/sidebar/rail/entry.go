@@ -273,7 +273,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
 	}
 	if showSidebarToggle {
-		a.buildSidebarToggleButton(r)
+		a.buildSidebarToggleButton()
 	}
 	canStep := func(delta int) func() bool {
 		return func() bool {
@@ -310,7 +310,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 	}
 }
 
-func (a *view) buildSidebarToggleButton(r ui.Reader[theme.Palette]) {
+func (a *view) buildSidebarToggleButton() {
 	c := ui.Current()
 	openFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -323,7 +323,7 @@ func (a *view) buildSidebarToggleButton(r ui.Reader[theme.Palette]) {
 		}
 		return locales.In(c.Locale()).ToolbarExpandSidebar(kit.ShortcutLabel("B"))
 	}
-	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, a.ReduceMotion() || r.Peek().Reduced, func() {
+	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, func() {
 		if a.host.ToggleSidebarClean != nil {
 			a.host.ToggleSidebarClean()
 		}

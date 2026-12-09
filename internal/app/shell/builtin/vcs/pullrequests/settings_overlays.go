@@ -70,9 +70,6 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			return
 		}
 		p.buildAccountEditorModal(r, c, ed)
-		ui.Show(func() bool { _ = p.settingsRev.Get(); return ed.platOpen }, func() {
-			p.buildPlatformPickerPopover(c, ed)
-		})
 	})
 
 	ui.DynamicOn(func() string {
@@ -86,6 +83,15 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			return
 		}
 		p.buildAccountDeleteConfirm(c, *p.deleteTarget)
+	})
+
+	overlay.PopoverHost(func() bool {
+		_ = p.settingsRev.Get()
+		return p.accountEditor != nil && p.accountEditor.platOpen
+	}, overlay.PopoverHostOptions{}, func() {
+		if ed := p.accountEditor; ed != nil {
+			p.buildPlatformPickerPopover(c, ed)
+		}
 	})
 }
 
@@ -111,7 +117,6 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 		EstHeight:       470,
 		BlockCloseFunc:  verifyingFn,
 		BlockEscapeFunc: func() bool { _ = p.settingsRev.Get(); return ed.platOpen || ed.verifying },
-		ReducedFn:       p.prReducedFn(r, false),
 		OnClose:         p.ResetSettingsOverlays,
 		Body: func() {
 			ui.Column().Key("pr-acct-ed-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
@@ -271,7 +276,11 @@ func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, ed *accountEditorStat
 				pl := plat
 				pm := forge.MetaFor(pl)
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: "pr-ed-plat-opt-" + string(pl), Title: pm.DisplayName, Subtitle: pm.DefaultBaseURL, Selected: ed.platform == pl,
+					Key:              "pr-ed-plat-opt-" + string(pl),
+					Title:            pm.DisplayName,
+					Subtitle:         pm.DefaultBaseURL,
+					Selected:         ed.platform == pl,
+					ReserveCheckSlot: true,
 					OnClick: func() {
 						prevDefault := forge.MetaFor(ed.platform).DefaultBaseURL
 						ed.platform = pl

@@ -42,7 +42,7 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 		})
 	}, 600, 480)
 	tt.Frame()
-	if !tt.HasText("正在核对窗格隔离") {
+	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("首帧目标窗格未停靠时应渲染内联待办卡，画面=%q", tt.Texts())
 	}
 
@@ -50,14 +50,14 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	a.Overlays.RenderPane = nil
 	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
 	tt.Frame()
-	if !tt.HasText("正在核对窗格隔离") {
+	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("RenderPane 置空后异步 Memo 重算不应回落误读主窗口 DockedActive，画面=%q", tt.Texts())
 	}
 
 	a.Overlays.RenderPane = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
 	tt.Frame()
-	if !tt.HasText("正在核对窗格隔离") {
+	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("RenderPane 切换至主窗格后不应串读其停靠态，画面=%q", tt.Texts())
 	}
 
@@ -65,7 +65,7 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	sw.EnvCard.DockedActive = true
 	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
 	tt.Frame()
-	if tt.HasText("正在核对窗格隔离") {
+	if tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("独立窗切换为 DockedActive=true 后内联待办卡应隐藏，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)

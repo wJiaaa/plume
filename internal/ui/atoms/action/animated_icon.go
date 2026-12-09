@@ -67,18 +67,18 @@ func scaleIconMotionPose(p s.Transform, size float32) s.Transform {
 
 // AnimatedIcon 渲染由显式悬停值（bool / func() bool / *ui.Signal[bool] / *ui.Memo[bool] / *ui.Async[bool]）
 // 驱动的 Lucide Animated 部件级分段弹簧微动效图标。
-// fg 为零值时继承父级 TextColor；reduced 为 true 时退回单层静态绘制。
-func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H, reduced bool) {
-	renderAnimatedIcon(key, icon, size, fg, reduced, func(pose s.Transform) s.Attr {
+// fg 为零值时继承父级 TextColor，内部实时遵循当前作用域 theme.Reduced()。
+func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H) {
+	renderAnimatedIcon(key, icon, size, fg, func(pose s.Transform) s.Attr {
 		return hoverWhenAttr(hovered, s.Pose(pose))
 	})
 }
 
 // AnimatedIconGroup 渲染跟随最近祖先 Element.Group() 悬停状态的 Lucide Animated 分段弹簧微动效图标。
 // 全程使用 MyGo 1.0 零绑定 s.GroupHover + ui.Animate，无需额外信号或 OnHover 回调；
-// fg 为零值时继承父级 TextColor；reduced 为 true 时退回单层静态绘制。
-func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color, reduced bool) {
-	renderAnimatedIcon(key, icon, size, fg, reduced, func(pose s.Transform) s.Attr {
+// fg 为零值时继承父级 TextColor，内部实时遵循当前作用域 theme.Reduced()。
+func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
+	renderAnimatedIcon(key, icon, size, fg, func(pose s.Transform) s.Attr {
 		return s.GroupHover(s.Pose(pose))
 	})
 }
@@ -128,15 +128,11 @@ func animatedIconMotionAttr(r ui.Reader[theme.Palette], reducedFn func() bool, m
 	})
 }
 
-func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, reduced bool, makeHover func(s.Transform) s.Attr) {
+func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, makeHover func(s.Transform) s.Attr) {
 	if icon == nil {
 		return
 	}
 	fgAttr := optionalTextColor(fg)
-	if reduced {
-		ui.Icon(icon).Key(key+"-static").Style(s.Width(size), s.Height(size), fgAttr, s.NoShrink(true))
-		return
-	}
 	r, _ := theme.BoundReader()
 	var reducedFn func() bool
 	if r == nil {

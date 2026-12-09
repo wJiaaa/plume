@@ -216,7 +216,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 						}),
 					).Label(m.ChoiceCardDismissTip()).Tooltip(m.ChoiceCardDismissTip())
 					closeBtn.Children(func() {
-						kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{}, a.ReduceMotion())
+						kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{})
 					})
 					closeBtn.OnClick(func() {
 						a.host.DismissChoiceCard(targetSessionID, sk.persistKey)

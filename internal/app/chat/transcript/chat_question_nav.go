@@ -339,7 +339,7 @@ func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, r
 					return qnavPrev{true, pq.text, markdownExcerpt(pq.answer), max(float32(-24), min(float32((rk.end-rk.start)*12-80), float32(slot*12-24))), min(float32(320), max(float32(180), readPaneW()-60))}
 				})
 				ui.Show(func() bool { return previewMemo.Get().ok }, func() {
-					card := pal.Peek().Motion(ui.Column().Key(paneScopedKey(cp, "qnav-preview")).Style(
+					card := theme.ApplyMotion(ui.Column().Key(paneScopedKey(cp, "qnav-preview")).Style(
 						s.Position(s.Absolute), s.Left(36), s.Padding(12), s.Gap(4), s.BorderWidth(1), s.ZIndex(30),
 						s.Top(func() s.Length { return s.Offset(previewMemo.Get().topY) }), s.Width(func() s.Length { return s.Px(previewMemo.Get().cardW) }),
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {

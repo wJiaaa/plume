@@ -132,7 +132,7 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 		loading, imgLoad bool
 		bmp              *ui.Bitmap
 	}
-	anim.NativeScrollHorizontal(pc.scoped("composer-attachments-scroll"), pc.draft.AttachmentChips.EnsureStripScroll(), anim.NativeScrollHorizontalOptions{ReducedFn: readRed}, func(sc ui.Element) { sc.Style(s.Width(s.Fill)) }, func() {
+	anim.NativeScrollHorizontal(pc.scoped("composer-attachments-scroll"), pc.draft.AttachmentChips.EnsureStripScroll(), anim.NativeScrollHorizontalOptions{}, func(sc ui.Element) { sc.Style(s.Width(s.Fill)) }, func() {
 		ui.Row().Key(pc.scoped("composer-attachments")).Style(s.Padding(10, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.For(imgIDsMemo, func(id string) string { return id }, func(attID string) {
 				attMemo := ui.NewMemo(func() attThumbSnap {

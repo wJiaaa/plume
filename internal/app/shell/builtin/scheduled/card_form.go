@@ -209,7 +209,7 @@ func (p *Plugin) buildScheduleRow(
 	).Children(func() {
 		ui.DynamicOn(func() bool { return readText().English }, func(bool) {
 			t := ui.Untrack(readText)
-			form.Segmented(keyPrefix+"-kind", draft.kindSig, []string{t.Daily, t.Every}, false, false, func(kindIdx int) {
+			form.Segmented(keyPrefix+"-kind", draft.kindSig, []string{t.Daily, t.Every}, false, func(kindIdx int) {
 				if p.openTimeMenu != nil && p.openTimeMenu.taskID == taskID {
 					p.openTimeMenu = nil
 					p.notifyOverlay()

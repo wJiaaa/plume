@@ -208,7 +208,7 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 				activeFn := func() bool { return sig.ActiveTab.Get() == tab.id }
 				btn := ui.ButtonBase().Key("market-kind-tab-"+string(tab.id)).Group().Style(
 					s.Padding(theme.Space2, 0), s.Cursor(s.CursorPointer),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr { return theme.PressMotionAttr(cur.Reduced) }),
+					theme.LivePressMotion(),
 				).Label(tab.label)
 				btn.OnClick(func() {
 					st.SetTab(tab.id)

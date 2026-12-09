@@ -163,7 +163,7 @@ func Toolbar(spec ToolbarSpec) {
 					{Label: spec.UnifiedLabel, Tooltip: spec.UnifiedLabel, Icon: icons.Rows3, IconSize: 12.5, IconOnly: true},
 					{Label: spec.SplitLabel, Tooltip: spec.SplitLabel, Icon: icons.Columns, IconSize: 12.5, IconOnly: true},
 				}
-				form.SegmentedOptions(spec.Key+"-layout", selSig, opts, true, spec.Reduced, func(idx int) {
+				form.SegmentedOptions(spec.Key+"-layout", selSig, opts, true, func(idx int) {
 					if spec.OnSplitChange != nil {
 						spec.OnSplitChange(idx == 1)
 					}

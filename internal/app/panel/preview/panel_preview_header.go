@@ -146,7 +146,6 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 					_ = a.Signals.Watch(kit.DomainOverlays)
 					return st.TreePopoverOpen
 				}
-				treeHovered := ui.NewSignal(false)
 				treeBtn := ui.ButtonBase().Key(fmt.Sprintf("prev-tree-btn-%d", tab.Id)).Style(
 					s.Width(20), s.Height(20), s.Align(s.Center), s.Justify(s.Center),
 					s.NoShrink(true), s.Cursor(s.CursorPointer),
@@ -162,9 +161,9 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 						return ""
 					}
 					return locales.In(c.Locale()).MenuProjectFiles()
-				}).OnHover(treeHovered.Set).Ref(&st.TreeAnchorHandle)
+				}).Ref(&st.TreeAnchorHandle)
 				treeBtn.Children(func() {
-					action.AnimatedIcon(fmt.Sprintf("prev-tree-ic-%d", tab.Id), icons.ChevronDown, 11, s.Color{}, treeHovered, false)
+					action.DropdownChevron(fmt.Sprintf("prev-tree-ic-%d", tab.Id), treeOpenReader, 11, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 				})
 				treeBtn.OnClick(func() { a.togglePreviewFileTree(tab, st) })
 			})

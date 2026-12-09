@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-09 12:20`  
-> **最新基线**：`HEAD=a8c4fe9e` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`）  
+> **最后更新时间**：`2026-12-09 16:35`  
+> **最新基线**：`HEAD=8ed9022f` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 14 项缺陷与 3 项产品需求均已合入 `main` 并完成全量门禁 + 120FPS 严检 + 真机 Metal 采样 + 浅/深双主题 E2E 验收）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **8 项已核实任务**（7 项已核实真问题 + 1 项核心依赖升级；`P0 × 5` / `P1 × 2` / `P2 × 1`）—— **8/8 全部已修复并验收通过**（全量门禁 + 严格 120FPS 基准 + 真机 Metal 6 场景火焰图 + 浅/深双主题 E2E 像素审计 100% PASS）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **14 项已核实任务**（`P0 × 8` / `P1 × 4` / `P2 × 2`）—— **14 项全部已修复并验收通过**（`#001`–`#014`，全量 `make check` + `make check-sdk` + 改动包 `-race` + 严格 120FPS 基准 + 真机 Metal 采样 `clipMasker=0 / waitLast=0 / syncAtlas=0` + 浅/深双主题 × 毛玻璃开/关 4 组合 E2E 像素与交互审计 100% PASS）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -19,12 +19,18 @@
 | `#006` | `2026-12-09 10:18` | **P0** | `[x] 已修复` | `a20e1ea8` / `a8c4fe9e` | 侧边栏收起/展开动画 CPU 飙升 500%+ 及全仓大容器逐帧 `LivePose(Transform)` 裁剪退化 | 已核实并验收 PASS（CPU 峰值 -98% + 全仓大容器治理与守卫） | [006-20261209-1018-sidebar-toggle-500pct-cpu-transform-clip.md](2026-12-09/006-20261209-1018-sidebar-toggle-500pct-cpu-transform-clip.md) |
 | `#007` | `2026-12-09 10:18` | **P2** | `[x] 已修复` | `056ae4cd` | 右侧 150KB 超大 Markdown 预览高速首次滚动 CoreText/ICU 断行尖刺 | 已核实并验收 PASS（超帧 3→0、`max -48.2%`、ICU 样本 -61.5%） | [007-20261209-1018-markdown-preview-icu-break-spike.md](2026-12-09/007-20261209-1018-markdown-preview-icu-break-spike.md) |
 | `#008` | `2026-12-09 10:55` | **P0** | `[x] 已修复` | `d3cb92f0` | 升级 `github.com/egoist/mygo` 从 `v1.0.0-beta.4` 至 `v1.0.0-beta.8` | 已核实并验收 PASS（全仓 `vet`/单测/Windows 编译/真机全绿） | [008-20261209-1055-upgrade-mygo-v1-beta8.md](2026-12-09/008-20261209-1055-upgrade-mygo-v1-beta8.md) |
+| `#009` | `2026-12-09 12:54` | **P0** | `[x] 已修复` | `6a726eb9` / `117f7997` | 点击同意审批后浮动审批卡下坠盖死输入框并向上拖影飘移（含对话流跳滚） | 已核实并验收 PASS（受控退场占位 + 冻结锚定 + 单一联合高度源 + 待办接力零压盖跳滚） | [009-20261209-1254-approval-card-exit-ghost-drag.md](2026-12-09/009-20261209-1254-approval-card-exit-ghost-drag.md) |
+| `#010` | `2026-12-09 12:54` | **P1** | `[x] 已修复` | `f53a950c` / `117f7997` | 全站下拉菜单退场「惨白空壳」残影、动效样式割裂（`subagents` 下拉已转需求 `#003` 移除） | 已核实并验收 PASS（35ms/40ms 完整携内容淡出 + 75ms 卸载零白壳 + 统一 `DropdownChevron`） | [010-20261209-1254-dropdown-menu-motion-style-unification.md](2026-12-09/010-20261209-1254-dropdown-menu-motion-style-unification.md) |
+| `#011` | `2026-12-09 12:54` | **P2** | `[x] 已修复` | `db1db716` / `117f7997` | 流式运行状态栏换句原地叠字、`tok/s` 读数硬裁切与工具胶囊切换残影 | 已核实并验收 PASS（旧句快照零叠字 + `tok/s` 无硬裁 + 工具胶囊切换零重影） | [011-20261209-1254-running-status-text-crossfade-overlap-and-clip.md](2026-12-09/011-20261209-1254-running-status-text-crossfade-overlap-and-clip.md) |
+| `#012` | `2026-12-09 13:38` | **P0** | `[x] 已修复` | `daa22a1d` / `9c922a5f` | Agent 流式输出期间滚动滚动条/滚轮卡顿、反拉抖动与交互不自然 | 已核实并验收 PASS（5 重根因 + `v.hs.clear()` 根治 + 集成修复回底按钮刷新，4 交互全绿） | [012-20261209-1338-streaming-scroll-jank-and-fight.md](2026-12-09/012-20261209-1338-streaming-scroll-jank-and-fight.md) |
+| `#013` | `2026-12-09 14:46` | **P0** | `[x] 已修复` | `8ed9022f` | 流式刚结束长会话向上滚动爆发高频回砸抖动、206px 假底端留白与滑块反跳 | 已核实并验收 PASS（清除 `v.want` + 僵尸 `ItemSlack` 清零 + `scrollbarStabilizer` 0 反跳，120 条会话实机 20 步 0 回砸） | [013-20261209-1446-post-stream-bottom-snapback-jitter.md](2026-12-09/013-20261209-1446-post-stream-bottom-snapback-jitter.md) |
+| `#014` | `2026-12-09 15:25` | **P1** | `[x] 已修复` | `ac407d5a` | 默认毛玻璃态下左侧边栏上下边缘与右侧顶栏横向标签左右边缘虚化全部丢失 | 已核实并验收 PASS（L2 `atoms/edgefade` 纯 GPU `ColorEffect` 真 Alpha 柔化，4/4 组合穿透全过，真机 `clipMasker=0 / waitLast=0`） | [014-20261209-1525-vibrancy-edge-fades-missing.md](2026-12-09/014-20261209-1525-vibrancy-edge-fades-missing.md) |
 
 ---
 
 ## 真机 Metal 性能前后总对比表（`HEAD=a8c4fe9e` / `mygo@v1.0.0-beta.8`）
 
-> **验收环境与口径（`2026-12-09 12:20`）**：隔离后台隐藏 `-tags=e2e` 原生 App Bundle（含最新 `beta.8` dylibs 与完整 Go 符号表，`1322×923` Retina `2644×1846` 大窗、默认开启 `VibrancyHUD`），加载真实 `5万字人性研究论文写作请求` + 右侧 150KB `人性研究论文.md`，经 `sample <pid> 3 1` 与 60Hz 实测采帧，全 6 项场景 `raster.(*clipMasker)` / `raster.ClipMask` / `waitLast` 均严格归零；同期 `GOWORK=off make check`（407 项 `shell` 单测 + Windows 双模块交叉编译）、`make check-sdk`、`make race-changed`（32/32 改动子包）、`PLUME_PERF_STRICT=1 TestPerf120FPSBudgetsGate` 与浅/深双主题 Retina 逐帧视觉审计全部 **100% PASS**。
+> **验收环境与口径（`2026-12-09 12:20`）**：隔离后台隐藏 `-tags=e2e` 原生 App Bundle（含最新 `beta.8` dylibs 与完整 Go 符号表，`1322×923` Retina `2644×1846` 大窗、默认开启 `VibrancyHUD`），加载长文写作会话样本与右侧 150KB 中英文混排 Markdown 文档，经 `sample <pid> 3 1` 与 60Hz 实测采帧，全 6 项场景 `raster.(*clipMasker)` / `raster.ClipMask` / `waitLast` 均严格归零；同期 `GOWORK=off make check`（407 项 `shell` 单测 + Windows 双模块交叉编译）、`make check-sdk`、`make race-changed`（32/32 改动子包）、`PLUME_PERF_STRICT=1 TestPerf120FPSBudgetsGate` 与浅/深双主题 Retina 逐帧视觉审计全部 **100% PASS**。
 
 | 场景 | 优化前基线（`2f455a5b` / `beta.4`） | 优化后真机实测（`a8c4fe9e` / `beta.8`） | `clipMasker` / `waitLast` | 改善幅度 |
 |---|---|---|---|---|
@@ -106,6 +112,56 @@
   - [x] 升级 `go.mod` / `go.sum` 至 `v1.0.0-beta.8`，逐处规范修复 `beta.5` `#3017` 新增的 `mygo vet` 与 `Tester.Untracked` 告警及 2 处真实行为回归（`ext_hub_plugins.go`、`resize_anchor.go`）。
   - [x] 与 `#001`–`#007` 并行合入后跑通全量 `make check`、`make check-sdk`、`make race-changed`、`TestPerf120FPSBudgetsGate` 与真机 Metal + 双主题 E2E 联合验收（150KB 预览缩放 `0.0px` 漂移，全部 PASS）。
 
+### `#009` 点击同意审批后浮动审批卡下坠盖死输入框并向上拖影飘移（含对话流跳滚）（`2026-12-09 12:54`｜P0｜`[x] 已修复`）
+- **详情文档**：[009-20261209-1254-approval-card-exit-ghost-drag.md](2026-12-09/009-20261209-1254-approval-card-exit-ghost-drag.md)
+- **核心现象**：点击「以后不再问」同意审批后，审批卡片第 1 帧瞬间下坠 `+296px` 盖死底部输入框（`f_0372`–`f_0373`），随后连续 9 帧（`150ms`，`f_0372`–`f_0380`）以高 `ZIndex` 半透明整卡幽灵从 `Y≈86%` 反向向上飘移横扫过全部 10 行待办列表回到 `Y≈55.5%`；同期对话流在 `f_0373` 猛然上跳 `180–200px` 再回弹；折叠态点击重展开时（`f_0208`/`f_0307`）存在 2–3 帧短暂压盖上方「等待你的确认」。
+- **关键定位**：`internal/app/chat/transcript/chat_follow_release.go:378-397`（`s.Position(s.Absolute)` + `s.Bottom` + `ZIndex(35)`）+ `mygo@v1.0.0-beta.8/ui/transition.go:1343` & `layout.go:146-150`（`flagExiting` 不占流式空间致父槽高坍塌为 `0px`）+ `internal/app/chat/composer/chat_composer.go:111, 144, 151` & `todo_card.go:130-145`（待办瞬出 `+310px`）+ `internal/app/chat/transcript/cards/entry.go:170-176, 188-215`（`SmoothFloatingDockBottom` 弹簧拽飞退场卡 + `EffectiveFloatingDockHeight` 双重计费）；同类波及提问卡（`chat_tools_ask.go:102`）、插件询问卡（`spawnsession/offer_card.go:55`）、空会话计划卡（`chat_tools_plan.go:110`）。
+- **修复与验收（`6a726eb9` / `117f7997`）**：
+  - [x] 改造 `chat_follow_release.go` 与浮卡宿主为受控退场生命周期（退场期保高度不坍塌、`IgnoreInput(true)`、冻结退场 `Bottom` 不随 `dockH` 反拉），并协调 `chat_composer.go` 待办恢复接力过渡。
+  - [x] 重构 `cards/entry.go` 的 `EffectiveFloatingDockHeight` 为单一联合高度源，消除双重计费跳滚与展开态短压盖。
+  - [x] 补全「审批卡 + 10 项 TodoList → 点击同意」逐帧 `ui.NewTester` 回归测试（`TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos` 等 3 组全 PASS）与双主题后台 E2E 终验 PASS。
+
+### `#010` 全站下拉菜单退场「惨白空壳」残影、动效样式割裂与子 Agent 面板生硬切换（`2026-12-09 12:54`｜P1｜`[x] 已修复`）
+- **详情文档**：[010-20261209-1254-dropdown-menu-motion-style-unification.md](2026-12-09/010-20261209-1254-dropdown-menu-motion-style-unification.md)
+- **核心现象**：点击切换子 Agent 关闭下拉菜单瞬间，内部菜单项 1 帧蒸发清空，残留「惨白圆角空盒」带投影悬空淡出 5 帧（`~167ms`）；顶栏触发器 0 帧销毁重建导致箭头开关极度不对称（打开顺滑旋转、关闭 0 帧硬切回 `⌄`）、头像硬跳换位、灰底闪消；正文切换「上半硬切、下半重淡入」；手写行常驻灰底粘连、蓝勾不占位导致右侧元数据错位 `~21px`、缺按下态与键盘导航；全站 **38 处 `overlay.Popover`** 两极分裂（3 处 `NoExit:true` 硬消 vs 35+ 处 160ms 惨白空壳）、触发器箭头 4 套实现不统一。
+- **关键定位**：`mygo@v1.0.0-beta.8/ui/transition.go:1569-1584`（`leaveLayer` 先 `e.leaveChildren(l.root)` 删光菜单项再 `e.startExit(l.root)` 播 `160ms` 空壳退场）+ `internal/ui/molecules/overlay/popover.go:105-119, 174-216, 388` + `internal/app/shell/builtin/collab/subagents/panel.go:113-133, 250-332` + `panel_detail.go:33-104` + `internal/ui/molecules/overlay/menu.go` + `internal/ui/molecules/form/select.go`。
+- **修复与验收（`f53a950c` / `117f7997`；`subagents` 下拉已由需求 `#003` `92054557` 彻底移除）**：
+  - [x] 在 `internal/ui/molecules/overlay/` 实现受控 `Open` 完整内容退场生命周期（关闭 `IgnoreInput(true)` + 纯 GPU 优雅收起后再卸载，实机 35ms/40ms 中帧携内容淡出、75ms 尾帧卸载，零惨白空壳与 `clipMasker=0`），沉淀统一 `MenuItemShell` / `MotionPreset` / `ClosePolicy` / `WidthMode` 与结构插槽。
+  - [x] 升级 `overlay.MenuItem`（`ReserveCheckSlot` 固定右勾槽、透明选中底 + `Gap(2)` + 五态微动效与键盘/防抢焦），抽出全站统一 `DropdownChevron`（0°↔180° 对称旋回）并收敛全站 `Popover` 与 `form.Select`。
+  - [x] `subagents/panel.go` 与 `panel_detail.go` 协同需求 `#003`（`92054557`）彻底移除右侧筛选下拉菜单并升级为纯净 AI Mascot 单智能体详情头；`TestPopoverControlledExitRetainsFullContentNoWhiteShell` 与实机浅/深双主题退场抓帧全 PASS。
+
+### `#011` 流式运行状态栏换句原地叠字、`tok/s` 读数硬裁切与工具胶囊切换残影（`2026-12-09 12:54`｜P2｜`[x] 已修复`）
+- **详情文档**：[011-20261209-1254-running-status-text-crossfade-overlap-and-clip.md](2026-12-09/011-20261209-1254-running-status-text-crossfade-overlap-and-clip.md)
+- **核心现象**：两段录屏均复现底部流式状态行换句原地交叉叠字（英文叠英文 / 英文叠中文）及工具胶囊「正在更新待办 → 更新待办 >」原地叠影；速率读数 `6.3 tok/s` 首现时连续 6 帧硬切字符笔画（`6.3 tok,` → `6.3 tok/` → 半截 `s`）；工具汇总追加图标瞬间运行行单帧骤暗、新工具胶囊首帧短暂压盖运行行。
+- **关键定位**：`internal/app/state/anim/motion_swap.go:27-29, 99-128, 157-173`（`±2.5px` 同步进出且 `plumeAnimatedText` 未快照旧句）+ `internal/app/chat/tools/chat_tools_swap.go:108` + `internal/app/state/anim/motion_readout.go:66-101`（`300ms` 线性 `Width(g*w)` + `Overflow(Clip)` 硬裁）+ `internal/app/chat/running/chat_running_view.go:214-234`。
+- **修复与验收（`db1db716` / `117f7997`）**：
+  - [x] 为 `PlumeSwapText` 增加旧句快照隔离并改错峰/净滚出过渡，彻底消除换句与工具胶囊叠字（`TestPlumeSwapTextZeroOverlapAndSnapshotIsolation`、`TestToolCapsuleDoneSwapNoDoubleTextOverlap` PASS）。
+  - [x] 优化 `PlumeReadout` 展开动效消除 `tok/s` 硬断字（纯 GPU 零 `el.Mask`，`TestPlumeReadoutNoHardClipOnFirstAppearAndClose` PASS），消除运行行重挂单帧骤暗与首帧压盖。
+
+### `#012` Agent 流式输出期间滚动滚动条/滚轮卡顿、反拉抖动与交互不自然（`2026-12-09 13:38`｜P0｜`[x] 已修复`）
+- **详情文档**：[012-20261209-1338-streaming-scroll-jank-and-fight.md](2026-12-09/012-20261209-1338-streaming-scroll-jank-and-fight.md)
+- **核心现象**：Agent 高速流式输出内容时，用户拖动滚动条黏滞卡顿且滑块随内容增长比例撕裂、从指尖漂移甚至被反拉回底；外接鼠标滚轮 150ms 滑行刚动 1–2 帧即被中途腰斩顿挫；离底向上回看历史时仍有明显掉帧卡顿；右缘快手抓滚动条易抓空误选字。
+- **关键定位**：`internal/ui/atoms/layout/scroll_thumb.go:230-241, 318-338`（`jumpScrollY` 双调 `ScrollElement.ScrollTo` + `st.ScrollTo` 触发双重 `e.layout()`、`PointerPress` 未解除 `FollowEnd`、旧 `dragStartTravel` × 暴涨 `maxY` 比例撕裂、右缘等 `opacityAnim > 0.12` 抓空）+ `internal/ui/atoms/layout/native_scroll_driver.go:19-25, 115-138`（`setPos` 双调 `ScrollTo` 且 `syncFromState` 被流式偏移变化每帧误杀 `wheelGlide`）+ `internal/app/chat/transcript/chat_follow_release.go:51-168`（滚离底部后仍 60fps 强改 `pinnedHSig` 致整列与滚动条每 16ms 全量重排）+ `internal/app/chat/transcript/chat_transcript.go:138, 209-233`（`Overscan(1)` 过浅、`listItemsMemo` 缺失致 `v.hs.clear()` 反向踹底与离底冗余 Watch）。
+- **修复与验收（`daa22a1d` / `9c922a5f`）**：
+  - [x] 已在 `daa22a1d` 合入双重 `ScrollTo` 移除、首帧 `HoldPlace()` 解除 `FollowEnd`/`Returning`、滑块 1:1 映射、滚轮滑行保护、`listItemsMemo` 结构相等防 `v.hs.clear()`、离底暂停 60fps `pinnedHSig` 与 `Overscan(2)`；并在 `9c922a5f` 补齐 `releaseFollow` 打断回底滑行同步 `bumpWindow()` 与 `away` 订阅保护（`TestBackToLatestButtonPositionAndGlide` 转绿）。
+  - [x] 已结合 `#013`（`8ed9022f`）在同构 120 条记录长会话样本下通过全量无头回归（`TestStreaming012*`）、严格 120FPS 性能预算（`SuperLongContextScroll120FPS avg=0.15ms p95=0.29ms max=0.60ms`）与真机后台 E2E 20 步滚轮实测（0 回砸、0 假留白）。
+
+### `#013` 流式刚结束长会话向上滚动爆发高频回砸抖动、206px 假底端留白与滑块反跳（`2026-12-09 14:46`｜P0｜`[x] 已修复`）
+- **详情文档**：[013-20261209-1446-post-stream-bottom-snapback-jitter.md](2026-12-09/013-20261209-1446-post-stream-bottom-snapback-jitter.md)
+- **核心现象**：`14:46` 录屏（录于 `27e83929` 旧构建，120 条消息长会话刚于 `0.8s` 前完成 `turn end`）显示原地触控板向上滚时触发连续 22 轮 `±298→±2px` 及随后 `±340 / +594→-522 / +740→-534px` 狂暴上下回砸；且回砸与底端 `206px` 纯白假底端留白 100% 因果绑定，直到滚过未测量大块行触发两次重测将留白归零后，抖动才彻底消失；同时附带滑块滞后 1 帧反跳与滚入未测量大块行时滑块骤缩并反向下跳（`258→209px` 下跳 `+77px`、`209→169px` 下跳 `+69px`）。
+- **关键定位**：`internal/app/chat/transcript/chat_transcript.go` + `chat_follow_release.go` + `chat_reply_blocks.go`（MyGo `ui.List` 残留 `v.want`、同帧 Dock 增长与长文拆块竞态、过期僵尸 `ItemSlack` 未回收、0–1s `followTail` 空转锁高）+ `mygo@v1.0.0-beta.8/ui/heights.go:56-62`（动态均高估算突变）+ `internal/ui/atoms/layout/scroll_thumb.go` / `scroll_gesture.go`。
+- **修复与验收（`8ed9022f`）**：
+  - [x] 在 `chat_transcript.go` / `chat_follow_release.go` / `chat_reply_blocks.go` 清除 MyGo `v.want`（`ScrollTo(-1, 0)` + `followReleaseGen` 拦截过期延迟 `ScrollToEnd`）、阻断同帧 Dock 增长与拆块重排竞态、自动清零过期僵尸 `ItemSlack` 并终止 0–1s `followTail` 空转锁高；同构 120 条记录会话（`48ms`/`250ms`/`800ms` 延迟）实测 570–576 对锚点 **0 次回砸、0 假底端留白**。
+  - [x] 在 `internal/ui/atoms/layout/` 新增 `scrollbarStabilizer`（`scroll_gesture.go` + `scroll_thumb.go` + `native_scroll.go`），数学保证上滚跨未测量大块行滑块反向下跳从 `+82.0 DIP`（+164px）降至 **`0.0 DIP`**、单帧最大收缩限幅 `≤ 6.0 DIP`；真机 120 条会话 20 步上滚滑块单调从 `y=1342 → 982`、**0 反跳、0 回砸**。
+
+### `#014` 默认毛玻璃态下左侧边栏上下边缘与右侧顶栏横向标签左右边缘虚化全部丢失（`2026-12-09 15:25`｜P1｜`[x] 已修复`）
+- **详情文档**：[014-20261209-1525-vibrancy-edge-fades-missing.md](2026-12-09/014-20261209-1525-vibrancy-edge-fades-missing.md)
+- **核心现象**：默认开启 `VibrancyHUD` 毛玻璃下，左侧边栏「聊天」滚动列表的顶部与底部（及 L1/L2 吸顶槽顶缘）与右侧面板顶栏横向标签条的左/右边缘均退化为生硬直角裁切（最左标签文字直接被劈成半截），原本平滑的上下/左右边缘渐隐虚化全部消失。
+- **关键定位**：`a20e1ea8` 移除全站 6 处 `Element.Mask(LinearGradient)` 时，2 处实底区保留纯 GPU 渐变条，但其余 4 处落在 `VibrancyHUD` 毛玻璃外框上的渐隐被直接短路关闭：`internal/app/sidebar/rail/sidebar.go` 与 `internal/app/panel/frame/panel_header_tabs.go`（顺查另发现 3 处毛玻璃插件侧栏滚动列表）。
+- **修复与验收（`ac407d5a`）**：
+  - [x] 新增 L2 原子包 `internal/ui/atoms/edgefade`（纯 GPU `ui.ElementEffect` + `ColorEffect` 真 Alpha 边缘柔化着色器，零 `Element.Mask` / 零 `clipMasker` / 零 `waitLast()`），一次性恢复左侧边栏上下 + L1/L2 吸顶槽、右侧顶栏横向标签左右边缘及 3 处毛玻璃插件侧栏（`ssh` / `pullrequests` / `pluginsurface`）真 Alpha 平滑柔化。
+  - [x] 通过 `TestNoProductionMaskLinearGradient`、`TestSidebarToggleVibrancyNoWhiteClipAndSmoothSlide` 4/4、`TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes` 4/4、明暗 × 毛玻璃开/关 4 组合实机 Retina 截图与点击穿透实测，以及真机默认毛玻璃并发 4 路驱动 Metal `sample` 2 轮并集验证（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -128,3 +184,4 @@
 | **批次 2（高频主路径 P0 清零）** | **`#002` + `#004`** | `206f9b08` / `056ae4cd` | `#002` 经 `PointerHoverGate` 一次性修复全仓 5 处弹层 Hover 高亮并获双主题 E2E 实证；`#004` 实现流式全周期行身份 0 重建、`markdown.StreamFrom` 前缀护栏、新工具组平滑展开与全仓 2 处 `\uXXXX` 解码修复 |
 | **批次 3（浮动卡微动效收口）** | **`#003`** | `8ee91684` | 浮动交互卡改常驻宿主 + 专属底部轻浮入退场微动效，从 `approvalBannerKey` 剥离易变字段实现稳态 0 重建，平滑联动对话流底部留白与毛玻璃折叠底边 |
 | **批次 4（P2 专项打磨）** | **`#007`** | `056ae4cd` | 补齐 `RowStyle`/`Box` `s.Width(s.Fill)` 与 `style.Basis(0)` 短路 75% 冗余 CoreText 扫描，调优 `>=48KB` 文档 `Overscan(3)` 与 `WrapCode=false`，真机 150KB 冷启动 180 帧超帧 `3→0`、`max -48.2%`、ICU 样本 `-61.5%` |
+| **批次 5（全部已完成并验收 PASS：交互动效收敛、流式滚动根治、多智能体升级与毛玻璃边缘虚化恢复）** | **`#009`–`#014`**（协同需求 `#001`–`#003`） | `6a726eb9` / `f53a950c` / `db1db716` / `117f7997` / `daa22a1d` / `9c922a5f` / `8ed9022f` / `ac407d5a` | `#009`–`#014` 与需求 `#001`–`#003` 全部合入 `8ed9022f` 并 100% 通过全量 `make check`（56s）、`make check-sdk`（38s）、改动包 `-race`、严格 120FPS 基准（`avg 0.15ms / 0.14ms / 0.93ms`）、真机默认毛玻璃并发 4 路 Metal `sample`（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）及浅/深双主题 × 毛玻璃开/关 4 组合实机 E2E 终验 |

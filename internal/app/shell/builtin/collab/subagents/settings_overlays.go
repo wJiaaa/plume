@@ -16,6 +16,7 @@ import (
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	agentstatus "plume/internal/ui/molecules/agentplan/status"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -367,15 +368,16 @@ func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord)
 	return orderRosterTasks(tasks)[0]
 }
 
-func (p *Plugin) rosterRowMeta(t domain.TaskRecord, msg msgBundle) (desc, elapsed, statusLine, callsText string, failed, waiting bool) {
-	desc = chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
-	waiting, failed = p.hasPendingApproval(t.SessionID), t.State == domain.TaskFailed
-	metrics := p.taskMetrics(t, uiNow())
-	statusLine = "@" + t.Agent + " · " + chooseStr(waiting, msg.StatusWaitingApproval, chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(t.State)))
-	if t.State != domain.TaskQueued {
-		elapsed, callsText = domain.FormatElapsed(metrics.Elapsed), chooseStr(msg.en && metrics.ToolCalls == 1, "1 call", msg.countPhrase(metrics.ToolCalls, "calls", "次调用"))
+var islandStateByTask = map[domain.TaskState]agentstatus.State{domain.TaskRunning: agentstatus.StateWorking, domain.TaskDone: agentstatus.StateDone, domain.TaskFailed: agentstatus.StateFailed}
+
+func taskIslandState(st domain.TaskState, waiting bool) agentstatus.State {
+	if waiting {
+		return agentstatus.StateNeedsInput
 	}
-	return
+	if mapped, ok := islandStateByTask[st]; ok {
+		return mapped
+	}
+	return agentstatus.StatePaused
 }
 
 // avatarMapFor 仅读取角色名称与头像并按 cwd + 定义版本号 + 2s TTL 缓存，彻底避免渲染热路径生成全仓工具 Schema。

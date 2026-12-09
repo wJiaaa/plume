@@ -15,7 +15,7 @@ import (
 	"plume/internal/core/llm"
 )
 
-// todoWriteTool 维护会话任务清单（严格三态、单 in_progress、序列化 Details）。
+// todoWriteTool 维护会话任务清单（pending/in_progress/completed/skipped、单 in_progress、序列化 Details）。
 type todoWriteTool struct{}
 
 func (todoWriteTool) Definition() llm.ToolDefinition {
@@ -30,10 +30,17 @@ func (todoWriteTool) Definition() llm.ToolDefinition {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"id":         map[string]any{"type": "string"},
-							"content":    map[string]any{"type": "string"},
-							"status":     map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}},
-							"activeForm": map[string]any{"type": "string"},
+							"id":          map[string]any{"type": "string"},
+							"content":     map[string]any{"type": "string"},
+							"status":      map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed", "skipped"}},
+							"activeForm":  map[string]any{"type": "string"},
+							"note":        map[string]any{"type": "string"},
+							"error":       map[string]any{"type": "string"},
+							"durationSec": map[string]any{"type": "integer"},
+							"substeps": map[string]any{
+								"type":  "array",
+								"items": map[string]any{"type": "string"},
+							},
 						},
 						"required": []string{"id", "content", "status"},
 					},
@@ -64,6 +71,10 @@ func (todoWriteTool) Execute(_ context.Context, tc *agent.ToolContext, raw json.
 	det, _ := json.Marshal(workflow.TodoDetails{Todos: items, Stats: stats})
 	content := fmt.Sprintf("Todo list updated (%d total: %d completed, %d in_progress, %d pending).",
 		stats.Total, stats.Completed, stats.InProgress, stats.Pending)
+	if stats.Skipped > 0 {
+		content = fmt.Sprintf("Todo list updated (%d total: %d completed, %d skipped, %d in_progress, %d pending).",
+			stats.Total, stats.Completed, stats.Skipped, stats.InProgress, stats.Pending)
+	}
 	if tc != nil && tc.SoloToolCall && workflow.HasOpenTodos(items) {
 		content += workflow.SoloTodoNote
 	}

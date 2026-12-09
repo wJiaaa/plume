@@ -1,9 +1,9 @@
-// panel_detail.go 渲染子 Agent 面板的 RosterMenu 名单浮层、流内 TaskBrief 卡片、通用递归结构化 Report 与 WayBack 续跑按钮。
+// panel_detail.go 渲染子 Agent 面板的流内 TaskBrief 卡片、通用递归结构化 Report 与 WayBack 续跑按钮，
+// 并提供灵动岛与详情头共用的 AI Mascot 实时表情映射与工具活动语义分类。
 package subagents
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,87 +13,84 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/childchat"
+	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/atoms/mascot"
+	agentstatus "plume/internal/ui/molecules/agentplan/status"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-const panelChevronDur, briefFoldRunes, briefFoldLines, briefCollapsedH, reportCopiedHold = 150 * time.Millisecond, 420, 8, float32(152), 1600 * time.Millisecond
+const briefFoldRunes, briefFoldLines, briefCollapsedH, reportCopiedHold = 420, 8, float32(152), 1600 * time.Millisecond
 
-// buildRosterPopoverLive 渲染常驻外壳的子 Agent 名单浮层：展开期间不随高频 revSig 拆建重播动画，
-// 行按钮通过 ui.For 按任务 ID 稳定挂载，状态/计时/调用数就地响应式刷新且窄宽下零右裁。
-func (p *Plugin) buildRosterPopoverLive(
-	r ui.Reader[theme.Palette], readMsg func() msgBundle, key string, anchor ui.Element, placement overlay.PopoverPlacement, width float32,
-	parentID string, revSig *ui.Signal[uint64], readTasks func() []domain.TaskRecord, readSelectedID func() string, cwd string, onClose func(),
-) {
-	overlay.Popover(overlay.PopoverSpec{
-		Key: key, Anchor: anchor, Placement: placement, Align: overlay.AlignStart,
-		Width: width, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: ui.Untrack(readMsg).PanelTitle, OnClose: onClose,
-		Body: func(_ ui.Element) {
-			tickSig := mountSecondTicker(true)
-			idsMemo := ui.NewMemoFunc(func() []string { _ = revSig.Get(); return taskIDs(readTasks()) }, slices.Equal)
-			numStyle := []s.Attr{s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(palFaint(r)), s.SingleLine(true), s.NoShrink(true)}
-			ui.For(idsMemo, func(id string) string { return id }, func(tid string) {
-				type rowSnap struct {
-					agent, desc, elapsed, statusLine, callsText string
-					failed, waiting, selected                   bool
+// mascotStateForTask 按子智能体实时生命周期与活动状态精确映射 6+1 态 #002 AI Mascot 表情。
+func (p *Plugin) mascotStateForTask(t domain.TaskRecord, waiting bool, activity string) mascot.State {
+	if waiting {
+		return mascot.StateListening
+	}
+	switch t.State {
+	case domain.TaskRunning:
+		if strings.TrimSpace(activity) != "" {
+			return mascot.StateWriting
+		}
+		if p.app != nil && t.SessionID != "" {
+			if v := p.app.Views[t.SessionID]; v != nil && len(v.Messages) > 0 {
+				if last := v.Messages[len(v.Messages)-1]; last != nil && !last.Mine && (strings.TrimSpace(last.Text) != "" || len(last.ToolCalls) > 0) {
+					return mascot.StateWriting
 				}
-				snapMemo := ui.NewMemo(func() rowSnap {
-					_, _ = revSig.Get(), tickSig.Get()
-					t, _ := findTaskByID(readTasks(), tid)
-					d, el, st, calls, failed, waiting := p.rosterRowMeta(t, readMsg())
-					sel := readSelectedID()
-					return rowSnap{t.Agent, d, el, st, calls, failed, waiting, sel != "" && sel == tid}
-				})
-				row := ui.ButtonBase().Key(key+"-row-"+tid).Style(
-					s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverOf(r),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Background(chooseColor(snapMemo.Get().selected, cur.CardHover, s.Transparent)), s.Hover(s.Background(cur.CardHover)))
-					}),
-				).Label(func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc })
-				row.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.DynamicOn(func() string {
-							_ = revSig.Get()
-							t, _ := findTaskByID(readTasks(), tid)
-							return fmt.Sprintf("%s|%s|%v", t.Agent, t.State, p.hasPendingApproval(t.SessionID))
-						}, func(string) {
-							t, _ := findTaskByID(readTasks(), tid)
-							display.AgentAvatar(p.taskAvatar(parentID, t.ID, t.Agent, p.avatarMapFor(cwd)), 20, taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)))
-						})
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-								ui.Text(func() string { return snapMemo.Get().desc }).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-								ui.Text(func() string { return snapMemo.Get().elapsed }).Style(numStyle...)
-							})
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-								ui.Text(func() string { return snapMemo.Get().statusLine }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-									s.TextColor(func() s.Color { return rosterStatusColor(r.Get(), snapMemo.Get().failed, snapMemo.Get().waiting) }))
-								ui.Text(func() string { return snapMemo.Get().callsText }).Style(numStyle...)
-							})
-						})
-						ui.Show(func() bool { return snapMemo.Get().selected }, func() {
-							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(palAccent(r)), s.NoShrink(true))
-						})
-					})
-				})
-				row.OnClick(func() {
-					if onClose != nil {
-						onClose()
-					}
-					p.OpenPanelForTask(parentID, tid)
-				})
-			})
-		},
-	})
+			}
+		}
+		return mascot.StateThinking
+	case domain.TaskDone:
+		return mascot.StateDone
+	case domain.TaskFailed:
+		return mascot.StateError
+	case domain.TaskStopped:
+		return mascot.StateStopped
+	default:
+		return mascot.StateIdle
+	}
+}
+
+func (p *Plugin) summarizeIslandHeadline(m locales.Messages, msg msgBundle, tasks []domain.TaskRecord, running, queued, done, failed, stopped, waitingCnt int, leadRun, leadWait, leadFail domain.TaskRecord) (agentstatus.State, string, string) {
+	switch {
+	case waitingCnt > 0:
+		return agentstatus.StateNeedsInput, m.AgentStatusNeedsApproval(waitingCnt), p.liveTaskActivity(leadWait, msg)
+	case running > 0:
+		if running == 1 && len(tasks) == 1 {
+			return agentstatus.StateWorking, chooseStr(strings.TrimSpace(leadRun.Description) != "", strings.TrimSpace(leadRun.Description), msg.DefaultTaskTitle), p.liveTaskActivity(leadRun, msg)
+		}
+		act := p.liveTaskActivity(leadRun, msg)
+		if act == "" && queued > 0 {
+			act = m.AgentStatusSummaryQueued(queued)
+		}
+		return agentstatus.StateWorking, m.AgentStatusWorkingMany(running), act
+	case queued > 0:
+		return agentstatus.StatePaused, m.AgentStatusPausedMany(queued), ""
+	case failed > 0:
+		return agentstatus.StateFailed, chooseStr(failed == 1, m.AgentStatusFailedOne(), m.AgentStatusFailedMany(failed)), strings.TrimSpace(leadFail.Description)
+	case done == 0 && stopped > 0:
+		return agentstatus.StatePaused, m.AgentStatusStoppedMany(stopped), ""
+	case len(tasks) == 1:
+		return agentstatus.StateDone, m.AgentStatusDoneOne(), chooseStr(strings.TrimSpace(tasks[0].Description) != "", strings.TrimSpace(tasks[0].Description), msg.DefaultTaskTitle)
+	default:
+		return agentstatus.StateDone, m.AgentStatusDoneMany(len(tasks)), ""
+	}
 }
 
 // buildTaskBrief 渲染左对齐全宽「主 Agent 交代的任务」简报卡（Markdown 正文，长文折叠至 ~148px + 底渐隐 + 展开/收起）。
 func (p *Plugin) buildTaskBrief(msg msgBundle, idKey, body string) {
-	r, readMsg, keyBase := theme.Reader(), readBundleOrFallback(currentUIContext(), msg), "subagents-brief-"+idKey
+	r, c, keyBase := theme.Reader(), currentUIContext(), "subagents-brief-"+idKey
+	readMsg := func() msgBundle {
+		if c != nil {
+			if loc := strings.TrimSpace(c.Locale()); loc != "" {
+				return bundleForLocales(locales.In(loc))
+			}
+		}
+		return msg
+	}
 	long := utf8.RuneCountInString(body) > briefFoldRunes || strings.Count(body, "\n") >= briefFoldLines
 	expandedSig := ui.NewSignal(!long || p.ui.briefExpanded[idKey])
 	ui.Column().Key(keyBase).Style(s.Width(s.Fill), s.BorderWidth(1), s.Padding(theme.Space6, 14, theme.Space10, 14), s.Gap(theme.Space6), cardSurfaceStyle(r, false)).Children(func() {

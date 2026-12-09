@@ -57,7 +57,6 @@ func (p *Plugin) buildImportModal(m locales.Messages) {
 	}
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	selRev := ui.NewSignal[uint64](0)
 	errSig := ui.NewSignal(d.ErrText)
 	countSelected := func() int {
@@ -81,7 +80,6 @@ func (p *Plugin) buildImportModal(m locales.Messages) {
 			DialogKey: "ssh-import-dialog",
 			Label:     lm.SshImportTitle(),
 			Width:     620,
-			ReducedFn: reducedFn,
 			OnClose:   closeFn,
 			Body: func() {
 				ui.Column().Key("ssh-import-body").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
@@ -117,7 +115,7 @@ func (p *Plugin) buildImportModal(m locales.Messages) {
 								return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft))
 							}),
 						).Children(func() {
-							anim.NativeScroll("ssh-import-scroll", kit.EnsureScroll(&d.Scroll), anim.NativeScrollOptions{ReducedFn: reducedFn}, func() {
+							anim.NativeScroll("ssh-import-scroll", kit.EnsureScroll(&d.Scroll), anim.NativeScrollOptions{}, func() {
 								ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space6), s.Gap(theme.Space4)).Children(func() {
 									for i := range d.Preview.Rows {
 										p.buildImportPreviewRow(i, &d.Preview.Rows[i], selRev)
@@ -213,7 +211,6 @@ func (p *Plugin) buildBatchModal(m locales.Messages) {
 	}
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	selRev := ui.NewSignal[uint64](0)
 	cmdSig := ui.NewSignal(d.Command)
 	errSig := ui.NewSignal(d.ErrText)
@@ -227,7 +224,7 @@ func (p *Plugin) buildBatchModal(m locales.Messages) {
 	render := func(lm locales.Messages) {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			DialogKey: "ssh-batch-dialog", Label: lm.SshBatchTitle(), Width: 640,
-			BlockClose: d.Running, ReducedFn: reducedFn, OnClose: closeFn,
+			BlockClose: d.Running, OnClose: closeFn,
 			Body: func() {
 				ui.Column().Key("ssh-batch-body").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
 					ui.Text(lm.SshBatchTitle()).Style(
@@ -242,7 +239,7 @@ func (p *Plugin) buildBatchModal(m locales.Messages) {
 					if d.Snapshot == nil {
 						p.buildBatchStageSelect(lm, d, selRev, cmdSig)
 					} else {
-						p.buildBatchStageSnapshot(d, reducedFn)
+						p.buildBatchStageSnapshot(d)
 					}
 
 					ui.Show(func() bool { return errSig.Get() != "" }, func() {
@@ -335,7 +332,7 @@ func (p *Plugin) buildBatchStageSelect(m locales.Messages, d *batchExecModal, se
 	})
 }
 
-func (p *Plugin) buildBatchStageSnapshot(d *batchExecModal, reducedFn func() bool) {
+func (p *Plugin) buildBatchStageSnapshot(d *batchExecModal) {
 	r := theme.Reader()
 	ui.Box().Key("ssh-batch-snap-wrap").Style(
 		s.Width(s.Fill), s.Height(220), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -343,7 +340,7 @@ func (p *Plugin) buildBatchStageSnapshot(d *batchExecModal, reducedFn func() boo
 			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		anim.NativeScroll("ssh-batch-scroll", kit.EnsureScroll(&d.Scroll), anim.NativeScrollOptions{ReducedFn: reducedFn}, func() {
+		anim.NativeScroll("ssh-batch-scroll", kit.EnsureScroll(&d.Scroll), anim.NativeScrollOptions{}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space8), s.Gap(theme.Space6)).Children(func() {
 				ui.Text("$ "+d.Snapshot.Command).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),

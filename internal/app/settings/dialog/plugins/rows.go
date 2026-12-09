@@ -63,8 +63,7 @@ func buildExternalPluginRow(m locales.Messages, st *State, host Host, item state
 	id := item.ID
 	buildPluginItemShell(m, st, host, item, topDivider, "plugin-ext-", s.Start, func() {
 		buildCapabilityBadges(item.ID, item.Capabilities, maxCapabilityBadges)
-		ui.Dynamic(func() {
-			_ = st.pageRev.Get()
+		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			if cur, ok := findPluginByID(catalogOf(host, m), id); ok {
 				buildExternalDiagnosticLine(m, cur)
 			}
@@ -87,8 +86,7 @@ func buildPluginItemShell(
 			ui.Row().Style(s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(infoAlign), s.Gap(theme.Space12)).Children(func() {
 				buildPluginLeadingIcon(item.Icon)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-					ui.Dynamic(func() {
-						_ = st.pageRev.Get()
+					ui.DynamicOn(st.pageRev.Get, func(uint64) {
 						cur := item
 						if found, ok := findPluginByID(catalogOf(host, m), id); ok {
 							cur = found
@@ -139,7 +137,6 @@ func buildPluginConfigButton(m locales.Messages, st *State, host Host, item stat
 
 func buildPluginToggleSwitch(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
 	id := item.ID
-	r := theme.Reader()
 	checked := ui.NewSignal(item.Status == stateplugins.StatusEnabled)
 	firstSync := true
 	ui.Watch(st.pageRev.Get, func(_, _ uint64) {
@@ -154,8 +151,7 @@ func buildPluginToggleSwitch(m locales.Messages, st *State, host Host, item stat
 			}
 		}
 	})
-	reduced := host.Reduced || r.Peek().Reduced
-	form.Switch("plugin-toggle-"+id, m.SettingsPluginsToggleLabel(item.Name), checked, reduced, func(on bool) {
+	form.Switch("plugin-toggle-"+id, m.SettingsPluginsToggleLabel(item.Name), checked, func(on bool) {
 		st.setError("")
 		if host.SetEnabled == nil {
 			checked.Set(!on)

@@ -309,11 +309,14 @@ func (p *Plugin) buildNewSessionModelAndEffortControls(
 		s.Height(26), s.Padding(0, 6),
 		s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(cur.RBtn),
-				s.When(enabledFn, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover))),
-				s.When(func() bool { return enabledFn() && mdlOpenSig.Get() }, s.Background(cur.CardHover)),
-			)
+			attrs := []s.Attr{s.Radius(cur.RBtn)}
+			if enabledFn() {
+				attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover)))
+				if mdlOpenSig.Get() {
+					attrs = append(attrs, s.Background(cur.CardHover))
+				}
+			}
+			return s.Of(attrs...)
 		}),
 		theme.HoverOf(r),
 	).Label(func() string {
@@ -356,14 +359,15 @@ func (p *Plugin) buildNewSessionModelAndEffortControls(
 		s.Height(26), s.Padding(0, 6),
 		s.Align(s.Center), s.NoShrink(true), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(cur.RBtn),
-				s.When(enabledFn, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover))),
-				s.When(func() bool {
-					_ = stRev.Get()
-					return enabledFn() && st.EffortMenuOpen
-				}, s.Background(cur.CardHover)),
-			)
+			attrs := []s.Attr{s.Radius(cur.RBtn)}
+			_ = stRev.Get()
+			if enabledFn() {
+				attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover)))
+				if st.EffortMenuOpen {
+					attrs = append(attrs, s.Background(cur.CardHover))
+				}
+			}
+			return s.Of(attrs...)
 		}),
 		theme.HoverOf(r),
 	).Label(func() string {

@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domain "plume/internal/plugin/builtin/scheduled"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -114,10 +114,7 @@ func buildTimeSelectTrigger(
 				s.FontSize(theme.FontControl), s.FontFeatures("tnum"),
 				s.TextColor(inkCol), s.SingleLine(true),
 			)
-			ui.Icon(icons.ChevronDown).Style(
-				s.Width(13), s.Height(13), s.TextColor(inkFaintCol), s.NoShrink(true),
-				s.When(open, s.Rotate(180)),
-			)
+			action.DropdownChevron(key+"-chev", open, 13, inkFaintCol)
 		})
 	})
 	if onClick != nil {

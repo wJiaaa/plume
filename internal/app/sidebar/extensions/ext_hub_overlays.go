@@ -27,16 +27,14 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	}
 	st.EnsureInit()
 	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
-	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	sig, _ := extmarket.AcquireHubSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
 	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
 
 	buildSkillTrashConfirm(r, st, sig, host, lbl, ic)
-	buildSkillEditorDialog(r, st, sig, host, lbl, ic, reducedFn)
+	buildSkillEditorDialog(r, st, sig, host, lbl, ic)
 	buildDeleteServerConfirm(r, st, sig, host, lbl, ic)
-	buildServerEditorDialog(r, st, sig, host, lbl, ic, reducedFn)
+	buildServerEditorDialog(r, st, sig, host, lbl, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
 }
@@ -73,7 +71,7 @@ func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, s
 	})
 }
 
-func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	ui.Show(sig.SkillEditorOpen, func() {
 		ed := &st.SkillEditor
@@ -82,7 +80,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-skill-ed-backdrop", DialogKey: "ext-skill-ed-dialog",
 			Label: lbl.SkillEditTitle, Width: stateext.SkillEditorWidth,
-			BlockCloseFunc: sig.SkillEditorSaving.Peek, ReducedFn: reducedFn,
+			BlockCloseFunc: sig.SkillEditorSaving.Peek,
 			OnEscape: func() bool {
 				if sig.SkillEditorFocus.Peek() == "content" {
 					ed.FocusField = "dialog"

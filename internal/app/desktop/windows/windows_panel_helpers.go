@@ -107,9 +107,9 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
 	btn.Children(func() {
 		ui.Show(pinnedSig.Get, func() {
-			kit.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{}, false)
+			kit.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{})
 		}, func() {
-			kit.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{}, false)
+			kit.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{})
 		})
 	})
 	if onClick != nil {

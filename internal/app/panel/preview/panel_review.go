@@ -109,7 +109,7 @@ func (a *view) buildReviewPane(tab *state.PanelTab) {
 		})
 	})
 
-	ui.Show(func() bool { return ctxMenu.Get() != nil }, func() {
+	kit.PopoverHost(func() bool { return ctxMenu.Get() != nil }, kit.PopoverHostOptions{}, func() {
 		if st := tab.Review; st != nil {
 			a.buildReviewContextMenu(tab.Id, st, ctxMenu, locales.In(c.Locale()))
 		}
@@ -196,7 +196,7 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 
 	undoingMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.Undoing })
 	layout.NativeScroll(fmt.Sprintf("review-scroll-%d", tabID), st.ScrollState(), layout.NativeScrollOptions{
-		ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 4, BottomInset: 4,
+		TopInset: 4, BottomInset: 4,
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 16, 0)).Children(func() {
 			for idx, item := range files {

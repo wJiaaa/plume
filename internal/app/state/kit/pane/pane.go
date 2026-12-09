@@ -30,29 +30,31 @@ const (
 
 // ChatPane 封装单个聊天窗格的会话绑定、导航历史、输入框状态与全部窗格级 UI 锚点元素引用。
 type ChatPane struct {
-	ID                   string
-	Mode                 PaneMode
-	SessionID            string
-	History              []string
-	HistoryIdx           int
-	StageW               float32
-	StageH               float32
-	PaneHandle           ui.Element
-	PaneRect             ui.Rect
-	TitleMenuHandle      ui.Element
-	Composer             ComposerUIState
-	Child                ChildHooks
-	CollapsedApprovalID  string
-	ModelBtnHandle       ui.Element
-	ThinkingBtnHandle    ui.Element
-	PermBtnHandle        ui.Element
-	ContextBtnHandle     ui.Element
-	ProjectPickerHandle  ui.Element
-	BranchChipHandle     ui.Element
-	MainColWidthSig      *ui.Signal[float32]
-	ComposerDockHSig     *ui.Signal[float32]
-	ApprovalFloatHSig    *ui.Signal[float32]
-	FloatingApprovalHost bool
+	ID                     string
+	Mode                   PaneMode
+	SessionID              string
+	History                []string
+	HistoryIdx             int
+	StageW                 float32
+	StageH                 float32
+	PaneHandle             ui.Element
+	PaneRect               ui.Rect
+	TitleMenuHandle        ui.Element
+	Composer               ComposerUIState
+	Child                  ChildHooks
+	CollapsedApprovalID    string
+	ModelBtnHandle         ui.Element
+	ThinkingBtnHandle      ui.Element
+	PermBtnHandle          ui.Element
+	ContextBtnHandle       ui.Element
+	ProjectPickerHandle    ui.Element
+	BranchChipHandle       ui.Element
+	MainColWidthSig        *ui.Signal[float32]
+	ComposerDockHSig       *ui.Signal[float32]
+	ApprovalFloatHSig      *ui.Signal[float32]
+	ApprovalExpandFloorSig *ui.Signal[float32]
+	ApprovalExitingSig     *ui.Signal[bool]
+	FloatingApprovalHost   bool
 }
 
 // NewChatPane 创建带有稳定标识与默认输入框游标的聊天窗格。

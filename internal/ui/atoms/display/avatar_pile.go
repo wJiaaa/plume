@@ -1,4 +1,4 @@
-// avatar_pile.go 提供多子智能体头像叠堆（AvatarPile）与单头像微动效（AgentAvatarAnimated），对齐 Electron AvatarPile/AgentAvatar。
+// avatar_pile.go 提供多子智能体头像叠堆（AvatarPile）与活体 AI Mascot 桥接组件（AgentAvatarAnimated/AgentMascot）。
 package display
 
 import (
@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -29,16 +30,15 @@ type AvatarPileOptions struct {
 	Surface      s.Color
 	Expanded     bool
 	ExpandedFunc func() bool // 可选响应式展开判定，非空时优先于 Expanded
-	Reduced      bool
 }
 
-// AvatarMoodValue 接受静态 AvatarMood、闭包、信号或 Memo，供 Retained 视图响应式追踪表情变化。
+// AvatarMoodValue 接受静态 AvatarMood、闭包、信号或 Memo，供 Retained 视图响应式追踪状态变化。
 type AvatarMoodValue interface {
 	AvatarMood | func() AvatarMood | *ui.Signal[AvatarMood] | *ui.Memo[AvatarMood]
 }
 
 // OrderAvatarPile 按聚焦项置顶（放到可见末尾，最贴近右侧标题）并截断到 maxCount；
-// 溢出时预留 1 枚币给 +N（对齐 Electron AvatarPile：room = max - 1，总币数不超过 max）。
+// 溢出时预留 1 枚币给 +N（总币数不超过 max）。
 func OrderAvatarPile(items []AvatarPileItem, focusID string, maxCount int) (shown []AvatarPileItem, overflow int) {
 	if len(items) == 0 {
 		return nil, 0
@@ -91,7 +91,7 @@ func whenNotReduced(r ui.Reader[theme.Palette], attr s.Attr) s.Attr {
 	})
 }
 
-// AvatarPile 渲染一组重叠圆形底盘的子智能体头像；支持 FocusID 置顶、超额 +N 币与悬停微扇开。
+// AvatarPile 渲染一组重叠圆形底盘的 AI Mascot 头像叠堆；支持 FocusID 置顶、超额 +N 币与悬停微扇开。
 func AvatarPile(opts AvatarPileOptions) ui.Element {
 	if len(opts.Items) == 0 {
 		return ui.Element{}
@@ -117,7 +117,7 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 	if key == "" {
 		key = "avatar-pile"
 	}
-	faceSize := max(float32(10), float32(math.Round(float64(size)*0.74)))
+	faceSize := max(float32(12), float32(math.Round(float64(size)*0.82)))
 	step := max(float32(8), float32(math.Round(float64(size)*0.68)))
 	ring := max(float32(1.5), float32(math.Round(float64(size)*0.08)))
 	r := theme.Reader()
@@ -126,7 +126,7 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 		if !surface.IsSet() || surface.A == 0 {
 			surface = cur.Card
 		} else if surface.A < 255 {
-			// 半透明边框会透出底下叠放的头像，合成到实底后再描边确保挖空视觉干净（对齐 Electron motion.css）。
+			// 半透明边框会透出底下叠放的头像，合成到实底后再描边确保挖空视觉干净。
 			surface = cur.Shell.Mix(surface.Alpha(1), float32(surface.A)/255.0)
 		}
 		coinBg := cur.Elevated
@@ -143,10 +143,7 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 		reservedW = size + float32(coinCount-1)*(step+fanStep)
 	}
 	host := ui.Box().Key(key).Group().Style(s.Width(reservedW), s.Height(size), s.NoShrink(true))
-	var spreadAttr s.Attr
-	if !opts.Reduced {
-		spreadAttr = whenNotReduced(r, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut}, Pose: true}))
-	}
+	spreadAttr := whenNotReduced(r, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut}, Pose: true}))
 
 	coinAttrs := func(idx int) []s.Attr {
 		attrs := make([]s.Attr, 0, 12)
@@ -164,9 +161,7 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 			} else if opts.Expanded {
 				attrs = append(attrs, s.X(dx))
 			}
-			if !opts.Reduced {
-				attrs = append(attrs, spreadAttr)
-			}
+			attrs = append(attrs, spreadAttr)
 		}
 		return attrs
 	}
@@ -174,8 +169,17 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 	host.Children(func() {
 		for idx, it := range shown {
 			coinKey := fmt.Sprintf("%s-coin-%d-%s", key, idx, it.ID)
+			shape, color, _ := normalizeAvatar(it.Avatar, it.Mood)
+			st := MascotStateForMood(it.Mood)
 			ui.Box().Key(coinKey).Style(coinAttrs(idx)...).Children(func() {
-				agentAvatarAnimatedCore(coinKey+"-av", it.Avatar, faceSize, func() AvatarMood { return it.Mood }, true, false, false)
+				mascot.View(st, mascot.Options{
+					Key:          coinKey + "-av",
+					Size:         faceSize,
+					ColorName:    string(color),
+					Static:       isStaticMascotState(st),
+					DisableHover: true,
+					Seed:         avatarSeedFor(Avatar{Shape: shape, Color: color}) ^ uint32(idx*31),
+				})
 			})
 		}
 		if overflow > 0 {
@@ -194,11 +198,6 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 	return host
 }
 
-const (
-	avatarCheerDur = 420 * time.Millisecond
-	avatarShakeDur = 360 * time.Millisecond
-)
-
 func avatarMoodReader[M AvatarMoodValue](v M) (func() AvatarMood, bool) {
 	switch x := any(v).(type) {
 	case AvatarMood:
@@ -209,190 +208,72 @@ func avatarMoodReader[M AvatarMoodValue](v M) (func() AvatarMood, bool) {
 		}
 		return x, false
 	case *ui.Signal[AvatarMood]:
+		if x == nil {
+			return func() AvatarMood { return AvatarMoodIdle }, true
+		}
 		return x.Get, false
 	case *ui.Memo[AvatarMood]:
+		if x == nil {
+			return func() AvatarMood { return AvatarMoodIdle }, true
+		}
 		return x.Get, false
 	default:
 		return func() AvatarMood { return AvatarMoodIdle }, true
 	}
 }
 
-func boolWhenAttr(cond any, attrs ...s.Attr) s.Attr {
-	switch x := cond.(type) {
+func resolveHostHoverReader[H ui.BoolValue](v H) (staticVal bool, dynamic func() bool) {
+	switch x := any(v).(type) {
 	case bool:
-		return s.When(x, attrs...)
+		return x, nil
 	case func() bool:
-		return s.When(x, attrs...)
+		return false, x
 	case *ui.Signal[bool]:
-		return s.When(x, attrs...)
+		if x != nil {
+			return false, x.Get
+		}
 	case *ui.Memo[bool]:
-		return s.When(x, attrs...)
+		if x != nil {
+			return false, x.Get
+		}
 	case *ui.Async[bool]:
-		return s.When(x.Get, attrs...)
-	default:
-		return s.Attr{}
+		if x != nil {
+			return false, x.Get
+		}
 	}
+	return false, nil
 }
 
-type avatarWatchSample struct {
-	mood    AvatarMood
-	reduced bool
-}
-
-func avatarMoodOpacity(m AvatarMood) float32 {
-	switch m {
-	case AvatarMoodWaiting:
-		return 0.50
-	case AvatarMoodStopped:
-		return 0.75
-	default:
-		return 1
-	}
-}
-
-// AgentAvatarAnimated 渲染带微动效的子智能体形象（工作态漂浮、等待态 2.6s 慢呼吸、悬停微抬、完成弹跳与失败轻抖），
-// 严格遵守响应式减弱动效偏好并避免任何零时长回退动画。
+// AgentAvatarAnimated 渲染全状态活体 AI Mascot 头像，无缝桥接 6 态连续运动学、420ms 状态融合与悬停视线追踪，
+// 零外部 Scale/LivePose、零 clipMasker，实时遵守主题减弱动效与终态自动停钟。
 func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H) ui.Element {
-	readMood, staticMood := avatarMoodReader(mood)
-	return agentAvatarAnimatedCore(key, avatar, size, readMood, staticMood, hostHovered, true)
+	return AgentMascot(key, avatar, size, mood, hostHovered, "")
 }
 
-func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood func() AvatarMood, staticMood bool, hostHovered any, interactive bool) ui.Element {
-	c := ui.Current()
+// AgentMascot 是 AgentAvatarAnimated 的带无障碍语义标签版本，便于灵动岛胶囊、展开面板与右侧详情头直用。
+func AgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H, label string) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
 	if key == "" {
 		key = "agent-avatar-anim"
 	}
-	var tier uint8
-	switch {
-	case size <= 18:
-		tier = 2
-	case size <= 26:
-		tier = 1
+	shape, color, _ := normalizeAvatar(avatar, AvatarMoodIdle)
+	readMood, staticMood := avatarMoodReader(mood)
+	staticHover, hostHoverFn := resolveHostHoverReader(hostHovered)
+	opts := mascot.Options{
+		Key:         key,
+		Size:        size,
+		ColorName:   string(color),
+		Hovered:     staticHover,
+		HostHovered: hostHoverFn,
+		Label:       label,
+		Seed:        avatarSeedFor(Avatar{Shape: shape, Color: color}),
 	}
-
-	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
-	wrapAttrs := []s.Attr{s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
-	if interactive {
-		lift := -max(float32(0.8), size*0.05)
-		wrapAttrs = append(wrapAttrs, whenNotReduced(r, s.Of(
-			s.Hover(s.Y(lift), s.Scale(1.07)),
-			boolWhenAttr(hostHovered, s.Y(lift), s.Scale(1.07)),
-			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: theme.EasePlumeOut}, Pose: true}),
-		)))
+	if staticMood {
+		return mascot.View(MascotStateForMood(readMood()), opts)
 	}
-
-	wrap := ui.Box().Key(key).Style(wrapAttrs...)
-
-	curMood := ui.Untrack(readMood)
-	buildAvatarImage := func(extraAttrs ...s.Attr) {
-		attrs := make([]s.Attr, 0, 4+len(extraAttrs))
-		attrs = append(attrs, s.Width(size), s.Height(size), s.NoShrink(true))
-		if staticMood {
-			if op := avatarMoodOpacity(curMood); op < 1 {
-				attrs = append(attrs, s.Opacity(op))
-			}
-			attrs = append(attrs, extraAttrs...)
-			ui.Image(agentAvatarSVGTier(avatar, curMood, tier)).Fit(ui.Contain).Style(attrs...)
-			return
-		}
-		attrs = append(attrs, s.Opacity(func() float32 { return avatarMoodOpacity(readMood()) }))
-		attrs = append(attrs, extraAttrs...)
-		ui.Image(func() ui.ImageSource { return agentAvatarSVGTier(avatar, readMood(), tier) }).Fit(ui.Contain).Style(attrs...)
-	}
-
-	if !theme.IsBound() && r.Peek().Reduced {
-		wrap.Children(func() { buildAvatarImage() })
-		return wrap
-	}
-
-	poseSig := ui.NewSignal(s.Transform{})
-	var reactKind uint8 // 0=none, 1=cheer, 2=shake
-	var reactStart time.Time
-
-	needsLoop := func(m AvatarMood) bool {
-		return !r.Peek().Reduced && (reactKind != 0 || m == AvatarMoodWorking || m == AvatarMoodWaiting)
-	}
-
-	loop := ui.OnFrame(func(f ui.Frame) bool {
-		if r.Peek().Reduced {
-			reactKind = 0
-			poseSig.Set(s.Transform{})
-			return false
-		}
-		var pose s.Transform
-		switch reactKind {
-		case 1:
-			elapsed := f.Now.Sub(reactStart)
-			if elapsed < avatarCheerDur {
-				t := float64(elapsed) / float64(avatarCheerDur)
-				wave := math.Sin(math.Pi * t)
-				pose.Y = -float32(wave) * max(float32(1.5), size*0.12)
-				pose.Scale = 1 + float32(wave)*0.08
-				poseSig.Set(pose)
-				return true
-			}
-			reactKind = 0
-		case 2:
-			elapsed := f.Now.Sub(reactStart)
-			if elapsed < avatarShakeDur {
-				t := float64(elapsed) / float64(avatarShakeDur)
-				amp := (1 - t) * float64(max(float32(1.5), size*0.10))
-				pose.X = float32(math.Sin(3*math.Pi*t) * amp)
-				poseSig.Set(pose)
-				return true
-			}
-			reactKind = 0
-		}
-
-		switch curMood {
-		case AvatarMoodWorking:
-			sec := float64(f.Now.UnixMilli()%3600) / 1000.0
-			pose.Y = -float32(math.Sin(2*math.Pi*sec/1.8)) * max(float32(0.5), size*0.04)
-			pose.X = float32(math.Sin(2*math.Pi*sec/3.6)) * max(float32(0.25), size*0.02)
-			poseSig.Set(pose)
-			return true
-		case AvatarMoodWaiting:
-			sec := float64(f.Now.UnixMilli()%2600) / 1000.0
-			pose.Scale = float32(0.975 + 0.025*math.Cos(2*math.Pi*sec/2.6))
-			poseSig.Set(pose)
-			return true
-		default:
-			poseSig.Set(s.Transform{})
-			return false
-		}
-	})
-	if !needsLoop(curMood) {
-		loop.Stop()
-	}
-	ui.OnCleanup(loop.Stop)
-
-	if !staticMood {
-		ui.Watch(func() avatarWatchSample {
-			return avatarWatchSample{mood: readMood(), reduced: themeReduced()}
-		}, func(next, prev avatarWatchSample) {
-			curMood = next.mood
-			if next.reduced {
-				reactKind = 0
-			} else if next.mood != prev.mood && (prev.mood == AvatarMoodWorking || prev.mood == AvatarMoodWaiting) {
-				if next.mood == AvatarMoodDone {
-					reactKind, reactStart = 1, c.Now()
-				} else if next.mood == AvatarMoodFailed || next.mood == AvatarMoodStopped {
-					reactKind, reactStart = 2, c.Now()
-				}
-			}
-			if !next.reduced && needsLoop(curMood) {
-				loop.Start()
-			} else {
-				loop.Stop()
-				poseSig.Set(s.Transform{})
-			}
-		})
-	}
-
-	wrap.Children(func() { buildAvatarImage(ui.LivePose(poseSig)) })
-	return wrap
+	return mascot.View(func() mascot.State {
+		return MascotStateForMood(readMood())
+	}, opts)
 }

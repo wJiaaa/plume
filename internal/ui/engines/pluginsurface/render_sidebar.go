@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
@@ -79,17 +80,14 @@ func (st *State) syncScopeRevs() {
 
 // BuildPageSidebarPane 在宿主左侧主侧栏主体区内提供原生滚动容器并响应式渲染目标插件的 page_sidebar 文档；
 // 当插件尚未推送文档时调用 fallback 展示极简占位，快照抵达后自动原地切换且保持滚动态隔离。
-func (st *State) BuildPageSidebarPane(scrollKey, keyPrefix, owner, slotID string, reduced bool, fallback func()) {
-	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
+func (st *State) BuildPageSidebarPane(scrollKey, keyPrefix, owner, slotID string, fallback func()) {
 	host := ui.Column().Key(scrollKey+"-host").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	scroll := ui.NewScrollState()
 	host.Children(func() {
 		layout.NativeScroll(scrollKey, scroll, layout.NativeScrollOptions{
-			Reduced:     reduced,
-			ReducedFn:   func() bool { return reduced || themeReduced() },
-			TopInset:    4,
-			BottomInset: 4,
+			TopInset:        4,
+			BottomInset:     4,
+			OnScrollElement: func(sc ui.Element) { edgefade.AttachVerticalScroll(sc, scroll, 14, 22) },
 		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10, 8, 10), s.Gap(theme.Space8)).Children(func() {
 				if st == nil || st.rev == nil {

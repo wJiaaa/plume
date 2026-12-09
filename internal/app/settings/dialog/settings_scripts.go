@@ -113,14 +113,26 @@ func (a *view) buildScriptsSettingsOverlays() {
 
 func (a *view) buildSetupStatusBar() {
 	c := ui.Current()
-	ui.Dynamic(func() {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		_ = a.Signals.Watch(kit.DomainComposer)
+	type setupBarKey struct {
+		active   bool
+		settings uint64
+		overlays uint64
+		composer uint64
+	}
+	ui.DynamicOn(func() setupBarKey {
+		sRev := a.Signals.Watch(kit.DomainSettings)
+		oRev := a.Signals.Watch(kit.DomainOverlays)
+		cRev := a.Signals.Watch(kit.DomainComposer)
 		bar := &a.AgentRuntime.SetupBar
 		if !bar.Active || (bar.SessionID != "" && bar.SessionID != a.CurrentID) {
+			return setupBarKey{}
+		}
+		return setupBarKey{active: true, settings: sRev, overlays: oRev, composer: cRev}
+	}, func(k setupBarKey) {
+		if !k.active {
 			return
 		}
+		bar := &a.AgentRuntime.SetupBar
 		scriptssettings.BuildSetupStatusBar(bar, scriptssettings.DefaultLabels(), scriptssettings.Icons{}, c.Now())
 	})
 }

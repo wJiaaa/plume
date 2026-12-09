@@ -121,7 +121,6 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	reducedFn := theme.ReducedOf(r)
 	sig := acquireMemoryModalSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
@@ -133,7 +132,6 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 			DialogKey:   "ext-mem-modal-dialog",
 			Label:       st.Title,
 			Width:       stateext.MemoryModalWidth,
-			ReducedFn:   reducedFn,
 			OnClose:     func() { st.Close(); sig.sync() },
 			Body: func() {
 				ui.Column().Key("ext-mem-modal-shell").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
@@ -180,7 +178,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 					})
 
 					layout.NativeScroll("ext-mem-scroll", st.ScrollState(), layout.NativeScrollOptions{
-						MinHeight: 180, MaxHeight: 380, Grow: true, TopInset: 4, BottomInset: 4, ReducedFn: reducedFn,
+						MinHeight: 180, MaxHeight: 380, Grow: true, TopInset: 4, BottomInset: 4,
 					}, func() {
 						ui.Column().Key("ext-mem-content").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space6)).Children(func() {
 							ui.DynamicOn(func() string { _ = sig.rev.Get(); return st.Content }, func(content string) {

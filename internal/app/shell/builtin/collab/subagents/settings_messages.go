@@ -367,20 +367,21 @@ func chooseStr(cond bool, yes, no string) string {
 	}
 	return no
 }
-func taskIDs(tasks []domain.TaskRecord) []string {
-	ids := make([]string, len(tasks))
-	for i, t := range tasks {
-		ids[i] = t.ID
+func buildIslandHeaderSummary(m locales.Messages, total, running, queued, done, failed int) string {
+	parts := []string{m.AgentStatusSummaryTotal(total)}
+	if running > 0 {
+		parts = append(parts, m.AgentStatusSummaryRunning(running))
 	}
-	return ids
-}
-func findTaskByID(tasks []domain.TaskRecord, id string) (domain.TaskRecord, bool) {
-	for _, t := range tasks {
-		if t.ID == id {
-			return t, true
-		}
+	if queued > 0 {
+		parts = append(parts, m.AgentStatusSummaryQueued(queued))
 	}
-	return domain.TaskRecord{}, false
+	if done > 0 {
+		parts = append(parts, m.AgentStatusSummaryDone(done))
+	}
+	if failed > 0 {
+		parts = append(parts, m.AgentStatusSummaryFailed(failed))
+	}
+	return strings.Join(parts, " · ")
 }
 func avatarMapFromRecords(records []domain.AgentRecord) map[string]display.Avatar {
 	seeds := make([]display.AvatarSeed, len(records))

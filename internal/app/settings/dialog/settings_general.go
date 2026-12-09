@@ -19,7 +19,6 @@ import (
 )
 
 func (a *view) buildGeneralPage(m locales.Messages) {
-	reduced := a.ReduceMotion()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	thinkingLabels := make([]string, len(thinkingValues))
@@ -29,11 +28,11 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
 
 	a.buildProjectLayerCardsSection(m)
-	a.buildLanguageSection(reduced, m)
+	a.buildLanguageSection(m)
 
 	kit.SettingsSectionBlock(m.SettingsGeneralBehaviorGroup(), func() {
 		a.buildBoolSettingRow("set-autotitle", m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(),
-			func() bool { return a.Prefs.AutoTitleEnabled() }, reduced, func(on bool) {
+			func() bool { return a.Prefs.AutoTitleEnabled() }, func(on bool) {
 				a.Prefs.AutoTitle = state.BoolPtr(on)
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
@@ -41,15 +40,15 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 		)
 		a.buildThinkingEffortRow(thinkingLabels, m)
 		a.buildBoolSettingRow("set-show-thinking", m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(),
-			func() bool { return a.Prefs.ShowThinking }, reduced, func(on bool) { a.Prefs.ShowThinking = on; a.SavePreferences(); a.Signals.Notify(kit.DomainSettings) },
+			func() bool { return a.Prefs.ShowThinking }, func(on bool) { a.Prefs.ShowThinking = on; a.SavePreferences(); a.Signals.Notify(kit.DomainSettings) },
 		)
 		kit.SettingsRow(m.SettingsDefaultPermissionTitle(), m.SettingsDefaultPermissionDetail(), func() {
 			ui.Text(m.SettingsDefaultPermissionAlwaysOn()).Style(s.FontSize(12.5), s.TextColor(inkFaint))
 		})
-		a.buildPermissionModeRow(permissionLabels, reduced, m)
+		a.buildPermissionModeRow(permissionLabels, m)
 		a.buildAlwaysAllowRow(m)
 		a.buildBoolSettingRow("set-collapse-archive", m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(),
-			func() bool { return a.Prefs.CollapseProjectOnArchive }, reduced, func(on bool) {
+			func() bool { return a.Prefs.CollapseProjectOnArchive }, func(on bool) {
 				a.Prefs.CollapseProjectOnArchive = on
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
@@ -68,14 +67,14 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 
 	kit.SettingsSectionBlock(m.SettingsGeneralDesktopGroup(), func() {
 		a.buildBoolSettingRow("set-notify", m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(),
-			func() bool { return a.Prefs.NotificationsEnabled() }, reduced, func(on bool) {
+			func() bool { return a.Prefs.NotificationsEnabled() }, func(on bool) {
 				a.Prefs.SystemNotifications = state.BoolPtr(on)
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
 			},
 		)
 		a.buildBoolSettingRow("set-keepawake", m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(),
-			func() bool { return a.Prefs.KeepAwakeEnabled() }, reduced, func(on bool) {
+			func() bool { return a.Prefs.KeepAwakeEnabled() }, func(on bool) {
 				a.Prefs.KeepAwake = state.BoolPtr(on)
 				a.SavePreferences()
 				a.SyncKeepAwake()
@@ -89,7 +88,7 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 						return false
 					}
 					return a.host.IsOpenAtLogin()
-				}, reduced, func(on bool) {
+				}, func(on bool) {
 					if a.host.ToggleOpenAtLogin != nil {
 						a.host.ToggleOpenAtLogin(on)
 					}
@@ -110,7 +109,7 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 	})
 }
 
-func (a *view) buildBoolSettingRow(key, title, detail string, read func() bool, reduced bool, onChange func(bool)) {
+func (a *view) buildBoolSettingRow(key, title, detail string, read func() bool, onChange func(bool)) {
 	sig := ui.NewSignal(read())
 	firstSync := true
 	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
@@ -123,11 +122,11 @@ func (a *view) buildBoolSettingRow(key, title, detail string, read func() bool, 
 		}
 	})
 	kit.SettingsRow(title, detail, func() {
-		kit.SettingsSwitch(key, title, sig, reduced, onChange)
+		kit.SettingsSwitch(key, title, sig, onChange)
 	})
 }
 
-func (a *view) buildLanguageSection(reduced bool, m locales.Messages) {
+func (a *view) buildLanguageSection(m locales.Messages) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -202,7 +201,7 @@ func (a *view) buildLanguageSection(reduced bool, m locales.Messages) {
 				}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint)).Selectable()
 			})
 			ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
-				anim.PlumeSegmented("set-language", selSig, labels, false, reduced, func(idx int) {
+				anim.PlumeSegmented("set-language", selSig, labels, false, func(idx int) {
 					if a.host.ChangeLocale != nil {
 						a.host.ChangeLocale(tags[idx])
 					}
@@ -266,7 +265,7 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 	})
 }
 
-func (a *view) buildPermissionModeRow(permissionLabels []string, reduced bool, m locales.Messages) {
+func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messages) {
 	resolveIdx := func() int {
 		cur := a.Prefs.ResolvedPermissionMode()
 		for i, v := range permissionValues {
@@ -288,7 +287,7 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, reduced bool, m
 		}
 	})
 	kit.SettingsRow(m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), func() {
-		anim.PlumeSegmented("set-permission", selSig, permissionLabels, false, reduced, func(idx int) {
+		anim.PlumeSegmented("set-permission", selSig, permissionLabels, false, func(idx int) {
 			if a.host.RequestPermissionModeChange != nil {
 				a.host.RequestPermissionModeChange(permissionValues[idx])
 			}

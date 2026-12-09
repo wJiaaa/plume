@@ -138,7 +138,6 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 	c := ui.Current()
 	if len(plan.Files) > 0 {
 		layout.NativeScroll("revert-files-list", nil, layout.NativeScrollOptions{
-			ReducedFn:   theme.ReducedOf(r),
 			MaxHeight:   200,
 			TopInset:    4,
 			BottomInset: 4,

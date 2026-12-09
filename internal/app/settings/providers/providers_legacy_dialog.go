@@ -117,7 +117,6 @@ func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
 			}
 		}
 		overwriteSig := ui.NewSignal(d.OverwriteExisting)
-		reduced := a.ReduceMotion()
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			DialogKey:      "legacy-import-dialog",
@@ -125,7 +124,6 @@ func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
 			Width:          480,
 			EstHeight:      300,
 			BlockCloseFunc: func() bool { return d.Importing },
-			ReducedFn:      a.ReduceMotion,
 			OnClose:        closeModal,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
@@ -157,7 +155,7 @@ func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 						ui.Text(m.ProviderLegacyImportOverwrite()).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
-						kit.SettingsSwitch("legacy-import-overwrite", m.ProviderLegacyImportOverwrite(), overwriteSig, reduced, func(on bool) {
+						kit.SettingsSwitch("legacy-import-overwrite", m.ProviderLegacyImportOverwrite(), overwriteSig, func(on bool) {
 							d.OverwriteExisting = on
 						})
 					})

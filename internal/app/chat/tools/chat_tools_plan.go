@@ -51,7 +51,6 @@ type planCardState struct {
 	readExtra               func() int
 	showAutoAccept, reduced bool
 	pal                     ui.Reader[theme.Palette]
-	readRed                 func() bool
 	readMsgs                func() locales.Messages
 	revTick                 *ui.Signal[uint64]
 	fbSig, fbFocusSig       *ui.Signal[string]
@@ -66,12 +65,12 @@ func (st *planCardState) notify(a *view) {
 	st.revTick.Set(st.revTick.Peek() + 1)
 	a.Signals.Notify(kit.DomainOverlays)
 }
-func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int) {
-	if pp := pa.PlanPayload; pp == nil {
+func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool) {
+	if pa.PlanPayload == nil {
 		return
 	}
 	pp, c, pal, reqID := pa.PlanPayload, ui.Current(), theme.Reader(), pa.Req.ID
-	readRed, readMsgs := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }, func() locales.Messages { return locales.In(c.Locale()) }
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	a.AgentRuntime.Workflow.EnsureInit()
 	if a.AgentRuntime.Workflow.PlanReviews[reqID] == nil {
 		a.AgentRuntime.Workflow.PlanReviews[reqID] = &statewf.PlanReviewState{SessionID: pa.Req.SessionID, RequestID: reqID}
@@ -80,7 +79,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	effMode, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(cmp.Or(pa.Req.SessionID, paneSessionID(a.App, cp))))
 	st := &planCardState{
 		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), readExtra: readExtra,
-		reduced: ui.Untrack(readRed), pal: pal, readRed: readRed, readMsgs: readMsgs,
+		reduced: a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal)), pal: pal, readMsgs: readMsgs,
 		showAutoAccept: !tightened && effMode == agent.PermissionAsk, revTick: ui.NewSignal(uint64(0)),
 		fbSig: ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus), fbFocusedSig: ui.NewSignal(false),
 		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(ui.Untrack(readMsgs), pa.ExpiresAt),
@@ -112,7 +111,9 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 			return s.Of(s.Radius(cur.RDialog), s.BorderColor(cur.LineSoft), s.Background(cur.Float))
 		}),
 	).Unselectable().Role(ui.RoleDialog).Label(func() string { return readMsgs().PlanApprovalHeading() })
-	theme.ApplyMotion(card, anim.FloatCardTransition(st.reduced))
+	if withMotion {
+		theme.ApplyMotion(card, anim.FloatCardTransition(st.reduced))
+	}
 	cardSize := card.Size()
 	st.metricsMemo = ui.NewMemo(func() planMetrics {
 		aw, sk := planCardActionMetrics(a.App, winSize.Get().Width, cardSize.Get().Width, vpMemo.Get().stageW)
@@ -122,7 +123,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		a.buildPlanCardHeader(st)
 		ui.Column().Key(paneScopedKey(cp, "plan-main-"+reqID)).Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Padding(10, planCardMainPadX, 12, planCardMainPadX), s.Gap(10)).Children(func() {
 			ui.Show(func() bool { return vpMemo.Get().compact }, func() {
-				anim.NativeScroll(paneScopedKey(cp, "plan-body-"+reqID), nil, anim.NativeScrollOptions{MaxHeight: 260, Shrink: true, GuardNested: true, ReducedFn: readRed, TopInset: 2, BottomInset: 2}, func() {
+				anim.NativeScroll(paneScopedKey(cp, "plan-body-"+reqID), nil, anim.NativeScrollOptions{MaxHeight: 260, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
 					docDir := ""
 					if pp.File != "" {
 						docDir = filepath.Dir(pp.File)
@@ -230,7 +231,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 }
 
 func (a *view) buildPlanCommentsList(st *planCardState) {
-	anim.NativeScroll(paneScopedKey(st.cp, "plan-comments-"+st.reqID), nil, anim.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, ReducedFn: st.readRed, TopInset: 2, BottomInset: 2}, func() {
+	anim.NativeScroll(paneScopedKey(st.cp, "plan-comments-"+st.reqID), nil, anim.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			idsMemo := ui.NewMemoFunc(func() []string {
 				_, _ = st.revTick.Get(), a.Signals.Watch(kit.DomainOverlays)

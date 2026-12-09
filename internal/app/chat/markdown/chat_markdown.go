@@ -311,7 +311,7 @@ func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, co
 	return parsed
 }
 
-func buildCenteredHScroll(key string, reduced bool, marginV, padV, padH float32, child func()) {
+func buildCenteredHScroll(key string, marginV, padV, padH float32, child func()) {
 	sc := ui.ScrollView()
 	if key != "" {
 		sc.Key(key)
@@ -321,7 +321,7 @@ func buildCenteredHScroll(key string, reduced bool, marginV, padV, padH float32,
 		attrs = append(attrs, s.Margin(marginV, 0))
 	}
 	sc.Style(attrs...)
-	overX := anim.AttachNativeHorizontalPhysics(sc, nil, anim.NativeScrollHorizontalOptions{Reduced: reduced})
+	overX := anim.AttachNativeHorizontalPhysics(sc, nil, anim.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		ui.Row().Style(
 			s.MinWidth(s.Percent(100)), s.Justify(s.Center), s.Align(s.Center),
@@ -339,14 +339,13 @@ func (a *view) buildDisplayMathBlock(tex string, pal ui.Reader[theme.Palette], k
 	if pal == nil {
 		pal = theme.Reader()
 	}
-	reduced := a.ReduceMotion() || pal.Peek().Reduced
 	fontSize := a.Prefs.FontSizeValue()
 	if fontSize <= 0 {
 		fontSize = theme.FontTitle
 	}
 	res, err := diagram.RenderMath(tex, true, fontSize*1.08)
 	if err != nil || res.SVG == nil {
-		buildCenteredHScroll("", reduced, 0, theme.Space6, theme.Space8, func() {
+		buildCenteredHScroll("", 0, theme.Space6, theme.Space8, func() {
 			ui.Text(tex).Style(
 				s.Font("monospace"), s.FontSize(theme.FontSmall),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
@@ -355,7 +354,7 @@ func (a *view) buildDisplayMathBlock(tex string, pal ui.Reader[theme.Palette], k
 		})
 		return
 	}
-	buildCenteredHScroll("", reduced, theme.Space6, theme.Space6, theme.Space4, func() {
+	buildCenteredHScroll("", theme.Space6, theme.Space6, theme.Space4, func() {
 		ui.Image(res.SVG).Fit(ui.Contain).Style(
 			s.Width(res.Width), s.Height(res.Height), s.NoShrink(true),
 			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {

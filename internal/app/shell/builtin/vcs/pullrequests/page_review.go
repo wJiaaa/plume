@@ -33,10 +33,8 @@ func (p *Plugin) prReducedFn(r ui.Reader[theme.Palette], force bool) func() bool
 	}
 }
 
-func prPressAttr(r ui.Reader[theme.Palette], reducedFn func() bool) s.Attr {
-	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return theme.PressMotionAttr(cur.Reduced || (reducedFn != nil && reducedFn()))
-	})
+func prPressAttr(_ ui.Reader[theme.Palette], _ func() bool) s.Attr {
+	return theme.LivePressMotion()
 }
 
 // buildSubtlePillButton 渲染详情顶栏摘要/代码切换按钮（常驻响应激活态、主题与多语言）。

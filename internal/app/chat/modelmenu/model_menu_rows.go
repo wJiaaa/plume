@@ -183,8 +183,9 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 		s.Width(s.Fill), s.Height(modelMenuSectionHeadHeight), s.Padding(0, 8), s.Gap(6),
 		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 		theme.HoverOf(pal),
+		s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)))
+			return s.Hover(s.Background(cur.CardHover))
 		}),
 	).Expanded(openFn)
 
@@ -255,13 +256,12 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 		s.Width(s.Fill), s.Height(modelMenuRowHeight),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
 		theme.HoverOf(pal),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+		s.Radius(kit.PopoverRowRadius()),
+		s.Background(func() s.Color {
+			cur := pal.Get()
 			useAct := rc.searchable || rc.keyedSig.Get()
 			idx := rowData.Get().flatIdx
-			return s.Of(
-				s.Radius(kit.PopoverRowRadius(cur)),
-				s.Background(modelRowBackground(cur, isSelected(), useAct && rc.activeSel.Is(idx), hovered.Get(), useAct)),
-			)
+			return modelRowBackground(cur, isSelected(), useAct && rc.activeSel.Is(idx), hovered.Get(), useAct)
 		}),
 		s.Dynamic(func() s.Attr {
 			if g := rowData.Get().topGap; g > 0 {

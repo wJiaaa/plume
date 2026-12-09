@@ -94,8 +94,8 @@ func OverlayScrollbar(spec OverlayScrollbarSpec) {
 }
 
 // PlumeScrollThumb 委托绘制统一竖向 Overlay 滚动滑块。
-func PlumeScrollThumb[V layout.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
-	layout.VerticalScrollThumb(key, st, viewH, hostHovered, reduced)
+func PlumeScrollThumb[V layout.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
+	layout.VerticalScrollThumb(key, st, viewH, hostHovered)
 }
 
 // PlumeEdgeFadeGradient 透传 layout.EdgeFadeGradient。
@@ -122,13 +122,13 @@ func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) S
 }
 
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
-func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
-	layout.VerticalEdgeFadeDynamic(key, func() s.Color { return bg }, fadeH, showTop, showBottom, reducedReader(reduced))
+func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B) {
+	layout.VerticalEdgeFade(key, bg, fadeH, showTop, showBottom)
 }
 
 // PaintVerticalEdgeFadeDynamic 在可滚动容器上下边界绘制响应主题色与减弱动效的纯 GPU 渐隐条。
-func PaintVerticalEdgeFadeDynamic[T, B ui.BoolValue](key string, bg func() s.Color, fadeH float32, showTop T, showBottom B, reducedFn func() bool) {
-	layout.VerticalEdgeFadeDynamic(key, bg, fadeH, showTop, showBottom, reducedFn)
+func PaintVerticalEdgeFadeDynamic[T, B ui.BoolValue](key string, bg func() s.Color, fadeH float32, showTop T, showBottom B) {
+	layout.VerticalEdgeFadeDynamic(key, bg, fadeH, showTop, showBottom)
 }
 
 // PlumeHeldKey 对齐旧 Plume useHeldKey：短语变化后至少保持 hold（650ms）再切，避免连续快工具引起运行行/组标题频闪。

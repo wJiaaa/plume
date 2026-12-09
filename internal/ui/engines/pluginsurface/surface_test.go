@@ -628,7 +628,7 @@ func TestPageSidebarPaneReactiveMount(t *testing.T) {
 	st := NewState(nil)
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			st.BuildPageSidebarPane("sb-test", "pre-", "fixture.page", "nav", false, func() {
+			st.BuildPageSidebarPane("sb-test", "pre-", "fixture.page", "nav", func() {
 				ui.Text("等待插件侧栏")
 			})
 		})

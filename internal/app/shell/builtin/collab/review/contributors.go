@@ -201,7 +201,6 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 	readT := readTextForUI(currentUIContext(), m)
 	cur := p.DefaultEffort()
 	selectedSig := ui.NewSignal(effortIndex(cur))
-	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	effortForIndex := func(idx int) reviewdomain.Effort {
 		if idx >= 0 && idx < len(effortOrder) {
 			return effortOrder[idx]
@@ -227,7 +226,7 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 			ui.DynamicOn(func() bool { return readT().English }, func(bool) {
 				t := ui.Untrack(readT)
 				labels := []string{t.EffortLow, t.EffortMedium, t.EffortHigh}
-				form.Segmented("review-effort-seg", selectedSig, labels, true, appReduced, func(idx int) {
+				form.Segmented("review-effort-seg", selectedSig, labels, true, func(idx int) {
 					if idx >= 0 && idx < len(effortOrder) {
 						_ = p.SetDefaultEffort(effortOrder[idx])
 					}

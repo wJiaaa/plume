@@ -296,7 +296,7 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(_ locales.Messages, req statepl
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	scrollKey := req.KeyPrefix + "ext-page-sidebar-scroll-" + sanitizeSurfaceSegment(req.PageID)
 	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
-	a.cfg.Surfaces.BuildPageSidebarPane(scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
+	a.cfg.Surfaces.BuildPageSidebarPane(scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 			ui.Icon(resolveSlotIcon(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(inkMutedCol), s.NoShrink(true))
 			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.SingleLine(true), s.MinWidth(0))

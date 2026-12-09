@@ -64,13 +64,13 @@ func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	st.focusTarget.Set("custom")
 }
 
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool) {
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
 	}
 	c, pal := ui.Current(), theme.Reader()
-	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }
+	reduced := a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	m, reqID := ui.Untrack(readMsgs), pa.Req.ID
 	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
@@ -95,8 +95,8 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		return ok
 	})
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
-	styleComposerFloatCard(card, m.AskUserCardTitle(), ui.Untrack(readRed), withMotion)
-	card.Label(func() string { return readMsgs().AskUserCardTitle() })
+	styleComposerFloatCard(card, func() string { return readMsgs().AskUserCardTitle() })
+	anim.TrackCardCollapseExpandFloor(collapsedSig, card, reduced, cp.SetApprovalExpandFloor)
 	openReader := func() bool { return !collapsedSig.Get() }
 	card.Children(func() {
 		a.buildAskHeader(cp, reqID, strings.TrimSpace(ap.Question), isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, pal)
@@ -105,7 +105,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa) })
 			}
 			if len(ap.Options) > 0 {
-				anim.NativeScroll(paneScopedKey(cp, "ask-scroll-"+reqID), st.scroll, anim.NativeScrollOptions{ReducedFn: readRed, MaxHeight: 240, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
+				anim.NativeScroll(paneScopedKey(cp, "ask-scroll-"+reqID), st.scroll, anim.NativeScrollOptions{MaxHeight: 240, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 8), s.Gap(2)).Children(func() {
 						for idx, opt := range ap.Options {
 							a.buildAskOptionRow(cp, reqID, idx, opt, isMulti, st, pal)

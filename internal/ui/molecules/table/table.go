@@ -237,10 +237,7 @@ func Table(spec TableSpec) ui.Element {
 		wrap.OnHover(hostHoveredSig.Set)
 
 		sc := ui.ScrollView().Key(spec.Key + "-scroll").Scrollbars(false).TrackScroll(spec.Scroll).Style(tableHScrollStyle)
-		overX := layout.AttachNativeHorizontalPhysics(sc, spec.Scroll, layout.NativeScrollHorizontalOptions{
-			Reduced:   spec.Reduced,
-			ReducedFn: reducedFn,
-		})
+		overX := layout.AttachNativeHorizontalPhysics(sc, spec.Scroll, layout.NativeScrollHorizontalOptions{})
 		var inner ui.Element
 		sc.Children(func() {
 			inner = ui.Column().Key(spec.Key+"-inner").Style(

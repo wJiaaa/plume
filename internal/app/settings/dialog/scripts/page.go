@@ -43,8 +43,7 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 		buildScopeBar(st, sig, host, lbl, ic)
 
 		// 作用域相关的继承说明、导入横幅、脚本列表与仓库候选区随 pageRev 增量更新。
-		ui.Dynamic(func() {
-			_ = sig.pageRev.Get()
+		ui.DynamicOn(sig.pageRev.Get, func(uint64) {
 			proj := selectedProject(st, host.Projects)
 			if st.Scope == statediag.ScopeProject && proj == nil {
 				st.SelectGlobal()

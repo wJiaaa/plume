@@ -67,7 +67,6 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 		Label:     m.ProviderTransferImportTitle(),
 		Width:     560,
 		EstHeight: 460,
-		ReducedFn: a.ReduceMotion,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
@@ -115,12 +114,10 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 
 				layout.NativeScroll("provider-import-scroll", scrollSt, layout.NativeScrollOptions{
 					MaxHeight:   300,
-					ReducedFn:   a.ReduceMotion,
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					ui.Dynamic(func() {
-						_ = selRev.Get()
+					ui.DynamicOn(selRev.Get, func(uint64) {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 							for _, entry := range d.Preview.Entries {
 								buildProviderImportRow(entry, d, bump, m)

@@ -27,7 +27,6 @@ func buildTraceDetailDrawer(
 	ic Icons,
 ) {
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	lookupSelected := func() (corediag.Entry, bool) {
 		selID := bridge.selectedID.Get()
 		if selID == "" {
@@ -63,10 +62,9 @@ func buildTraceDetailDrawer(
 
 	drawer.Children(func() {
 		buildTraceDetailHead(st, bridge, lookupSelected, filteredEntries, lbl, ic)
-		buildTraceDetailTabs(st, bridge, host.Reduced, lbl)
+		buildTraceDetailTabs(st, bridge, lbl)
 
 		layout.NativeScroll("diag-trace-detail-scroll", st.DetailScrollState(), layout.NativeScrollOptions{
-			ReducedFn:   func() bool { return host.Reduced || reducedFn() },
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
@@ -288,14 +286,14 @@ func neighborEntry(filtered []corediag.Entry, selID string, step int) *corediag.
 	return nil
 }
 
-func buildTraceDetailTabs(st *statediag.TracePanelState, bridge *traceBridge, reduced bool, lbl Labels) {
+func buildTraceDetailTabs(st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {
 	pal := theme.Reader()
 	ui.Row().Key("diag-trace-detail-tabs").Style(
 		s.Width(s.Fill), s.NoShrink(true),
 		s.Padding(0, theme.Space8, theme.Space6, theme.Space8),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		form.Segmented("diag-trace-detail-seg", bridge.detailTab, []string{lbl.TabContent, lbl.TabInfo, lbl.TabRaw}, true, reduced, func(tab int) {
+		form.Segmented("diag-trace-detail-seg", bridge.detailTab, []string{lbl.TabContent, lbl.TabInfo, lbl.TabRaw}, true, func(tab int) {
 			st.DetailTab = statediag.TraceDetailTab(tab)
 			st.DetailScrollState().ScrollTo(0, 0)
 		})

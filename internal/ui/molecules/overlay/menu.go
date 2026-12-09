@@ -26,7 +26,9 @@ type MenuItemSpec struct {
 	TitleWeight           s.Weight
 	Monospace             bool
 	Selected              bool
+	ReserveCheckSlot      bool // 为 true 时右侧恒定预留 16px 勾选槽，避免未选中项与选中项右侧元数据错位
 	Active                bool
+	ActiveFunc            func() bool // 可选响应式键盘激活判定（非空时零重建切换高亮）
 	DisableHoverHighlight bool
 	AccentIconActive      bool
 	Danger                bool
@@ -43,7 +45,7 @@ type MenuItemSpec struct {
 }
 
 type menuItemColors struct {
-	baseBg, hoverBg, pressBg             s.Color
+	baseBg, activeBg, hoverBg, pressBg   s.Color
 	textCol                              s.Color
 	baseIconCol, hoverIconCol, pressIcon s.Color
 }
@@ -51,6 +53,7 @@ type menuItemColors struct {
 func resolveMenuItemColors(cur theme.Palette, spec MenuItemSpec) menuItemColors {
 	mc := menuItemColors{
 		baseBg:       s.Transparent,
+		activeBg:     cur.CardHover,
 		textCol:      cur.Ink,
 		baseIconCol:  cur.Icon,
 		hoverIconCol: cur.Ink,
@@ -58,11 +61,13 @@ func resolveMenuItemColors(cur theme.Palette, spec MenuItemSpec) menuItemColors 
 	}
 	switch {
 	case spec.Disabled:
+		mc.activeBg = s.Transparent
 		mc.textCol = cur.InkMuted
 		mc.baseIconCol = cur.InkFaint
 		mc.hoverIconCol = cur.InkFaint
 		mc.pressIcon = cur.InkFaint
 	case spec.Danger:
+		mc.activeBg = cur.Danger.Alpha(0.12)
 		mc.textCol = cur.Danger
 		mc.baseIconCol = cur.Danger
 		mc.hoverIconCol = cur.Danger
@@ -113,9 +118,10 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 
 	attrs := []s.Attr{
 		s.Width(s.Fill),
+		s.Radius(PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			mc := resolveMenuItemColors(cur, spec)
-			a := []s.Attr{s.Radius(PopoverRowRadius(cur)), s.Background(mc.baseBg), theme.HoverAttr(cur.Animating)}
+			a := []s.Attr{theme.HoverAttr(cur.Animating)}
 			if !spec.Disabled {
 				if mc.hoverBg.IsSet() {
 					a = append(a, s.Hover(s.Background(mc.hoverBg)))
@@ -126,6 +132,20 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 			}
 			return s.Of(a...)
 		}),
+	}
+	if spec.ActiveFunc != nil {
+		readActive := spec.ActiveFunc
+		attrs = append(attrs, s.Background(func() s.Color {
+			mc := resolveMenuItemColors(r.Get(), spec)
+			if readActive() {
+				return mc.activeBg
+			}
+			return mc.baseBg
+		}))
+	} else {
+		attrs = append(attrs, s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			return resolveMenuItemColors(cur, spec).baseBg
+		})))
 	}
 	if twoLine {
 		if spec.MultilineSubtitle {
@@ -148,26 +168,7 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 		if spec.Tooltip != "" {
 			btn.Tooltip(spec.Tooltip)
 		}
-		if spec.PointerGate != nil {
-			gate := spec.PointerGate
-			onHover := spec.OnHover
-			btn.OnHover(func(in bool) {
-				if in && gate.CanHoverSelect() && onHover != nil {
-					onHover()
-				}
-			})
-			btn.OnPointerMove(func(lx, ly float32) {
-				if gate.OnPointerMove(btn, lx, ly) && onHover != nil {
-					onHover()
-				}
-			})
-		} else if spec.OnHover != nil {
-			btn.OnHover(func(in bool) {
-				if in {
-					spec.OnHover()
-				}
-			})
-		}
+		bindMenuItemHover(btn, spec.PointerGate, spec.OnHover)
 	}
 	if spec.Ref != nil {
 		btn.Ref(spec.Ref)
@@ -182,7 +183,7 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 		}
 	}
 	titleWeight := spec.TitleWeight
-	if titleWeight <= 0 && twoLine {
+	if titleWeight <= 0 && (twoLine || spec.Selected) {
 		titleWeight = theme.WeightMedium
 	}
 	iconSize := spec.IconSize
@@ -257,7 +258,11 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 					iconBoxAttrs = append(iconBoxAttrs, s.Padding(2, 0, 0, 0))
 				}
 				ui.Box().Style(iconBoxAttrs...).Children(func() {
-					action.AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{}, r.Peek().Reduced || spec.Disabled)
+					if spec.Disabled {
+						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize))
+					} else {
+						action.AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{})
+					}
 				})
 			}
 
@@ -307,13 +312,23 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 				})
 			}
 			if trailingIcon != nil {
-				if spec.MultilineSubtitle {
+				if spec.ReserveCheckSlot && spec.TrailingIcon == nil {
+					slotAttrs := []s.Attr{s.Width(MenuCheckSlotWidth), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
+					if spec.MultilineSubtitle {
+						slotAttrs = append(slotAttrs, s.Padding(2, 0, 0, 0))
+					}
+					ui.Box().Style(slotAttrs...).Children(func() {
+						ui.Icon(trailingIcon).Style(s.Width(trailingSize), s.Height(trailingSize), s.TextColor(trailingCol))
+					})
+				} else if spec.MultilineSubtitle {
 					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
 						ui.Icon(trailingIcon).Style(s.Width(trailingSize), s.Height(trailingSize), s.TextColor(trailingCol))
 					})
 				} else {
 					ui.Icon(trailingIcon).Style(s.Width(trailingSize), s.Height(trailingSize), s.TextColor(trailingCol), s.NoShrink(true))
 				}
+			} else if spec.ReserveCheckSlot {
+				ui.Box().Style(s.Width(MenuCheckSlotWidth), s.NoShrink(true))
 			}
 		})
 	})

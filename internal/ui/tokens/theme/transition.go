@@ -29,11 +29,6 @@ func ApplyMotion(el ui.Element, sp motion.Spec) ui.Element {
 	return el
 }
 
-// Motion 是 Palette 上的结构性过渡便捷方法，等价于 ApplyMotion。
-func (p Palette) Motion(el ui.Element, sp motion.Spec) ui.Element {
-	return ApplyMotion(el, sp)
-}
-
 // HoverAttr 根据当前是否处于全局主题动画期返回标准 120ms 悬停色过渡属性。
 func HoverAttr(animating bool) s.Attr {
 	if animating {
@@ -45,20 +40,6 @@ func HoverAttr(animating bool) s.Attr {
 // HoverWithAttr 根据全局主题动画期按需返回自定义过渡属性；主题渐变期自动剥离颜色/阴影滞后。
 func HoverWithAttr(sp motion.Spec, animating bool) s.Attr {
 	return motion.SanitizeSpec(sp, animating)
-}
-
-// HoverStyle 返回响应主题动画期的悬停色过渡属性（供 Retained 视图直接传给 .Style(...)）。
-func HoverStyle(pal ui.Reader[Palette]) s.Attr {
-	return s.Dynamic(func() s.Attr {
-		return HoverAttr(pal.Get().Animating)
-	})
-}
-
-// HoverWithStyle 返回响应主题动画期的自定义交互过渡属性（供 Retained 视图直接传给 .Style(...)）。
-func HoverWithStyle(pal ui.Reader[Palette], sp motion.Spec) s.Attr {
-	return s.Dynamic(func() s.Attr {
-		return HoverWithAttr(sp, pal.Get().Animating)
-	})
 }
 
 // AnimateColorTo 为交互前景/图标色提供主题安全的 1.0 响应式颜色动画：

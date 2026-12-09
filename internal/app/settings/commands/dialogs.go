@@ -26,7 +26,7 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	}
 	st.ensureSignals()
 
-	ui.Show(st.scopeMenuSig, func() {
+	overlay.PopoverHost(st.scopeMenuSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildScopePopover(m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.creatingSig, func() {
@@ -73,12 +73,13 @@ func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, h
 		},
 		Body: func(_ ui.Element) {
 			overlay.MenuItem(overlay.MenuItemSpec{
-				Key:      "cmd-scope-personal",
-				Title:    m.CmdSourcePersonal(),
-				Icon:     icons.Monitor,
-				IconSize: 14,
-				Selected: activeProj == nil,
-				OnClick:  func() { choose("") },
+				Key:              "cmd-scope-personal",
+				Title:            m.CmdSourcePersonal(),
+				Icon:             icons.Monitor,
+				IconSize:         14,
+				Selected:         activeProj == nil,
+				ReserveCheckSlot: true,
+				OnClick:          func() { choose("") },
 			})
 			if len(choices) > 0 {
 				overlay.MenuSeparator()
@@ -167,8 +168,6 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 		activeCWD = activeProj.Path
 	}
 	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
-	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -207,7 +206,6 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 		Label:          m.CmdNewCommand(),
 		Width:          480,
 		BlockCloseFunc: func() bool { return st.CreateBusy },
-		ReducedFn:      reducedFn,
 		OnClose:        closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
@@ -297,7 +295,7 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 								m.CmdScopeProjectNamed(activeProj.Name),
 								m.CmdSourcePersonal(),
 							}
-							form.Segmented("cmd-create-scope", st.createScopeSegSig, labels, false, ui.Untrack(reducedFn), func(segIdx int) {
+							form.Segmented("cmd-create-scope", st.createScopeSegSig, labels, false, func(segIdx int) {
 								if segIdx == 0 {
 									st.CreateScope = commands.ScopeWorkspace
 								} else {

@@ -74,4 +74,4 @@
   - 对超大文档（`>= 48KB`）启用 `Overscan(3)`（常规 `>= 8KB` 为 `Overscan(2)`）并默认关闭代码块强折行（`WrapCode = false`，常规 `< 48KB` 保持 `WrapCode = true`），维持 `previewMdChunkTargetWeight = 1`。
 - **自动化门禁与真机 Metal 验收（`#33`、`#34`）**：
   - 新增 `panel_preview_markdown_scroll_perf_test.go` 回归测试通过（无头 155KB 180 帧高速首滚由 `max 18.85ms` 降至 `avg 0.96ms / p95 1.62ms / max 3.21ms`）；`PLUME_PERF_STRICT=1 TestPerf120FPSBudgetsGate` 与 `make check` 全绿；
-  - 真机 Metal 进程加载真实 150KB `人性研究论文.md` 从 `scrollY=0` 冷启动横扫 25,200px（180 步 60Hz）：由优化前 **`max 21.54ms` / `3/180 > 16.67ms` / `ICU ubrk_open` 39 样本** 降至 **`avg 3.43ms / p95 6.54ms / max 11.15ms`**（**`0/180 > 16.67ms`**、`max -48.2%`、`ICU ubrk_open` 降至 **`15` 样本 / -61.5%**、`clipMasker = 0`）；浅/深双主题下 150KB 预览拖拽缩窄/加宽（`448px → 304px → 613px`）锚点段落精准锁定 **`0.0px` 漂移**，视觉审计 **PASS**。
+  - 真机 Metal 进程加载真实 150KB 中英文混排长文档样本 从 `scrollY=0` 冷启动横扫 25,200px（180 步 60Hz）：由优化前 **`max 21.54ms` / `3/180 > 16.67ms` / `ICU ubrk_open` 39 样本** 降至 **`avg 3.43ms / p95 6.54ms / max 11.15ms`**（**`0/180 > 16.67ms`**、`max -48.2%`、`ICU ubrk_open` 降至 **`15` 样本 / -61.5%**、`clipMasker = 0`）；浅/深双主题下 150KB 预览拖拽缩窄/加宽（`448px → 304px → 613px`）锚点段落精准锁定 **`0.0px` 漂移**，视觉审计 **PASS**。

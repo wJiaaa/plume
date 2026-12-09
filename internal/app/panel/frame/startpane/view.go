@@ -45,9 +45,6 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 		return
 	}
 	c := ui.Current()
-	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
-	isReduced := func() bool { return data.Reduced || reducedFn() }
 	lblFn := func() Labels { return LabelsFor(c.Locale()) }
 	rev, notify := resolveStartPaneRev(host)
 	querySig := ui.NewSignal(st.Query)
@@ -69,7 +66,6 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 	}
 
 	layout.NativeScroll(data.ScrollKey, scrollSt, layout.NativeScrollOptions{
-		ReducedFn:   isReduced,
 		TopInset:    6,
 		BottomInset: 10,
 	}, func() {
@@ -207,7 +203,6 @@ func buildQuickEntries(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	for _, item := range entries {
 		entry := item
@@ -218,9 +213,10 @@ func buildQuickEntries(
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 				return s.Of(
 					s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
-					theme.HoverAttr(cur.Animating), theme.PressMotionAttr(reduced || reducedFn()),
+					theme.HoverAttr(cur.Animating),
 				)
 			}),
+			theme.LivePressMotion(),
 		)
 		if entry.Description != "" {
 			theme.AttachTooltip(row, entry.Description, theme.TooltipLeft)
@@ -237,7 +233,7 @@ func buildQuickEntries(
 						)
 					}),
 				).Children(func() {
-					action.AnimatedIconGroup(keyPrefix+"panel-start-ic-"+entry.Key, entry.Icon, 15, s.Color{}, reduced)
+					action.AnimatedIconGroup(keyPrefix+"panel-start-ic-"+entry.Key, entry.Icon, 15, s.Color{})
 				})
 				ui.Text(entry.Title).Style(
 					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
@@ -273,7 +269,6 @@ func buildPluginsRow(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	pluginsOpen := ui.NewMemo(func() bool { _ = rev.Get(); return st.PluginsMenuOpen })
 	entryLabelFn := func() string { return lblFn().PluginsEntry }
 
@@ -289,9 +284,10 @@ func buildPluginsRow(
 			return s.Of(
 				s.Radius(cur.RBtn), s.Background(bg),
 				s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
-				theme.HoverAttr(cur.Animating), theme.PressMotionAttr(reduced || reducedFn()),
+				theme.HoverAttr(cur.Animating),
 			)
 		}),
+		theme.LivePressMotion(),
 	)
 
 	row.Children(func() {
@@ -306,7 +302,7 @@ func buildPluginsRow(
 					return s.Of(s.TextColor(col), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
 				}),
 			).Children(func() {
-				action.AnimatedIconGroup(keyPrefix+"panel-start-ic-plugins", icons.Puzzle, 15, s.Color{}, reduced)
+				action.AnimatedIconGroup(keyPrefix+"panel-start-ic-plugins", icons.Puzzle, 15, s.Color{})
 			})
 			ui.Text(entryLabelFn).Style(
 				s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),

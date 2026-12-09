@@ -74,8 +74,6 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 	}
 	st.EnsureInit()
 	lc := extmarket.NewLiveColors()
-	themeReduced := theme.ReducedOf(lc.R)
-	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	sig := acquireElicitSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
@@ -150,7 +148,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 				})
 			})
 			layout.NativeScroll("ext-elicit-scroll", st.ScrollState(), layout.NativeScrollOptions{
-				MaxHeight: 280, GuardNested: true, ReducedFn: reducedFn, TopInset: 2, BottomInset: 2,
+				MaxHeight: 280, GuardNested: true, TopInset: 2, BottomInset: 2,
 			}, func() {
 				ui.Column().Key("ext-elicit-body").Style(s.Width(s.Fill), s.Padding(2, 14, 6, 14), s.Gap(theme.Space10)).Children(func() {
 					if msg := strings.TrimSpace(req.Request.Message); msg != "" {
@@ -158,7 +156,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 					}
 					ui.Textf("提交后的内容将发送给连接器「%s」。", title).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 					for _, field := range req.Request.Fields {
-						buildElicitationField(lc, st, sig, cardFocus, field, ui.Untrack(reducedFn))
+						buildElicitationField(lc, st, sig, cardFocus, field)
 					}
 					ui.Show(func() bool { _ = sig.rev.Get(); return st.SubmitError != "" }, func() {
 						ui.Text(func() string { _ = sig.rev.Get(); return st.SubmitError }).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.Danger))
@@ -182,7 +180,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 	})
 }
 
-func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationState, sig *elicitSignals, cardFocus *ui.Signal[string], f content.FormField, reduced bool) {
+func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationState, sig *elicitSignals, cardFocus *ui.Signal[string], f content.FormField) {
 	errCodeFn := func() string {
 		_ = sig.rev.Get()
 		if st.TriedSubmit {
@@ -211,7 +209,7 @@ func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationStat
 			swSig := ui.NewSignal(checked)
 			extmarket.SyncSignalOnRev(sig.rev, swSig, func() bool { v, _ := st.Values[f.Name].(bool); return v })
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				form.Switch("ext-elicit-bool-"+f.Name, f.Label, swSig, reduced, func(next bool) { st.SetBool(f.Name, next); sig.sync() })
+				form.Switch("ext-elicit-bool-"+f.Name, f.Label, swSig, func(next bool) { st.SetBool(f.Name, next); sig.sync() })
 				ui.Text(func() string {
 					if swSig.Get() {
 						return "开启"

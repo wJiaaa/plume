@@ -55,9 +55,9 @@ func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 	p.syncPageVisible()
 	p.ensureSignals()
 	c := ui.Current()
-	ui.Show(func() bool {
+	overlay.PopoverHost(func() bool {
 		return p.providerMenuOpenSig.Get() || p.providerMenuOpen
-	}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key:          "usage-provider-popover",
 			Anchor:       p.providerBtnHandle,
@@ -91,12 +91,12 @@ func (p *Plugin) buildProviderMenuItem(value string, labelFn func() string) {
 	row := ui.ButtonBase().Key("usage-prov-opt-"+value).Style(
 		s.Width(s.Fill), s.Height(overlay.PopoverMenuRowH),
 		s.Padding(0, theme.Space8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			if selected {
-				return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Background(cur.AccentDim))
+				return s.Background(cur.AccentDim)
 			}
 			return s.Of(
-				s.Radius(overlay.PopoverRowRadius(cur)),
 				s.Background(s.Transparent),
 				s.Hover(s.Background(cur.CardHover)),
 			)
@@ -125,7 +125,6 @@ func (p *Plugin) buildProviderMenuItem(value string, labelFn func() string) {
 func (p *Plugin) buildToolbar(m locales.Messages) {
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	ui.Column().Key("usage-toolbar").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		// 第一行：区间分段器 + 自动刷新档位 + 手刷 + 导出 CSV
 		ui.Row().Key("usage-toolbar-row1").Style(
@@ -136,7 +135,7 @@ func (p *Plugin) buildToolbar(m locales.Messages) {
 				rangeLabels := []string{
 					lm.UsageRangeToday(), lm.UsageRange7D(), lm.UsageRange30D(), lm.UsageRangeAll(), lm.UsageRangeCustom(),
 				}
-				form.Segmented("usage-range-seg", p.rangeSig, rangeLabels, true, ui.Untrack(reducedFn), func(idx int) {
+				form.Segmented("usage-range-seg", p.rangeSig, rangeLabels, true, func(idx int) {
 					p.rangeIdx = idx
 					if idx >= 0 && idx < len(rangeOrder) {
 						p.filter.Range = rangeOrder[idx]
@@ -150,7 +149,7 @@ func (p *Plugin) buildToolbar(m locales.Messages) {
 			ui.DynamicOn(c.Locale, func(loc string) {
 				lm := locales.In(loc)
 				refreshLabels := []string{lm.UsageAutoRefreshOff(), "5s", "30s", "60s"}
-				form.Segmented("usage-refresh-seg", p.refreshSig, refreshLabels, true, ui.Untrack(reducedFn), func(idx int) {
+				form.Segmented("usage-refresh-seg", p.refreshSig, refreshLabels, true, func(idx int) {
 					p.refreshIdx = idx
 					if idx >= 0 && idx < len(refreshSteps) {
 						p.refreshSec.Store(refreshSteps[idx])
@@ -219,9 +218,11 @@ func (p *Plugin) buildToolbar(m locales.Messages) {
 					s.FontSize(theme.FontSmall), s.NoWrap(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
-				ui.Icon(icons.ChevronDown).Style(
-					s.Width(12), s.Height(12), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				action.DropdownChevron(
+					"usage-provider-chev",
+					func() bool { return p.providerMenuOpenSig.Get() || p.providerMenuOpen },
+					12,
+					theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }),
 				)
 			})
 			provBtn.OnClick(func() {

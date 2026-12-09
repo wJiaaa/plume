@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -220,7 +219,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		return a.ReduceMotion() || palRed()
 	}
 
-	hovered := ui.NewSignal(false)
 	padEdges := s.Edges{Left: 7, Right: 6}
 	outerGap, innerGap, padH := float32(4), float32(5), float32(13)
 	if compact {
@@ -242,7 +240,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 			)
 		}),
 	).Tooltip(tipMemo)
-	btn.OnHover(hovered.Set)
 	if cp != nil {
 		cp.ModelBtnHandle = btn
 	}
@@ -303,11 +300,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 				})
 			})
 		})
-		ui.Box().Style(s.TextColor(iconMutedCol), s.NoShrink(true)).Children(func() {
-			kit.AnimatedIcon(chevKey, icons.ChevronDown, 12, s.Color{}, func() bool {
-				return openHereMemo.Get() || hovered.Get()
-			}, ui.Untrack(isReduced))
-		})
+		kit.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
 	})
 
 	btn.OnClick(func() {

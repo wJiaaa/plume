@@ -12,39 +12,14 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-type transferMenuKey struct {
-	open         bool
-	hasChatGPT   bool
-	authorizing  bool
-	chatGPTBusy  bool
-	hasProviders bool
-}
-
-type rowMenuKey struct {
-	providerID string
-	modelID    string
-}
-
 func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 	st := &a.Settings.SettingsModels
 
-	ui.DynamicOn(func() transferMenuKey {
-		_ = a.Signals.Watch(kit.DomainOverlays)
+	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
-		if !st.TransferMenuOpen {
-			return transferMenuKey{}
-		}
-		return transferMenuKey{
-			open:         true,
-			hasChatGPT:   len(a.ChatgptProviders) > 0,
-			authorizing:  st.ChatgptAuthorizing,
-			chatGPTBusy:  setproviders.ChatGPTBusy(a.App),
-			hasProviders: len(a.Providers) > 0,
-		}
-	}, func(tk transferMenuKey) {
-		if !tk.open {
-			return
-		}
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.TransferMenuOpen
+	}, kit.PopoverHostOptions{}, func() {
 		closeTransfer := func() {
 			st.TransferMenuOpen = false
 			a.Signals.Notify(kit.DomainOverlays)
@@ -60,17 +35,17 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			OnClose:   closeTransfer,
 			Body: func(_ ui.Element) {
 				chatGPTTitle := m.ProviderChatGPTConnect()
-				if tk.hasChatGPT {
+				if len(a.ChatgptProviders) > 0 {
 					chatGPTTitle = m.ProviderChatGPTSwitchAccount()
 				}
-				if tk.authorizing {
+				if st.ChatgptAuthorizing {
 					chatGPTTitle = m.ProviderChatGPTConnecting()
 				}
 				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      "models-connect-chatgpt",
 					Icon:     icons.Sparkles,
 					Title:    chatGPTTitle,
-					Disabled: tk.chatGPTBusy,
+					Disabled: setproviders.ChatGPTBusy(a.App),
 					OnClick: func() {
 						closeTransfer()
 						setproviders.StartChatGPTOAuth(a.App, a.host.Providers)
@@ -99,7 +74,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 					Key:      "models-export",
 					Icon:     icons.ArrowUpRight,
 					Title:    m.ProviderTransferExport(),
-					Disabled: !tk.hasProviders,
+					Disabled: len(a.Providers) == 0,
 					OnClick: func() {
 						st.TransferMenuOpen = false
 						st.ExportConfirm = true
@@ -110,18 +85,21 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 		})
 	})
 
-	ui.DynamicOn(func() rowMenuKey {
+	kit.PopoverHostKeyed(func() string {
+		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return rowMenuKey{providerID: st.RowMenuProviderID, modelID: st.RowMenuModelID}
-	}, func(rk rowMenuKey) {
-		if rk.modelID == "" || rk.providerID == "" {
-			return
+		if st.RowMenuModelID == "" || st.RowMenuProviderID == "" {
+			return ""
 		}
-		prov := setproviders.FindDisplayProvider(a.App, rk.providerID)
+		return st.RowMenuProviderID + "/" + st.RowMenuModelID
+	}, kit.PopoverHostOptions{}, func(string) {
+		providerID := st.RowMenuProviderID
+		modelID := st.RowMenuModelID
+		prov := setproviders.FindDisplayProvider(a.App, providerID)
 		var mod *llm.ProviderModel
 		if prov != nil {
 			for i := range prov.Models {
-				if prov.Models[i].ModelID == rk.modelID {
+				if prov.Models[i].ModelID == modelID {
 					cand := prov.Models[i]
 					mod = &cand
 					break
@@ -144,7 +122,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 
 		kit.Popover(kit.PopoverSpec{
 			Key:       "provider-model-row-menu",
-			Anchor:    *st.RowMenuHandleFor(rk.providerID, rk.modelID),
+			Anchor:    *st.RowMenuHandleFor(providerID, modelID),
 			Placement: kit.PopoverBottom,
 			Align:     kit.PopoverAlignEnd,
 			Width:     kit.PopoverWidthCompact,

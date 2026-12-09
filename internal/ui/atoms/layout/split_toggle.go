@@ -11,13 +11,12 @@ import (
 
 // SplitPaneToggle 绘制 28×28 分栏开关图标按钮：
 // rightSide=false 时填充左侧格（侧边栏），rightSide=true 时填充右侧格（右侧面板）。
-func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide, reduced bool, onClick func()) ui.Element {
+func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide bool, onClick func()) ui.Element {
 	if sTip, ok := any(tip).(string); ok && sTip == "" {
 		tip = label
 	}
 	palReader := theme.Reader()
-	themeReduced := theme.ReducedOf(palReader)
-	reducedFn := func() bool { return reduced || themeReduced() }
+	reducedFn := theme.ReducedOf(palReader)
 	isOpen, staticOpen, isStatic := boolValueReader(open)
 
 	hovered := ui.NewSignal(false)
@@ -66,7 +65,7 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L,
 		theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
 			parts := make([]s.Attr, 0, 4)
 			parts = append(parts, s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)))
-			if reduced || cur.Reduced {
+			if cur.Reduced {
 				parts = append(parts,
 					s.Pressed(s.Background(cur.Elevated)),
 					theme.HoverAttr(cur.Animating),

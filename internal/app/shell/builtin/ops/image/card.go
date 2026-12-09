@@ -305,7 +305,7 @@ func (p *Plugin) buildCompletedShot(
 		ui.Show(func() bool {
 			return loaded && (hoveredSig.Get() || tile.FocusWithin())
 		}, func() {
-			buildCardHoverActionBar(m, rec, ui.Untrack(reducedFn), func() {
+			buildCardHoverActionBar(m, rec, func() {
 				p.editCardImageWithAnnotate(peekMessages(c, m), rec)
 			}, func() {
 				p.downloadRecordImage(peekMessages(c, m), rec)

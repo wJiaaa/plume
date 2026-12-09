@@ -310,7 +310,6 @@ func (a *view) isSessionHighlighted(sid string) bool {
 
 func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix string) {
 	c := ui.Current()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	readUpd := func() (state.UpdateStatus, string, int) {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -358,9 +357,9 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 		}),
 	).Label(func() string { return locales.In(c.Locale()).RailUpdateLabel() })
 	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
-	theme.ApplyPressMotion(btn, reduced)
+	theme.ApplyPressMotion(btn)
 	btn.Children(func() {
-		kit.AnimatedIconGroup(keyPrefix+"footer-update-icon", icons.Download, 13.5, s.Color{}, reduced)
+		kit.AnimatedIconGroup(keyPrefix+"footer-update-icon", icons.Download, 13.5, s.Color{})
 	})
 	btn.OnClick(func() {
 		a.CloseTransientPopovers()

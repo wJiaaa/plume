@@ -95,7 +95,6 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 		Label:     m.FetchModelsTitle(),
 		Width:     540,
 		EstHeight: 520,
-		ReducedFn: a.ReduceMotion,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
@@ -151,14 +150,22 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 					}),
 				).Children(func() {
 					layout.NativeScroll("fetch-models-scroll", scrollSt, layout.NativeScrollOptions{
-						ReducedFn:   a.ReduceMotion,
 						TopInset:    4,
 						BottomInset: 4,
 					}, func() {
-						ui.Dynamic(func() {
-							query := searchSig.Get()
-							_ = listRev.Get()
-							_ = a.Signals.Watch(kit.DomainSettings)
+						type fetchListKey struct {
+							query    string
+							listRev  uint64
+							settings uint64
+						}
+						ui.DynamicOn(func() fetchListKey {
+							return fetchListKey{
+								query:    searchSig.Get(),
+								listRev:  listRev.Get(),
+								settings: a.Signals.Watch(kit.DomainSettings),
+							}
+						}, func(k fetchListKey) {
+							query := k.query
 							rows := computeRows()
 							var shownCfg, shownAvail []FetchSyncRow
 							for _, row := range rows.Configured {
@@ -204,9 +211,16 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 					})
 				})
 
-				ui.Dynamic(func() {
-					_ = listRev.Get()
-					_ = a.Signals.Watch(kit.DomainSettings)
+				type fetchFooterKey struct {
+					listRev  uint64
+					settings uint64
+				}
+				ui.DynamicOn(func() fetchFooterKey {
+					return fetchFooterKey{
+						listRev:  listRev.Get(),
+						settings: a.Signals.Watch(kit.DomainSettings),
+					}
+				}, func(fetchFooterKey) {
 					rows := computeRows()
 					toAdd, toRemove := FetchChangeOf(rows, d.Unchecked)
 					edits := len(toAdd) + len(toRemove)

@@ -55,6 +55,7 @@ type themeSyncKey struct {
 	shell     s.Color
 	card      s.Color
 	cardHover s.Color
+	input     s.Color
 	elevated  s.Color
 	line      s.Color
 	lineFloat s.Color
@@ -74,6 +75,7 @@ func makeThemeSyncKey(p Palette, uiFont string) themeSyncKey {
 		shell:     p.Shell,
 		card:      p.Card,
 		cardHover: p.CardHover,
+		input:     p.Input,
 		elevated:  p.Elevated,
 		line:      p.Line,
 		lineFloat: p.LineFloat,
@@ -111,13 +113,16 @@ func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) 
 		c.SetThemes(&cache.lightBuf[cache.slot], &cache.darkBuf[cache.slot])
 		return
 	}
+	wasValid := cache.valid
 	nextSlot := 1 - cache.slot
 	cache.lightBuf[nextSlot] = BuildUITheme(p, false, uiFont)
 	cache.darkBuf[nextSlot] = BuildUITheme(p, true, uiFont)
 	cache.slot = nextSlot
 	cache.lastKey = key
 	cache.valid = true
-	if p.Animating {
+	// 任意已挂载后的主题色板变更帧（含过渡中帧、190ms 落定末帧与 ReduceMotion 瞬切帧）均抑制当帧
+	// 元素级 Colors 过渡，避免 HoverAttr/HoverWithAttr 恢复瞬间对背景色起 120–180ms 滞后拖尾。
+	if p.Animating || wasValid {
 		c.DisableAnimations()
 	}
 	c.SetThemes(&cache.lightBuf[nextSlot], &cache.darkBuf[nextSlot])

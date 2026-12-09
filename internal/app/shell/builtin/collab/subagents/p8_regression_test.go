@@ -150,9 +150,11 @@ func TestP8ThemeSwitchZeroRebuildAndCleanReactive(t *testing.T) {
 		t.Fatalf("初始挂载应仅构建一次，got=%d", outerBuilds)
 	}
 	scopeBtnBefore := h.plugin.settings.scopeBtn
-	barAnchorBefore := *h.plugin.ui.barAnchors["subagents-agents-bar-main-parent-1"]
 	if !tt.HasText("智能体") {
 		t.Fatalf("中文初始渲染缺少「智能体」，texts=%q", tt.Texts())
+	}
+	if !tt.HasText("追踪 P8 主题零重建") {
+		t.Fatalf("中文初始渲染应包含灵动岛任务标题，texts=%q", tt.Texts())
 	}
 
 	// 热切暗色、减弱动效、再切回浅色与英文/中文：零重建且常驻锚点对象保持同一实例。
@@ -182,8 +184,8 @@ func TestP8ThemeSwitchZeroRebuildAndCleanReactive(t *testing.T) {
 	if h.plugin.settings.scopeBtn != scopeBtnBefore {
 		t.Fatal("主题与语言热切期间设置页作用域按钮元素被意外重建")
 	}
-	if got := *h.plugin.ui.barAnchors["subagents-agents-bar-main-parent-1"]; got != barAnchorBefore {
-		t.Fatal("主题与语言热切期间 AgentsBar 锚点元素被意外重建")
+	if !tt.HasText("追踪 P8 主题零重建") {
+		t.Fatalf("主题与语言热切后灵动岛任务标题不应丢失，texts=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 
@@ -200,7 +202,10 @@ func TestP8ThemeSwitchZeroRebuildAndCleanReactive(t *testing.T) {
 	panelTester.Frame()
 	panelTester.Frame()
 
-	hdrAnchorBefore := *h.plugin.ui.headerAnchors["subagents-hdr-7-parent-1"]
+	hdrBefore, ok := panelTester.Find("追踪 P8 主题零重建")
+	if !ok {
+		t.Fatalf("面板纯净单智能体详情头应展示当前任务标题，texts=%q", panelTester.Texts())
+	}
 	palSig.Set(dark)
 	panelTester.Frame()
 	palSig.Set(light)
@@ -209,8 +214,8 @@ func TestP8ThemeSwitchZeroRebuildAndCleanReactive(t *testing.T) {
 	if panelBuilds != 1 {
 		t.Fatalf("面板在主题热切期间不应重建，got=%d", panelBuilds)
 	}
-	if got := *h.plugin.ui.headerAnchors["subagents-hdr-7-parent-1"]; got != hdrAnchorBefore {
-		t.Fatal("主题热切期间面板顶栏锚点被意外重建")
+	if hdrAfter, ok := panelTester.Find("追踪 P8 主题零重建"); !ok || hdrAfter.X != hdrBefore.X || hdrAfter.Y != hdrBefore.Y {
+		t.Fatalf("主题热切期间面板纯净详情头位置发生异常跳动：ok=%v before=%+v after=%+v", ok, hdrBefore, hdrAfter)
 	}
 	assertCleanReactiveChildPane(t, panelTester)
 }

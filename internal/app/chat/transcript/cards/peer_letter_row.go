@@ -367,3 +367,31 @@ func ExtractSpawnedReportSpecs(base DeliveryRowSpec, rawBody string) []DeliveryR
 	}
 	return []DeliveryRowSpec{base}
 }
+
+// WatchIntervalTicker 在 activeFn 为 true 时按固定间隔触发 onTick，activeFn 变 false 或作用域卸载时自动停表。
+func WatchIntervalTicker(c *ui.Context, interval time.Duration, activeFn, keepGoing func() bool, onTick func(time.Time)) {
+	var cancel, arm func()
+	stop := func() { cancelFn(&cancel) }
+	arm = func() {
+		if cancel != nil {
+			return
+		}
+		cancel = c.After(interval, func() {
+			cancel = nil
+			if keepGoing == nil || keepGoing() {
+				onTick(c.Now())
+				if keepGoing == nil || keepGoing() {
+					arm()
+				}
+			}
+		})
+	}
+	ui.OnCleanup(stop)
+	ui.Watch(activeFn, func(active, _ bool) {
+		if active {
+			arm()
+		} else {
+			stop()
+		}
+	})
+}

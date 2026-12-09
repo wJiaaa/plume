@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,7 +24,6 @@ import (
 func (a *view) newChatRow() {
 	c := ui.Current()
 	r := theme.Reader()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	chargeSig := ui.NewSignal[float32](0)
@@ -41,7 +41,7 @@ func (a *view) newChatRow() {
 		}),
 	).Label(func() string { return locales.In(c.Locale()).MenuNewChat() })
 	theme.AttachTooltip(row, func() string { return locales.In(c.Locale()).SidebarNewChatTooltip(kit.ShortcutLabel("N")) }, theme.TooltipBottom)
-	theme.ApplyPressMotion(row, reduced)
+	theme.ApplyPressMotion(row)
 	row.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
 			cur := r.Peek()
@@ -51,7 +51,7 @@ func (a *view) newChatRow() {
 	theme.RepaintOn(row, r)
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			kit.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{}, reduced)
+			kit.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{})
 			ui.Text(func() string { return locales.In(c.Locale()).MenuNewChat() }).
 				Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 		})
@@ -100,7 +100,6 @@ func (a *view) openLooseNewChat() {
 func (a *view) settingsFooterRow(keyPrefix string) {
 	c := ui.Current()
 	r := theme.Reader()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	ui.Row().Key(keyPrefix+"sidebar-footer-row").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 		isActive := func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
@@ -123,7 +122,7 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 			}),
 		).Label(func() string { return locales.In(c.Locale()).SettingsTitle() })
 		theme.AttachTooltip(row, func() string { return locales.In(c.Locale()).RailSettingsTooltip(kit.ShortcutLabel(",")) }, theme.TooltipRight)
-		theme.ApplyPressMotion(row, reduced)
+		theme.ApplyPressMotion(row)
 		row.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(
@@ -135,7 +134,7 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 						}
 						return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 					}),
-				).Children(func() { kit.AnimatedIconGroup(keyPrefix+"btn-settings-cog", icons.Settings, 15.5, s.Color{}, reduced) })
+				).Children(func() { kit.AnimatedIconGroup(keyPrefix+"btn-settings-cog", icons.Settings, 15.5, s.Color{}) })
 				ui.Text(func() string { return locales.In(c.Locale()).SettingsTitle() }).Style(s.FontSize(13.5), s.FontWeight(theme.WeightRegular), s.SingleLine(true))
 			})
 		})
@@ -177,14 +176,13 @@ func (a *view) buildFooterIconButton(r ui.Reader[theme.Palette], key string, lab
 
 func (a *view) buildFooterSkinButton(r ui.Reader[theme.Palette], keyPrefix string) {
 	c := ui.Current()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	skinBtn := a.buildFooterIconButton(r, keyPrefix+"footer-skin-studio", func() string { return locales.In(c.Locale()).SkinStudioTitle() }, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.DialogOpen || a.SkinStudio.QuickPopoverOpen
 	}, &a.SkinStudio.RailBtnHandle)
-	theme.ApplyPressMotion(skinBtn, reduced)
+	theme.ApplyPressMotion(skinBtn)
 	skinBtn.Children(func() {
-		kit.AnimatedIconGroup(keyPrefix+"footer-skin-studio-anim", icons.Palette, 15.5, s.Color{}, reduced)
+		kit.AnimatedIconGroup(keyPrefix+"footer-skin-studio-anim", icons.Palette, 15.5, s.Color{})
 	})
 	skinBtn.OnHover(func(in bool) {
 		a.SkinStudio.RailHovered = in
@@ -205,7 +203,6 @@ func (a *view) buildFooterSkinButton(r ui.Reader[theme.Palette], keyPrefix strin
 
 func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix string) {
 	c := ui.Current()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	unreadFn := func() int {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		if a.host.UnreadNotificationCount != nil {
@@ -225,9 +222,9 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		return a.Overlays.NotifyMenuOpen
 	}, &a.Overlays.NotifyBtnHandle)
 	theme.AttachTooltip(button, tipFn, theme.TooltipTop)
-	theme.ApplyPressMotion(button, reduced)
+	theme.ApplyPressMotion(button)
 	button.Children(func() {
-		kit.AnimatedIconGroup(keyPrefix+"footer-notify-icon", icons.Bell, 15.5, s.Color{}, reduced)
+		kit.AnimatedIconGroup(keyPrefix+"footer-notify-icon", icons.Bell, 15.5, s.Color{})
 		ui.Show(func() bool { return unreadFn() > 0 }, func() {
 			ui.Box().Style(
 				s.Position(s.Absolute), s.Right(4), s.Top(4),
@@ -241,40 +238,11 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 	})
 }
 
-// buildSidebarStickyOverlay 在 ScrollView 硬件 ClipInset 裁剪区之外渲染全透明两级独立吸顶槽。
-func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, m locales.Messages, keyPrefix string, stickyBg s.Color, vibrantOuter ui.Reader[bool]) {
+// buildSidebarStickyOverlay 在 ScrollView 硬件 ClipInset 裁剪区之外渲染全透明两级独立吸顶槽：
+// L1（置顶/项目/聊天）居顶，L2（具体展开项目目录）紧贴 L1 下沿；零 Element.Mask，
+// 吸顶推挤顶缘通过纯 GPU 真 Alpha EdgeFade 着色器柔和消融，毛玻璃与实底双模式下均零色差、零白块。
+func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, m locales.Messages, keyPrefix string) {
 	c := ui.Current()
-	r := theme.Reader()
-	isDrawer := keyPrefix == "drawer-"
-	liveStickyBg := func() s.Color {
-		cur := r.Peek()
-		if isDrawer {
-			return cur.SidebarSurface
-		}
-		if stickyBg.IsSet() {
-			return cur.WindowBg
-		}
-		return stickyBg
-	}
-	opaqueFade := func() bool {
-		bg := liveStickyBg()
-		return bg.IsSet() && bg.A > 0 && (vibrantOuter == nil || !vibrantOuter.Get())
-	}
-	paintFade := func(key string, posAttr s.Attr, hSig *ui.Signal[float32], z int, angle float32) {
-		ui.Show(func() bool { return opaqueFade() && hSig.Get() > 0.5 }, func() {
-			box := ui.Box().Key(key).Style(
-				s.Position(s.Absolute), posAttr, s.Left(0), s.Right(0), s.ZIndex(z),
-				s.Height(func() s.Length { return s.Px(hSig.Get()) }),
-			).IgnoreInput(true)
-			box.Draw(func(painter *ui.Painter, rect ui.Rect) {
-				painter.FillGradient(rect, anim.PlumeEdgeFadeGradient(liveStickyBg(), angle), 0)
-			})
-			theme.RepaintOn(box, r)
-		})
-	}
-	paintFade(keyPrefix+"sidebar-scroll-fade-top", s.Top(func() s.Length { return s.Px(float32(math.Ceil(float64(sticky.TopClear.Get())))) }), sticky.TopFade, 20, 180)
-	paintFade(keyPrefix+"sidebar-scroll-fade-bot", s.Bottom(0), sticky.BotFade, 20, 0)
-
 	type l2StickyKey struct {
 		projID string
 		name   string
@@ -289,6 +257,9 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 			s.Position(s.Absolute), s.Top(0), s.Left(10), s.Right(10), s.ZIndex(30), s.Overflow(s.Clip),
 			s.Height(func() s.Length { return s.Px(outerH()) }),
 		)
+		edgefade.Attach(outer, func() edgefade.Spec {
+			return edgefade.Spec{TopFade: sticky.OuterTopFade.Get()}
+		})
 		outer.Children(func() {
 			ui.Column().Key(keyPrefix+"sidebar-sticky-group").Style(
 				s.Width(s.Fill),
@@ -306,6 +277,9 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 					l2Clip := ui.Box().Key(keyPrefix+"sidebar-sticky-l2-clip").Style(
 						s.Width(s.Fill), s.Height(32), s.NoShrink(true), s.Overflow(s.Clip),
 					)
+					edgefade.Attach(l2Clip, func() edgefade.Spec {
+						return edgefade.Spec{TopFade: sticky.L2TopFade.Get()}
+					})
 					l2Clip.Children(func() {
 						ui.Box().Key(keyPrefix+"sidebar-sticky-l2-mover").Style(
 							s.Width(s.Fill),
@@ -347,11 +321,9 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 								})
 							})
 						})
-						paintFade(keyPrefix+"sidebar-sticky-l2-fade", s.Top(0), sticky.L2TopFade, 2, 180)
 					})
 				})
 			})
-			paintFade(keyPrefix+"sidebar-sticky-outer-fade", s.Top(0), sticky.OuterTopFade, 2, 180)
 		})
 	})
 }

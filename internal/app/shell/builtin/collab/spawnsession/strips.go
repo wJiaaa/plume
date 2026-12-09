@@ -136,7 +136,10 @@ func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.Compose
 			return
 		}
 		if offer, ok := p.svc.PendingOfferByID(offerID); ok {
-			p.buildOfferCard(m, req.PaneID, offer, nil)
+			if p.hasOfferInApprovals(offer.ID) {
+				return
+			}
+			p.buildOfferCard(m, req.PaneID, offer, nil, false)
 		}
 	})
 }

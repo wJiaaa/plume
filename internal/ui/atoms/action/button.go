@@ -325,11 +325,15 @@ func Button(spec ButtonSpec) ui.Element {
 			}
 			ui.Row().Style(rowAttrs...).Children(func() {
 				if spec.Icon != nil {
-					iconKey := spec.Key
-					if iconKey == "" {
-						iconKey = spec.Label
+					if spec.Disabled {
+						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.NoShrink(true))
+					} else {
+						iconKey := spec.Key
+						if iconKey == "" {
+							iconKey = spec.Label
+						}
+						AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{})
 					}
-					AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{}, initP.Reduced || spec.Disabled)
 				}
 				renderLabel()
 				if spec.TrailingIcon != nil {

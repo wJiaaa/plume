@@ -32,8 +32,8 @@ func SettingsRow(title, detail string, control func()) {
 }
 
 // SettingsSwitch 渲染设置页开关控件。
-func SettingsSwitch(key, label string, checked *ui.Signal[bool], reduceMotion bool, onChange func(bool)) ui.Element {
-	return PlumeSwitch(key, label, checked, reduceMotion, onChange)
+func SettingsSwitch(key, label string, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
+	return PlumeSwitch(key, label, checked, onChange)
 }
 
 // SettingsButton 渲染设置页常规轮廓按钮。

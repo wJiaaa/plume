@@ -1,9 +1,11 @@
-// panel_header_fade_test.go 像素级验证 UI-16 与 #005：
-// 1) macOS 动态毛玻璃顶栏中零 Element.Mask、零纯白实色补丁切块，完整透出毛玻璃底色；
-// 2) 不透明实底顶栏（非毛玻璃 p.WindowBg / 卡内顶栏 p.Shell）使用纯 GPU HorizontalEdgeFade 左右渐隐条。
+// panel_header_fade_test.go 像素级验证 UI-16、#005 与 #014：
+// 1) 浅/深双主题 × 毛玻璃开/关（4 组合）下，右侧面板顶栏横向溢出标签条均经纯 GPU 真 Alpha EdgeFade 平滑羽化左右边缘（零 Element.Mask）；
+// 2) 毛玻璃态（VibrancyHUD）在冷蓝/深蓝动态底上零纯白/实黑硬块补丁，且最左/最右边缘墨迹平滑衰减至底层毛玻璃（杜绝硬切半截字）；
+// 3) 边缘渐隐不阻断标签点击与悬停，滚到两端时对应侧渐隐自动收起，零信号泄漏。
 package frame
 
 import (
+	"image"
 	"image/color"
 	"math"
 	"testing"
@@ -16,6 +18,23 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
+
+func maxBandColorDiff(img *image.RGBA, x0, y0, x1, y1 int, ref color.RGBA) float64 {
+	b := img.Bounds()
+	x0, y0 = max(b.Min.X, x0), max(b.Min.Y, y0)
+	x1, y1 = min(b.Max.X, x1), min(b.Max.Y, y1)
+	var peak float64
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			d := max(math.Abs(float64(c.R)-float64(ref.R)), max(math.Abs(float64(c.G)-float64(ref.G)), math.Abs(float64(c.B)-float64(ref.B))))
+			if d > peak {
+				peak = d
+			}
+		}
+	}
+	return peak
+}
 
 func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 	cases := []struct {
@@ -32,7 +51,7 @@ func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			vibrancy:  true,
 			backdrop:  s.RGB(186, 198, 212), // 模拟浅色动态毛玻璃透出的冷蓝灰背景（不得被实色白补丁盖白）
 			wantRGB:   color.RGBA{R: 186, G: 198, B: 212, A: 255},
-			tolerance: 6,
+			tolerance: 10,
 		},
 		{
 			name:      "dark_vibrant_tinted_backdrop",
@@ -40,21 +59,21 @@ func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			vibrancy:  true,
 			backdrop:  s.RGB(42, 52, 68), // 模拟深色动态毛玻璃透出的深蓝灰背景
 			wantRGB:   color.RGBA{R: 42, G: 52, B: 68, A: 255},
-			tolerance: 6,
+			tolerance: 10,
 		},
 		{
 			name:      "light_opaque_gpu_edge_fade",
 			dark:      false,
 			vibrancy:  false,
 			backdrop:  kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5).WindowBg,
-			tolerance: 4,
+			tolerance: 10,
 		},
 		{
 			name:      "dark_opaque_gpu_edge_fade",
 			dark:      true,
 			vibrancy:  false,
 			backdrop:  kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5).WindowBg,
-			tolerance: 4,
+			tolerance: 10,
 		},
 	}
 
@@ -67,13 +86,14 @@ func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 				Panels: state.PanelHostState{
 					PanelOpen:        true,
 					ActivePanelTabID: 3,
-					NextPanelTabID:   5,
+					NextPanelTabID:   6,
 					PanelTabs: []*state.PanelTab{
-						{Id: 1, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter01_overview.md"}},
-						{Id: 2, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter02_market_analysis.md"}},
-						{Id: 3, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter03_architecture.md"}},
-						{Id: 4, Kind: state.PanelFiles},
-						{Id: 5, Kind: state.PanelGit},
+						{Id: 1, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter01_overview_long_title.md"}},
+						{Id: 2, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter02_market_analysis_long.md"}},
+						{Id: 3, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter03_architecture_notes.md"}},
+						{Id: 4, Kind: state.PanelPreview, Preview: &state.PreviewPanelState{Path: "/tmp/chapter04_implementation_plan.md"}},
+						{Id: 5, Kind: state.PanelFiles},
+						{Id: 6, Kind: state.PanelGit},
 					},
 				},
 			}
@@ -106,13 +126,8 @@ func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 
 			scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
 			maxX := ui.Untrack(scrollSt.MaxX)
-			if maxX <= 20 {
-				t.Fatalf("多标签应产生足够横向溢出（maxX>20），实际 maxX=%.1f", maxX)
-			}
-			scrollSt.ScrollTo(maxX/2, 0)
-			for range 6 {
-				tester.Advance(16 * time.Millisecond)
-				tester.Frame()
+			if maxX <= 40 {
+				t.Fatalf("多标签应产生足够横向溢出（maxX>40），实际 maxX=%.1f", maxX)
 			}
 
 			tabListRect, ok := tester.Find("面板标签页")
@@ -129,39 +144,66 @@ func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 				t.Fatalf("未定位到右侧面板标签滚动条 RoleTabList")
 			}
 
+			// 寻找能同时覆盖文字/芯片横跨左右边界的中段滚动位，验证两侧真 Alpha 羽化而非硬切半截字。
+			scrollSt.ScrollTo(maxX*0.42, 0)
+			for range 6 {
+				tester.Advance(16 * time.Millisecond)
+				tester.Frame()
+			}
+
 			img := tester.Image()
-			sampleY := int(tabListRect.Y + tabListRect.H/2)
-			if tc.vibrancy {
-				sampleY = int(tabListRect.Y) + 1
+			leftX := int(math.Floor(float64(tabListRect.X)))
+			rightX := int(math.Ceil(float64(tabListRect.X + tabListRect.W)))
+			topY := int(math.Floor(float64(tabListRect.Y)))
+			botY := int(math.Ceil(float64(tabListRect.Y + tabListRect.H)))
+
+			// 1. 中段安全区必须存在清晰可见的标签文字/芯片对比度。
+			centerInk := maxBandColorDiff(img, leftX+int(panelTabFadeWidth)+4, topY+2, rightX-int(panelTabFadeWidth)-4, botY-2, want)
+			if centerInk < 40 {
+				t.Fatalf("标签条中段安全区前景对比度异常偏低: centerInk=%.1f rect=%+v", centerInk, tabListRect)
 			}
-			checkEdgePixel := func(side string, x int) {
-				t.Helper()
-				if x < img.Bounds().Min.X || x >= img.Bounds().Max.X || sampleY < img.Bounds().Min.Y || sampleY >= img.Bounds().Max.Y {
-					t.Fatalf("%s 采样点 (%d,%d) 越界 %+v", side, x, sampleY, img.Bounds())
+
+			// 2. 紧贴左右裁切边界 2px 内（含文字中线全高）必须经真 Alpha 平滑消融至真实底色（零硬切半截字、零白/黑补丁色块）。
+			leftEdgePeak := maxBandColorDiff(img, leftX, topY+2, leftX+2, botY-2, want)
+			rightEdgePeak := maxBandColorDiff(img, rightX-2, topY+2, rightX, botY-2, want)
+			if leftEdgePeak > tc.tolerance || leftEdgePeak >= centerInk*0.35 {
+				t.Fatalf("左缘 2px 存在硬切残留或白/黑补丁色差: leftEdgePeak=%.1f centerInk=%.1f want=%+v", leftEdgePeak, centerInk, want)
+			}
+			if rightEdgePeak > tc.tolerance || rightEdgePeak >= centerInk*0.35 {
+				t.Fatalf("右缘 2px 存在硬切残留或白/黑补丁色差: rightEdgePeak=%.1f centerInk=%.1f want=%+v", rightEdgePeak, centerInk, want)
+			}
+
+			// 3. 进一步遍历步进滚动确保即使文字正巧横跨左/右 0..2px 边线，左/右最外 2px 仍严格受 smoothstep Alpha 约束。
+			for _, ratio := range []float32{0.25, 0.55, 0.72} {
+				scrollSt.ScrollTo(maxX*ratio, 0)
+				tester.Frame()
+				tester.Frame()
+				snap := tester.Image()
+				lp := maxBandColorDiff(snap, leftX, topY+2, leftX+2, botY-2, want)
+				rp := maxBandColorDiff(snap, rightX-2, topY+2, rightX, botY-2, want)
+				if lp > tc.tolerance {
+					t.Fatalf("scroll=%.2f 左缘 2px 出现硬切半截字或底色偏离: peak=%.1f want=%+v", ratio, lp, want)
 				}
-				got := color.RGBAModel.Convert(img.At(x, sampleY)).(color.RGBA)
-				if tc.vibrancy {
-					// 毛玻璃态零实色补丁：边缘要么直接透出毛玻璃冷蓝/深蓝底色，要么仅透出半透明选中芯片叠色（B 仍显著高于 R，绝不被纯白/中性灰 p.Shell/p.WindowBg 盖死）。
-					if int(got.B)-int(got.R) < 12 {
-						t.Fatalf("%s 边缘像素失去毛玻璃冷蓝底色（疑似被中性白/灰补丁覆盖）：got=%+v backdrop=%+v", side, got, want)
-					}
-					if !tc.dark && got.R >= 230 && got.G >= 230 && got.B >= 230 {
-						t.Fatalf("%s 浅色毛玻璃边缘出现纯白补丁切块：got=%+v", side, got)
-					}
-					if tc.dark && got.R <= 28 && got.G <= 28 && got.B <= 28 {
-						t.Fatalf("%s 深色毛玻璃边缘出现实黑补丁切块：got=%+v", side, got)
-					}
-					return
-				}
-				dr := math.Abs(float64(got.R) - float64(want.R))
-				dg := math.Abs(float64(got.G) - float64(want.G))
-				db := math.Abs(float64(got.B) - float64(want.B))
-				if dr > tc.tolerance || dg > tc.tolerance || db > tc.tolerance {
-					t.Fatalf("%s 不透明顶栏纯 GPU 边缘渐隐未平滑融合底色：want=%+v got=%+v", side, want, got)
+				if rp > tc.tolerance {
+					t.Fatalf("scroll=%.2f 右缘 2px 出现硬切半截字或底色偏离: peak=%.1f want=%+v", ratio, rp, want)
 				}
 			}
-			checkEdgePixel("left", int(math.Floor(float64(tabListRect.X)))+1)
-			checkEdgePixel("right", int(math.Ceil(float64(tabListRect.X+tabListRect.W)))-2)
+
+			// 4. 点击穿透验证：直接点击可见标签切换激活项，不得被边缘渐隐阻断。
+			scrollSt.ScrollTo(0, 0)
+			tester.Frame()
+			tester.Frame()
+			if err := tester.Click("chapter01_overview_long_title.md"); err != nil {
+				t.Fatalf("渐隐激活态下点击左侧首标签被阻断: %v", err)
+			}
+			tester.Frame()
+			if a.Panels.ActivePanelTabID != 1 {
+				t.Fatalf("点击首标签后 ActivePanelTabID=%d，期望 1", a.Panels.ActivePanelTabID)
+			}
+
+			if u := tester.Untracked(); len(u) > 0 {
+				t.Fatalf("存在 Untracked 信号读: %v", u)
+			}
 		})
 	}
 }

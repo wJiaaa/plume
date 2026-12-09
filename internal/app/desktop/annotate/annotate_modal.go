@@ -188,9 +188,6 @@ func buildOverlay(a *state.App, h *Host) {
 		h.app = a
 	}
 	r := theme.Reader()
-	reducedFn := func() bool {
-		return theme.ReducedOf(r)() || (a != nil && a.WatchReduceMotion())
-	}
 	sig := h.ensureSignal()
 	ui.DynamicOn(sig.Get, func(sess *Session) {
 		if sess == nil {
@@ -199,14 +196,13 @@ func buildOverlay(a *state.App, h *Host) {
 		c := ui.Current()
 		initM := locales.In(ui.Untrack(c.Locale))
 		labels := buildToolbarLabels(initM)
-		staticReduced := !theme.IsBound() && ui.Untrack(reducedFn)
 		curMessages := func() locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
 
 		ui.Overlay(func() {
 			ui.Box().Key("annotate-backdrop").Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 				s.Background(s.RGBA(12, 12, 14, 0.86)),
-				s.Dynamic(func() s.Attr { return theme.DialogBackdropAttr(reducedFn()) }),
+				theme.LiveDialogBackdrop(),
 			).Modal().Role(ui.RoleDialog).Label(func() string {
 				return locales.In(c.Locale()).AnnotateTitle()
 			})
@@ -237,7 +233,7 @@ func buildOverlay(a *state.App, h *Host) {
 					).Group().Label(cancelTip)
 					theme.AttachTooltip(closeBtn, cancelTip, theme.TooltipBottom)
 					closeBtn.Children(func() {
-						action.AnimatedIconGroup("annotate-close-ico", icons.Close, 15, s.RGB(255, 255, 255), staticReduced)
+						action.AnimatedIconGroup("annotate-close-ico", icons.Close, 15, s.RGB(255, 255, 255))
 					})
 					closeBtn.OnClick(func() { Close(h) })
 				})

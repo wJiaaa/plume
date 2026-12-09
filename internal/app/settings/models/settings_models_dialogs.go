@@ -72,7 +72,6 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	reduced := a.ReduceMotion()
 	nameSig := ui.NewSignal(d.Name)
 	urlSig := ui.NewSignal(d.BaseURL)
 	keySig := ui.NewSignal(d.ApiKey)
@@ -139,7 +138,6 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 		Label:     m.ProviderAddTitle(),
 		Width:     520,
 		EstHeight: 440,
-		ReducedFn: a.ReduceMotion,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
@@ -175,7 +173,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 						return w > 0 && w < 460
 					}, func(compactSeg bool) {
 						ui.Row().Style(s.Align(s.Center)).Children(func() {
-							anim.PlumeSegmented("padd-api-seg", apiSig, providerAPIFormatLabels, compactSeg, reduced, func(idx int) {
+							anim.PlumeSegmented("padd-api-seg", apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
 								d.Api = providerAPIFormats[idx]
 							})
 						})
@@ -252,7 +250,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 						ui.Text(m.ProviderAddAutoFetch()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 						ui.Text(m.ProviderAddAutoFetchDetail()).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 					})
-					kit.SettingsSwitch("padd-autofetch", m.ProviderAddAutoFetch(), autoFetchSig, reduced, func(on bool) {
+					kit.SettingsSwitch("padd-autofetch", m.ProviderAddAutoFetch(), autoFetchSig, func(on bool) {
 						d.AutoFetch = on
 					})
 				})

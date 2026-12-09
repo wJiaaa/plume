@@ -311,3 +311,89 @@ func TestSwapShrinkDoesNotMaskVisibleTail(t *testing.T) {
 		t.Fatalf("变窄过渡期间不应画右缘遮罩：minR=%d，pillBg.R=%d shell.R=%d", minR, pillBg.R, shell.R)
 	}
 }
+
+// TestToolCapsuleDoneSwapNoDoubleTextOverlap 回归验证 #011：
+// 工具胶囊从运行中扫光（「正在更新待办」）切换为完成静息（「更新待办」）时，
+// 走错峰净滚出/滚入过渡（ExitDuration=70ms + AfterExits），过渡期间旧句先淡尽再滑入新句，绝不同帧原地双字重影。
+func TestToolCapsuleDoneSwapNoDoubleTextOverlap(t *testing.T) {
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	todoIn, _ := json.Marshal(map[string]any{"todos": []map[string]any{{"id": "1", "content": "核对", "status": "in_progress"}}})
+	tc := &state.ToolCallEntry{Id: "todo-1", Name: "todo_write", Input: todoIn, StartedAt: time.Now()}
+	a := &state.App{}
+	sv := &state.SessionView{}
+	members := []state.ToolGroupMember{{Call: tc}}
+
+	tt := ui.NewTester(func() {
+		anim.ApplyPlumeThemeContextWithFont(p, "")
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
+				chattools.BuildToolGroup(a, &chattools.Host{}, sv, "todo-swap", members, true)
+			})
+		})
+	}, 320, 60)
+	tt.SetLocale("zh-Hans")
+	tt.Advance(400 * time.Millisecond)
+
+	findPill := func() ui.Rect {
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleButton && strings.Contains(acc.Name, "待办") {
+				return acc.Bounds
+			}
+		}
+		t.Fatalf("未找到待办工具胶囊，texts=%q", tt.Texts())
+		return ui.Rect{}
+	}
+	pillRunning := findPill()
+	// 记录纯文本区域像素均值：完成切换后在 T≈64ms（旧句 70ms 退尽前夕、新句被 AfterExits 保持透明）文字区域墨水应近乎清空，
+	// 证明旧句与新句严格错峰分离、绝不同屏叠加。
+	countTextInk := func(r ui.Rect) int {
+		img := tt.Image()
+		// 跳过左侧图标区（26px）与右侧箭头区（20px），仅采样胶囊文字主带。
+		x0, x1 := int(r.X)+28, int(r.X+r.W)-22
+		y0, y1 := int(r.Y)+4, int(r.Y+r.H)-4
+		pillBg := p.Ink.Alpha(0.04).Over(p.Shell)
+		bgLuma := (int(pillBg.R) + int(pillBg.G) + int(pillBg.B)) / 3
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				off := img.PixOffset(x, y)
+				luma := (int(img.Pix[off]) + int(img.Pix[off+1]) + int(img.Pix[off+2])) / 3
+				if bgLuma-luma > 16 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	inkRunning := countTextInk(pillRunning)
+	if inkRunning < 30 {
+		t.Fatalf("运行中胶囊「正在更新待办」文字像素过少：%d", inkRunning)
+	}
+
+	tc.Done = true
+	tc.FinishedAt = time.Now()
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame() // T=0ms
+
+	minMidInk := inkRunning
+	for step := 1; step <= 8; step++ {
+		tt.Frame() // 每帧 +16ms：覆盖 16..128ms 错峰交接窗口
+		curInk := countTextInk(findPill())
+		if curInk < minMidInk {
+			minMidInk = curInk
+		}
+	}
+	// 若新旧文案并行叠字，中段文字像素密度只会叠加或维持高位；错峰分离则在 64–80ms 交接谷点明显回落至近乎清空。
+	if minMidInk > inkRunning/4 {
+		t.Fatalf("工具胶囊换句交接谷点墨水未清空（疑似新旧文案并行重叠）：running=%d minMid=%d", inkRunning, minMidInk)
+	}
+	tt.Advance(260 * time.Millisecond)
+	if !tt.HasText("更新待办") {
+		t.Fatalf("切换落定后应显示完成态「更新待办」，texts=%q", tt.Texts())
+	}
+	if settledInk := countTextInk(findPill()); settledInk < 20 {
+		t.Fatalf("切换落定后完成态文字像素异常偏少：%d", settledInk)
+	}
+	assertCleanReactiveExt(t, tt)
+}

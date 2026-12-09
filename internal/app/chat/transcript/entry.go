@@ -81,7 +81,7 @@ func (a *view) watchDomains(domains ...kit.UIDomain) {
 	}
 }
 
-// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, h, p, a.ActivePane())）。
+// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, h, a.ActivePane())）。
 func BuildChatPane(a *state.App, h *Host) {
 	newView(a, h).buildChatPaneFor(a.ActivePane())
 }
@@ -107,12 +107,12 @@ func BuildThinkingBlockFor(a *state.App, h *Host, sv *state.SessionView, cp *pan
 
 // BuildTranscript 为当前激活窗格渲染消息流列表。
 func BuildTranscript(a *state.App, h *Host, sv *state.SessionView) {
-	newView(a, h).buildTranscriptFor(sv, a.ActivePane())
+	newView(a, h).buildTranscriptForWithDock(sv, a.ActivePane(), nil, false)
 }
 
 // BuildTranscriptFor 为指定 ChatPane 渲染会话与键隔离的消息流列表。
 func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane) {
-	newView(a, h).buildTranscriptFor(sv, cp)
+	newView(a, h).buildTranscriptForWithDock(sv, cp, nil, false)
 }
 
 // ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。

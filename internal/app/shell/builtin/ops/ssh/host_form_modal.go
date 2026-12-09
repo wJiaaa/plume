@@ -82,7 +82,6 @@ func (p *Plugin) buildSidebarHostRow(
 	m locales.Messages,
 	kp, hostID string,
 	snapMemo *ui.Memo[*sidebarHostsSnap],
-	reducedFn func() bool,
 ) {
 	c := ui.Current()
 	r := theme.Reader()
@@ -132,11 +131,9 @@ func (p *Plugin) buildSidebarHostRow(
 					// 3 颗 22px 悬停操作按钮 + 间距，防与主机名/地址叠字。
 					rightPad = 78
 				}
-				return s.Of(
-					s.Padding(6, rightPad, 6, 10), s.Radius(cur.RBtn),
-					theme.PressMotionAttr(reducedFn()),
-				)
+				return s.Of(s.Padding(6, rightPad, 6, 10), s.Radius(cur.RBtn))
 			}),
+			theme.LivePressMotion(),
 		).Label(func() string { return readHost().Name })
 		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
 		theme.AttachTooltip(mainBtn, func() string { return formatHostRowTooltip(readHost()) }, theme.TooltipRight)
@@ -292,7 +289,6 @@ func (p *Plugin) buildHostFormModal(m locales.Messages) {
 	}
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	nameSig, addrSig, portSig := ui.NewSignal(d.Name), ui.NewSignal(d.Address), ui.NewSignal(d.Port)
 	userSig, pwdSig := ui.NewSignal(d.User), ui.NewSignal(d.Password)
 	groupSig, tagsSig, notesSig := ui.NewSignal(d.Group), ui.NewSignal(d.Tags), ui.NewSignal(d.Notes)
@@ -312,7 +308,7 @@ func (p *Plugin) buildHostFormModal(m locales.Messages) {
 			return box
 		}
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			DialogKey: "ssh-host-form-dialog", Label: title, Width: 460, ReducedFn: reducedFn, OnClose: closeFn,
+			DialogKey: "ssh-host-form-dialog", Label: title, Width: 460, OnClose: closeFn,
 			Body: func() {
 				ui.Column().Key("ssh-host-form-body").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
 					ui.Text(title).Style(

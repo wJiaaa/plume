@@ -101,8 +101,6 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 		return
 	}
 	c := ui.Current()
-	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	sid := host.currentSessionID()
 	st.ResetForSession(sid)
 	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
@@ -188,7 +186,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 			})
 		}, func() {
 			layout.NativeScroll("diag-tasks-scroll", st.ScrollState(), layout.NativeScrollOptions{
-				ReducedFn: func() bool { return host.Reduced || reducedFn() }, TopInset: 4, BottomInset: 4,
+				TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 					ui.Column().Key("diag-tasks-list").Style(
@@ -281,7 +279,7 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 		s.Gap(theme.Space6), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		form.Segmented("diag-tasks-filter", bridge.filter, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, host.Reduced, func(sel int) {
+		form.Segmented("diag-tasks-filter", bridge.filter, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, func(sel int) {
 			st.Filter = statediag.JobFilter(sel)
 			bridge.bump()
 		})

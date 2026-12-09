@@ -358,11 +358,16 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 				t.Fatalf("浅色模式命令菜单顶栏亮度应较高（>=200），实际=%.1f", luma)
 			}
 
-			// NoExit=true 关闭当帧立刻还原底图，零退场拖影。
+			// CommandMenu 采用 MotionCrisp（75ms 完整内容退场）：关闭当帧立刻从无障碍树隐藏，退场 75ms 结束后彻底还原底图零残影。
 			open.Set(false)
 			tester.Frame()
+			if _, stillOpen := tester.AccessByRole(ui.RoleMenu, "命令"); stillOpen {
+				t.Fatalf("mode=%s 关闭命令菜单当帧应从无障碍树隐藏", name)
+			}
+			tester.Advance(100 * time.Millisecond)
+			tester.Frame()
 			if !bytes.Equal(basePix, tester.Image().Pix) {
-				t.Fatalf("mode=%s 关闭命令菜单后应立即卸载无残影", name)
+				t.Fatalf("mode=%s MotionCrisp 退场结束后应彻底卸载还原底图无残影", name)
 			}
 			assertNoReactiveIssues(t, tester)
 		})

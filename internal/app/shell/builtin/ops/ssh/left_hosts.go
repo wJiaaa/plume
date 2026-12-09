@@ -17,6 +17,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -68,9 +69,9 @@ func (p *Plugin) BuildRailPageSidebar(m locales.Messages, req stateplugins.PageS
 	ui.Column().Key(kp+"ssh-sidebar-top").Style(
 		s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 10, 4, 10), s.Gap(6),
 	).Children(func() {
-		p.buildNewHostCapsule(m, kp, reducedFn)
+		p.buildNewHostCapsule(m, kp)
 		p.buildSidebarSearchBox(m, kp)
-		p.buildSidebarOpsBar(m, kp, reducedFn)
+		p.buildSidebarOpsBar(m, kp)
 	})
 
 	// 2. 中部可滚动加密主机列表（复用主侧栏同款吸顶毛玻璃底板、可折叠分组与悬停操作浮现动效）。
@@ -146,10 +147,10 @@ func (p *Plugin) BuildRailPageSidebar(m locales.Messages, req stateplugins.PageS
 	}, slices.Equal)
 
 	anim.NativeScroll(kp+"ssh-hosts-scroll", scroll, anim.NativeScrollOptions{
-		ReducedFn:   reducedFn,
 		TopInset:    4,
 		BottomInset: 4,
 		OnScrollElement: func(sc ui.Element) {
+			edgefade.AttachVerticalScroll(sc, scroll, 14, 22)
 			sz := sc.Size()
 			ui.Watch(sz.Get, func(curSz, _ ui.Size) {
 				if curSz.Height > 0 {
@@ -222,7 +223,7 @@ func (p *Plugin) buildHostSectionGroup(
 		anim.PlumeCollapseDynamic(kp+"ssh-col-"+secKey, openFn, reducedFn, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.For(hostIDsMemo, func(id string) string { return id }, func(hostID string) {
-					p.buildSidebarHostRow(m, kp, hostID, snapMemo, reducedFn)
+					p.buildSidebarHostRow(m, kp, hostID, snapMemo)
 				})
 			})
 		})

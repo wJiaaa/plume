@@ -40,7 +40,6 @@ type IconSpec struct {
 	Tone             IconTone
 	Active           bool
 	ActiveFunc       func() bool // 可选响应式激活态，避免外层 ui.Dynamic 重建销毁 Tooltip
-	AnimatedIcon     bool        // 保留兼容字段：IconButton 现已全站默认启用 Lucide Animated 悬停微动效（自动尊重 p.Reduced）
 	StaticIcon       bool        // 仅当显式为真时退回单层静态绘制（例如不适合悬停位移的装饰型图标）
 	Emphasis         bool        // 满色前景（工具条中当前值得优先按下的动作，对齐 Electron IconButton emphasis）
 	Badge            int         // 右上角等宽计数角标，<=0 时不渲染
@@ -298,12 +297,12 @@ func IconButton(spec IconSpec) ui.Element {
 	}
 
 	btn.Children(func() {
-		if !spec.StaticIcon && !spec.Rotate90 {
+		if !spec.StaticIcon && !spec.Rotate90 && !spec.Disabled {
 			animKey := spec.Key
 			if animKey == "" {
 				animKey = spec.Label
 			}
-			AnimatedIconGroup(animKey+"-anim", spec.Icon, iconSize, s.Color{}, r.Peek().Reduced || spec.Disabled)
+			AnimatedIconGroup(animKey+"-anim", spec.Icon, iconSize, s.Color{})
 		} else {
 			icAttrs := []s.Attr{s.Width(iconSize), s.Height(iconSize)}
 			if spec.Rotate90 {

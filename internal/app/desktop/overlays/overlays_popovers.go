@@ -18,10 +18,10 @@ import (
 
 func (a *view) buildNotifyMenu() {
 	r := theme.Reader()
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.NotifyMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		c := ui.Current()
 		type notifySnap struct {
 			entries []NotificationEntry
@@ -88,8 +88,9 @@ func (a *view) buildNotifyMenu() {
 					}
 					row := ui.ButtonBase().Key(rowKey).Style(
 						s.Width(s.Fill), s.Padding(8, 8), s.Cursor(s.CursorPointer),
+						s.Radius(kit.PopoverRowRadius()),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+							return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 						}),
 					).Role(ui.RoleMenuItem).Label(func() string { e, _ := lookup(); return e.Title + " · " + e.Status })
 					row.Children(func() {
@@ -135,8 +136,7 @@ func (a *view) buildNotifyMenu() {
 // buildQuotePreviewPopover 点开行内引文芯片后在其正上方弹出 6 行完整引文及右上角移除图标按钮。
 func (a *view) buildQuotePreviewPopover() {
 	r := theme.Reader()
-	reducedOf := theme.ReducedOf(r)
-	ui.DynamicOn(func() string {
+	kit.PopoverHostKeyed(func() string {
 		a.Signals.Watch(kit.DomainOverlays)
 		a.Signals.Watch(kit.DomainComposer)
 		cp := state.AnchorPane(a.App)
@@ -144,10 +144,7 @@ func (a *view) buildQuotePreviewPopover() {
 			return cp.Composer.QuotePreviewID
 		}
 		return a.Composer.QuotePreviewID
-	}, func(quoteID string) {
-		if quoteID == "" {
-			return
-		}
+	}, kit.PopoverHostOptions{}, func(quoteID string) {
 		cp := state.AnchorPane(a.App)
 		draft := &a.Composer.ComposerDraftState
 		if cp != nil && !a.IsLegacyPrimaryPane(cp) && cp.Composer.QuotePreviewID != "" {
@@ -162,7 +159,6 @@ func (a *view) buildQuotePreviewPopover() {
 		}
 		c := ui.Current()
 		anchorRect := draft.QuoteChipRect(current.Id)
-		staticReduced := !theme.IsBound() && (a.ReduceMotion() || ui.Untrack(reducedOf))
 		kit.Popover(kit.PopoverSpec{
 			Key: "quote-preview-popover", Anchor: current.Handle, AnchorRect: anchorRect,
 			Column: state.AnchorPaneHandle(a.App), Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
@@ -198,7 +194,7 @@ func (a *view) buildQuotePreviewPopover() {
 					).Group().Label(rmTip)
 					theme.AttachTooltip(rm, rmTip, theme.TooltipTop)
 					rm.Children(func() {
-						kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{}, staticReduced)
+						kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
 					})
 					rm.OnClick(func() {
 						draft.RemoveQuoteByID(current.Id)

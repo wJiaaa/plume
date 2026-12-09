@@ -85,7 +85,7 @@ func (a *view) buildProjectFoldersDialog() {
 					})
 				})
 				anim.NativeScroll("pfolders-scroll", nil, anim.NativeScrollOptions{
-					MaxHeight: 240, ReducedFn: func() bool { return a.ReduceMotion() || r.Get().Reduced }, TopInset: 4, BottomInset: 4,
+					MaxHeight: 240, TopInset: 4, BottomInset: 4,
 				}, func() {
 					ui.DynamicOn(func() string {
 						_ = a.Signals.Watch(kit.DomainSidebar)
@@ -226,7 +226,7 @@ func (a *view) buildProjectCreateDialog() {
 				})
 				anim.NativeScroll("pcreate-scroll", nil, anim.NativeScrollOptions{
 					MaxHeight: min(float32(420), max(float32(220), winH*0.5)),
-					ReducedFn: reducedFn, TopInset: 4, BottomInset: 4,
+					TopInset:  4, BottomInset: 4,
 				}, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 4, 20)).Children(func() {
 						form.TextField(form.TextFieldSpec{

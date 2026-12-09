@@ -40,6 +40,22 @@ func callOverlayAtLive(fn func(float32), fixed float32, liveFn func() float32) {
 	})
 }
 
+func (a *view) showPopoverOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
+	if fn == nil {
+		return
+	}
+	kit.PopoverHost(func() bool {
+		if len(domains) == 0 {
+			a.Signals.Watch(kit.DomainOverlays)
+		} else {
+			for _, d := range domains {
+				a.Signals.Watch(d)
+			}
+		}
+		return cond()
+	}, kit.PopoverHostOptions{}, fn)
+}
+
 func (a *view) showOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
 	if fn == nil {
 		return
@@ -72,59 +88,59 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	targetInPopout := func() bool { return a.IsPopoutPaneID(a.Overlays.TargetPaneID) }
 
 	callOverlayAtLive(b.BuildSidebarDrawer, drawerTop, drawerTopFn)
-	a.showOverlay(b.BuildSessionMenu, func() bool {
+	a.showPopoverOverlay(b.BuildSessionMenu, func() bool {
 		return a.SessionList.Menu != nil && !(a.SessionList.Menu.BelowAnchor && anchorInPopout())
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectMenu, func() bool {
+	a.showPopoverOverlay(b.BuildProjectMenu, func() bool {
 		return a.Workspace.ProjectMenu != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectSortMenu, func() bool {
+	a.showPopoverOverlay(b.BuildProjectSortMenu, func() bool {
 		return a.SessionList.ProjectSortMenuOpen
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildSidebarShortcutsPicker, func() bool {
+	a.showPopoverOverlay(b.BuildSidebarShortcutsPicker, func() bool {
 		return a.SessionList.Shortcuts.HasOverlay()
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectPickerPopover, func() bool {
+	a.showPopoverOverlay(b.BuildProjectPickerPopover, func() bool {
 		return !anchorInPopout() && a.Workspace.ProjectPickerOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildBranchMenuPopover, func() bool {
+	a.showPopoverOverlay(b.BuildBranchMenuPopover, func() bool {
 		return !anchorInPopout() && a.Workspace.BranchMenuOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildPermissionMenu, func() bool {
+	a.showPopoverOverlay(b.BuildPermissionMenu, func() bool {
 		return !anchorInPopout() && a.Overlays.PermMenuOpen
 	}, kit.DomainOverlays)
 	a.buildNotifyMenu()
 	callOverlay(b.BuildRailMeterPopover)
-	a.showOverlay(a.buildContextPopover, func() bool {
+	a.showPopoverOverlay(a.buildContextPopover, func() bool {
 		return !anchorInPopout() && a.Overlays.ContextMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildQuotePreviewPopover, func() bool {
+	a.showPopoverOverlay(a.buildQuotePreviewPopover, func() bool {
 		if anchorInPopout() {
 			return false
 		}
 		anchorPane := state.AnchorPane(a.App)
 		return a.Composer.QuotePreviewID != "" || (anchorPane != nil && anchorPane.Composer.QuotePreviewID != "")
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildComposerAutocompletePopover, func() bool {
+	a.showPopoverOverlay(b.BuildComposerAutocompletePopover, func() bool {
 		if anchorInPopout() {
 			return false
 		}
 		anchorPane := state.AnchorPane(a.App)
 		return a.Composer.Ac.Open || (anchorPane != nil && anchorPane.Composer.Ac.Open)
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildThinkingMenu, func() bool {
+	a.showPopoverOverlay(b.BuildThinkingMenu, func() bool {
 		return !anchorInPopout() && a.Overlays.ThinkingMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildPanelAddMenu, func() bool {
+	a.showPopoverOverlay(b.BuildPanelAddMenu, func() bool {
 		return a.Panels.PanelAddMenuOpen
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildStartPaneOverlays, func() bool {
+	a.showPopoverOverlay(b.BuildStartPaneOverlays, func() bool {
 		return a.Panels.StartPane.HasOpenMenu()
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildModelMenu, func() bool {
+	a.showPopoverOverlay(b.BuildModelMenu, func() bool {
 		return !anchorInPopout() && a.Overlays.ModelMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildEnvironmentOverlays, func() bool {
+	a.showPopoverOverlay(a.buildEnvironmentOverlays, func() bool {
 		_ = a.Overlays.EnvCard.Version()
 		_ = a.AgentRuntime.EnvRuntime.Version()
 		return a.Overlays.EnvCard.HasOpenOverlay() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen
@@ -230,34 +246,34 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 	isAnchor := func() bool { return a.Overlays.AnchorPaneID == cp.ID }
 	isTarget := func() bool { return a.Overlays.TargetPaneID == cp.ID }
 
-	a.showOverlay(b.BuildSessionMenu, func() bool {
+	a.showPopoverOverlay(b.BuildSessionMenu, func() bool {
 		return isAnchor() && a.SessionList.Menu != nil && a.SessionList.Menu.BelowAnchor
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectPickerPopover, func() bool {
+	a.showPopoverOverlay(b.BuildProjectPickerPopover, func() bool {
 		return isAnchor() && a.Workspace.ProjectPickerOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildBranchMenuPopover, func() bool {
+	a.showPopoverOverlay(b.BuildBranchMenuPopover, func() bool {
 		return isAnchor() && a.Workspace.BranchMenuOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildPermissionMenu, func() bool {
+	a.showPopoverOverlay(b.BuildPermissionMenu, func() bool {
 		return isAnchor() && a.Overlays.PermMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildContextPopover, func() bool {
+	a.showPopoverOverlay(a.buildContextPopover, func() bool {
 		return isAnchor() && a.Overlays.ContextMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildQuotePreviewPopover, func() bool {
+	a.showPopoverOverlay(a.buildQuotePreviewPopover, func() bool {
 		return isAnchor() && cp.Composer.QuotePreviewID != ""
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildComposerAutocompletePopover, func() bool {
+	a.showPopoverOverlay(b.BuildComposerAutocompletePopover, func() bool {
 		return isAnchor() && cp.Composer.Ac.Open
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildThinkingMenu, func() bool {
+	a.showPopoverOverlay(b.BuildThinkingMenu, func() bool {
 		return isAnchor() && a.Overlays.ThinkingMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildModelMenu, func() bool {
+	a.showPopoverOverlay(b.BuildModelMenu, func() bool {
 		return isAnchor() && a.Overlays.ModelMenuOpen
 	}, kit.DomainOverlays)
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		sw := a.PopoutWindowForPane(cp.ID)
 		if sw == nil {
@@ -266,10 +282,10 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 		_ = sw.EnvCard.Version()
 		_ = sw.EnvRuntime.Version()
 		return sw.EnvCard.HasOpenOverlay() || sw.EnvRuntime.ScriptsMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildEnvironmentOverlaysFor(cp)
 	})
-	a.showOverlay(b.BuildFileCandidatesPopover, func() bool {
+	a.showPopoverOverlay(b.BuildFileCandidatesPopover, func() bool {
 		return a.Overlays.FileCandidatesMenu != nil && len(a.Overlays.FileCandidatesMenu.Candidates) > 0 && a.Overlays.FileCandidatesMenu.PaneID == cp.ID
 	}, kit.DomainOverlays)
 	a.showOverlay(b.BuildFullAccessConfirmDialog, func() bool {

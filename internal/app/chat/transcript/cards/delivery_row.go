@@ -3,8 +3,10 @@ package cards
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -12,6 +14,7 @@ import (
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -279,4 +282,100 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 			})
 		}
 	})
+}
+
+func collectTurnChangeRefs(turnMsgs []*state.ChatMessage, rev int) ([]*llm.FileChangeRef, string) {
+	var refs []*llm.FileChangeRef
+	var parts []string
+	for _, m := range turnMsgs {
+		if m == nil {
+			continue
+		}
+		if m.FileChanges != nil {
+			refs = append(refs, m.FileChanges)
+			parts = append(parts, strings.Join(m.FileChanges.IDs, "+"), m.FileChanges.Warning)
+		}
+		for _, tc := range m.ToolCalls {
+			if tc == nil || tc.Changes == nil {
+				continue
+			}
+			refs = append(refs, tc.Changes)
+			parts = append(parts, strings.Join(tc.Changes.IDs, "+"), tc.Changes.Warning)
+		}
+	}
+	if len(refs) == 0 {
+		return nil, ""
+	}
+	return refs, fmt.Sprintf("r%d:%s", rev, strings.Join(parts, "|"))
+}
+
+// FormatTurnStatsBadge 按当前默认语言格式化轮次耗时与吞吐角标。
+func FormatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {
+	return FormatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)
+}
+
+// FormatTurnStatsBadgeFor 按指定语言格式化轮次耗时、吞吐与悬停明细。
+func FormatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (badge, tip string) {
+	if stats == nil || stats.TotalDuration <= 0 {
+		return "", ""
+	}
+	decode := stats.DecodeDuration
+	if decode <= 0 {
+		decode = stats.TotalDuration
+	}
+	if stats.OutputTokens > 0 && decode > 0 {
+		badge = fmt.Sprintf("%s · %.1f tok/s", kit.FormatSpan(stats.TotalDuration), float64(stats.OutputTokens)/decode.Seconds())
+	} else {
+		badge = kit.FormatSpan(stats.TotalDuration)
+	}
+	var lines []string
+	if stats.ModelDuration > 0 && stats.RequestCount > 0 {
+		lines = append(lines, m.ChatTurnMetaSummary(kit.FormatSpan(stats.TotalDuration), kit.FormatSpan(stats.ModelDuration), stats.RequestCount))
+	}
+	if stats.OutputTokens > 0 && decode > 0 {
+		lines = append(lines, m.ChatTurnMetaDecode(stats.OutputTokens, kit.FormatSpan(decode)))
+	}
+	return badge, strings.Join(lines, "\n")
+}
+
+// HoverColor 返回随悬停信号动态切换的响应式颜色函数。
+func HoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
+	return func() s.Color {
+		if hovered.Get() {
+			return hover
+		}
+		return idle
+	}
+}
+
+func palInk(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
+}
+func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
+}
+func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
+}
+func palIcon(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Icon })
+}
+func palIconMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.IconMuted })
+}
+func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
+}
+func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
+}
+func palOk(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ok })
+}
+func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.LineSoft })
+}
+func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() bool {
+	pr := theme.ReducedOf(r)
+	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
 }

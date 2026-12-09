@@ -368,13 +368,13 @@ func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg 
 		if !rev {
 			if isTail {
 				heldRev = true
-				setIfChanged(lastReplyRevealed, false)
+				kit.SetSignalIfChanged(lastReplyRevealed, false)
 			}
 			return
 		}
 		if isTail || (heldRev && !snapHasOtherTurnTailReply(sn, rowKey)) {
 			heldRev = false
-			setIfChanged(lastReplyRevealed, true)
+			kit.SetSignalIfChanged(lastReplyRevealed, true)
 		}
 	}
 }

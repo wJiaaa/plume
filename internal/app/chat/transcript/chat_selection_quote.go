@@ -10,7 +10,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -219,7 +218,7 @@ func (a *view) buildSelectionQuoteHostCore(view *state.SessionView, cp *pane.Cha
 				s.Height(func() s.Length { return s.Px(max(float32(1), geomMemo.Get().h)) }),
 			).IgnoreInput(true)
 			ui.AttachTo(target, ui.Placement{Side: mk.side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: kit.PopoverEdgeMargin}, func(panel ui.Element) {
-				card := pal.Peek().Motion(ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
+				card := theme.ApplyMotion(ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
 					s.Align(s.Center), s.BorderWidth(1), s.Overflow(s.Clip),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
@@ -375,24 +374,25 @@ func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.Ch
 	feedbackBtn("down", icons.ThumbsDown, icons.ThumbsDownFilled, func() string { return readMsgs().ChatBadResponse() }, -1)
 }
 
-func formatTurnStatsBadge(stats *state.TurnFooterStats) (string, string) {
-	return cards.FormatTurnStatsBadge(stats)
-}
-func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (string, string) {
-	return cards.FormatTurnStatsBadgeFor(m, stats)
-}
-func hoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
-	return cards.HoverColor(hovered, idle, hover)
-}
-func resolveTranscriptStageH(wrapSize ui.Reader[ui.Size], cp *pane.ChatPane, isLegacy bool, legacyPane ui.Element) float32 {
-	if h := wrapSize.Get().Height; h > 0 {
-		return h
+func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hoveredTurn *ui.Signal[int], focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {
+	if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
+		turn := it.Turn
+		rowEl.OnHover(func(in bool) {
+			if in {
+				hoveredTurn.Set(turn)
+			} else if hoveredTurn.Peek() == turn {
+				hoveredTurn.Set(-1)
+			}
+		})
 	}
-	if cp != nil && cp.PaneHandle.Valid() {
-		return cp.PaneHandle.Bounds().H
-	}
-	if isLegacy && legacyPane.Valid() {
-		return legacyPane.Bounds().H
-	}
-	return 0
+	ui.Watch(rowEl.FocusWithin, func(in, _ bool) {
+		if in {
+			from := "assistant"
+			if it.Kind == state.ItemUser {
+				from = "user"
+			}
+			focusedFrom.Set(from)
+			focusedRowRect.Set(rowEl.Bounds())
+		}
+	})
 }

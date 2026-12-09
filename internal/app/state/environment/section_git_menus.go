@@ -50,20 +50,20 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 	scrollSt := st.EnsureBranchScroll()
 
 	overlay.Popover(overlay.PopoverSpec{
-		Key:              "env-branch-popover",
-		Anchor:           st.BranchAnchor,
-		Placement:        overlay.PlacementBottom,
-		Align:            overlay.AlignStart,
-		Width:            overlay.PopoverWidthWide,
-		MinWidth:         overlay.PopoverWidthDefault,
-		MatchAnchorWidth: true,
-		MaxHeight:        overlay.PopoverMaxHeight,
-		Surface:          overlay.SurfaceMenu,
-		Role:             ui.RoleMenu,
-		Label:            m.BranchMenuLabel(),
-		ScrollState:      scrollSt,
-		HandleEscape:     true,
-		OnClose:          closeMenu,
+		Key:          "env-branch-popover",
+		Anchor:       st.BranchAnchor,
+		Placement:    overlay.PlacementBottom,
+		Align:        overlay.AlignStart,
+		Width:        overlay.PopoverWidthWide,
+		MinWidth:     overlay.PopoverWidthDefault,
+		WidthMode:    overlay.WidthMatchAnchor,
+		MaxHeight:    overlay.PopoverMaxHeight,
+		Surface:      overlay.SurfaceMenu,
+		Role:         ui.RoleMenu,
+		Label:        m.BranchMenuLabel(),
+		ScrollState:  scrollSt,
+		HandleEscape: true,
+		OnClose:      closeMenu,
 		OnCard: func(card ui.Element) {
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				if querySig.Peek() != "" {
@@ -233,16 +233,16 @@ func buildGitActionsPopover(m locales.Messages, st *State, host Host) {
 	notice := gitActionsMenuNotice(status, m)
 
 	overlay.Popover(overlay.PopoverSpec{
-		Key:              "env-git-actions-popover",
-		Anchor:           st.GitActionsAnchor,
-		Placement:        overlay.PlacementBottom,
-		Align:            overlay.AlignEnd,
-		Width:            overlay.PopoverWidthDefault,
-		MatchAnchorWidth: true,
-		MaxHeight:        overlay.PopoverMaxHeight,
-		Surface:          overlay.SurfaceMenu,
-		Role:             ui.RoleMenu,
-		Label:            m.EnvGitMoreActions(),
+		Key:       "env-git-actions-popover",
+		Anchor:    st.GitActionsAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     overlay.PopoverWidthDefault,
+		WidthMode: overlay.WidthMatchAnchor,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     m.EnvGitMoreActions(),
 		OnClose: func() {
 			st.GitActionsMenu = false
 			st.Touch()
@@ -299,8 +299,9 @@ func renderGitMenuNotice(notice string) {
 	ui.Row().Key("env-git-menu-notice").Style(
 		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8),
 		s.Margin(0, 0, theme.Space4, 0), s.Gap(theme.Space6), s.Align(s.Start),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Background(cur.Warning.Alpha(0.10)))
+			return s.Of(s.Background(cur.Warning.Alpha(0.10)))
 		}),
 	).Children(func() {
 		ui.Box().Style(s.Padding(theme.Space2, 0, 0, 0), s.NoShrink(true)).Children(func() {

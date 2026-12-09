@@ -13,19 +13,20 @@ import (
 
 // SearchBoxSpec 描述面板与设置页通用的带边框搜索输入框。
 type SearchBoxSpec struct {
-	BoxKey      string
-	InputKey    string
-	ClearKey    string
-	Query       *ui.Signal[string]
-	Label       string
-	Placeholder string
-	ClearLabel  string
-	Height      float32
-	FontSize    float32
-	IconSize    float32
-	PadX        float32
-	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
-	OnChange    func(string)
+	BoxKey         string
+	InputKey       string
+	ClearKey       string
+	Query          *ui.Signal[string]
+	Label          string
+	Placeholder    string
+	ClearLabel     string
+	ClearLabelFunc func() string // 可选响应式清除按钮文案，非空时优先于 ClearLabel
+	Height         float32
+	FontSize       float32
+	IconSize       float32
+	PadX           float32
+	Ref            *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	OnChange       func(string)
 }
 
 // SearchBox 渲染带左侧放大镜图标与条件清除按钮的卡片式搜索输入框。
@@ -90,11 +91,12 @@ func SearchBox(spec SearchBoxSpec) ui.Element {
 		}
 		ui.Show(func() bool { return query.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{
-				Key:      spec.ClearKey,
-				Icon:     icons.Close,
-				Label:    clearLabel,
-				Size:     18,
-				IconSize: 11,
+				Key:       spec.ClearKey,
+				Icon:      icons.Close,
+				Label:     clearLabel,
+				LabelFunc: spec.ClearLabelFunc,
+				Size:      18,
+				IconSize:  11,
 				OnClick: func() {
 					query.Set("")
 					if spec.OnChange != nil {
@@ -112,19 +114,20 @@ func SearchBox(spec SearchBoxSpec) ui.Element {
 
 // PopoverSearchSpec 描述浮层顶部 34px 无内框搜索栏。
 type PopoverSearchSpec struct {
-	BarKey      string
-	InputKey    string
-	ClearKey    string
-	Query       *ui.Signal[string]
-	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
-	Placeholder string
-	ClearLabel  string
-	FontSize    float32
-	AutoFocus   bool
-	OnChange    func(string)
-	OnKey       func(ui.TextKey) bool // 返回 true 时吞掉按键
-	OnEscape    func()                // 查询为空按 Esc 时触发（仅在 OnKey 未拦截时）
-	OnClear     func()                // 清空搜索时的额外重置回调
+	BarKey         string
+	InputKey       string
+	ClearKey       string
+	Query          *ui.Signal[string]
+	Ref            *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	Placeholder    string
+	ClearLabel     string
+	ClearLabelFunc func() string // 可选响应式清除按钮文案，非空时优先于 ClearLabel
+	FontSize       float32
+	AutoFocus      bool
+	OnChange       func(string)
+	OnKey          func(ui.TextKey) bool // 返回 true 时吞掉按键
+	OnEscape       func()                // 查询为空按 Esc 时触发（仅在 OnKey 未拦截时）
+	OnClear        func()                // 清空搜索时的额外重置回调
 }
 
 // PopoverSearchBar 渲染浮层头部 34px 无内框搜索条，内置 Esc 先清空后关闭交互。
@@ -191,11 +194,12 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 		}
 		ui.Show(func() bool { return query.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{
-				Key:      spec.ClearKey,
-				Icon:     icons.Close,
-				Label:    clearLabel,
-				Size:     18,
-				IconSize: 11,
+				Key:       spec.ClearKey,
+				Icon:      icons.Close,
+				Label:     clearLabel,
+				LabelFunc: spec.ClearLabelFunc,
+				Size:      18,
+				IconSize:  11,
 				OnClick: func() {
 					query.Set("")
 					if spec.OnChange != nil {

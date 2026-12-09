@@ -35,7 +35,6 @@ func (p *Plugin) buildGalleryEditBar(
 ) {
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	placeholderFn := func() string {
 		_ = p.markedRev.Get()
 		lm := liveMessages(c, m)
@@ -158,7 +157,6 @@ func (p *Plugin) buildGalleryEditBar(
 			return editModeDisabled
 		}
 		ui.DynamicOn(modeFn, func(mode editActionMode) {
-			initReduced := ui.Untrack(reducedFn)
 			switch mode {
 			case editModeRunning:
 				stopLbl := func() string { return liveMessages(c, m).CommonStop() }
@@ -176,7 +174,7 @@ func (p *Plugin) buildGalleryEditBar(
 						theme.HoverOf(r),
 					)
 				actBtn.Children(func() {
-					action.AnimatedIconGroup("gallery-edit-stop-ic", icons.Stop, 18, s.Color{}, initReduced)
+					action.AnimatedIconGroup("gallery-edit-stop-ic", icons.Stop, 18, s.Color{})
 				})
 				actBtn.OnClick(func() {
 					if p.shellHost.StopSession != nil && strings.TrimSpace(entry.Record.SessionID) != "" {
@@ -199,7 +197,7 @@ func (p *Plugin) buildGalleryEditBar(
 						theme.HoverOf(r),
 					)
 				actBtn.Children(func() {
-					action.AnimatedIconGroup("gallery-edit-send-ic", icons.Send, 15, s.Color{}, initReduced)
+					action.AnimatedIconGroup("gallery-edit-send-ic", icons.Send, 15, s.Color{})
 				})
 				actBtn.OnClick(func() {
 					p.submitGalleryEdit(peekMessages(c, m), entry, p.editDraft)

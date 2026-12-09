@@ -9,21 +9,26 @@ import (
 	"plume/internal/core/llm"
 )
 
-// TodoStatus 表示待办项的严格三态。
+// TodoStatus 表示待办项的合法状态（pending / in_progress / completed / skipped）。
 type TodoStatus string
 
 const (
 	TodoPending    TodoStatus = "pending"
 	TodoInProgress TodoStatus = "in_progress"
 	TodoCompleted  TodoStatus = "completed"
+	TodoSkipped    TodoStatus = "skipped"
 )
 
-// TodoItem 表示任务清单中的单条任务。
+// TodoItem 表示任务清单中的单条任务（新增元数据字段均为可选 omitempty，完全向后兼容历史会话）。
 type TodoItem struct {
-	ID         string     `json:"id"`
-	Content    string     `json:"content"`
-	Status     TodoStatus `json:"status"`
-	ActiveForm string     `json:"activeForm,omitempty"`
+	ID          string     `json:"id"`
+	Content     string     `json:"content"`
+	Status      TodoStatus `json:"status"`
+	ActiveForm  string     `json:"activeForm,omitempty"`
+	Note        string     `json:"note,omitempty"`
+	Error       string     `json:"error,omitempty"`
+	DurationSec int        `json:"durationSec,omitempty"`
+	Substeps    []string   `json:"substeps,omitempty"`
 }
 
 // TodoStats 汇总清单各状态数量。
@@ -32,6 +37,7 @@ type TodoStats struct {
 	Pending    int `json:"pending"`
 	InProgress int `json:"inProgress"`
 	Completed  int `json:"completed"`
+	Skipped    int `json:"skipped,omitempty"`
 }
 
 // TodoDetails 序列化存入 tool_result.details，供前端待办浮卡与历史回放零歧义读取。
@@ -43,7 +49,7 @@ type TodoDetails struct {
 // SoloTodoNote 在模型本步只调用了 todo_write 且有其他工具可用时附加到工具结果中，提醒其紧接着推进实质工作。
 const SoloTodoNote = "\n[Note: You updated the todo list without taking any other action in this step. Continue immediately with the next in_progress task rather than stopping.]"
 
-// ValidateTodos 严格校验 todo_write 传入的任务列表：非空 ID/Content、无重复 ID、严格三态、且同时最多 1 条 in_progress。
+// ValidateTodos 严格校验 todo_write 传入的任务列表：非空 ID/Content、无重复 ID、合法四态、且同时最多 1 条 in_progress。
 func ValidateTodos(raw []TodoItem) ([]TodoItem, TodoStats, error) {
 	clean := make([]TodoItem, 0, len(raw))
 	seen := make(map[string]bool, len(raw))
@@ -68,14 +74,28 @@ func ValidateTodos(raw []TodoItem) ([]TodoItem, TodoStats, error) {
 			stats.InProgress++
 		case TodoCompleted:
 			stats.Completed++
+		case TodoSkipped:
+			stats.Skipped++
 		default:
-			return nil, stats, fmt.Errorf("todo %q has invalid status %q (must be pending, in_progress, or completed)", id, it.Status)
+			return nil, stats, fmt.Errorf("todo %q has invalid status %q (must be pending, in_progress, completed, or skipped)", id, it.Status)
+		}
+		var substeps []string
+		if len(it.Substeps) > 0 {
+			for _, sub := range it.Substeps {
+				if trimmed := strings.TrimSpace(sub); trimmed != "" {
+					substeps = append(substeps, trimmed)
+				}
+			}
 		}
 		clean = append(clean, TodoItem{
-			ID:         id,
-			Content:    content,
-			Status:     it.Status,
-			ActiveForm: strings.TrimSpace(it.ActiveForm),
+			ID:          id,
+			Content:     content,
+			Status:      it.Status,
+			ActiveForm:  strings.TrimSpace(it.ActiveForm),
+			Note:        strings.TrimSpace(it.Note),
+			Error:       strings.TrimSpace(it.Error),
+			DurationSec: max(0, it.DurationSec),
+			Substeps:    substeps,
 		})
 	}
 	if stats.InProgress > 1 {
@@ -85,10 +105,15 @@ func ValidateTodos(raw []TodoItem) ([]TodoItem, TodoStats, error) {
 	return clean, stats, nil
 }
 
-// HasOpenTodos 报告清单中是否仍存在未完成项（pending 或 in_progress）。
+// IsTodoSettled 报告单条待办是否已完结（completed 或 skipped）。
+func IsTodoSettled(st TodoStatus) bool {
+	return st == TodoCompleted || st == TodoSkipped
+}
+
+// HasOpenTodos 报告清单中是否仍存在未完结项（pending 或 in_progress）。
 func HasOpenTodos(items []TodoItem) bool {
 	for _, it := range items {
-		if it.Status != TodoCompleted {
+		if !IsTodoSettled(it.Status) {
 			return true
 		}
 	}
@@ -220,6 +245,8 @@ func FormatTodoBlock(items []TodoItem) string {
 			mark = "[~]"
 		case TodoCompleted:
 			mark = "[x]"
+		case TodoSkipped:
+			mark = "[-]"
 		}
 		b.WriteString(fmt.Sprintf("- %s (%s) %s\n", mark, neutralLine(it.ID), neutralLine(it.Content)))
 	}
@@ -297,7 +324,7 @@ func IncompleteTodoFollowUpNote(items []TodoItem) string {
 		if it.Status == TodoInProgress {
 			active = append(active, fmt.Sprintf("%s (%s)", it.Content, it.ID))
 		}
-		if it.Status != TodoCompleted {
+		if !IsTodoSettled(it.Status) {
 			open++
 		}
 	}

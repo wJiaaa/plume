@@ -121,14 +121,12 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	btn.Children(func() {
 		ui.Box().Style(s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true)).Children(func() {
 			ui.DynamicOn(iconKindMemo.Get, func(icon *ui.SVG) {
-				kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, s.Color{}, activeHover, a.ReduceMotion())
+				kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, s.Color{}, activeHover)
 			})
 		})
 		if !iconOnly {
 			ui.Text(func() string { return PermissionModeLabelFor(readMsgs(), snapMemo.Get().eff) }).Style(s.FontSize(theme.FontControl), s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
-			ui.Box().Style(s.TextColor(permFg(false, func(cur theme.Palette) s.Color { return cur.IconMuted })), s.NoShrink(true)).Children(func() {
-				kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-chev"), icons.ChevronDown, 12, s.Color{}, activeHover, a.ReduceMotion())
-			})
+			kit.DropdownChevron(paneScopedKey(cp, "composer-perm-chev"), func() bool { return snapMemo.Get().menuOpen }, 12, permFg(false, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 		}
 	})
 	btn.OnClick(func() {
@@ -158,9 +156,11 @@ func (a *view) watchPermOverlayLocale(isOpen func() bool, body func(locales.Mess
 	})
 }
 
+// buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单，按来源窗格锚定列宽与按钮句柄。
 func (a *view) buildPermissionMenu() {
 	pal := theme.Reader()
-	a.watchPermOverlayLocale(func() bool { return a.Overlays.PermMenuOpen }, func(m locales.Messages) {
+	kit.PopoverHost(func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.PermMenuOpen }, kit.PopoverHostOptions{}, func() {
+		m := locales.In(ui.Untrack(ui.Current().Locale))
 		sid := state.AnchorSessionID(a.App)
 		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
 		globalMode, anchorPaneID := a.Prefs.ResolvedPermissionMode(), a.Overlays.AnchorPaneID
@@ -176,9 +176,8 @@ func (a *view) buildPermissionMenu() {
 					if tightened {
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
-							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-								return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Background(cur.Card))
-							}),
+							s.Radius(kit.PopoverRowRadius()),
+							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
 						).Children(func() {
 							muted := palMuted(pal)
 							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(muted), s.NoShrink(true))
@@ -190,7 +189,7 @@ func (a *view) buildPermissionMenu() {
 						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 							Key: "perm-opt-" + string(mode), Icon: permissionMenuIcon(mode), IconSize: 14, IconSlotWidth: -1,
 							Title: PermissionModeLabelFor(m, mode), Subtitle: permissionModeDescFor(m, mode), MultilineSubtitle: true,
-							TitleSize: 13.5, Selected: mode == globalMode, Danger: mode == agent.PermissionFull,
+							TitleSize: 13.5, Selected: mode == globalMode, ReserveCheckSlot: true, Danger: mode == agent.PermissionFull,
 							OnClick: func() {
 								a.Overlays.PermMenuOpen = false
 								a.ClearAnchorPane()

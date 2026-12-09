@@ -2,6 +2,7 @@
 package layout
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -83,7 +84,7 @@ func SubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.ScrollbarStyle
 }
 
 // VerticalScrollThumb 委托独立 OverlayScrollbar 组件绘制 4px→6px 悬停加宽、滚时淡入淡出的统一竖向滑块。
-func VerticalScrollThumb[V Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
+func VerticalScrollThumb[V Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
 	readVH, staticVH, vhStatic := float32ValueReader(viewH)
 	readHov, staticHov, hovStatic := boolValueReader(hostHovered)
 	spec := OverlayScrollbarSpec{
@@ -91,7 +92,6 @@ func VerticalScrollThumb[V Float32Value, H ui.BoolValue](key string, st *ui.Scro
 		State:       st,
 		ViewHeight:  staticVH,
 		HostHovered: staticHov,
-		Reduced:     reduced,
 	}
 	if !vhStatic {
 		spec.ViewHeightFunc = readVH
@@ -179,24 +179,19 @@ func renderEdgeFadeStrip[V ui.BoolValue, H Float32Value](key string, bgFn func()
 
 // VerticalEdgeFade 在滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐遮罩，
 // 通过 140ms 平滑淡入淡出避免刚滚动 1px 时突兀闪现，全程 IgnoreInput(true) 零输入拦截。
-func VerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
+func VerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B) {
 	if !bg.IsSet() || bg.A == 0 {
 		return
 	}
-	themeReduced := theme.Reduced()
-	VerticalEdgeFadeDynamic(key, func() s.Color { return bg }, fadeH, showTop, showBottom, func() bool {
-		return reduced || themeReduced()
-	})
+	VerticalEdgeFadeDynamic(key, func() s.Color { return bg }, fadeH, showTop, showBottom)
 }
 
 // VerticalEdgeFadeDynamic 支持响应式渐隐底色、动态高度与动态减弱动效判定，避免首帧高度或主题色冻结。
-func VerticalEdgeFadeDynamic[T, B ui.BoolValue, H Float32Value](key string, bgFn func() s.Color, fadeH H, showTop T, showBottom B, reducedFn func() bool) {
+func VerticalEdgeFadeDynamic[T, B ui.BoolValue, H Float32Value](key string, bgFn func() s.Color, fadeH H, showTop T, showBottom B) {
 	if bgFn == nil {
 		return
 	}
-	if reducedFn == nil {
-		reducedFn = theme.Reduced()
-	}
+	reducedFn := theme.Reduced()
 	renderEdgeFadeStrip(key+"-fade-top", bgFn, 180, fadeH, showTop, true, reducedFn)
 	renderEdgeFadeStrip(key+"-fade-bot", bgFn, 0, fadeH, showBottom, false, reducedFn)
 }
@@ -237,4 +232,83 @@ func HorizontalEdgeFade[L, R Float32Value](key string, bg s.Color, leftW L, righ
 	}
 	paintSide(key+"-fade-left", 90, true, readL, staticL, lStatic)
 	paintSide(key+"-fade-right", 270, false, readR, staticR, rStatic)
+}
+
+type overlayBarMetrics struct {
+	viewH    float32
+	trackH   float32
+	thumbTop float32
+	thumbH   float32
+	travel   float32
+	grabTop  float32
+	grabH    float32
+	downTop  float32
+	downH    float32
+	hasUp    bool
+	hasDown  bool
+}
+
+func computeOverlayBarMetrics(viewH, topInset, bottomInset, scrollY, maxY, overscroll float32) overlayBarMetrics {
+	trackH := max(float32(0), viewH-topInset-bottomInset)
+	if trackH <= overlayBarMinSquish+4 || maxY <= 1 {
+		return overlayBarMetrics{viewH: viewH, trackH: trackH}
+	}
+	baseThumbH := max(overlayBarMinThumb, trackH*(viewH/(maxY+viewH)))
+	if baseThumbH > trackH {
+		baseThumbH = trackH
+	}
+	thumbH := baseThumbH
+	overAbs := abs32(overscroll)
+	if overAbs > 0.5 {
+		shrink := float32(1) / (1 + (overAbs-0.5)/(max(viewH, 120)*0.45))
+		thumbH = max(overlayBarMinSquish, baseThumbH*shrink)
+	}
+	travel := max(float32(0), trackH-thumbH)
+	var thumbTop float32
+	switch {
+	case overscroll <= -0.5:
+		thumbTop = 0
+	case overscroll >= 0.5:
+		thumbTop = travel
+	case maxY > 0:
+		thumbTop = travel * min(float32(1), max(float32(0), scrollY/maxY))
+	}
+	thumbTop = float32(math.Round(float64(thumbTop)*2) / 2)
+	thumbH = float32(math.Round(float64(thumbH)*2) / 2)
+
+	grabTop := max(float32(0), thumbTop-4)
+	grabH := min(trackH-grabTop, thumbH+8)
+	downTop := grabTop + grabH
+	downH := trackH - downTop
+	return overlayBarMetrics{
+		viewH: viewH, trackH: trackH, thumbTop: thumbTop, thumbH: thumbH, travel: travel,
+		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
+		hasUp: grabTop >= 8, hasDown: downH >= 8,
+	}
+}
+
+func computeDraggedBarMetrics(viewH, topInset, bottomInset, thumbTop, thumbH, travel float32) overlayBarMetrics {
+	trackH := max(float32(0), viewH-topInset-bottomInset)
+	return buildOverlayBarMetrics(viewH, trackH, min(travel, max(float32(0), thumbTop)), min(trackH, max(float32(0), thumbH)), travel)
+}
+
+func buildOverlayBarMetrics(viewH, trackH, thumbTop, thumbH, travel float32) overlayBarMetrics {
+	top := float32(math.Round(float64(min(travel, max(float32(0), thumbTop)))*2) / 2)
+	h := float32(math.Round(float64(min(trackH, max(float32(0), thumbH)))*2) / 2)
+	grabTop := max(float32(0), top-4)
+	grabH := min(trackH-grabTop, h+8)
+	downTop := grabTop + grabH
+	downH := trackH - downTop
+	return overlayBarMetrics{
+		viewH: viewH, trackH: trackH, thumbTop: top, thumbH: h, travel: travel,
+		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
+		hasUp: grabTop >= 8, hasDown: downH >= 8,
+	}
+}
+
+func fallbackGetter[T any](fn func() T, v T) func() T {
+	if fn != nil {
+		return fn
+	}
+	return func() T { return v }
 }

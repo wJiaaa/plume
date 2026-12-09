@@ -69,21 +69,15 @@ func (a *view) buildSettingsOverlay() {
 	reopenGen := theme.DialogReopenGen(openReader, mounted)
 	ui.Show(realMounted, func() {
 		ui.DynamicOn(reopenGen.Get, func(_ int) {
-			a.buildSettingsOverlayBody(track, openReader, animating, reducedFn, false)
+			a.buildSettingsOverlayBody(track, openReader, animating, false)
 		})
 	})
 	ui.Show(func() bool { return !realMounted() && prewarm.Get() }, func() {
-		a.buildSettingsOverlayBody(track, openReader, animating, reducedFn, true)
+		a.buildSettingsOverlayBody(track, openReader, animating, true)
 	})
 }
 
-func (a *view) buildSettingsOverlayBody(
-	track *theme.DialogMotionTrack,
-	openReader func() bool,
-	animating ui.Reader[bool],
-	reducedFn func() bool,
-	prewarmOnly bool,
-) {
+func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openReader func() bool, animating ui.Reader[bool], prewarmOnly bool) {
 	c := ui.Current()
 	winSize := c.Size()
 	r := theme.Reader()
@@ -92,12 +86,11 @@ func (a *view) buildSettingsOverlayBody(
 	type sectionState struct {
 		open bool
 		sec  state.SettingsSectionID
-		loc  string
 	}
 	readSection := func() sectionState {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return sectionState{open: a.Settings.SettingsOpen, sec: a.Settings.SettingsSection, loc: c.Locale()}
+		return sectionState{a.Settings.SettingsOpen, a.Settings.SettingsSection}
 	}
 	initSt := ui.Untrack(readSection)
 	a.syncSectionLifecycle(initSt.open, initSt.sec)
@@ -236,14 +229,14 @@ func (a *view) buildSettingsOverlayBody(
 			}
 
 			card.Children(func() {
-				a.buildSettingsNav(winSize, reducedFn)
-				a.buildSettingsRightPane(winSize, reducedFn, closeSettings)
+				a.buildSettingsNav(winSize)
+				a.buildSettingsRightPane(winSize, closeSettings)
 			})
 		})
 	})
 }
 
-func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], reducedFn func() bool, closeSettings func()) {
+func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings func()) {
 	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("settings-right").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
@@ -312,7 +305,6 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], reducedFn func
 			default:
 				scrollSt := kit.EnsureScroll(&a.Settings.SettingsScroll)
 				anim.NativeScroll("settings-scroll", scrollSt, anim.NativeScrollOptions{
-					ReducedFn:   reducedFn,
 					TopInset:    6,
 					BottomInset: 6,
 				}, func() {
@@ -333,15 +325,21 @@ func (a *view) buildSettingsBreadcrumb() {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	type crumbKey struct {
+		sec             state.SettingsSectionID
+		detailName, loc string
+	}
 	ui.Row().Key("settings-breadcrumb").Style(s.Align(s.Center), s.Gap(10), s.Shrink(1), s.MinWidth(0)).Children(func() {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() crumbKey {
 			_ = a.Signals.Watch(kit.DomainSettings)
-			m := locales.In(c.Locale())
+			loc := c.Locale()
+			return crumbKey{a.Settings.SettingsSection, a.activePluginDetailName(locales.In(loc)), loc}
+		}, func(ck crumbKey) {
+			m := locales.In(ck.loc)
 			ui.Text(m.SettingsTitle()).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(inkMuted), s.NoShrink(true))
 			ui.Text("/").Style(s.FontSize(14), s.TextColor(inkFaint), s.NoShrink(true))
-			secName := a.settingsSectionTitle(m, a.Settings.SettingsSection)
-			detailName := a.activePluginDetailName(m)
-			if detailName == "" {
+			secName := a.settingsSectionTitle(m, ck.sec)
+			if ck.detailName == "" {
 				ui.Text(secName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				return
 			}
@@ -368,7 +366,7 @@ func (a *view) buildSettingsBreadcrumb() {
 				}
 			})
 			ui.Text("/").Style(s.FontSize(14), s.TextColor(inkFaint), s.NoShrink(true))
-			ui.Text(detailName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(ck.detailName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		})
 	})
 }

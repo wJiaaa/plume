@@ -2,12 +2,10 @@
 package cards
 
 import (
-	"fmt"
 	"math"
 	"slices"
-	"strings"
+	"time"
 
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -16,7 +14,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/filechanges"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -163,13 +160,29 @@ func FloatingStageHeight(baseH float32, floating bool, sig *ui.Signal[float32]) 
 	return baseH
 }
 
-// TranscriptBottomInsetWithDock 计算全高对话滚动区在底部悬浮输入区模式下的安全底内边距，
-// 保证滚至最底时末行消息与交付卡完整高于悬浮输入框及羽化带，同时向上浏览时正文可平滑流入输入框背后渐隐。
-func TranscriptBottomInsetWithDock(a *state.App, isChild bool, sessionID string, floating bool, dockH, base, floatingBase, agentsBarExtra float32) float32 {
-	if floating {
-		return max(float32(0), dockH) + TranscriptBottomInset(a, isChild, sessionID, floatingBase, agentsBarExtra)
+// ResolveTranscriptStageH 优先读取实时包裹高度，未完成首帧测量时依次回退窗格句柄与旧主窗格句柄高度。
+func ResolveTranscriptStageH(wrapSize ui.Reader[ui.Size], cp *state.ChatPane, isLegacy bool, legacyPane ui.Element) float32 {
+	if h := wrapSize.Get().Height; h > 0 {
+		return h
 	}
-	return TranscriptBottomInset(a, isChild, sessionID, base, agentsBarExtra)
+	if cp != nil && cp.PaneHandle.Valid() {
+		return cp.PaneHandle.Bounds().H
+	}
+	if isLegacy && legacyPane.Valid() {
+		return legacyPane.Bounds().H
+	}
+	return 0
+}
+
+// TranscriptBottomInsetWithDock 计算悬浮输入区模式下的安全底内边距；首帧未测得 dockH 时以单行默认高度（115px）占位防跳变。
+func TranscriptBottomInsetWithDock(a *state.App, isChild bool, sessionID string, floating bool, dockH, base, floatingBase, agentsBarExtra float32) float32 {
+	if !floating {
+		return TranscriptBottomInset(a, isChild, sessionID, base, agentsBarExtra)
+	}
+	if dockH <= 0.5 {
+		dockH = 115
+	}
+	return dockH + TranscriptBottomInset(a, isChild, sessionID, floatingBase, agentsBarExtra)
 }
 
 // EffectiveFloatingDockHeight 合成底部悬浮输入区与浮动审批/提问卡的联合占高，
@@ -190,8 +203,86 @@ func ClampTranscriptBottomInset(inset, minSafe, viewH float32) float32 {
 	return inset
 }
 
-// SmoothFloatingCardHeight 将浮动交互卡实时渲染高度平滑过渡（200ms EasePlumeOut），
-// 与卡片入退场微动效同频抬升或回落对话流底部安全留白；减弱动效时瞬切。
+func peekDim(sig *ui.Signal[float32]) float32 {
+	if sig == nil {
+		return 0
+	}
+	return max(float32(0), sig.Peek())
+}
+func getDim(sig *ui.Signal[float32]) float32 {
+	if sig == nil {
+		return 0
+	}
+	return max(float32(0), sig.Get())
+}
+
+// SmoothEffectiveFloatingDockHeight 将底部悬浮输入区与浮动审批/提问卡合并为单一联合占高平滑源：
+// 同一帧内的 dockH/floatH 变更经 c.Post 原子合并，退场期严禁将新增长的 dockH 与退场中 floatH 叠加计费；
+// 联合占高增大或 expandFloorSig 预推展开高度时实时瞬切防压盖，缩小时以 180ms EasePlumeOut 平滑回落。
+func SmoothEffectiveFloatingDockHeight(floating bool, dockHSig, floatHSig *ui.Signal[float32], reduced func() bool, expandFloorSig *ui.Signal[float32], exitingSigs ...*ui.Signal[bool]) ui.Reader[float32] {
+	if !floating || (dockHSig == nil && floatHSig == nil) {
+		return ui.NewSignal(float32(0))
+	}
+	var exitingSig *ui.Signal[bool]
+	if len(exitingSigs) > 0 {
+		exitingSig = exitingSigs[0]
+	}
+	c, frozenExitH := ui.Current(), float32(0)
+	readRaw := func() float32 {
+		dh := peekDim(dockHSig)
+		if exitingSig != nil && exitingSig.Peek() {
+			return max(dh, frozenExitH)
+		}
+		return EffectiveFloatingDockHeight(dh, max(peekDim(floatHSig), peekDim(expandFloorSig)))
+	}
+	shrinkAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
+	initH := readRaw()
+	smooth := ui.NewAnimated(initH, shrinkAnim)
+	measured, pending, alive := initH > 0, false, true
+	ui.OnCleanup(func() { alive = false })
+	applyTarget := func() {
+		pending = false
+		if !alive {
+			return
+		}
+		target, cur := readRaw(), smooth.Peek()
+		instant := !measured || target >= cur-0.5 || (reduced != nil && reduced())
+		if target > 0 {
+			measured = true
+		}
+		anim.JumpOrAnimate(smooth, target, shrinkAnim, instant)
+	}
+	schedule := func() {
+		if !pending {
+			pending = true
+			c.Post(applyTarget)
+		}
+	}
+	if exitingSig != nil {
+		ui.Watch(exitingSig.Get, func(exiting, _ bool) {
+			if exiting {
+				frozenExitH = max(smooth.Peek(), EffectiveFloatingDockHeight(peekDim(dockHSig), peekDim(floatHSig)))
+				return
+			}
+			frozenExitH = 0
+			schedule()
+		})
+	}
+	if expandFloorSig != nil {
+		ui.Watch(expandFloorSig.Get, func(fl, _ float32) {
+			if fl > 0.5 && alive {
+				if target := readRaw(); target > smooth.Peek()+0.5 {
+					measured = true
+					smooth.Jump(target)
+				}
+			}
+		})
+	}
+	ui.Watch(func() [2]float32 { return [2]float32{getDim(dockHSig), getDim(floatHSig)} }, func(_, _ [2]float32) { schedule() })
+	return smooth
+}
+
+// SmoothFloatingCardHeight 将浮动交互卡实时渲染高度平滑过渡（兼容入口；主对话流已统一改用 SmoothEffectiveFloatingDockHeight）。
 func SmoothFloatingCardHeight(floating bool, sig *ui.Signal[float32], reduced func() bool) ui.Reader[float32] {
 	if !floating || sig == nil {
 		return ui.NewSignal(float32(0))
@@ -201,24 +292,80 @@ func SmoothFloatingCardHeight(floating bool, sig *ui.Signal[float32], reduced fu
 	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, reduced)
 }
 
-// SmoothFloatingDockBottom 平滑跟随底部悬浮输入区高度变化：
-// 首帧从未测量 0 到实测高度瞬切避免穿越输入框上滑，后续高度变动走 200ms EasePlumeOut 平滑跟移。
+// SmoothFloatingDockBottom 平滑跟随底部悬浮输入区高度变化（无退场冻结兼容入口）。
 func SmoothFloatingDockBottom(sig *ui.Signal[float32], extra float32, reduced func() bool) ui.Reader[float32] {
+	return SmoothFloatingDockBottomWithFreeze(sig, nil, nil, extra, reduced)
+}
+
+// SmoothFloatingDockBottomWithFreeze 平滑跟随底部悬浮输入区高度变化并支持审批卡退场期冻结：
+// - frozen 为 true（审批卡轻落淡出中）时定格 Bottom 基准值，严禁随下方待办卡片恢复反向拽飞幽灵卡；
+// - 退场结束解冻、首帧未测量、或槽内无卡片（含待办卡刚被抑制弹出新审批卡）时瞬切对齐最新 dockH；
+// - 稳态展示审批卡期间，输入框增高/缩矮按 200ms EasePlumeOut 平滑跟移。
+func SmoothFloatingDockBottomWithFreeze(sig, floatHSig *ui.Signal[float32], frozen *ui.Signal[bool], extra float32, reduced func() bool) ui.Reader[float32] {
 	if sig == nil {
 		return ui.NewSignal(extra)
 	}
+	moveAnim := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
 	initH := max(float32(0), ui.Untrack(sig.Get))
-	smooth := ui.NewAnimated(initH, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true})
+	smooth := ui.NewAnimated(initH, moveAnim)
 	measured := initH > 0
+	if frozen != nil {
+		ui.Watch(frozen.Get, func(isFrozen, wasFrozen bool) {
+			if isFrozen {
+				smooth.Jump(smooth.Peek())
+				return
+			}
+			if wasFrozen {
+				target := max(float32(0), sig.Peek())
+				if target > 0 {
+					measured = true
+				}
+				smooth.Jump(target)
+			}
+		})
+	}
 	ui.Watch(sig.Get, func(next, _ float32) {
+		if frozen != nil && frozen.Peek() {
+			return
+		}
 		target := max(float32(0), next)
-		instant := !measured || target <= 0 || (reduced != nil && reduced())
+		slotEmpty := floatHSig != nil && floatHSig.Peek() <= 0.5
+		instant := !measured || target <= 0 || slotEmpty || (reduced != nil && reduced())
 		if target > 0 {
 			measured = true
 		}
-		anim.JumpOrAnimate(smooth, target, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, instant)
+		anim.JumpOrAnimate(smooth, target, moveAnim, instant)
 	})
 	return ui.NewMemo(func() float32 { return max(float32(0), smooth.Get()) + extra })
+}
+
+// FrozenFloatMinHeight 在审批浮动卡受控退场期间锁定父列最小高度，兜底防止任何子插件提前清零引发父槽坍塌下坠。
+func FrozenFloatMinHeight(exitingSig *ui.Signal[bool], colSize ui.Reader[ui.Size], floatHSig *ui.Signal[float32]) ui.Reader[float32] {
+	minHSig := ui.NewSignal(float32(0))
+	if exitingSig == nil {
+		return minHSig
+	}
+	ui.Watch(exitingSig.Get, func(exiting, _ bool) {
+		if !exiting {
+			minHSig.Set(0)
+			return
+		}
+		h := peekDim(floatHSig)
+		if colSize != nil {
+			h = max(h, colSize.Peek().Height)
+		}
+		minHSig.Set(h)
+	})
+	return minHSig
+}
+
+// WatchTranscriptDockGrowth 在底部联合占高增大且列表处于跟底态时即时贴齐底部，跳过首帧 0→dockH 测量并尊重 HoldPlace。
+func WatchTranscriptDockGrowth(effDockH ui.Reader[float32], listEl *ui.ListElement[state.TranscriptItem, string], _ *ui.ScrollState, blocked func() bool) {
+	ui.Watch(effDockH.Get, func(next, prev float32) {
+		if prev > 0.5 && next > prev+0.5 && (blocked == nil || !blocked()) && listEl.AtEnd() {
+			listEl.ScrollToEnd()
+		}
+	})
 }
 
 // TranscriptBottomInset 计算对话流底部安全留白：主会话挂有活跃子任务 AgentsBar 时自动追加缓冲，避免回底按钮或底栏压住末行。
@@ -230,77 +377,6 @@ func TranscriptBottomInset(a *state.App, isChild bool, sessionID string, base, a
 		}
 	}
 	return base
-}
-
-// FormatTurnStatsBadge 按当前默认语言格式化轮次耗时与吞吐角标。
-func FormatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {
-	return FormatTurnStatsBadgeFor(locales.In(i18n.Locale()), stats)
-}
-
-// FormatTurnStatsBadgeFor 按指定语言格式化轮次耗时、吞吐与悬停明细。
-func FormatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (badge, tip string) {
-	if stats == nil || stats.TotalDuration <= 0 {
-		return "", ""
-	}
-	decode := stats.DecodeDuration
-	if decode <= 0 {
-		decode = stats.TotalDuration
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		badge = fmt.Sprintf("%s · %.1f tok/s", kit.FormatSpan(stats.TotalDuration), float64(stats.OutputTokens)/decode.Seconds())
-	} else {
-		badge = kit.FormatSpan(stats.TotalDuration)
-	}
-	var lines []string
-	if stats.ModelDuration > 0 && stats.RequestCount > 0 {
-		lines = append(lines, m.ChatTurnMetaSummary(kit.FormatSpan(stats.TotalDuration), kit.FormatSpan(stats.ModelDuration), stats.RequestCount))
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		lines = append(lines, m.ChatTurnMetaDecode(stats.OutputTokens, kit.FormatSpan(decode)))
-	}
-	return badge, strings.Join(lines, "\n")
-}
-
-// HoverColor 返回随悬停信号动态切换的响应式颜色函数。
-func HoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
-	return func() s.Color {
-		if hovered.Get() {
-			return hover
-		}
-		return idle
-	}
-}
-
-func palInk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
-}
-func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
-}
-func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
-}
-func palIcon(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Icon })
-}
-func palIconMuted(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.IconMuted })
-}
-func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
-}
-func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
-}
-func palOk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ok })
-}
-func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.LineSoft })
-}
-func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() bool {
-	pr := theme.ReducedOf(r)
-	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
 }
 
 // TranscriptItemsEqual 判断虚拟列表渲染项结构是否未变，避免无关信号触发 ui.List 重置离屏行高估算。

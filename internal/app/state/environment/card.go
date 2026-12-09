@@ -301,7 +301,6 @@ func buildCardBody(r ui.Reader[theme.Palette], st *State, host Host, sections []
 		layout.NativeScroll("env-card-body", st.EnsureBodyScroll(), layout.NativeScrollOptions{
 			FitContent:  true,
 			GuardNested: true,
-			ReducedFn:   readReduced,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {

@@ -163,10 +163,10 @@ func (p *Plugin) buildPendingDispatchCard(
 		st.bump()
 	})
 
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		_ = stRev.Get()
 		return st.EffortMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		p.buildEffortPickerPopover(readM, cardKey+"-effort-pop", st.effortAnchor, st.ThinkingEffort, ui.Untrack(readTr).DispatchEffortInherit(), func(eff string) {
 			st.ThinkingEffort = eff
 			st.EffortMenuOpen = false
@@ -285,16 +285,20 @@ func (p *Plugin) buildNewSessionDestRow(
 					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 					s.Background(s.Transparent),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.Radius(cur.RBtn),
-							s.When(reportOn, s.Background(cur.AccentDim)),
-							s.When(func() bool { return enabledFn() && !reportOn() },
-								s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Elevated)),
-							),
-							s.When(func() bool { return enabledFn() && reportOn() },
-								s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Accent.Alpha(0.15))),
-							),
-						)
+						on := reportOn()
+						en := enabledFn()
+						attrs := []s.Attr{s.Radius(cur.RBtn)}
+						if on {
+							attrs = append(attrs, s.Background(cur.AccentDim))
+						}
+						if en {
+							hoverBg := cur.Elevated
+							if on {
+								hoverBg = cur.Accent.Alpha(0.15)
+							}
+							attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverBg)))
+						}
+						return s.Of(attrs...)
 					}),
 					theme.HoverOf(r),
 				).Label(func() string { return readTr().DispatchReportBack() }).Tooltip(func() string {
@@ -308,11 +312,13 @@ func (p *Plugin) buildNewSessionDestRow(
 					ui.Icon(icons.CornerDownLeft).Style(
 						s.Width(16), s.Height(16),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(
-								s.TextColor(cur.InkFaint),
-								s.When(reportOn, s.TextColor(cur.Accent)),
-								s.When(func() bool { return enabledFn() && !reportOn() }, s.GroupHover(s.TextColor(cur.Ink))),
-							)
+							if reportOn() {
+								return s.TextColor(cur.Accent)
+							}
+							if enabledFn() {
+								return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.Ink)))
+							}
+							return s.TextColor(cur.InkFaint)
 						}),
 						theme.HoverOf(r),
 					)

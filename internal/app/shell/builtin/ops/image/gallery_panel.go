@@ -27,7 +27,6 @@ func (p *Plugin) buildGalleryDetailPanel(
 	leaving bool,
 ) {
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	panelAttrs := []s.Attr{
 		s.NoShrink(true),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -58,7 +57,7 @@ func (p *Plugin) buildGalleryDetailPanel(
 	}
 	panel.Children(func() {
 		layout.NativeScroll("gallery-detail-scroll", kit.EnsureScroll(&p.detailScroll), layout.NativeScrollOptions{
-			ReducedFn: reducedFn, TopInset: 4, BottomInset: 4,
+			TopInset: 4, BottomInset: 4,
 		}, func() {
 			ui.Column().Key("gallery-detail-panel-content").Style(
 				s.Width(s.Fill), s.Padding(16, 20, 32, 20), s.Gap(28),

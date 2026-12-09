@@ -360,6 +360,15 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	}
 	return false
 }
+func (a *view) mountExternalComposerSlot(pc paneComposer, render func(string)) {
+	ui.DynamicOn(func() [3]uint64 {
+		return [3]uint64{a.Signals.Watch(kit.DomainPlugins), a.Signals.Watch(kit.DomainComposer), kit.FnvMixBool(kit.FnvMixString(1, pc.sid()), a.RT != nil && a.RT.Plugins != nil)}
+	}, func([3]uint64) {
+		if a.RT != nil && a.RT.Plugins != nil {
+			render(pc.sid())
+		}
+	})
+}
 func (a *view) buildExternalComposerItemsFor(pc paneComposer, onWidth func(float32)) {
 	if a == nil || pc.cp.Mode == pane.ModeChild {
 		if onWidth != nil {
@@ -368,32 +377,22 @@ func (a *view) buildExternalComposerItemsFor(pc paneComposer, onWidth func(float
 		return
 	}
 	row := ui.Row().Key(pc.scoped("composer-ext-items")).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(composerBarGap))
-	row.Children(func() {
-		ui.Dynamic(func() {
-			a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
-			if a.RT != nil && a.RT.Plugins != nil {
-				a.RT.Plugins.BuildComposerItems(pc.sid())
-			}
-		})
-	})
+	row.Children(func() { a.mountExternalComposerSlot(pc, func(sid string) { a.RT.Plugins.BuildComposerItems(sid) }) })
 	if onWidth != nil {
 		rowSize := row.Size()
 		ui.Watch(func() float32 { return rowSize.Get().Width }, func(w, _ float32) { onWidth(w) })
 	}
 }
 func (a *view) buildExternalComposerHintFor(pc paneComposer) {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil {
 		return
 	}
 	ui.Show(ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
-		return a.RT.Plugins.HasComposerHint(pc.sid())
+		return a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasComposerHint(pc.sid())
 	}), func() {
 		ui.Column().Key(pc.scoped("composer-ext-hint")).Style(s.Width(s.Fill), s.Padding(0, 16, 6, 16)).Children(func() {
-			ui.Dynamic(func() {
-				a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
-				a.RT.Plugins.BuildComposerHint(pc.sid())
-			})
+			a.mountExternalComposerSlot(pc, func(sid string) { a.RT.Plugins.BuildComposerHint(sid) })
 		})
 	})
 }

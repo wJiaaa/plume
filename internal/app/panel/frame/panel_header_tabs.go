@@ -12,13 +12,13 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 const (
-	panelTabFadeWidth       float32 = 16
+	panelTabFadeWidth       float32 = 20
 	panelTabNativeWheelSpan         = 250 * time.Millisecond
 )
 
@@ -69,31 +69,14 @@ func (a *view) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) bool {
 	return true
 }
 
-// buildPanelTabEdgeFades 在不透明顶栏的横向滚动标签条左右两端绘制纯 GPU FillGradient 渐隐条（IgnoreInput(true)），
-// 零 Element.Mask（杜绝拖拽改宽与横向滚动触发 CPU ClipMask + Metal waitLast()）；
-// macOS 动态毛玻璃顶栏下跳过实色补丁保持零白块色差与干净硬件裁切。
-func (a *view) buildPanelTabEdgeFades(inCardHeader bool, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
-	pal := theme.Reader()
-	var vibrancy ui.Reader[bool]
-	if !inCardHeader {
-		if c := currentUIContext(); c != nil {
-			vibrancy = c.Vibrancy()
-		}
-	}
-	fadeColor := func() s.Color {
-		cur := pal.Peek()
-		if !inCardHeader {
-			return cur.WindowBg
-		}
-		return cur.Shell
-	}
-	fadeMemo := ui.NewMemo(func() [2]float32 {
-		if !inCardHeader && vibrancy != nil && vibrancy.Get() {
-			return [2]float32{}
-		}
+// attachPanelTabEdgeFades 为右侧面板顶栏横向滚动标签条挂载纯 GPU 真 Alpha 左右边缘渐隐（ColorEffect），
+// 零 Element.Mask（杜绝 CPU ClipMask 与 Metal waitLast() 停顿）、不阻断点击/悬停，
+// 在默认 macOS VibrancyHUD 毛玻璃与实底双模式下均平滑羽化最左/最右溢出标签，彻底消除硬切半截字。
+func (a *view) attachPanelTabEdgeFades(scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+	edgefade.Attach(scroll, func() edgefade.Spec {
 		viewW, maxX, curX := wrapSize.Get().Width, scrollSt.MaxX(), scrollSt.X()
 		if viewW <= 1 || maxX <= 1 {
-			return [2]float32{}
+			return edgefade.Spec{}
 		}
 		var leftPx, rightPx float32
 		if curX > 0.5 {
@@ -102,23 +85,8 @@ func (a *view) buildPanelTabEdgeFades(inCardHeader bool, scrollSt *ui.ScrollStat
 		if rem := maxX - curX; maxX > 2 && rem > 2 {
 			rightPx = min(panelTabFadeWidth, min(viewW/2, rem))
 		}
-		return [2]float32{leftPx, rightPx}
+		return edgefade.Spec{LeftFade: leftPx, RightFade: rightPx}
 	})
-	paintSide := func(suffix string, pos s.Attr, angle float32, idx int) {
-		ui.Show(func() bool { return fadeMemo.Get()[idx] > 0.5 }, func() {
-			el := ui.Box().Key("panel-tabs-edge"+suffix).Style(
-				s.Position(s.Absolute), pos, s.Top(0), s.Bottom(0), s.ZIndex(10),
-				s.Width(func() s.Length { return s.Px(fadeMemo.Get()[idx]) }),
-			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-				if bg := fadeColor(); bg.IsSet() && bg.A > 0 {
-					painter.FillGradient(r, layout.EdgeFadeGradient(bg, angle), 0)
-				}
-			})
-			theme.RepaintOn(el, pal)
-		})
-	}
-	paintSide("-left", s.Left(0), 90, 0)
-	paintSide("-right", s.Right(0), 270, 1)
 }
 
 // revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开左右缘渐隐羽化区避免切成半截残影。
@@ -321,7 +289,7 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab,
 		closeBtn.OnHover(func(in bool) { closeHoverSig.Set(in) })
 		theme.AttachTooltip(closeBtn, closeLabelFn, theme.TooltipBottom)
 		closeBtn.Children(func() {
-			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, s.Color{}, closeHoverSig, a.ReduceMotion())
+			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, s.Color{}, closeHoverSig)
 		})
 		closeBtn.OnClick(func() { a.closePanelTab(tabID) })
 		attachMiddleClose(closeBtn)

@@ -196,7 +196,7 @@ func (p *Plugin) revealCardImageInFileManager(rec domain.Record) {
 	mygo.Shell.ShowItemInFolder(full)
 }
 
-func buildCardHoverActionBar(m locales.Messages, rec domain.Record, reduced bool, onEdit, onDownload func()) {
+func buildCardHoverActionBar(m locales.Messages, rec domain.Record, onEdit, onDownload func()) {
 	c := ui.Current()
 	r := theme.Reader()
 	ui.Row().Key("imggen-hover-acts-"+rec.ID).Style(
@@ -216,7 +216,7 @@ func buildCardHoverActionBar(m locales.Messages, rec domain.Record, reduced bool
 			)
 		editBtn.Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				action.AnimatedIconGroup("imggen-h-edit-ic-"+rec.ID, icons.Pencil, 14, s.RGBA(255, 255, 255, 0.96), reduced)
+				action.AnimatedIconGroup("imggen-h-edit-ic-"+rec.ID, icons.Pencil, 14, s.RGBA(255, 255, 255, 0.96))
 				ui.Text(editLbl).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
 					s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.SingleLine(true),
@@ -237,7 +237,7 @@ func buildCardHoverActionBar(m locales.Messages, rec domain.Record, reduced bool
 				theme.HoverOf(r),
 			)
 		dlBtn.Children(func() {
-			action.AnimatedIconGroup("imggen-h-dl-ic-"+rec.ID, icons.Download, 15, s.RGBA(255, 255, 255, 0.96), reduced)
+			action.AnimatedIconGroup("imggen-h-dl-ic-"+rec.ID, icons.Download, 15, s.RGBA(255, 255, 255, 0.96))
 		})
 		dlBtn.OnClick(onDownload)
 	})

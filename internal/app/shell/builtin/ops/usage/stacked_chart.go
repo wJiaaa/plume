@@ -22,7 +22,6 @@ var (
 func (p *Plugin) buildStackedChartCard(m locales.Messages) {
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	sc := p.report.Stacked
 
 	ui.Column().Key("usage-stacked-card").Style(
@@ -43,7 +42,7 @@ func (p *Plugin) buildStackedChartCard(m locales.Messages) {
 			ui.DynamicOn(c.Locale, func(loc string) {
 				lm := locales.In(loc)
 				metricLabels := []string{lm.UsageMetricTokens(), lm.UsageMetricCost(), lm.UsageMetricRequests(), lm.UsageMetricSpeed()}
-				form.Segmented("usage-metric-seg", p.metricSig, metricLabels, true, ui.Untrack(reducedFn), func(idx int) {
+				form.Segmented("usage-metric-seg", p.metricSig, metricLabels, true, func(idx int) {
 					p.metricIdx = idx
 					if idx >= 0 && idx < len(metricOrder) {
 						p.filter.Metric = metricOrder[idx]
@@ -51,7 +50,7 @@ func (p *Plugin) buildStackedChartCard(m locales.Messages) {
 					}
 				})
 				groupLabels := []string{lm.UsageGroupModel(), lm.UsageGroupModelProvider(), lm.UsageGroupProvider()}
-				form.Segmented("usage-group-seg", p.groupSig, groupLabels, true, ui.Untrack(reducedFn), func(idx int) {
+				form.Segmented("usage-group-seg", p.groupSig, groupLabels, true, func(idx int) {
 					p.groupIdx = idx
 					if idx >= 0 && idx < len(groupOrder) {
 						p.filter.GroupBy = groupOrder[idx]

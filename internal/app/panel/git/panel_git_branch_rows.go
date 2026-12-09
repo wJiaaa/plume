@@ -195,7 +195,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
 					ui.Icon(icons.GitBranch).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 					ui.Text(branchReader).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.MaxWidth(260))
-					ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+					kit.DropdownChevron(fmt.Sprintf("git-cm-br-chev-%d", tabID), menuOpen, 12, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 				})
 			})
 			brBtn.OnClick(func() { st.CommitBranchMenuOpen = !st.CommitBranchMenuOpen; a.Signals.Notify(kit.DomainOverlays) })
@@ -205,7 +205,10 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 
 func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, branchReader func() string) {
 	c := ui.Current()
-	ui.Show(func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.CommitBranchMenuOpen }, func() {
+	overlay.PopoverHost(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.CommitBranchMenuOpen
+	}, overlay.PopoverHostOptions{}, func() {
 		m, branch := locales.In(c.Locale()), ui.Untrack(branchReader)
 		locals := st.Branches.Local
 		if len(locals) == 0 && branch != "" {
@@ -247,7 +250,10 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 		})
 	})
 
-	ui.Show(func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.CommitLangMenuOpen }, func() {
+	overlay.PopoverHost(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.CommitLangMenuOpen
+	}, overlay.PopoverHostOptions{}, func() {
 		m := locales.In(c.Locale())
 		overlay.Popover(overlay.PopoverSpec{
 			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), Anchor: st.CommitLangAnchor,

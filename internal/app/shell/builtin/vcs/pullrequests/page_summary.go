@@ -30,7 +30,7 @@ func (p *Plugin) buildSummaryView(
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	layout.NativeScroll("pr-detail-scroll-"+key, kit.EnsureScroll(&p.detailScroll), layout.NativeScrollOptions{
-		ReducedFn: reducedFn, TopInset: 4, BottomInset: 10,
+		TopInset: 4, BottomInset: 10,
 	}, func() {
 		ui.Column().Key("pr-summary-body-"+key).Style(
 			s.Width(s.Fill), s.Padding(theme.Space4, theme.Space20, theme.Space24, theme.Space20),

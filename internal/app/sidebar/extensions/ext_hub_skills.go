@@ -26,7 +26,7 @@ type skillDirGroup struct {
 	items           []skills.Skill
 }
 
-func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons, reduced bool) {
+func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	type skillsModeKey struct {
 		mode           uint8 // 0=sections, 1=drill, 2=empty, 3=nomatch
@@ -87,7 +87,7 @@ func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHo
 		ui.DynamicOn(modeMemo.Get, func(mk skillsModeKey) {
 			switch mk.mode {
 			case 1:
-				buildSkillCollectionDrillView(lc, st, sig, host, colsFn, lbl, ic, reduced)
+				buildSkillCollectionDrillView(lc, st, sig, host, colsFn, lbl, ic)
 				return
 			case 2:
 				buildSkillsEmptyBox(lc, "暂无已安装技能", lbl.SkillsEmpty, host.PersonalSkillsDir)
@@ -98,10 +98,10 @@ func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHo
 			}
 			ui.For(sectionsMemo, func(sec sectionEntry) string { return sec.id }, func(sec sectionEntry) {
 				if sec.kind == 1 {
-					buildSkillPluginBundlesSection(lc, st, sig, host, colsFn, lbl, reduced)
+					buildSkillPluginBundlesSection(lc, st, sig, host, colsFn, lbl)
 					return
 				}
-				buildSkillDirSection(lc, st, sig, host, colsFn, sec.id, sec.title, sec.root, lbl, ic, reduced)
+				buildSkillDirSection(lc, st, sig, host, colsFn, sec.id, sec.title, sec.root, lbl, ic)
 			})
 			ui.DynamicOn(func() string {
 				q := sig.SkillsQuery.Get()
@@ -136,7 +136,7 @@ func lookupSkillDirGroup(host HubHost, query, grpID string) skillDirGroup {
 	return skillDirGroup{id: grpID}
 }
 
-func buildSkillDirSection(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, grpID, title, root string, lbl Labels, ic Icons, reduced bool) {
+func buildSkillDirSection(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, grpID, title, root string, lbl Labels, ic Icons) {
 	anyOnFn := func() bool {
 		_ = sig.Rev.Get()
 		for _, sk := range lookupSkillDirGroup(host, sig.SkillsQuery.Get(), grpID).items {
@@ -178,11 +178,11 @@ func buildSkillDirSection(lc extmarket.LiveColors, st *stateext.HubState, sig *e
 			q := sig.SkillsQuery.Get()
 			_ = sig.Rev.Get()
 			return skillPathsOf(lookupSkillDirGroup(host, q, grpID).items)
-		}, func(path string) { buildSkillCard(lc, st, sig, host, path, lbl, ic, reduced) })
+		}, func(path string) { buildSkillCard(lc, st, sig, host, path, lbl, ic) })
 	})
 }
 
-func buildSkillPluginBundlesSection(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, reduced bool) {
+func buildSkillPluginBundlesSection(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels) {
 	readBundles := func(q string) []skillDirGroup {
 		_, _, bundles, _ := partitionVisibleSkills(stateext.VisibleSkills(host.skillResult(), q), host.PersonalSkillsDir)
 		return bundles
@@ -200,11 +200,11 @@ func buildSkillPluginBundlesSection(lc extmarket.LiveColors, st *stateext.HubSta
 				ids[i] = b.id
 			}
 			return ids
-		}, func(bid string) { buildSkillBundleCard(lc, st, sig, host, bid, lbl, reduced) })
+		}, func(bid string) { buildSkillBundleCard(lc, st, sig, host, bid, lbl) })
 	})
 }
 
-func buildSkillBundleCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, bundleGroupID string, lbl Labels, reduced bool) {
+func buildSkillBundleCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, bundleGroupID string, lbl Labels) {
 	lookup := func() (skillDirGroup, bool) {
 		_, _, bundles, _ := partitionVisibleSkills(stateext.VisibleSkills(host.skillResult(), sig.SkillsQuery.Peek()), host.PersonalSkillsDir)
 		for _, b := range bundles {
@@ -277,14 +277,14 @@ func buildSkillBundleCard(lc extmarket.LiveColors, st *stateext.HubState, sig *e
 						return fmt.Sprintf("%d 技能", len(grp.items))
 					}).Style(style.FontSize(theme.FontCaption), style.TextColor(theme.ColorOf(lc.R, func(cur theme.Palette) style.Color { return cur.Violet })), style.SingleLine(true))
 				})
-				form.Switch("ext-skill-col-sw-"+colID, grp.title+" "+lbl.CollectionEnableAll, swSig, reduced, func(next bool) { toggleCollection(st, sig, host, colID, next) })
+				form.Switch("ext-skill-col-sw-"+colID, grp.title+" "+lbl.CollectionEnableAll, swSig, func(next bool) { toggleCollection(st, sig, host, colID, next) })
 			})
 			ui.Text(desc).Style(style.FontSize(theme.FontControl), style.LineHeight(1.48), style.MaxLines(2), style.TextColor(dimColor(lc.R, dimmedFn, false)))
 		})
 	})
 }
 
-func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, skillPath string, lbl Labels, ic Icons, reduced bool) {
+func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, skillPath string, lbl Labels, ic Icons) {
 	res := host.skillResult()
 	sk, ok := findSkillByPath(res, skillPath)
 	if !ok {
@@ -318,7 +318,7 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 						action.IconButton(action.IconSpec{Key: "ext-skill-trash-" + sk.Path, Icon: ic.Trash, Label: lbl.SkillTrashConfirm + " " + sk.Name, Tooltip: lbl.SkillTrashConfirm, Tone: action.IconToneDangerHover, Size: theme.HeightSM, IconSize: 13, Radius: lc.R.Peek().RSM, OnClick: func() { st.ActionError = ""; st.OpenTrashConfirm(sk); sig.SyncFromState() }})
 					}
 				})
-				form.Switch("ext-skill-sw-"+sk.Path, "启用技能 "+sk.Name, swSig, reduced, func(next bool) {
+				form.Switch("ext-skill-sw-"+sk.Path, "启用技能 "+sk.Name, swSig, func(next bool) {
 					if host.OnToggleSkill != nil {
 						if !applyHubErr(st, host.OnToggleSkill(sk.Path, next)) {
 							if cur, ok := findSkillByPath(host.skillResult(), skillPath); ok {
@@ -350,7 +350,7 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 	})
 }
 
-func buildSkillCollectionDrillView(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons, reduced bool) {
+func buildSkillCollectionDrillView(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons) {
 	drillID := st.DrillCollectionID
 	readDrill := func(q string) (*skills.CollectionSummary, []skills.Skill) {
 		res := host.skillResult()
@@ -388,13 +388,13 @@ func buildSkillCollectionDrillView(lc extmarket.LiveColors, st *stateext.HubStat
 		ui.Spacer()
 		if initTarget != nil {
 			tid := initTarget.ID
-			form.Switch("ext-skill-drill-sw-"+tid, lbl.CollectionEnableAll, swSig, reduced, func(next bool) { toggleCollection(st, sig, host, tid, next) })
+			form.Switch("ext-skill-drill-sw-"+tid, lbl.CollectionEnableAll, swSig, func(next bool) { toggleCollection(st, sig, host, tid, next) })
 		}
 	})
 	ui.Show(func() bool { return len(readIDs()) == 0 }, func() {
 		buildSkillsEmptyBox(lc, lbl.SkillsNoMatch, "该合集下暂无符合当前搜索条件的可见技能。", "")
 	})
 	ui.Show(func() bool { return len(readIDs()) > 0 }, func() {
-		extmarket.BuildIDGrid("ext-skill-drill-grid", colsFn, readIDs, func(path string) { buildSkillCard(lc, st, sig, host, path, lbl, ic, reduced) })
+		extmarket.BuildIDGrid("ext-skill-drill-grid", colsFn, readIDs, func(path string) { buildSkillCard(lc, st, sig, host, path, lbl, ic) })
 	})
 }

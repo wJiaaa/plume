@@ -95,12 +95,13 @@ func (a *view) buildModelCatalogFill(
 				MaxHeight:   192,
 				Label:       m.CatalogResults(),
 				GuardNested: true,
-				ReducedFn:   a.ReduceMotion,
 				TopInset:    4,
 				BottomInset: 4,
 			}, func() {
-				ui.Dynamic(func() {
-					results := catalog.SearchCatalog(strings.TrimSpace(querySig.Get()), catalogSearchLimit)
+				ui.DynamicOn(func() string {
+					return strings.TrimSpace(querySig.Get())
+				}, func(q string) {
+					results := catalog.SearchCatalog(q, catalogSearchLimit)
 					ui.Column().Style(s.Width(s.Fill)).Children(func() {
 						for _, entry := range results {
 							buildCatalogResultRow(d, querySig, entry, "", onFilled, m)

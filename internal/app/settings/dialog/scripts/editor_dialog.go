@@ -43,8 +43,6 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 		title = lbl.EditScript
 	}
 	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
-	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
@@ -80,8 +78,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 			}
 			return false
 		},
-		ReducedFn: reducedFn,
-		OnClose:   func() { closeEditor(st) },
+		OnClose: func() { closeEditor(st) },
 		Body: func() {
 			shell := ui.Column().Key("scripts-editor-shell").Style(
 				s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
@@ -96,11 +93,10 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 				})
 
 				layout.NativeScroll("scripts-editor-scroll", nil, layout.NativeScrollOptions{
-					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					buildEditorFormFields(r, ed, es, lbl, ic, reducedFn)
+					buildEditorFormFields(r, ed, es, lbl, ic)
 				})
 
 				ui.Row().Key("scripts-editor-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
@@ -129,11 +125,10 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	})
 }
 
-func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEditorForm, es *editorSignals, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEditorForm, es *editorSignals, lbl Labels, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	reduced := ui.Untrack(reducedFn)
 	fieldBoxAttr := s.Of(
 		s.Width(s.Fill), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -251,7 +246,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			buildSwitchOptionRow(r, "scripts-sw-preview", lbl.AutoOpenPreview, "", es.autoOpen, func() bool { return !hasPreview() }, reduced, false, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-preview", lbl.AutoOpenPreview, "", es.autoOpen, func() bool { return !hasPreview() }, false, func(on bool) {
 				if strings.TrimSpace(es.preview.Peek()) != "" {
 					ed.AutoOpenPreview = on
 				} else {
@@ -259,14 +254,14 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 					es.autoOpen.Set(false)
 				}
 			})
-			buildSwitchOptionRow(r, "scripts-sw-worktree", lbl.RunOnWorktree, lbl.RunOnWorktreeDetail, es.runWT, nil, reduced, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-worktree", lbl.RunOnWorktree, lbl.RunOnWorktreeDetail, es.runWT, nil, true, func(on bool) {
 				ed.RunOnWorktreeCreate = on
 				if !on {
 					ed.WaitForSetup = false
 					es.waitSetup.Set(false)
 				}
 			})
-			buildSwitchOptionRow(r, "scripts-sw-wait", lbl.WaitForSetup, lbl.WaitForSetupDetail, es.waitSetup, func() bool { return !es.runWT.Get() }, reduced, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-wait", lbl.WaitForSetup, lbl.WaitForSetupDetail, es.waitSetup, func() bool { return !es.runWT.Get() }, true, func(on bool) {
 				if ed.RunOnWorktreeCreate {
 					ed.WaitForSetup = on
 				} else {
@@ -274,7 +269,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 					es.waitSetup.Set(false)
 				}
 			})
-			buildSwitchOptionRow(r, "scripts-sw-stop", lbl.StopOnArchive, lbl.StopOnArchiveDetail, es.stopArchive, nil, reduced, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-stop", lbl.StopOnArchive, lbl.StopOnArchiveDetail, es.stopArchive, nil, true, func(on bool) {
 				ed.StopOnArchive = on
 			})
 		})
@@ -340,7 +335,7 @@ func buildSwitchOptionRow(
 	key, title, detail string,
 	checked *ui.Signal[bool],
 	disabledFn func() bool,
-	reduced, topDivider bool,
+	topDivider bool,
 	onChange func(bool),
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -359,7 +354,7 @@ func buildSwitchOptionRow(
 				ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 			}
 		})
-		sw := form.Switch(key, title, checked, reduced, func(next bool) {
+		sw := form.Switch(key, title, checked, func(next bool) {
 			if disabledFn != nil && ui.Untrack(disabledFn) {
 				return
 			}

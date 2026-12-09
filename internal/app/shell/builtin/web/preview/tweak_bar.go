@@ -30,8 +30,6 @@ func (p *Plugin) buildTweakBar(
 	if snap.Tweak == nil || len(snap.Tweak.Groups) == 0 {
 		return
 	}
-	appReduced := p.app != nil && p.app.ReduceMotion()
-
 	rt := p.hostMgr.cardSnapshot(snap.ID)
 	vals := make(map[string]any, len(rt.tweakValues))
 	for k, v := range rt.tweakValues {
@@ -65,7 +63,7 @@ func (p *Plugin) buildTweakBar(
 					if curVal == nil {
 						curVal = ct.Value
 					}
-					p.buildTweakControlRow(r, snap.ID, keyPrefix+"-tc-"+ct.Key, ct, curVal, appReduced, updateValue)
+					p.buildTweakControlRow(r, snap.ID, keyPrefix+"-tc-"+ct.Key, ct, curVal, updateValue)
 				}
 			})
 		}
@@ -110,7 +108,6 @@ func (p *Plugin) buildTweakControlRow(
 	key string,
 	ctrl domain.TweakControl,
 	curVal any,
-	appReduced bool,
 	onChange func(string, any),
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -124,7 +121,7 @@ func (p *Plugin) buildTweakControlRow(
 		case domain.TweakToggle:
 			checked, _ := curVal.(bool)
 			sig := p.tweakBoolSig(snapID, ctrl.Key, checked)
-			form.Switch(key+"-sw", ctrl.Label, sig, appReduced, func(v bool) { onChange(ctrl.Key, v) })
+			form.Switch(key+"-sw", ctrl.Label, sig, func(v bool) { onChange(ctrl.Key, v) })
 		case domain.TweakSlider:
 			fv := toFloat64(curVal, ctrl.Min)
 			sig := p.tweakFloatSig(snapID, ctrl.Key, fv)

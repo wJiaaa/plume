@@ -94,7 +94,7 @@ func (a *view) buildMagpieConnectionCard(m locales.Messages) {
 				return detailW < 440
 			}, func(compactSeg bool) {
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
-					anim.PlumeSegmented("magpie-api-format", apiSig, providerAPIFormatLabels, compactSeg, a.ReduceMotion(), func(idx int) {
+					anim.PlumeSegmented("magpie-api-format", apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
 						a.updateMagpieGateway(func(gw *magpie.Gateway) { gw.API = string(providerAPIFormats[idx]) })
 					})
 				})

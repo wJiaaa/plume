@@ -104,7 +104,7 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 				})
 				listEl.Key("arch-groups-list").Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0))
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
-				anim.AttachNativeListPhysics("arch-groups-list", archWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{ReducedFn: a.ReduceMotion, TopInset: 4, BottomInset: 4})
+				anim.AttachNativeListPhysics("arch-groups-list", archWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{TopInset: 4, BottomInset: 4})
 			})
 		})
 	})

@@ -327,7 +327,6 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 	r := theme.Reader()
 	readTr := readSideMessages(currentUIContext(), m)
 	confirmSig := ui.NewSignal(p.prefs.confirmCloseEnabled())
-	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	faintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -345,7 +344,7 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 					s.FontSize(theme.FontLabel), s.TextColor(faintCol),
 				)
 			})
-			sw := form.Switch("sidechat-settings-confirm-sw", ui.Untrack(readTr).SettingsConfirmCloseLabel(), confirmSig, appReduced, func(on bool) {
+			sw := form.Switch("sidechat-settings-confirm-sw", ui.Untrack(readTr).SettingsConfirmCloseLabel(), confirmSig, func(on bool) {
 				v := on
 				p.prefs.ConfirmCloseTab = &v
 				p.savePrefs()

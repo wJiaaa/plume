@@ -106,8 +106,8 @@ func float32ValueReader[V layout.Float32Value](v V) (read func() float32, static
 }
 
 // PlumeSegmented 透传 form.Segmented 渲染分段选择器。
-func PlumeSegmented(key string, selected *ui.Signal[int], labels []string, compact, reduced bool, onChange ...func(int)) ui.Element {
-	return form.Segmented(key, selected, labels, compact, reduced, onChange...)
+func PlumeSegmented(key string, selected *ui.Signal[int], labels []string, compact bool, onChange ...func(int)) ui.Element {
+	return form.Segmented(key, selected, labels, compact, onChange...)
 }
 
 // PlumeCollapseTransition 透传 display.CollapseTransition。

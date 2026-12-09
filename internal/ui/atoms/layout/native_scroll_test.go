@@ -39,7 +39,7 @@ func TestNativeScrollRubberbandBounceAndMomentumClamp(t *testing.T) {
 	t0 := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)
 
 	// 1. 顶部手指下拉越界（Precise, !Momentum）：必须被消费并产生负向橡皮筋位移。
-	took := ph.handleScroll(t0, ui.ScrollEvent{DY: -40, Precise: true}, axis, 400, NativeScrollOptions{}, nil)
+	took := ph.handleScroll(t0, ui.ScrollEvent{DY: -40, Precise: true}, axis, 400, false, NativeScrollOptions{}, nil)
 	if !took {
 		t.Fatal("顶部触控板越界拉伸必须由物理层接管消费")
 	}
@@ -51,17 +51,17 @@ func TestNativeScrollRubberbandBounceAndMomentumClamp(t *testing.T) {
 	}
 
 	// 2. 拉伸中收到反向高速 Momentum：仅触发一次零初速度归零且反复推进绝不穿零过冲到对侧。
-	ph.handleScroll(t0.Add(16*time.Millisecond), ui.ScrollEvent{DY: 300, Precise: true, Momentum: true}, axis, 400, NativeScrollOptions{}, nil)
+	ph.handleScroll(t0.Add(16*time.Millisecond), ui.ScrollEvent{DY: 300, Precise: true, Momentum: true}, axis, 400, false, NativeScrollOptions{}, nil)
 	if !ph.bouncing || ph.overVel != 0 {
 		t.Fatalf("拉伸中反向惯性应以零初速度平滑收拢，bouncing=%v vel=%.2f", ph.bouncing, ph.overVel)
 	}
-	ph.handleScroll(t0.Add(32*time.Millisecond), ui.ScrollEvent{DY: 300, Precise: true, Momentum: true}, axis, 400, NativeScrollOptions{}, nil)
+	ph.handleScroll(t0.Add(32*time.Millisecond), ui.ScrollEvent{DY: 300, Precise: true, Momentum: true}, axis, 400, false, NativeScrollOptions{}, nil)
 	if ph.overVel != 0 {
 		t.Fatalf("后续反向惯性不得覆写回弹初速度导致穿零过冲，got vel=%.2f", ph.overVel)
 	}
 
 	// 3. 反向推回超过零点后应无缝归零并开始滚动真实内容。
-	ph.handleScroll(t0.Add(32*time.Millisecond), ui.ScrollEvent{DY: 200, Precise: true}, axis, 400, NativeScrollOptions{}, nil)
+	ph.handleScroll(t0.Add(32*time.Millisecond), ui.ScrollEvent{DY: 200, Precise: true}, axis, 400, false, NativeScrollOptions{}, nil)
 	if ph.overVisual != 0 || posY <= 0 {
 		t.Fatalf("反向拉回越过边界应归零橡皮筋并顺滑滚入内容：over=%.2f posY=%.2f", ph.overVisual, posY)
 	}
@@ -71,7 +71,7 @@ func TestNativeScrollRubberbandBounceAndMomentumClamp(t *testing.T) {
 	claim := &innerScrollClaim{}
 	tMid := t0.Add(48 * time.Millisecond)
 	evMid := ui.ScrollEvent{DY: 24, Precise: true}
-	if ph.handleScroll(tMid, evMid, axis, 400, NativeScrollOptions{}, claim) {
+	if ph.handleScroll(tMid, evMid, axis, 400, false, NativeScrollOptions{}, claim) {
 		t.Fatal("中段触控板滑动不得被拦截，必须直通原生滚动")
 	}
 	if !claim.matched(tMid.Add(500*time.Nanosecond), evMid) {
@@ -82,7 +82,7 @@ func TestNativeScrollRubberbandBounceAndMomentumClamp(t *testing.T) {
 	}
 	tWheel := t0.Add(64 * time.Millisecond)
 	evWheel := ui.ScrollEvent{DY: 60, Precise: false}
-	if ph.handleScroll(tWheel, evWheel, axis, 400, NativeScrollOptions{}, claim) {
+	if ph.handleScroll(tWheel, evWheel, axis, 400, false, NativeScrollOptions{}, claim) {
 		t.Fatal("中段外接鼠标滚轮应交还 MyGo 原生增量 wheelGlide")
 	}
 	if !claim.matched(tWheel.Add(1200*time.Nanosecond), evWheel) {
@@ -91,18 +91,18 @@ func TestNativeScrollRubberbandBounceAndMomentumClamp(t *testing.T) {
 
 	// 5. 横向主导手势在底部边界也必须直接放行，绝不劫持横滚宽表格。
 	posY = 600
-	if ph.handleScroll(t0.Add(80*time.Millisecond), ui.ScrollEvent{DX: 40, DY: 8, Precise: true}, axis, 400, NativeScrollOptions{}, nil) {
+	if ph.handleScroll(t0.Add(80*time.Millisecond), ui.ScrollEvent{DX: 40, DY: 8, Precise: true}, axis, 400, false, NativeScrollOptions{}, nil) {
 		t.Fatal("横向主导斜滑手势必须放行，不得被竖向橡皮筋截胡")
 	}
 
 	// 6. 惯性撞底（Momentum=true）：仅首次触发柔和回弹速度，后续同向惯性帧不重复累加。
 	ph.lastScrollVel = 1200
-	ph.handleScroll(t0.Add(96*time.Millisecond), ui.ScrollEvent{DY: 20, Precise: true, Momentum: true}, axis, 400, NativeScrollOptions{}, nil)
+	ph.handleScroll(t0.Add(96*time.Millisecond), ui.ScrollEvent{DY: 20, Precise: true, Momentum: true}, axis, 400, false, NativeScrollOptions{}, nil)
 	if !ph.bouncing || ph.overVel <= 0 {
 		t.Fatalf("高速惯性撞底应触发柔和弹簧缓冲：bouncing=%v vel=%.2f", ph.bouncing, ph.overVel)
 	}
 	v1 := ph.overVel
-	ph.handleScroll(t0.Add(112*time.Millisecond), ui.ScrollEvent{DY: 20, Precise: true, Momentum: true}, axis, 400, NativeScrollOptions{}, nil)
+	ph.handleScroll(t0.Add(112*time.Millisecond), ui.ScrollEvent{DY: 20, Precise: true, Momentum: true}, axis, 400, false, NativeScrollOptions{}, nil)
 	if ph.overVel != v1 {
 		t.Fatalf("后续惯性帧不得反复累加越界速度：v1=%.2f now=%.2f", v1, ph.overVel)
 	}
@@ -216,10 +216,12 @@ func TestNativeScrollAndOverlayScrollbarEndToEndFrames(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(pRed.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll("demo-reduced", stRed, NativeScrollOptions{Reduced: true}, func() {
-				for range 30 {
-					ui.Box().Style(s.Width(s.Fill), s.Height(40))
-				}
+			theme.With(pRed, func() {
+				NativeScroll("demo-reduced", stRed, NativeScrollOptions{}, func() {
+					for range 30 {
+						ui.Box().Style(s.Width(s.Fill), s.Height(40))
+					}
+				})
 			})
 		})
 	}, 420, 320)
@@ -266,21 +268,21 @@ func TestNativeScrollMaxHeightCompactAndGuardNestedWithReduced(t *testing.T) {
 	posY := float32(200)
 	axis := stubScrollAxis(&posY, 240)
 	t0 := time.Date(2026, 12, 5, 14, 10, 0, 0, time.UTC)
-	opts := NativeScrollOptions{GuardNested: true, Reduced: true}
+	opts := NativeScrollOptions{GuardNested: true}
 	claim := &innerScrollClaim{}
 
 	ev1 := ui.ScrollEvent{DY: 50, Precise: true}
-	if ph.handleScroll(t0, ev1, axis, 200, opts, claim) {
+	if ph.handleScroll(t0, ev1, axis, 200, true, opts, claim) {
 		t.Fatal("嵌套内层触控板可滚时应返回 false 走原生滚动并盖章认领")
 	}
 	if !claim.matched(t0, ev1) {
 		t.Fatal("嵌套内层可滚时必须认领事件防止外层抢跑")
 	}
 	posY = 240
-	if !ph.handleScroll(t0.Add(16*time.Millisecond), ui.ScrollEvent{DY: 30, Precise: true, Momentum: true}, axis, 200, opts, claim) {
+	if !ph.handleScroll(t0.Add(16*time.Millisecond), ui.ScrollEvent{DY: 30, Precise: true, Momentum: true}, axis, 200, true, opts, claim) {
 		t.Fatal("ReduceMotion 下嵌套内层同波惯性撞底仍应被锁住，不得穿透外层")
 	}
-	if ph.handleScroll(t0.Add(260*time.Millisecond), ui.ScrollEvent{DY: 30, Precise: true}, axis, 200, opts, claim) {
+	if ph.handleScroll(t0.Add(260*time.Millisecond), ui.ScrollEvent{DY: 30, Precise: true}, axis, 200, true, opts, claim) {
 		t.Fatal("停顿超过 220ms 后再次主动向下滚应放行给外层容器")
 	}
 }
@@ -385,7 +387,7 @@ func TestNativeScrollNoSecondaryBounceFromTailMomentum(t *testing.T) {
 	// 模拟高速向上甩动触发顶部首次惯性回弹，推进 650ms 使其完全归零静止。
 	now := drv.c.Now()
 	drv.ph.lastScrollVel = -1400
-	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -24, Precise: true, Momentum: true}, drv.axis, 320, NativeScrollOptions{}, nil)
+	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -24, Precise: true, Momentum: true}, drv.axis, 320, false, NativeScrollOptions{}, nil)
 	drv.afterScroll(now)
 	tester.Frame()
 	tester.Advance(650 * time.Millisecond)
@@ -396,7 +398,7 @@ func TestNativeScrollNoSecondaryBounceFromTailMomentum(t *testing.T) {
 	// 静置 160ms 后，同一波尚未结束的 macOS AppKit 尾部惯性帧到达：绝不可再次触发二次弹飞！
 	tester.Advance(160 * time.Millisecond)
 	now2 := drv.c.Now()
-	drv.ph.handleScroll(now2, ui.ScrollEvent{DY: -4, Precise: true, Momentum: true}, drv.axis, 320, NativeScrollOptions{}, nil)
+	drv.ph.handleScroll(now2, ui.ScrollEvent{DY: -4, Precise: true, Momentum: true}, drv.axis, 320, false, NativeScrollOptions{}, nil)
 	drv.afterScroll(now2)
 	tester.Frame()
 	tester.Advance(8 * time.Millisecond)
@@ -428,7 +430,7 @@ func TestNativeScrollFirstBounceFrameNo50msTeleport(t *testing.T) {
 	tester.Advance(2 * time.Second)
 	now := drv.c.Now()
 	drv.ph.lastScrollVel = -1400
-	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -22, Precise: true, Momentum: true}, drv.axis, 320, NativeScrollOptions{}, nil)
+	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -22, Precise: true, Momentum: true}, drv.axis, 320, false, NativeScrollOptions{}, nil)
 	drv.afterScroll(now)
 
 	// 触发首帧与下一 60Hz VSync 帧：第 1 帧绝不可吃掉 50ms 一步瞬移至峰值后卡死。
@@ -471,7 +473,7 @@ func TestNativeScrollCleanStopNoSubpixelJitterTail(t *testing.T) {
 
 	now := drv.c.Now()
 	drv.ph.lastScrollVel = -1400
-	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -20, Precise: true, Momentum: true}, drv.axis, 320, NativeScrollOptions{}, nil)
+	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -20, Precise: true, Momentum: true}, drv.axis, 320, false, NativeScrollOptions{}, nil)
 	drv.afterScroll(now)
 	tester.Frame()
 
@@ -490,13 +492,13 @@ func TestNativeScrollDiscreteWheelBoundaryZeroJitter(t *testing.T) {
 	t0 := time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)
 
 	for i := range 4 {
-		took := ph.handleScroll(t0.Add(time.Duration(i*30)*time.Millisecond), ui.ScrollEvent{DY: -40, Precise: false}, axis, 400, NativeScrollOptions{}, nil)
+		took := ph.handleScroll(t0.Add(time.Duration(i*30)*time.Millisecond), ui.ScrollEvent{DY: -40, Precise: false}, axis, 400, false, NativeScrollOptions{}, nil)
 		if took || ph.bouncing || ph.overVisual != 0 || ph.overVel != 0 {
 			t.Fatalf("外接鼠标滚轮在顶部边界不得触发抽搐弹跳：took=%v bouncing=%v over=%.2f vel=%.2f", took, ph.bouncing, ph.overVisual, ph.overVel)
 		}
 	}
 	posY = 600
-	took := ph.handleScroll(t0.Add(200*time.Millisecond), ui.ScrollEvent{DY: 40, Precise: false}, axis, 400, NativeScrollOptions{}, nil)
+	took := ph.handleScroll(t0.Add(200*time.Millisecond), ui.ScrollEvent{DY: 40, Precise: false}, axis, 400, false, NativeScrollOptions{}, nil)
 	if took || ph.bouncing || ph.overVisual != 0 || ph.overVel != 0 {
 		t.Fatalf("外接鼠标滚轮在底部边界不得触发抽搐弹跳：took=%v bouncing=%v over=%.2f vel=%.2f", took, ph.bouncing, ph.overVisual, ph.overVel)
 	}
@@ -511,7 +513,7 @@ func TestNativeScrollRubberbandSmoothAsymptoteAndExactCatch(t *testing.T) {
 	// 1. 连续大幅下拉必须保持平滑渐近单调递增（绝无硬墙撞死突然水平截断）。
 	prev := float32(0)
 	for i := range 12 {
-		ph.handleScroll(t0.Add(time.Duration(i*12)*time.Millisecond), ui.ScrollEvent{DY: -45, Precise: true}, axis, 780, NativeScrollOptions{}, nil)
+		ph.handleScroll(t0.Add(time.Duration(i*12)*time.Millisecond), ui.ScrollEvent{DY: -45, Precise: true}, axis, 780, false, NativeScrollOptions{}, nil)
 		cur := abs32(ph.overVisual)
 		if cur <= prev {
 			t.Fatalf("橡皮筋拉伸第 %d 步撞死硬墙不再渐近递增：prev=%.3f cur=%.3f", i, prev, cur)
@@ -524,7 +526,7 @@ func TestNativeScrollRubberbandSmoothAsymptoteAndExactCatch(t *testing.T) {
 	ph.overVisual = -48
 	ph.overVel = 120
 	beforeCatch := ph.overVisual
-	ph.handleScroll(t0.Add(260*time.Millisecond), ui.ScrollEvent{DY: -0.2, Precise: true}, axis, 780, NativeScrollOptions{}, nil)
+	ph.handleScroll(t0.Add(260*time.Millisecond), ui.ScrollEvent{DY: -0.2, Precise: true}, axis, 780, false, NativeScrollOptions{}, nil)
 	if diff := abs32(ph.overVisual - beforeCatch); diff > 1.0 {
 		t.Fatalf("回弹途中手指重新接管发生瞬移跳变：before=%.2f after=%.2f diff=%.2f", beforeCatch, ph.overVisual, diff)
 	}
@@ -588,7 +590,7 @@ func TestNativeScrollSameVSyncArriveBoundaryThenBounceNotKilled(t *testing.T) {
 	drv.ph.lastScrollVel = -1400
 	st.ScrollTo(0, 0)
 	zeroY := float32(0)
-	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -24, Precise: true, Momentum: true}, stubScrollAxis(&zeroY, st.MaxY()), 320, NativeScrollOptions{}, nil)
+	drv.ph.handleScroll(now, ui.ScrollEvent{DY: -24, Precise: true, Momentum: true}, stubScrollAxis(&zeroY, st.MaxY()), 320, false, NativeScrollOptions{}, nil)
 	drv.afterScroll(now)
 	tester.Frame()
 	if !drv.ph.bouncing || abs32(drv.ph.overVisual) < 2 {
@@ -602,8 +604,8 @@ func TestNativeScrollSameVSyncArriveBoundaryThenBounceNotKilled(t *testing.T) {
 	axis2 := stubScrollAxis(&pos2, 600)
 	t0 := time.Date(2026, 12, 5, 16, 0, 0, 0, time.UTC)
 	ph2.lastScrollVel = -1600
-	ph2.handleScroll(t0, ui.ScrollEvent{DY: -1.2, Precise: true, Momentum: false}, axis2, 400, NativeScrollOptions{}, nil)
-	ph2.handleScroll(t0.Add(10*time.Millisecond), ui.ScrollEvent{DY: -28, Precise: true, Momentum: true}, axis2, 400, NativeScrollOptions{}, nil)
+	ph2.handleScroll(t0, ui.ScrollEvent{DY: -1.2, Precise: true, Momentum: false}, axis2, 400, false, NativeScrollOptions{}, nil)
+	ph2.handleScroll(t0.Add(10*time.Millisecond), ui.ScrollEvent{DY: -28, Precise: true, Momentum: true}, axis2, 400, false, NativeScrollOptions{}, nil)
 	if !ph2.bouncing || ph2.overVel > -200 {
 		t.Fatalf("刚压过顶边紧接高速同向惯性应注入柔和初速度，不应零速刹停：bouncing=%v vel=%.2f", ph2.bouncing, ph2.overVel)
 	}
@@ -612,7 +614,7 @@ func TestNativeScrollSameVSyncArriveBoundaryThenBounceNotKilled(t *testing.T) {
 	// 必须清理弹簧并落穿返回 false 正常滚入内容，绝不可在顶边反向拉出底边橡皮筋。
 	ph3 := &nativeScrollPhysics{}
 	ph3.startBounce(-800)
-	tookRev := ph3.handleScroll(t0.Add(20*time.Millisecond), ui.ScrollEvent{DY: 20, Precise: true, Momentum: false}, axis2, 400, NativeScrollOptions{}, nil)
+	tookRev := ph3.handleScroll(t0.Add(20*time.Millisecond), ui.ScrollEvent{DY: 20, Precise: true, Momentum: false}, axis2, 400, false, NativeScrollOptions{}, nil)
 	if tookRev || ph3.bouncing || ph3.overVisual != 0 || ph3.overRaw != 0 {
 		t.Fatalf("刚起步零位移回弹时手指反向滑入必须直接放行滚内容：took=%v bouncing=%v over=%.2f raw=%.2f", tookRev, ph3.bouncing, ph3.overVisual, ph3.overRaw)
 	}

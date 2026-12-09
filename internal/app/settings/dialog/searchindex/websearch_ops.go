@@ -215,18 +215,24 @@ func BuildWebSearchOverlays(st *WebSearchState, host WebSearchHost) {
 	}
 	st.ensureSignals()
 	c := ui.Current()
-	locale := ""
-	if c != nil {
-		locale = c.Locale()
-	}
-	en := isEnglishLocale(locale)
-	lbl := host.Labels.ResolveForLocale(locale)
 	ic := host.Icons.Resolve()
-
-	ui.DynamicOn(st.confirmSig.Get, func(target websearch.KeyID) {
+	type confirmKey struct {
+		target websearch.KeyID
+		loc    string
+	}
+	ui.DynamicOn(func() confirmKey {
+		loc := ""
+		if c != nil {
+			loc = c.Locale()
+		}
+		return confirmKey{target: st.confirmSig.Get(), loc: loc}
+	}, func(k confirmKey) {
+		target := k.target
 		if target == "" {
 			return
 		}
+		en := isEnglishLocale(k.loc)
+		lbl := host.Labels.ResolveForLocale(k.loc)
 		name := providerDisplayNameLocale(string(target), en)
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "websearch-clear-backdrop",

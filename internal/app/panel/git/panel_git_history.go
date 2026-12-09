@@ -157,7 +157,7 @@ func (a *view) buildGitHistoryView(tab *state.PanelTab, st *state.GitPanelState)
 			}
 			rows, widths, now := st.CachedGraphRows, st.CachedGraphWidths, c.Now()
 			layout.NativeScroll(fmt.Sprintf("git-hist-scroll-%d", tab.Id), sc, layout.NativeScrollOptions{
-				ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 4, BottomInset: 4,
+				TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Key(fmt.Sprintf("git-hist-list-%d", tab.Id)).Style(s.Width(s.Fill), s.Padding(4, 6, 10, 6)).Children(func() {
 					for idx, row := range rows {

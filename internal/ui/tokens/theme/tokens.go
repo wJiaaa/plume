@@ -182,28 +182,9 @@ var (
 	pressMotionStateAttr = s.Pressed(s.Scale(PressScaleDown))
 )
 
-// PressMotionAttr 返回全站统一的按压缩放与弹性回弹样式属性（reduced 为 true 时返回零属性瞬切）。
-func PressMotionAttr(reduced bool) s.Attr {
-	if reduced {
-		return s.Attr{}
-	}
-	return pressMotionAttr
-}
-
-// PressMotionStateAttr 仅返回按下态缩放样式属性，供已绑定外层 Transition（如 Hover+Pose）的按钮组合。
-func PressMotionStateAttr(reduced bool) s.Attr {
-	if reduced {
-		return s.Attr{}
-	}
-	return pressMotionStateAttr
-}
-
-// ApplyPressMotion 对可交互按钮施加全站统一的按压缩放样式属性（尊重 reduced）。
-func ApplyPressMotion(el ui.Element, reduced bool) ui.Element {
-	if reduced {
-		return el
-	}
-	return el.Style(pressMotionAttr)
+// ApplyPressMotion 对可交互按钮施加实时响应 ReduceMotion 的统一按压缩放与弹性回弹样式属性。
+func ApplyPressMotion(el ui.Element) ui.Element {
+	return el.Style(LivePressMotion())
 }
 
 // AnimateToOrJump 构造受 reduced 控制的 1.0 响应式动画数值：

@@ -136,7 +136,6 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 	}
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 
 	syncSearchQuery := func() {
@@ -306,7 +305,6 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				listEl.TrackScroll(scrollSt).Scrollbars(false).Role(ui.RoleTree)
 				anim.AttachNativeListPhysics(keyPrefix+"-list", popTreeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				})
@@ -324,7 +322,6 @@ func (a *view) buildEmbeddedFileSearchResults(
 ) {
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	modeFn := func() searchViewMode {
 		_ = panelRev.Get()
 		if st.Searching {
@@ -385,7 +382,6 @@ func (a *view) buildEmbeddedFileSearchResults(
 				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
 				anim.AttachNativeListPhysics(keyPrefix+"-search-list", popSearchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				})

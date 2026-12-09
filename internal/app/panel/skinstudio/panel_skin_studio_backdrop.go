@@ -131,7 +131,7 @@ func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
 					ui.Text(func() string { return msgsFn().BackdropGrainLabel() }).Style(
 						s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.NoShrink(true),
 					).Tooltip(func() string { return msgsFn().BackdropGrainDetail() })
-					kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, a.ReduceMotion(), toggleGrain)
+					kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, toggleGrain)
 				})
 			})
 		})
@@ -162,7 +162,7 @@ func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
 				ui.Text(func() string { return msgsFn().BackdropGrainLabel() }).Style(
 					s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 				).Tooltip(func() string { return msgsFn().BackdropGrainDetail() })
-				kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, a.ReduceMotion(), toggleGrain)
+				kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, toggleGrain)
 			})
 		})
 	})
@@ -174,7 +174,7 @@ func (a *view) buildBackdropFitAndStrength(pal ui.Reader[theme.Palette], msgsFn 
 		ui.Text(func() string { return msgsFn().BackdropFitLabel() }).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true))
 		ui.Spacer()
 		m := msgsFn()
-		anim.PlumeSegmented("skin-bg-fit-seg", fitSig, []string{m.BackdropFitCover(), m.BackdropFitTile()}, false, a.ReduceMotion(), func(idx int) {
+		anim.PlumeSegmented("skin-bg-fit-seg", fitSig, []string{m.BackdropFitCover(), m.BackdropFitTile()}, false, func(idx int) {
 			cfg := a.ensureGlobalBackgroundPrefs()
 			if idx == 1 {
 				cfg.Fit = string(background.FitTile)
@@ -235,7 +235,7 @@ func (a *view) buildBackdropPlacementRow(pal ui.Reader[theme.Palette], msgsFn fu
 		ui.Spacer()
 		ui.Row().Key("skin-bg-place-new").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Text(func() string { return msgsFn().BackdropShowNewChat() }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
-			kit.SettingsSwitch("skin-bg-on-new", msgsFn().BackdropShowNewChat(), onNewSig, a.ReduceMotion(), func(on bool) {
+			kit.SettingsSwitch("skin-bg-on-new", msgsFn().BackdropShowNewChat(), onNewSig, func(on bool) {
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.OnNewChat = state.BoolPtr(on)
 				a.SavePreferences()
@@ -245,7 +245,7 @@ func (a *view) buildBackdropPlacementRow(pal ui.Reader[theme.Palette], msgsFn fu
 		})
 		ui.Row().Key("skin-bg-place-in").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Text(func() string { return msgsFn().BackdropShowInChat() }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
-			kit.SettingsSwitch("skin-bg-in-chat", msgsFn().BackdropShowInChat(), inChatSig, a.ReduceMotion(), func(on bool) {
+			kit.SettingsSwitch("skin-bg-in-chat", msgsFn().BackdropShowInChat(), inChatSig, func(on bool) {
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.InChat = state.BoolPtr(on)
 				a.SavePreferences()

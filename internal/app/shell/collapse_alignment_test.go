@@ -51,12 +51,12 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("停在 · 实现核心逻辑") {
-		t.Fatalf("待办卡默认应展开并显示动态标题与列表条目，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("停在第 2 步") {
+		t.Fatalf("待办卡默认应展开并显示状态摘要与列表条目，画面=%q", h.tester.Texts())
 	}
 
-	const todoHeadLabel = "停在 · 实现核心逻辑 1/2"
-	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载（标题仍保留当前停在步骤）。
+	const todoHeadLabel = "计划 · 2 步 1/2"
+	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载。
 	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("点击待办卡标题收起失败: %v", err)
 	}

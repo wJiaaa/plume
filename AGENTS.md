@@ -134,3 +134,25 @@ make install-hooks
 ```
 
 合并或推送前，必须保证 `make check` 全部绿灯、`make merge-parity` 经复核无误且 `git status` 无未追踪临时产物。
+
+---
+
+## 6. 项目文档目录（`docs/`）组织、新建与脱敏规范
+
+`docs/` 纳入 Git 仓库版本管理，是项目架构决策、能力说明、已核实缺陷与需求规格的统一归档区；所有本地私有草稿、临时笔记须放已忽略的 `/notes/`，严禁混入 `docs/`。
+
+1. **目录分区与职责定义（禁止在 `docs/` 根目录平铺散落 `.md`）**
+   - `docs/adr/`：架构决策记录（ADR），命名 `NNNN-<kebab-slug>.md`（4 位顺序号），记录关键分层边界、安全红线与不可逆演进决策。
+   - `docs/features/`：长期产品能力与界面功能规格（含刻意移除特性的防回退记录），命名 `<kebab-slug>.md`。
+   - `docs/plugins/`：插件体系与外部 SDK 契约文档（如 `v2.md`）。
+   - `docs/issues/`：经核实的缺陷与性能问题追踪目录，总索引固定为 `docs/issues/todolist.md`；独立详情按创建日期分目录归档，命名 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<kebab-slug>.md`（3 位全局递增序号 + 创建日期时间 + 英文语义短名）。
+   - `docs/requirements/`：新需求与交互/视觉设计规格目录，风格与 `docs/issues/` 对齐，总索引固定为 `docs/requirements/todolist.md`；独立详情命名 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<kebab-slug>.md`。
+2. **新建与维护 `.md` 文档流程**
+   - **选区与取号**：按文档类型落入上述 5 个子目录；新建 ADR、Issue 或 Requirement 前先核对对应目录或 `todolist.md` 当前最大序号并顺延 `+1`，严禁跳号或复用旧号。
+   - **先核实后建档**：Issue 须附源码行号或可复现量化现象，排除误报后再建档；Requirement 须写清需求目标、交互/动效规格、代码落地范围与可验证验收标准。
+   - **双端同步更新**：新增或完结 Issue / Requirement 时，须同步更新对应 `todolist.md` 的总览索引表、统计口径、关联提交号与勾选项，保持索引与详情文档一致。
+3. **Git 公开提交零敏感信息红线（提交前必查）**
+   - **严禁写入本机路径与宿主标识**：禁止出现 `/Users/<name>/...`、`C:\Users\...`、桌面/下载目录路径、本机进程 PID、本地录屏或截图缓存文件名（如 `iShot_*.mp4`、`media_*`、`paste-attachments/*`）；代码引用一律使用仓库相对路径，媒体取证统一泛化表述（如「桌面端 60fps 复现录屏」「真机复现截图」）。
+   - **严禁写入凭据与网络隐私**：禁止出现任何 API Key / Token（`sk-*`、`AIza*`、`ghp_*`、真实 Bearer 令牌、私钥、Cookie）、真实邮箱/账号密码、内网或私网 IP（`10.x`、`100.x`、`192.168.x`）、内网域名与服务器资产信息（文档示例代码统一使用 `example.com` / `${token}` 占位符）。
+   - **严禁写入个人会话与私有业务数据**：禁止出现真实用户本地数据库会话 UUID、个人聊天原文、私密文档/项目真实文件名或未脱敏的外部私有项目与客户名称；复现样本一律抽象为脱敏描述（如「120 条记录长文本多轮对话样本」「150KB 中英文混排长文档样本」）。
+   - 每次新增或修改 `docs/` 文档准备提交推送前，必须先执行敏感词与本机路径正则自检，确认 0 命中后再入库。

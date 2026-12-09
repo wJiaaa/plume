@@ -47,10 +47,6 @@ func (p *Plugin) BuildWorktreeComposerBar(sessionID string) {
 		detached, conflicted bool
 		ahead, behind        int
 	}
-	type wtPopoverKey struct {
-		kind         uint8 // 0=closed, 1=fail, 2=menu
-		rev, menuRev uint64
-	}
 
 	// 1. 顶栏芯片：仅在本会话芯片关键字段变化时更新，开关菜单绝不销毁芯片锚点。
 	ui.DynamicOn(func() wtChipKey {
@@ -87,39 +83,28 @@ func (p *Plugin) BuildWorktreeComposerBar(sessionID string) {
 		}
 	})
 
-	// 2. 浮层菜单与失败说明 Popover：关闭时键为常量零值，开启时按需响应菜单与快照变化。
-	ui.DynamicOn(func() wtPopoverKey {
-		mRev := p.watchComposerMenu()
-		cRev := p.watchComposer()
-		if !p.enabled.Load() {
-			return wtPopoverKey{}
-		}
-		if p.composer.failOpen && p.composer.failSessionID == sid && p.composer.failSlotKey == slotKey {
-			return wtPopoverKey{kind: 1, rev: cRev, menuRev: mRev}
-		}
-		if p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey {
-			return wtPopoverKey{kind: 2, rev: cRev, menuRev: mRev}
-		}
-		return wtPopoverKey{}
-	}, func(pk wtPopoverKey) {
-		if pk.kind == 0 {
-			return
+	// 2. 浮层菜单与失败说明 Popover：独立受控宿主，打开期间内部响应式刷新快照，关闭时完整内容退场消除空壳。
+	overlay.PopoverHost(func() bool {
+		_ = p.watchComposerMenu()
+		_ = p.watchComposer()
+		if !p.enabled.Load() || !p.composer.failOpen || p.composer.failSessionID != sid || p.composer.failSlotKey != slotKey {
+			return false
 		}
 		snap, ok := p.snapshotOf(sid)
-		if !ok {
-			return
+		return ok && strings.TrimSpace(snap.Record.Error) != ""
+	}, overlay.PopoverHostOptions{}, func() {
+		p.buildCreateFailedPopover(r, c, slotKey, sid)
+	})
+	overlay.PopoverHost(func() bool {
+		_ = p.watchComposerMenu()
+		_ = p.watchComposer()
+		if !p.enabled.Load() || !p.composer.menuOpen || p.composer.menuSessionID != sid || p.composer.menuSlotKey != slotKey {
+			return false
 		}
-		rec := snap.Record
-		if pk.kind == 1 && strings.TrimSpace(rec.Error) != "" {
-			p.buildCreateFailedPopover(r, c, slotKey, sid, rec.Error)
-			return
-		}
-		if pk.kind == 2 && rec.HasActiveWorktree() {
-			detached := rec.Detached || (!snap.ProbedAt.IsZero() && !snap.Probe.Exists)
-			conflicted := !detached && snap.Probe.Conflicted
-			running := p.isSessionRunning(sid)
-			p.buildWorktreeMenuPopover(r, c, slotKey, sid, snap, detached, conflicted, running)
-		}
+		snap, ok := p.snapshotOf(sid)
+		return ok && snap.Record.HasActiveWorktree()
+	}, overlay.PopoverHostOptions{}, func() {
+		p.buildWorktreeMenuPopover(r, c, slotKey, sid)
 	})
 }
 
@@ -245,7 +230,6 @@ func (p *Plugin) buildCreateFailedChip(r ui.Reader[theme.Palette], c *ui.Context
 		return p.composer.failOpen && p.composer.failSessionID == sid && p.composer.failSlotKey == slotKey
 	})
 	anchorPtr := p.failAnchorFor(slotKey)
-	appReduced := p.app != nil && p.app.ReduceMotion()
 	titleFn := wtLocFn(c, locales.Messages.WtFailedTitle)
 
 	btn := ui.ButtonBase().Key("wt-fail-chip-"+slotKey).Group().Style(
@@ -261,7 +245,7 @@ func (p *Plugin) buildCreateFailedChip(r ui.Reader[theme.Palette], c *ui.Context
 	).Label(titleFn).Expanded(openMemo).Ref(anchorPtr)
 	theme.AttachTooltip(btn, titleFn, theme.TooltipTop)
 	btn.Children(func() {
-		action.AnimatedIconGroup("wt-fail-ico-"+slotKey, icons.CircleAlert, 14, s.Color{}, appReduced)
+		action.AnimatedIconGroup("wt-fail-ico-"+slotKey, icons.CircleAlert, 14, s.Color{})
 	})
 	btn.OnClick(func() {
 		if p.composer.failOpen && p.composer.failSessionID == sid && p.composer.failSlotKey == slotKey {
@@ -274,7 +258,10 @@ func (p *Plugin) buildCreateFailedChip(r ui.Reader[theme.Palette], c *ui.Context
 	})
 }
 
-func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Context, slotKey, sid, errText string) {
+func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Context, slotKey, sid string) {
+	if !p.composer.failOpen || p.composer.failSessionID != sid || p.composer.failSlotKey != slotKey {
+		return
+	}
 	anchor := *p.failAnchorFor(slotKey)
 	uiSize := p.uiFontSize()
 	closeFail := func() {
@@ -286,14 +273,26 @@ func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Cont
 		Width: overlay.PopoverWidthWide, Surface: overlay.SurfacePanel, NoScroll: true,
 		Role: ui.RoleDialog, Label: wtLocNow(c).WtFailedTitle(), OnClose: closeFail,
 		Body: func(ui.Element) {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
-					ui.Text(wtLocFn(c, locales.Messages.WtFailedTitle)).Style(s.FontSize(uiSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true))
-				})
-				ui.Text(wtLocFn(c, locales.Messages.WtFailedDetail)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
-				ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
-					ui.Text(errText).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+			ui.DynamicOn(func() string {
+				_ = p.watchComposer()
+				snap, ok := p.snapshotOf(sid)
+				if !ok {
+					return ""
+				}
+				return snap.Record.Error
+			}, func(errText string) {
+				if strings.TrimSpace(errText) == "" {
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
+						ui.Text(wtLocFn(c, locales.Messages.WtFailedTitle)).Style(s.FontSize(uiSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true))
+					})
+					ui.Text(wtLocFn(c, locales.Messages.WtFailedDetail)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
+						ui.Text(errText).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+					})
 				})
 			})
 		},
@@ -307,7 +306,6 @@ func (p *Plugin) buildWorktreeChip(r ui.Reader[theme.Palette], c *ui.Context, sl
 		return p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey
 	})
 	anchorPtr := p.menuAnchorFor(slotKey)
-	appReduced := p.app != nil && p.app.ReduceMotion()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 
@@ -326,7 +324,7 @@ func (p *Plugin) buildWorktreeChip(r ui.Reader[theme.Palette], c *ui.Context, sl
 
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
-			action.AnimatedIconGroup("wt-chip-ico-"+slotKey, icons.GitFork, 14, s.Color{}, appReduced)
+			action.AnimatedIconGroup("wt-chip-ico-"+slotKey, icons.GitFork, 14, s.Color{})
 			nameAttrs := []s.Attr{s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(180), s.SingleLine(true), s.MinWidth(0)}
 			if detached {
 				nameAttrs = append(nameAttrs, s.TextColor(inkFaint))
@@ -346,7 +344,7 @@ func (p *Plugin) buildWorktreeChip(r ui.Reader[theme.Palette], c *ui.Context, sl
 					}
 				})
 			}
-			ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
+			action.DropdownChevron("wt-chip-chev-"+slotKey, openMemo, 12, inkFaint)
 		})
 	})
 	btn.OnClick(func() {

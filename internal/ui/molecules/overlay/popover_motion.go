@@ -1,13 +1,146 @@
-// popover_motion.go 提供锚点浮层的定位参数计算、列边界预测与入/退场规格拆分辅助函数。
+// popover_motion.go 提供锚点浮层与下拉菜单的统一纯 GPU 入退场动效配置、受控宿主（PopoverHost）
+// 与宽度/关闭策略枚举；配合 Popover 的「透明定位壳 + 内层唯一实体卡片」结构，原生绕开 MyGo leaveLayer 惨白空壳问题。
 package overlay
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/tokens/theme"
 )
 
-func popoverPlacement(placement PopoverPlacement, align PopoverAlign, gap float32) ui.Placement {
+// MotionPreset 定义下拉菜单与锚点浮层的标准动效预设档位。
+type MotionPreset uint8
+
+const (
+	// MotionStandard 标准下拉菜单动效：175ms 轻盈展开 + 110ms 完整内容轻收。
+	MotionStandard MotionPreset = iota
+	// MotionCrisp 高频补全菜单极速档（如 `/` 命令、`@`/`$` 提及补全）：130ms 入场 + 75ms 退场。
+	MotionCrisp
+	// MotionInstant 无过渡单帧瞬切（与 ReduceMotion 行为一致）。
+	MotionInstant
+)
+
+// ClosePolicy 定义下拉菜单条目被点选后的关闭行为策略。
+type ClosePolicy uint8
+
+const (
+	CloseOnSelect ClosePolicy = iota // 单选默认：点选后自动关闭
+	KeepOpen                         // 多选/滑杆/取色器：点选后保持打开
+	OutsideOnly                      // 仅点外或 Escape 关闭
+)
+
+// WidthMode 定义浮层卡片的宽度适配策略。
+type WidthMode uint8
+
+const (
+	WidthAuto        WidthMode = iota // 兼容默认：有 Width 用 Width，否则菜单默认 PopoverWidthCompact
+	WidthMatchAnchor                  // 宽度对齐锚点元素（受 MinWidth/MaxWidth 及窗口可用宽约束）
+	WidthFixed                        // 强制固定 Width
+	WidthClamp                        // 按内容自适应并钳位在 [MinWidth, MaxWidth]
+)
+
+// DropdownMotionConfig 描述下拉/浮层可自定义的纯 GPU 平移与淡入淡出动效参数（严禁施加 Scale 防止触发 CPU ClipMask）。
+type DropdownMotionConfig struct {
+	EnterDuration, EnterAlphaDuration, ExitDuration time.Duration
+	EnterOffset, ExitOffset                         float32
+	EnterEase, ExitEase                             ui.Easing
+	Instant                                         bool
+}
+
+// PopoverHostOptions 配置 PopoverHost / PopoverHostKeyed 的默认动效预设与退场控制。
+type PopoverHostOptions struct {
+	MotionPreset MotionPreset
+	CustomMotion *DropdownMotionConfig
+	NoExit       bool
+}
+
+const (
+	dropdownStandardEnterDur      = 175 * time.Millisecond
+	dropdownStandardEnterAlphaDur = 110 * time.Millisecond
+	dropdownStandardExitDur       = 110 * time.Millisecond
+	dropdownStandardEnterOffset   = float32(6)
+	dropdownStandardExitOffset    = float32(4)
+
+	dropdownCrispEnterDur      = 130 * time.Millisecond
+	dropdownCrispEnterAlphaDur = 80 * time.Millisecond
+	dropdownCrispExitDur       = 75 * time.Millisecond
+	dropdownCrispEnterOffset   = float32(4)
+	dropdownCrispExitOffset    = float32(3)
+)
+
+// EaseDropdownOut 是下拉菜单入场专用快起柔收曲线（cubic-bezier(0.16, 1, 0.3, 1)）。
+var EaseDropdownOut = ui.CubicBezier(0.16, 1, 0.3, 1)
+
+// StandardMotionConfig 返回标准下拉菜单的纯 GPU 动效配置（175ms 入场 / 110ms 退场）。
+func StandardMotionConfig() DropdownMotionConfig {
+	return DropdownMotionConfig{
+		EnterDuration: dropdownStandardEnterDur, EnterAlphaDuration: dropdownStandardEnterAlphaDur, ExitDuration: dropdownStandardExitDur,
+		EnterOffset: dropdownStandardEnterOffset, ExitOffset: dropdownStandardExitOffset,
+		EnterEase: EaseDropdownOut, ExitEase: theme.EasePlumeIn,
+	}
+}
+
+// CrispMotionConfig 返回高频补全浮层的极速纯 GPU 动效配置（130ms 入场 / 75ms 退场）。
+func CrispMotionConfig() DropdownMotionConfig {
+	return DropdownMotionConfig{
+		EnterDuration: dropdownCrispEnterDur, EnterAlphaDuration: dropdownCrispEnterAlphaDur, ExitDuration: dropdownCrispExitDur,
+		EnterOffset: dropdownCrispEnterOffset, ExitOffset: dropdownCrispExitOffset,
+		EnterEase: EaseDropdownOut, ExitEase: theme.EasePlumeIn,
+	}
+}
+
+// InstantMotionConfig 返回零延迟瞬切动效配置。
+func InstantMotionConfig() DropdownMotionConfig { return DropdownMotionConfig{Instant: true} }
+
+// ResolveMotionConfig 按预设、场景自定义、NoExit 与 ReduceMotion 归并最终浮层动效参数。
+func ResolveMotionConfig(preset MotionPreset, custom *DropdownMotionConfig, noExit, reduced bool) DropdownMotionConfig {
+	if reduced || preset == MotionInstant {
+		return InstantMotionConfig()
+	}
+	cfg := StandardMotionConfig()
+	if preset == MotionCrisp {
+		cfg = CrispMotionConfig()
+	}
+	if custom != nil {
+		if custom.Instant {
+			return InstantMotionConfig()
+		}
+		applyDuration := func(dst *time.Duration, src time.Duration) {
+			if src > 0 {
+				*dst = src
+			}
+		}
+		applyDuration(&cfg.EnterDuration, custom.EnterDuration)
+		applyDuration(&cfg.EnterAlphaDuration, custom.EnterAlphaDuration)
+		applyDuration(&cfg.ExitDuration, custom.ExitDuration)
+		if custom.EnterOffset > 0 {
+			cfg.EnterOffset = custom.EnterOffset
+		}
+		if custom.ExitOffset > 0 {
+			cfg.ExitOffset = custom.ExitOffset
+		}
+		if custom.EnterEase != nil {
+			cfg.EnterEase = custom.EnterEase
+		}
+		if custom.ExitEase != nil {
+			cfg.ExitEase = custom.ExitEase
+		}
+	}
+	if cfg.EnterAlphaDuration <= 0 || cfg.EnterAlphaDuration > cfg.EnterDuration {
+		cfg.EnterAlphaDuration = cfg.EnterDuration
+	}
+	if noExit {
+		cfg.ExitDuration = 0
+	}
+	return cfg
+}
+
+// PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的 MyGo 1.0 浮层过渡规格（供配置校验与测试引用）。
+func PopoverMotion(placement PopoverPlacement) motion.Spec {
 	side := ui.SideTop
 	switch placement {
 	case PlacementBottom:
@@ -15,77 +148,131 @@ func popoverPlacement(placement PopoverPlacement, align PopoverAlign, gap float3
 	case PlacementRight:
 		side = ui.SideRight
 	}
-	al := style.Start
-	switch align {
-	case AlignCenter:
-		al = style.Center
-	case AlignEnd:
-		al = style.End
-	}
-	return ui.Placement{Side: side, Align: al, Offset: gap, EdgeMargin: PopoverEdgeMargin}
-}
-
-// PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的 MyGo 1.0 浮层过渡规格。
-// 显式关闭 Scale（保留位移与淡入淡出），避免宽屏大坐标下与 Opacity 离屏组叠加触发 CPU ClipMask 与 Metal 纹理堆积。
-func PopoverMotion(placement PopoverPlacement) motion.Spec {
-	sp := motion.PopoverSpec()
+	sp := popoverCardMotionSpec(StandardMotionConfig(), side)
 	sp.Transition.Flip = true
-	offsetAttr := style.Of(style.Y(-6), style.Opacity(0))
-	switch placement {
-	case PlacementTop:
-		offsetAttr = style.Of(style.Y(6), style.Opacity(0))
-	case PlacementRight:
-		offsetAttr = style.Of(style.X(-6), style.Opacity(0))
-	}
-	sp.Enter, sp.Exit, sp.HasEnter, sp.HasExit = offsetAttr, offsetAttr, true, true
 	return sp
 }
 
-// splitPopoverMotion 将浮层动效拆为外层 AttachTo 根节点专用的 Enter 规格与内层卡片容器专用的 Exit 规格：
-// MyGo 1.0 的 enters()/flipEnter() 只作用于 AttachTo 根节点 l.root，而 leaveLayer() 会先删除 l.root 下无 Exit 的子节点；
-// 拆分后打开仍保留自动翻边 Enter，关闭时由内层 card 整体退场，完整保留 Header/Body/Footer 内容不再闪出空壳。
-func splitPopoverMotion(sp motion.Spec, noExit bool) (enterSpec, exitSpec motion.Spec) {
-	enterSpec = sp
-	enterSpec.HasExit = false
-	enterSpec.Exit = style.Attr{}
-	enterSpec.Transition.ExitDuration = 0
-
-	exitSpec = sp
-	exitSpec.HasEnter = false
-	exitSpec.Enter = style.Attr{}
-	exitSpec.Transition.Flip = false
-	if noExit {
-		exitSpec.HasExit = false
-		exitSpec.Exit = style.Attr{}
-		exitSpec.Transition.ExitDuration = 0
+func popoverSideOffsetAttr(side ui.Side, dist float32) style.Attr {
+	if dist <= 0 {
+		return style.Opacity(0)
 	}
-	return enterSpec, exitSpec
-}
-
-func predictAttachAlongAxis(t0, tsize, at, self, size, limit, edge float32) float32 {
-	pos := func(a, s float32) float32 { return t0 + a*tsize - s*size }
-	over := func(v float32) float32 {
-		return max(float32(0), edge-v) + max(float32(0), v+size-(limit-edge))
-	}
-	p := pos(at, self)
-	if over(p) > 0 {
-		if q := pos(1-at, 1-self); over(q) < over(p) {
-			p = q
-		}
-	}
-	if over(p) > 0 {
-		p = max(edge, min(p, limit-edge-size))
-	}
-	return p
-}
-
-func alignFraction(align PopoverAlign) float32 {
-	switch align {
-	case AlignCenter:
-		return 0.5
-	case AlignEnd:
-		return 1
+	switch side {
+	case ui.SideTop:
+		return style.Of(style.Y(dist), style.Opacity(0))
+	case ui.SideRight:
+		return style.Of(style.X(-dist), style.Opacity(0))
+	case ui.SideLeft:
+		return style.Of(style.X(dist), style.Opacity(0))
 	default:
-		return 0
+		return style.Of(style.Y(-dist), style.Opacity(0))
 	}
+}
+
+func popoverCardMotionSpec(cfg DropdownMotionConfig, side ui.Side) motion.Spec {
+	if cfg.Instant {
+		return motion.Spec{}
+	}
+	sp := motion.Spec{
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: cfg.EnterDuration, Ease: cfg.EnterEase},
+			ExitDuration: cfg.ExitDuration,
+			ExitEase:     cfg.ExitEase,
+			Opacity:      true,
+			Pose:         true,
+		},
+	}
+	if cfg.EnterDuration > 0 {
+		sp.Enter = popoverSideOffsetAttr(side, cfg.EnterOffset)
+		sp.HasEnter = true
+	} else {
+		sp.Transition.Animation.Duration = -1
+	}
+	if cfg.ExitDuration > 0 {
+		sp.Exit = popoverSideOffsetAttr(side, cfg.ExitOffset)
+		sp.HasExit = true
+	} else {
+		sp.Transition.ExitDuration = -1
+	}
+	return sp
+}
+
+type popoverHostCtx struct {
+	preset MotionPreset
+	custom *DropdownMotionConfig
+	noExit bool
+}
+
+func (h *popoverHostCtx) resolve(spec PopoverSpec, reduced bool) DropdownMotionConfig {
+	preset := spec.MotionPreset
+	custom := spec.CustomMotion
+	noExit := spec.NoExit
+	if h != nil {
+		if preset == MotionStandard && h.preset != MotionStandard {
+			preset = h.preset
+		}
+		if custom == nil {
+			custom = h.custom
+		}
+		noExit = noExit || h.noExit
+	}
+	return ResolveMotionConfig(preset, custom, noExit, reduced)
+}
+
+var activePopoverHost *popoverHostCtx
+
+func currentPopoverHost() *popoverHostCtx { return activePopoverHost }
+
+func withPopoverHost(h *popoverHostCtx, fn func()) {
+	prev := activePopoverHost
+	activePopoverHost = h
+	defer func() { activePopoverHost = prev }()
+	fn()
+}
+
+// PopoverHost 托管布尔受控浮层的入退场预设与生命周期。
+func PopoverHost(open func() bool, opts PopoverHostOptions, build func()) {
+	if open == nil || build == nil {
+		return
+	}
+	host := &popoverHostCtx{
+		preset: opts.MotionPreset,
+		custom: opts.CustomMotion,
+		noExit: opts.NoExit,
+	}
+	scopedPal, hasScoped := theme.Scoped()
+	ui.Show(open, func() {
+		withPopoverHost(host, func() {
+			if hasScoped {
+				theme.With(scopedPal, build)
+				return
+			}
+			build()
+		})
+	})
+}
+
+// PopoverHostKeyed 托管按键区分身份的受控浮层生命周期（空串关闭，非空串切换/展开）。
+func PopoverHostKeyed(keyFn func() string, opts PopoverHostOptions, build func(activeKey string)) {
+	if keyFn == nil || build == nil {
+		return
+	}
+	host := &popoverHostCtx{
+		preset: opts.MotionPreset,
+		custom: opts.CustomMotion,
+		noExit: opts.NoExit,
+	}
+	scopedPal, hasScoped := theme.Scoped()
+	ui.DynamicOn(keyFn, func(curKey string) {
+		if curKey == "" {
+			return
+		}
+		withPopoverHost(host, func() {
+			if hasScoped {
+				theme.With(scopedPal, func() { build(curKey) })
+				return
+			}
+			build(curKey)
+		})
+	})
 }

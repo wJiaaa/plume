@@ -13,6 +13,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -86,7 +87,6 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		a.applyPendingDraftAndQuotes(initLoc, pc, cw, isPopout, edited, chips)
 		return struct{}{}
 	})
-
 	inputSig, chipsRevSig := ui.NewSignal(pc.draft.Input), ui.NewSignal(pc.draft.AttachmentChips.Version^(pc.draft.QuoteChips.Version<<10))
 	bumpChipsRev := func() {
 		next := pc.draft.AttachmentChips.Version ^ (pc.draft.QuoteChips.Version << 10)
@@ -103,13 +103,9 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	outer = ui.Row().Key(pc.scoped("composer-dock")).PassThrough(true)
 	outerSize = outer.Size()
 	pc.cp.EnsureComposerDockH()
-	ui.Watch(outerSize.Get, func(sz, _ ui.Size) {
-		if !centered {
-			pc.cp.SetComposerDockH(sz.Height)
-		} else if sz.Height > 0 && pc.cp.EnsureComposerDockH().Peek() <= 0 {
-			pc.cp.SetComposerDockH(sz.Height + 19)
-		}
-	})
+	if !centered {
+		ui.Watch(outerSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerDockH(sz.Height) })
+	}
 	outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
 		a.watchDomains(kit.DomainLayout)
 		switch {
@@ -139,20 +135,23 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	outer.Children(func() {
 		ui.Column().Key(pc.scoped("composer-stack")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW), s.Gap(8)).Children(func() {
 			if !centered {
-				colWFn, suppressTodo := pc.cp.MainColWidthReader(resolveOuterW), func() bool { return chattools.HasVisibleApprovalBannerFor(a.App, pc.cp) }
+				colWFn, suppressTodo := pc.cp.MainColWidthReader(resolveOuterW), func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.App, pc.cp) }
 				type viewSlotKey struct {
-					sv  *state.SessionView
-					sid string
+					sv       *state.SessionView
+					sid, loc string
 				}
 				ui.DynamicOn(ui.NewMemo(func() viewSlotKey {
 					a.watchDomains(kit.DomainChat, kit.DomainLayout)
-					return viewSlotKey{currentView(), pc.sid()}
+					if sv := currentView(); sv != nil {
+						return viewSlotKey{sv, pc.sid(), c.Locale()}
+					}
+					return viewSlotKey{}
 				}).Get, func(k viewSlotKey) {
 					if k.sv != nil {
 						if !isChild {
-							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, locales.In(ui.Untrack(c.Locale)), pc.cp.ID, k.sid)
+							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, locales.In(k.loc), pc.cp.ID, k.sid)
 						}
-						cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo)
+						anim.InlineRelayFade(pc.scoped("todo-inline-relay"), suppressTodo, func() bool { return cards.HasOpenSessionTodos(a.App, k.sv) }, a.reducedReader(pal), func() { cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo) })
 					}
 				})
 			}
@@ -262,7 +261,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette
 	if pendingFocus {
 		c.Post(func() { pc.draft.PendingFocus = false })
 	}
-	sid := pc.sid()
+	sid, winSize := pc.sid(), c.Size()
 	hasHumanCard := sid != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
 		Key: pc.scoped("composer-input"), LabelFunc: func() string { return locales.In(c.Locale()).ChatComposerLabel() },
@@ -279,7 +278,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette
 		},
 		GhostHintFunc: func() string { return locales.In(c.Locale()).FollowupTabHint() }, FontSize: fontSize, LineHeight: lineH,
 		CodeFont: a.ResolvedCodeFont(), CodeFontSize: a.Prefs.CodeFontSizeValue(), MinLines: 1, MaxLines: 8,
-		MaxHeightFunc: func() float32 { return c.Size().Get().Height / 3 },
+		MaxHeightFunc: func() float32 { return winSize.Get().Height / 3 },
 		PadTop:        14, PadRight: 18, PadBottom: 8, PadLeft: 18, AutoFocus: (centered && !hasHumanCard) || pendingFocus, Ref: pc.inputEl,
 		TokensVersion: func() int {
 			a.watchDomains(kit.DomainComposer)

@@ -276,7 +276,7 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
-	ui.Show(st.projectMenuSig, func() {
+	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
 		wsRoot, _ := activeWorkspace(st, host)
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       "index-ws-popover",
@@ -295,12 +295,13 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 				for _, raw := range host.Projects {
 					pr := raw
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:      "index-ws-opt-" + pr.ID,
-						Title:    pr.Name,
-						Label:    lbl.WorkspaceLabel + " · " + pr.Name,
-						Icon:     ic.Folder,
-						IconSize: 14,
-						Selected: pr.RootPath == wsRoot,
+						Key:              "index-ws-opt-" + pr.ID,
+						Title:            pr.Name,
+						Label:            lbl.WorkspaceLabel + " · " + pr.Name,
+						Icon:             ic.Folder,
+						IconSize:         14,
+						Selected:         pr.RootPath == wsRoot,
+						ReserveCheckSlot: true,
 						OnClick: func() {
 							st.SelectWorkspace(pr.RootPath)
 						},

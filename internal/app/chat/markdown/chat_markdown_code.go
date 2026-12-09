@@ -181,12 +181,12 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 							s.Hover(s.Background(ink.Alpha(0.07)), s.TextColor(ink)),
 							s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink)),
 							theme.HoverAttr(cur.Animating),
-							theme.PressMotionAttr(reduced || cur.Reduced),
 						)
 					}),
+					theme.LivePressMotion(),
 				).Label(runTip).Tooltip(runTip)
 				runBtn.Children(func() {
-					kit.AnimatedIconGroup("code-run-ico-"+copyKey, icons.Play, 12, s.Color{}, reduced)
+					kit.AnimatedIconGroup("code-run-ico-"+copyKey, icons.Play, 12, s.Color{})
 				})
 				runBtn.OnClick(func() {
 					if a.host.RunCommandInTerminal != nil {

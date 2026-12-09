@@ -5366,6 +5366,123 @@
       }
     }
   },
+  "todoPlanTitle": "计划",
+  "todoStepCount": "{count} 步",
+  "@todoStepCount": {
+    "description": "Total number of steps in the agent plan header.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "todoProgressOf": "{done}/{total}",
+  "@todoProgressOf": {
+    "description": "Progress count shown on the right of the agent plan header.",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "todoAddedByAgent": "由 Agent 新增",
+  "todoSkipped": "已跳过",
+  "todoRetry": "重试",
+  "todoSkip": "跳过",
+  "todoRunningStep": "正在执行第 {step} 步",
+  "@todoRunningStep": {
+    "description": "Footer status text when a plan step is running.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoPausedStep": "已暂停于第 {step} 步",
+  "@todoPausedStep": {
+    "description": "Footer status text when a plan step is paused.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoFailedStep": "第 {step} 步失败",
+  "@todoFailedStep": {
+    "description": "Footer status text when a plan step failed.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoStalledStep": "停在第 {step} 步",
+  "@todoStalledStep": {
+    "description": "Footer status text when an active step is idle or interrupted.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoCompletedPlain": "已完成",
+  "todoCompletedWithDuration": "已完成 · 总耗时 {duration}",
+  "@todoCompletedWithDuration": {
+    "description": "Footer status text when all plan steps finished with known duration.",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepRead": "读取 {target}",
+  "@todoSubstepRead": {
+    "description": "Substep trace line for reading a file.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepCreate": "创建 {target}",
+  "@todoSubstepCreate": {
+    "description": "Substep trace line for creating a file.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepEdit": "编辑 {target}",
+  "@todoSubstepEdit": {
+    "description": "Substep trace line for editing a file.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepSearch": "搜索 {target}",
+  "@todoSubstepSearch": {
+    "description": "Substep trace line for searching code or web.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepRun": "运行 {target}",
+  "@todoSubstepRun": {
+    "description": "Substep trace line for running a command or tests.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
   "settingsTodoPositionTitle": "待办清单位置",
   "settingsTodoPositionDetail": "右上角模式宽屏浮于右上角、窄屏自动回落到输入框上方；会话末尾模式直接嵌在消息流最下方。",
   "settingsTodoPositionCorner": "右上角",
@@ -6730,5 +6847,113 @@
   "sidebarNavHomeDesc": "返回对话主舞台",
   "sidebarNavHomeTooltip": "主页 · 返回对话",
   "sidebarNavMarketplace": "插件市场",
-  "sidebarNavMarketplaceDesc": "技能、连接器与插件市场"
+  "sidebarNavMarketplaceDesc": "技能、连接器与插件市场",
+  "agentStatusHeaderTitle": "子智能体状态",
+  "agentStatusExpandTip": "展开子智能体详情",
+  "agentStatusCollapseTip": "收起子智能体详情",
+  "agentStatusInspectTip": "在右侧边栏查看详情",
+  "agentStatusWorkingMany": "{count} 个子智能体运行中",
+  "@agentStatusWorkingMany": {
+    "description": "Dynamic island pill headline when multiple sub-agents are running.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusDoneMany": "已完成 {count} 个子智能体",
+  "@agentStatusDoneMany": {
+    "description": "Dynamic island pill headline when multiple sub-agents finished.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusDoneOne": "已完成 1 个子智能体",
+  "agentStatusFailedMany": "{count} 个子智能体出错",
+  "@agentStatusFailedMany": {
+    "description": "Dynamic island pill headline when multiple sub-agents failed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusFailedOne": "1 个子智能体出错",
+  "agentStatusNeedsApproval": "{count} 项等待你的审批",
+  "@agentStatusNeedsApproval": {
+    "description": "Dynamic island summary when one or more sub-agents await user approval.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusPausedMany": "{count} 个子智能体排队中",
+  "@agentStatusPausedMany": {
+    "description": "Dynamic island pill headline when sub-agents are queued or paused.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusStoppedMany": "{count} 个子智能体已停止",
+  "@agentStatusStoppedMany": {
+    "description": "Dynamic island pill headline when sub-agents were stopped.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryTotal": "{count} 个子智能体",
+  "@agentStatusSummaryTotal": {
+    "description": "Expanded dynamic island header total agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryRunning": "{count} 运行中",
+  "@agentStatusSummaryRunning": {
+    "description": "Expanded dynamic island header running agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryQueued": "{count} 排队中",
+  "@agentStatusSummaryQueued": {
+    "description": "Expanded dynamic island header queued agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryDone": "{count} 已完成",
+  "@agentStatusSummaryDone": {
+    "description": "Expanded dynamic island header completed agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryFailed": "{count} 出错",
+  "@agentStatusSummaryFailed": {
+    "description": "Expanded dynamic island header failed agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusActionApprove": "处理审批",
+  "agentStatusActionOpenPanel": "右侧查看",
+  "agentStatusFooterHint": "点击任意智能体在右侧查看完整过程"
 }

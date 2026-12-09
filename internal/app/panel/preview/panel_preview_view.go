@@ -263,10 +263,10 @@ func (a *view) buildPreviewPane(tab *state.PanelTab) {
 			}
 		})
 	})
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.TreePopoverOpen && st.TreeState != nil && a.host.BuildPreviewFileTree != nil && a.host.PreparePreviewFileTree != nil
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildPreviewFileTreePopover(tab, st)
 	})
 }

@@ -244,7 +244,7 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 							},
 						})
 					})
-					kit.SettingsSwitch(keyPrefix+"-unlimited", m.SettingsRetryUnlimited(), unlimitedSig, a.ReduceMotion(), func(on bool) {
+					kit.SettingsSwitch(keyPrefix+"-unlimited", m.SettingsRetryUnlimited(), unlimitedSig, func(on bool) {
 						a.updateRetryRule(kind, func(r *llm.RetryRule) {
 							if on {
 								r.Retries = nil

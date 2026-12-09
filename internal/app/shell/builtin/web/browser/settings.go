@@ -58,7 +58,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	c, r := ui.Current(), theme.Reader()
 	initSt := p.settings.Get()
 	p.ensureSettingsSignals(initSt)
-	initM, appReduced := locNow(c), p.app != nil && p.app.ReduceMotion()
+	initM := locNow(c)
 
 	notifVer := ui.NewSignal(p.uiNotif.Version())
 	ui.OnCleanup(p.uiNotif.Watch(c, func() { notifVer.Set(p.uiNotif.Version()) }))
@@ -91,7 +91,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 					ui.Text(locFn(c, locales.Messages.BrowserSettingsDefaultOpenTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 					ui.Text(locFn(c, locales.Messages.BrowserSettingsDefaultOpenDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 				})
-				form.Switch("browser-set-default-open", initM.BrowserSettingsDefaultOpenTitle(), defaultOpenSig, appReduced, func(on bool) {
+				form.Switch("browser-set-default-open", initM.BrowserSettingsDefaultOpenTitle(), defaultOpenSig, func(on bool) {
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.DefaultOpenLinks = on })
 					p.bumpSettings()
 				})
@@ -204,13 +204,13 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		})
 
 		// 4. macOS Chrome Cookie 单向同步与独立分区数据清理。
-		p.buildChromeSyncSettingsCard(r, c, chromeSyncSig, revFn, appReduced)
+		p.buildChromeSyncSettingsCard(r, c, chromeSyncSig, revFn)
 	})
 }
 
 func (p *Plugin) buildChromeSyncSettingsCard(
 	r ui.Reader[theme.Palette], c *ui.Context,
-	chromeSyncSig *ui.Signal[bool], revFn func() [3]uint64, appReduced bool,
+	chromeSyncSig *ui.Signal[bool], revFn func() [3]uint64,
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -224,7 +224,7 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 				ui.Text(locFn(c, locales.Messages.BrowserSettingsChromeSyncDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
 			if runtime.GOOS == "darwin" {
-				form.Switch("browser-set-chrome-switch", locNow(c).BrowserSettingsChromeSyncTitle(), chromeSyncSig, appReduced, func(on bool) {
+				form.Switch("browser-set-chrome-switch", locNow(c).BrowserSettingsChromeSyncTitle(), chromeSyncSig, func(on bool) {
 					profile := p.settings.Get().ChromeProfile
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.ChromeCookieSync = on })
 					p.runAsyncIfEnabled(func(runCtx context.Context) { _ = p.syncer.Configure(runCtx, on, profile) })
@@ -324,7 +324,10 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 	p.ensureSignals()
 	c, r := ui.Current(), theme.Reader()
 
-	ui.Show(func() bool { _ = p.settingsRev.Get(); return p.settingsUI.engineMenuOpen }, func() {
+	overlay.PopoverHost(func() bool {
+		_ = p.settingsRev.Get()
+		return p.settingsUI.engineMenuOpen
+	}, overlay.PopoverHostOptions{}, func() {
 		curEngine, curM := p.settings.Get().SearchEngine, locNow(c)
 		overlay.Popover(overlay.PopoverSpec{
 			Key: "browser-engine-popover", Anchor: p.settingsUI.engineAnchor,
@@ -340,11 +343,13 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 				for _, eng := range domain.BuiltinSearchEngines() {
 					id := eng.ID
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: "browser-eng-" + id, Title: eng.Name, Selected: curEngine == id, OnClick: func() { pickEngine(id) },
+						Key: "browser-eng-" + id, Title: eng.Name, Selected: curEngine == id, ReserveCheckSlot: true,
+						OnClick: func() { pickEngine(id) },
 					})
 				}
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: "browser-eng-custom", Title: "Custom URL", Selected: curEngine == "custom", OnClick: func() { pickEngine("custom") },
+					Key: "browser-eng-custom", Title: "Custom URL", Selected: curEngine == "custom", ReserveCheckSlot: true,
+					OnClick: func() { pickEngine("custom") },
 				})
 			},
 		})

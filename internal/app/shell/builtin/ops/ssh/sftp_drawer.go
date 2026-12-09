@@ -26,7 +26,6 @@ func (p *Plugin) buildSFTPDrawer(m locales.Messages, totalH float32) {
 	}
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 	dragOver := ui.NewSignal(false)
 
 	drawer := ui.Column().Key("ssh-sftp-drawer").Style(
@@ -174,7 +173,7 @@ func (p *Plugin) buildSFTPDrawer(m locales.Messages, totalH float32) {
 		})
 
 		// 2. 文件列表（ui.For 按路径保活，选行与改名零全列表重建）
-		anim.NativeScroll("ssh-sftp-scroll", kit.EnsureScroll(&p.sftpScroll), anim.NativeScrollOptions{ReducedFn: reducedFn}, func() {
+		anim.NativeScroll("ssh-sftp-scroll", kit.EnsureScroll(&p.sftpScroll), anim.NativeScrollOptions{}, func() {
 			ui.Column().Key("ssh-sftp-list").Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space2)).Children(func() {
 				ui.Show(func() bool {
 					_ = p.watchSFTP()

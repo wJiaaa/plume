@@ -121,8 +121,6 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 		title = lbl.EditHook
 	}
 	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
-	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
@@ -160,8 +158,7 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 			}
 			return false
 		},
-		ReducedFn: reducedFn,
-		OnClose:   st.closeEditor,
+		OnClose: st.closeEditor,
 		Body: func() {
 			ui.Column().Key("hooks-editor-shell").Style(
 				s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
@@ -174,11 +171,10 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 				})
 
 				layout.NativeScroll("hooks-editor-scroll", nil, layout.NativeScrollOptions{
-					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					buildEditorFields(r, st.Scope == ScopeProject, ed, es, lbl, ic, reducedFn)
+					buildEditorFields(r, st.Scope == ScopeProject, ed, es, lbl, ic)
 				})
 
 				ui.Row().Key("hooks-editor-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
@@ -195,11 +191,10 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorState, es *hookEditorSignals, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorState, es *hookEditorSignals, lbl Labels, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	reduced := ui.Untrack(reducedFn)
 	fieldBoxAttr := s.Of(
 		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10),
 		s.Align(s.Center), s.BorderWidth(1),
@@ -272,7 +267,7 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 		// 4. 执行模式切换（Shell / 进程）
 		ui.Column().Key("hooks-ed-mode-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(lbl.ModeFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			form.Segmented("hooks-ed-mode-seg", es.modeSeg, []string{lbl.ModeShell, lbl.ModeProcess}, false, reduced, func(modeIdx int) {
+			form.Segmented("hooks-ed-mode-seg", es.modeSeg, []string{lbl.ModeShell, lbl.ModeProcess}, false, func(modeIdx int) {
 				if modeIdx == 1 {
 					ed.Mode = corehooks.ModeProcess
 				} else {
@@ -321,10 +316,10 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			buildSwitchRow(r, "hooks-ed-async", lbl.AsyncFieldLabel, lbl.AsyncFieldDetail, es.async, reduced, false, func(on bool) {
+			buildSwitchRow(r, "hooks-ed-async", lbl.AsyncFieldLabel, lbl.AsyncFieldDetail, es.async, false, func(on bool) {
 				ed.Async = on
 			})
-			buildSwitchRow(r, "hooks-ed-enabled", lbl.EnabledFieldLabel, lbl.EnabledFieldDetail, es.enabled, reduced, true, func(on bool) {
+			buildSwitchRow(r, "hooks-ed-enabled", lbl.EnabledFieldLabel, lbl.EnabledFieldDetail, es.enabled, true, func(on bool) {
 				ed.Enabled = on
 			})
 		})

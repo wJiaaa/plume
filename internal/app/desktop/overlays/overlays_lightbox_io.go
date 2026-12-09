@@ -185,11 +185,10 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 		return theme.MotionAttr(anim.LightboxChromeTransition(ctrl.watchReduced()))
 	})
 	hoverAttr := theme.HoverOf(r)
-	staticReduced := !theme.IsBound() && ctrl.isReduced()
 	glassIconBtn := func(key string, ic *ui.SVG, label, tip func(locales.Messages) string, tipSide theme.TooltipPlacement, onClick func()) {
 		btn := ui.ButtonBase().Key(key).Style(lbIconBtnAttr, hoverAttr).Group().Label(locStr(label))
 		theme.AttachTooltip(btn, locStr(tip), tipSide)
-		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite, staticReduced) })
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite) })
 		btn.OnClick(onClick)
 	}
 
@@ -219,7 +218,7 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 				ui.Show(ctrl.copiedSig.Get, func() {
 					ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })))
 				}, func() {
-					kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite, staticReduced)
+					kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite)
 				})
 			})
 			cpBtn.OnClick(func() {
@@ -259,11 +258,11 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 	})
 
 	ui.Show(func() bool { lb := ctrl.curLB(); return lb != nil && len(lb.Images) > 1 }, func() {
-		a.buildLightboxPager(ctrl, chromeMotionAttr, staticReduced)
+		a.buildLightboxPager(ctrl, chromeMotionAttr)
 	})
 }
 
-func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.Attr, staticReduced bool) {
+func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.Attr) {
 	c := ctrl.c
 	pagerWrap := ui.Row().Key("lightbox-pager-wrap").Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(22), s.Justify(s.Center), chromeMotionAttr,
@@ -290,7 +289,7 @@ func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.At
 			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.24))),
 			chromeMotionAttr,
 		).Group().Label(labelFn)
-		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite, staticReduced) })
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite) })
 		btn.OnClick(func() { ctrl.stepIndex(delta) })
 	}
 	buildNavBtn("lightbox-prev", s.Left(20), icons.ChevronLeft, func() string { return locales.In(c.Locale()).LightboxPrev() }, -1)

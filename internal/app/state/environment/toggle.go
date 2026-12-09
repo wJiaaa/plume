@@ -97,7 +97,7 @@ func BuildToggleScoped(m locales.Messages, st *State, host Host, sections []Sect
 			btn.Ref(&st.ToggleBtn)
 		}
 		btn.Children(func() {
-			action.AnimatedIconGroup(btnKey+"-anim", icons.SquareMenu, toggleIconSize, s.Color{}, r.Peek().Reduced)
+			action.AnimatedIconGroup(btnKey+"-anim", icons.SquareMenu, toggleIconSize, s.Color{})
 		})
 		btn.OnClick(func() {
 			st.TogglePressedInside = false

@@ -73,16 +73,16 @@ func buildOpenInPopover(m locales.Messages, st *State, host Host) {
 	cur := selectOpenTarget(host.OpenTargets, host.SelectedOpenID)
 
 	overlay.Popover(overlay.PopoverSpec{
-		Key:              "env-openin-popover",
-		Anchor:           st.OpenInAnchor,
-		Placement:        overlay.PlacementBottom,
-		Align:            overlay.AlignEnd,
-		Width:            overlay.PopoverWidthDefault,
-		MatchAnchorWidth: true,
-		MaxHeight:        overlay.PopoverMaxHeight,
-		Surface:          overlay.SurfaceMenu,
-		Role:             ui.RoleMenu,
-		Label:            m.EnvSectionOpenIn(),
+		Key:       "env-openin-popover",
+		Anchor:    st.OpenInAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     overlay.PopoverWidthDefault,
+		WidthMode: overlay.WidthMatchAnchor,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     m.EnvSectionOpenIn(),
 		OnClose: func() {
 			st.OpenInMenu = false
 			st.Touch()
@@ -186,9 +186,9 @@ func buildBitmapMenuItem(key, title string, bmp *ui.Bitmap, selected bool, onCli
 	btn := ui.ButtonBase().Key(key).Style(
 		s.Width(s.Fill), s.Height(overlay.PopoverMenuRowH),
 		s.Padding(0, theme.Space8), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(
-				s.Radius(overlay.PopoverRowRadius(cur)),
 				s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
 				theme.HoverAttr(cur.Animating),
 			)

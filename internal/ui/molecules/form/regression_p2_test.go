@@ -2,9 +2,12 @@ package form
 
 import (
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestP2SwitchDisabledPreservesCheckedSemanticsAndSelectLabelReactive(t *testing.T) {
@@ -14,7 +17,7 @@ func TestP2SwitchDisabledPreservesCheckedSemanticsAndSelectLabelReactive(t *test
 
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(12)).Children(func() {
-			SwitchDisabled("sw-dis", "Auto Save", checked, true, true, func(bool) { changed++ })
+			SwitchDisabled("sw-dis", "Auto Save", checked, true, func(bool) { changed++ })
 			Select(SelectSpec{
 				Key:       "sel-dyn",
 				ValueFunc: valSig.Get,
@@ -54,5 +57,107 @@ func TestP2SwitchDisabledPreservesCheckedSemanticsAndSelectLabelReactive(t *test
 	}
 	if ow := tt.OwnedWrites(); len(ow) > 0 {
 		t.Fatalf("unexpected owned writes: %v", ow)
+	}
+}
+
+func TestFormControlsThemeSwitchZeroColorLag(t *testing.T) {
+	darkSig := ui.NewSignal(true)
+	reducedSig := ui.NewSignal(true)
+	hexSig := ui.NewSignal("#339CFF")
+	txtSig := ui.NewSignal("System")
+	var pal *theme.Resolver
+	var colorBox, textBox, selectBtn ui.Element
+
+	tt := ui.NewTester(func() {
+		pal = theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     darkSig.Get(),
+				Accent:   theme.AccentBlue,
+				Contrast: 0.6,
+				Reduced:  reducedSig.Get(),
+			}
+		})
+		theme.Bind(pal)
+		ui.Column().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10),
+			s.Background(s.Palette.Background),
+		).Children(func() {
+			colorBox, _ = ColorField(ColorFieldSpec{
+				Key:   "cf-lag",
+				Label: "Accent",
+				Value: hexSig,
+				Width: 160,
+			})
+			textBox, _ = TextField(TextFieldSpec{
+				InputKey: "tf-lag",
+				Value:    txtSig,
+			})
+			selectBtn = Select(SelectSpec{
+				Key:   "sel-lag",
+				Value: "Plume Default",
+				Width: 180,
+			})
+		})
+	}, 360, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	sampleBg := func(el ui.Element) uint8 {
+		b := el.Bounds()
+		// 采样控件右侧偏上空白区，避开色块/文字/下拉箭头。
+		x := int(b.X + b.W - 22)
+		y := int(b.Y + 4)
+		return tt.Image().RGBAAt(x, y).R
+	}
+
+	// 初始深色态确认。
+	if r := sampleBg(colorBox); r > 70 {
+		t.Fatalf("initial dark ColorField expected dark bg, got R=%d", r)
+	}
+
+	// 1. ReduceMotion=true 时深→浅单帧切换：所有表单控件必须当帧即变浅，不得被 HoverColors/FieldFocus 拖尾滞留在深灰底。
+	darkSig.Set(false)
+	tt.Frame()
+	if r := sampleBg(colorBox); r < 220 {
+		t.Fatalf("ReduceMotion dark->light ColorField lagged dark: R=%d (animating=%v)", r, tt.Animating())
+	}
+	if r := sampleBg(textBox); r < 220 {
+		t.Fatalf("ReduceMotion dark->light TextField lagged dark: R=%d (animating=%v)", r, tt.Animating())
+	}
+	if r := sampleBg(selectBtn); r < 220 {
+		t.Fatalf("ReduceMotion dark->light Select lagged dark: R=%d (animating=%v)", r, tt.Animating())
+	}
+
+	// 2. ReduceMotion=false 时浅→深→浅：无论是 220ms 单步长帧还是常规帧落定，Animating 结束当帧即全部落定目标色且无多余 Hover 滞后。
+	reducedSig.Set(false)
+	darkSig.Set(true)
+	tt.Frame()
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	if p := pal.Peek(); p.Animating {
+		t.Fatalf("expected palette settled in dark, got animating=true")
+	}
+	if r := sampleBg(colorBox); r > 70 {
+		t.Fatalf("normal mode light->dark settle frame ColorField lagged light: R=%d (animating=%v)", r, tt.Animating())
+	}
+
+	darkSig.Set(false)
+	tt.Frame()
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	if p := pal.Peek(); p.Animating {
+		t.Fatalf("expected palette settled in light, got animating=true")
+	}
+	if r := sampleBg(colorBox); r < 220 {
+		t.Fatalf("normal mode dark->light settle frame ColorField lagged dark: R=%d (animating=%v)", r, tt.Animating())
+	}
+	if r := sampleBg(textBox); r < 220 {
+		t.Fatalf("normal mode dark->light settle frame TextField lagged dark: R=%d (animating=%v)", r, tt.Animating())
+	}
+	if r := sampleBg(selectBtn); r < 220 {
+		t.Fatalf("normal mode dark->light settle frame Select lagged dark: R=%d (animating=%v)", r, tt.Animating())
+	}
+	if tt.Animating() {
+		t.Fatalf("after palette settled, form controls must not spawn spurious 120-180ms Hover/FieldFocus color transitions")
 	}
 }

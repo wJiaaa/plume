@@ -309,7 +309,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item state.RailM
 			)
 		}),
 	).Label(item.Title)
-	theme.ApplyPressMotion(btn, a.ReduceMotion() || r.Peek().Reduced)
+	theme.ApplyPressMotion(btn)
 
 	btn.OnHover(func(in bool) {
 		if in {

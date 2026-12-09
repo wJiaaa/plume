@@ -340,7 +340,7 @@ func (a *view) buildReplyActionsFor(view *state.SessionView, cp *pane.ChatPane, 
 	sentNow := c.Now()
 	metaTipFn := func() string {
 		msgs := readMsgs()
-		badge, badgeTip := formatTurnStatsBadgeFor(msgs, stats)
+		badge, badgeTip := cards.FormatTurnStatsBadgeFor(msgs, stats)
 		tipParts := []string{msgs.ChatCopyMessageTooltip()}
 		if !m.CreatedAt.IsZero() {
 			tipParts = append(tipParts, kit.FormatSentAtFor(msgs, m.CreatedAt, sentNow))

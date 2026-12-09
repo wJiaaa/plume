@@ -312,3 +312,62 @@ func TestEffectiveReadOnlyTrueChildInheritsButTopLevelSpawnedIsIndependent(t *te
 		t.Fatal("父会话关闭 PlanMode 后，真子会话不应继续保持只读态")
 	}
 }
+
+func TestTodoSkippedAndOptionalMetadataCompat(t *testing.T) {
+	// 1. 旧版三态 JSON 反序列化 100% 向后兼容。
+	legacyJSON := `{"todos":[{"id":"1","content":"旧任务","status":"completed"},{"id":"2","content":"执行中","status":"in_progress","activeForm":"处理中"}]}`
+	var det TodoDetails
+	if err := json.Unmarshal([]byte(legacyJSON), &det); err != nil {
+		t.Fatalf("旧版 TodoDetails 反序列化失败: %v", err)
+	}
+	if len(det.Todos) != 2 || det.Todos[0].Status != TodoCompleted || det.Todos[1].ActiveForm != "处理中" {
+		t.Fatalf("旧版 TodoDetails 内容异常: %+v", det.Todos)
+	}
+
+	// 2. 新版支持 skipped 状态及全 omitempty 可选元数据字段，并裁剪清洗空白。
+	items, stats, err := ValidateTodos([]TodoItem{
+		{ID: "1", Content: "完成步", Status: TodoCompleted, DurationSec: 21, Note: "  由 Agent 新增  "},
+		{ID: "2", Content: "跳过步", Status: TodoSkipped, DurationSec: -3},
+		{ID: "3", Content: "当前步", Status: TodoInProgress, Error: "  timeout  ", Substeps: []string{"  读取 a.go ", "", " 运行测试 "}},
+	})
+	if err != nil {
+		t.Fatalf("ValidateTodos 应接受 skipped 与扩展字段: %v", err)
+	}
+	if stats.Total != 3 || stats.Completed != 1 || stats.Skipped != 1 || stats.InProgress != 1 || stats.Pending != 0 {
+		t.Fatalf("stats 统计错误: %+v", stats)
+	}
+	if items[0].Note != "由 Agent 新增" || items[1].DurationSec != 0 || items[2].Error != "timeout" || len(items[2].Substeps) != 2 {
+		t.Fatalf("扩展字段清洗异常: %+v", items)
+	}
+	if !HasOpenTodos(items) || AllCompleted(items) {
+		t.Fatalf("仍有 in_progress 时应为未完结")
+	}
+
+	// 3. 仅剩 completed + skipped 时视为全部完结，HasOpenTodos=false, AllCompleted=true, FormatTodoBlock 返回空串。
+	settled := []TodoItem{
+		{ID: "1", Content: "完成步", Status: TodoCompleted},
+		{ID: "2", Content: "跳过步", Status: TodoSkipped},
+	}
+	if HasOpenTodos(settled) || !AllCompleted(settled) {
+		t.Fatalf("全部为 completed/skipped 时应视为已完结")
+	}
+	if blk := FormatTodoBlock(settled); blk != "" {
+		t.Fatalf("全部完结时 FormatTodoBlock 应返回空串，实际=%q", blk)
+	}
+
+	// 4. 含 skipped 的未完结清单经 FormatTodoBlock / ParseTodoBlock 往返保留全部扩展元数据。
+	blk := FormatTodoBlock(items)
+	if !strings.Contains(blk, "- [-] (2) 跳过步") {
+		t.Fatalf("FormatTodoBlock 应使用 [-] 标记 skipped，实际=%q", blk)
+	}
+	parsed, ok := ParseTodoBlock(blk)
+	if !ok || len(parsed) != 3 || parsed[1].Status != TodoSkipped || parsed[2].Error != "timeout" || len(parsed[2].Substeps) != 2 {
+		t.Fatalf("ParseTodoBlock 往返丢失状态或元数据: ok=%v parsed=%+v", ok, parsed)
+	}
+
+	// 5. IncompleteTodoFollowUpNote 不把 skipped 计入未完成数。
+	note := IncompleteTodoFollowUpNote(items)
+	if !strings.Contains(note, "1 incomplete item") {
+		t.Fatalf("IncompleteTodoFollowUpNote 应仅计 1 条未完结，实际=%q", note)
+	}
+}

@@ -75,7 +75,6 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, height 
 	p.mountGalleryMotionLoop()
 	c := ui.Current()
 	r := theme.Reader()
-	reducedFn := p.reduceMotionFn(r)
 
 	var pageBox ui.Element
 	pageBox = ui.Box().Key("gallery-page").Ref(&pageBox).Style(
@@ -141,7 +140,6 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, height 
 		})
 		album.Children(func() {
 			layout.NativeScroll("gallery-scroll", kit.EnsureScroll(&p.galleryScroll), layout.NativeScrollOptions{
-				ReducedFn:   reducedFn,
 				TopInset:    6,
 				BottomInset: 6,
 			}, func() {

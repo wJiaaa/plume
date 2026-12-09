@@ -176,7 +176,7 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 				ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
 			})
 		}, func() {
-			AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{}, !theme.IsBound() && r.Peek().Reduced)
+			AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{})
 		})
 	})
 	return btn, copied
@@ -303,7 +303,7 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 					ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
 				})
 			}, func() {
-				AnimatedIconGroup(spec.Key+"-ico-copy", icons.Copy, iconSize, s.Color{}, !theme.IsBound() && r.Peek().Reduced)
+				AnimatedIconGroup(spec.Key+"-ico-copy", icons.Copy, iconSize, s.Color{})
 			})
 			ui.Text(func() string {
 				if copied.Get() {

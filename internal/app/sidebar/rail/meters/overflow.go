@@ -42,7 +42,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 			)
 		}),
 	).Label(func() string { return fmt.Sprintf(locales.In(c.Locale()).RailMeterMoreStatusCount(), hiddenLen) })
-	theme.ApplyPressMotion(btn, a.ReduceMotion() || r.Peek().Reduced)
+	theme.ApplyPressMotion(btn)
 
 	btn.OnHover(func(in bool) {
 		if in {
@@ -221,9 +221,10 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.Rail
 
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.Padding(6, 6, 6, 8), s.Align(s.Center), s.Gap(6),
+		s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(
-				s.Radius(kit.PopoverRowRadius(cur)), s.Background(s.Transparent),
+				s.Background(s.Transparent),
 				s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating),
 			)
 		}),

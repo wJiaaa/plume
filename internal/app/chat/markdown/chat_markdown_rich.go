@@ -126,7 +126,7 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 					)
 				}),
 			).Children(func() {
-				buildCenteredHScroll(boxKey+"-sc", a.ReduceMotion() || curP.Reduced, 0, theme.Space12, theme.Space12, func() {
+				buildCenteredHScroll(boxKey+"-sc", 0, theme.Space12, theme.Space12, func() {
 					ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true))
 				})
 			})

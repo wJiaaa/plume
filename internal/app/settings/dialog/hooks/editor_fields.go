@@ -60,7 +60,7 @@ func buildFocusInput[P ui.StringValue](
 	})
 }
 
-func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center), s.Gap(theme.Space12)}
@@ -74,7 +74,7 @@ func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail string, check
 				ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 			}
 		})
-		form.Switch(key, title, checked, reduced, onChange)
+		form.Switch(key, title, checked, onChange)
 	})
 }
 

@@ -77,7 +77,11 @@ func (p *Plugin) renderEnvironmentSection(
 	tasksSnap []domain.TaskRecord, avatars map[string]display.Avatar, anyRunning bool,
 ) {
 	r, readMsg := theme.Reader(), readBundleForUI(currentUIContext(), m)
-	revSig, tickSig := p.mountUISignal(), mountSecondTicker(anyRunning)
+	revSig := p.mountUISignal()
+	tickSig := ui.NewSignal[uint64](0)
+	if anyRunning {
+		tickSig = mountDynamicSecondTicker(nil)
+	}
 	ui.Column().Key("env-subagents-"+sid).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 		ui.For(tasksSnap, func(t domain.TaskRecord) string { return t.ID }, func(item domain.TaskRecord) {
 			tid := item.ID
@@ -130,7 +134,10 @@ func (p *Plugin) renderEnvironmentSection(
 					stopBtn := ui.ButtonBase().Key("env-subagent-stop-"+tid).Group().Style(
 						s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Align(s.Center), s.NoShrink(true), s.Background(s.Transparent),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RSM), s.When(func() bool { return !stoppingFn() }, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Danger.Alpha(0.10)))))
+							if stoppingFn() {
+								return s.Radius(cur.RSM)
+							}
+							return s.Of(s.Radius(cur.RSM), s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Danger.Alpha(0.10))))
 						}),
 						theme.HoverOf(r),
 					).Label(func() string { return readMsg().StopBtn }).Tooltip(func() string { return readMsg().StopTaskTip }).Disabled(stoppingFn)
@@ -145,7 +152,10 @@ func (p *Plugin) renderEnvironmentSection(
 						ui.Text(func() string { return readMsg().StopBtn }).Style(
 							s.FontSize(theme.FontLabel), s.SingleLine(true),
 							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								return s.Of(s.TextColor(cur.InkFaint), s.When(func() bool { return !stoppingFn() }, s.GroupHover(s.TextColor(cur.Danger))))
+								if stoppingFn() {
+									return s.TextColor(cur.InkFaint)
+								}
+								return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.Danger)))
 							}),
 						)
 					})
@@ -313,14 +323,13 @@ func (p *Plugin) taskMetrics(t domain.TaskRecord, now time.Time) domain.TaskMetr
 }
 
 type panelUIState struct {
-	headerMenuOpen, barMenuOpen   map[string]bool
-	headerMenuSigs, barMenuSigs   map[string]*ui.Signal[bool]
+	islandOpen                    map[string]bool
+	islandOpenSigs                map[string]*ui.Signal[bool]
+	islandScrolls                 map[string]*ui.ScrollState
 	briefExpanded, wayBackDrafted map[string]bool
 	stoppingTasks, observedParent map[string]bool
 	copiedUntil                   map[string]time.Time
 	lastActiveCount               map[string]int
-	lastBarTasks                  map[string][]domain.TaskRecord
-	headerAnchors, barAnchors     map[string]*ui.Element
 	emptyScrolls                  map[string]*ui.ScrollState
 	avatarCacheCWD                string
 	avatarCacheVer                uint64
@@ -330,40 +339,32 @@ type panelUIState struct {
 
 func newPanelUIState() *panelUIState {
 	return &panelUIState{
-		headerMenuOpen: map[string]bool{}, barMenuOpen: map[string]bool{}, headerMenuSigs: map[string]*ui.Signal[bool]{}, barMenuSigs: map[string]*ui.Signal[bool]{},
+		islandOpen: map[string]bool{}, islandOpenSigs: map[string]*ui.Signal[bool]{}, islandScrolls: map[string]*ui.ScrollState{},
 		briefExpanded: map[string]bool{}, wayBackDrafted: map[string]bool{}, stoppingTasks: map[string]bool{}, copiedUntil: map[string]time.Time{},
-		observedParent: map[string]bool{}, lastActiveCount: map[string]int{}, lastBarTasks: map[string][]domain.TaskRecord{},
-		headerAnchors: map[string]*ui.Element{}, barAnchors: map[string]*ui.Element{}, emptyScrolls: map[string]*ui.ScrollState{},
+		observedParent: map[string]bool{}, lastActiveCount: map[string]int{}, emptyScrolls: map[string]*ui.ScrollState{},
 	}
 }
 
-func menuSigFor(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string) *ui.Signal[bool] {
-	if sig := sigs[key]; sig != nil {
+func (st *panelUIState) islandOpenSigFor(key string) *ui.Signal[bool] {
+	if sig := st.islandOpenSigs[key]; sig != nil {
 		return sig
 	}
-	sigs[key] = ui.NewSignal(flags[key])
-	return sigs[key]
+	st.islandOpenSigs[key] = ui.NewSignal(st.islandOpen[key])
+	return st.islandOpenSigs[key]
 }
 
-func (st *panelUIState) setMenuOpen(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string, open bool) {
-	flags[key] = open
-	if sig := sigs[key]; sig != nil && sig.Peek() != open {
+func (st *panelUIState) setIslandOpen(key string, open bool) {
+	st.islandOpen[key] = open
+	if sig := st.islandOpenSigs[key]; sig != nil && sig.Peek() != open {
 		sig.Set(open)
 	}
 }
-func (st *panelUIState) setBarMenuOpen(key string, open bool) {
-	st.setMenuOpen(st.barMenuSigs, st.barMenuOpen, key, open)
-}
-func (st *panelUIState) setHeaderMenuOpen(key string, open bool) {
-	st.setMenuOpen(st.headerMenuSigs, st.headerMenuOpen, key, open)
-}
-
-func anchorElemFor(m map[string]*ui.Element, key string) *ui.Element {
-	if el := m[key]; el != nil {
-		return el
+func (st *panelUIState) islandScrollFor(key string) *ui.ScrollState {
+	if sc := st.islandScrolls[key]; sc != nil {
+		return sc
 	}
-	m[key] = &ui.Element{}
-	return m[key]
+	st.islandScrolls[key] = ui.NewScrollState()
+	return st.islandScrolls[key]
 }
 func (st *panelUIState) emptyScrollFor(key string) *ui.ScrollState {
 	if sc := st.emptyScrolls[key]; sc != nil {

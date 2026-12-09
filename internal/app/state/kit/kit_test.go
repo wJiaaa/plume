@@ -121,7 +121,7 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		var track *theme.DialogMotionTrack
-		track, dlgMounted, dlgAnimating = DialogOverlayMotion(openDlgSig, false)
+		track, dlgMounted, dlgAnimating = DialogOverlayMotion(openDlgSig)
 		ui.Column().Style(s.Width(420), s.Height(320), s.Gap(6)).Children(func() {
 			ui.Show(dlgMounted.Get, func() {
 				card := ui.Box().Key("dlg-card").Style(s.Width(120), s.Height(60), s.Background(p.Float))
@@ -138,8 +138,8 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				DrawPlumeBrandMark("plume-mark", 20, activeSig, hoverSig, false)
 				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, false)
 				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: "hello"})
-				PlumeSwitch("kit-sw", "Toggle", checkedSig, false, nil)
-				SplitPaneToggleButton("kit-split", "Sidebar", "Sidebar", activeSig, false, false, nil)
+				PlumeSwitch("kit-sw", "Toggle", checkedSig, nil)
+				SplitPaneToggleButton("kit-split", "Sidebar", "Sidebar", activeSig, false, nil)
 				StatusDot(6, p.Ok, false)
 				MarkNumber(1)
 				DiffStat(5, 2, 12, 4, true, false)

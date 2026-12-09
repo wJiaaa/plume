@@ -17,18 +17,17 @@ var switchTrackMotion = motion.Spec{
 }
 
 // Switch 渲染 38×22 拨动开关（用于立即生效的布尔设置），遵循主题平滑过渡与减少动态效果降级。
-func Switch(key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) ui.Element {
-	return SwitchDisabled(key, label, checked, false, reduced, onChange)
+func Switch(key, label string, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
+	return SwitchDisabled(key, label, checked, false, onChange)
 }
 
 // SwitchDisabled 渲染支持禁用态的 38×22 拨动开关；disabled=true 时保留原生 Switch 语义与勾选位并呈现置灰不可点击态。
-func SwitchDisabled(key, label string, checked *ui.Signal[bool], disabled, reduced bool, onChange func(bool)) ui.Element {
+func SwitchDisabled(key, label string, checked *ui.Signal[bool], disabled bool, onChange func(bool)) ui.Element {
 	if checked == nil {
 		checked = ui.NewSignal(false)
 	}
 	r := theme.Reader()
-	themeReduced := theme.ReducedOf(r)
-	reducedFn := func() bool { return reduced || themeReduced() }
+	reducedFn := theme.ReducedOf(r)
 
 	sw := ui.SwitchBase(checked).Key(key).Style(
 		s.Width(38), s.Height(22),

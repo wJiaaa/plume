@@ -165,7 +165,7 @@ func TestResolveSmoothTransitionAndZeroLagHover(t *testing.T) {
 			ui.Box().Key("card").Style(
 				s.Width(200), s.Height(200),
 				s.Background(func() s.Color { return pal.Get().Float }),
-				HoverStyle(pal),
+				HoverOf(pal),
 			)
 			ui.Box().Key("dlg").Style(
 				s.Width(200), s.Height(200),

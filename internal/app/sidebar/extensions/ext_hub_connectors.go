@@ -38,7 +38,7 @@ func findConnectorByID(list []stateext.ConnectorItem, id string) (stateext.Conne
 	return stateext.ConnectorItem{}, false
 }
 
-func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons, reduced bool) {
+func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	type connEmptyKey struct {
 		mode  uint8 // 0=items, 1=empty, 2=nomatch
@@ -105,7 +105,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 			ui.Column().Key("ext-conn-rows").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 				ui.For(rowsMemo, func(row connGridRow) string { return row.key }, func(row connGridRow) {
 					if row.wide {
-						buildConnectorCard(lc, st, sig, host, row.ids, true, lbl, ic, reduced)
+						buildConnectorCard(lc, st, sig, host, row.ids, true, lbl, ic)
 						return
 					}
 					ids := strings.Split(row.ids, "\x00")
@@ -113,7 +113,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 						for col := 0; col < row.cols; col++ {
 							if col < len(ids) {
 								id := ids[col]
-								ui.Box().Key("ext-conn-cell-"+id).Style(s.Grow(1), s.MinWidth(0)).Children(func() { buildConnectorCard(lc, st, sig, host, id, false, lbl, ic, reduced) })
+								ui.Box().Key("ext-conn-cell-"+id).Style(s.Grow(1), s.MinWidth(0)).Children(func() { buildConnectorCard(lc, st, sig, host, id, false, lbl, ic) })
 							} else {
 								ui.Box().Key(fmt.Sprintf("ext-conn-pad-%s-%d", row.key, col)).Style(s.Grow(1), s.MinWidth(0))
 							}
@@ -134,7 +134,7 @@ func connectorNeedsWideCard(st *stateext.HubState, item stateext.ConnectorItem) 
 		item.Status.State == mcp.StateNeedsLogin
 }
 
-func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, wide bool, lbl Labels, ic Icons, reduced bool) {
+func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, wide bool, lbl Labels, ic Icons) {
 	readItem := func() (stateext.ConnectorItem, bool) { return findConnectorByID(host.connectors(), serverID) }
 	initItem, ok := readItem()
 	if !ok {
@@ -150,7 +150,7 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 	}
 	ui.Column().Key("ext-conn-card-" + serverID).Style(attrs...).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space12+2), s.Gap(theme.Space8)).Children(func() {
-			buildConnectorCardHeader(lc, st, sig, host, serverID, initItem, reduced)
+			buildConnectorCardHeader(lc, st, sig, host, serverID, initItem)
 			if ep := connectorEndpointText(initItem.Config); ep != "" {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 					epIcon := ic.Terminal
@@ -193,12 +193,12 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 			}
 		})
 		ui.Show(func() bool { _ = sig.Rev.Get(); return st.ExpandedServerTools[serverID] }, func() {
-			buildConnectorToolsPanel(lc, st, sig, host, serverID, readItem, lbl, ic, reduced)
+			buildConnectorToolsPanel(lc, st, sig, host, serverID, readItem, lbl, ic)
 		})
 	})
 }
 
-func buildConnectorCardHeader(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, initItem stateext.ConnectorItem, reduced bool) {
+func buildConnectorCardHeader(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, initItem stateext.ConnectorItem) {
 	readItem := func() stateext.ConnectorItem {
 		if cur, ok := findConnectorByID(host.connectors(), serverID); ok {
 			return cur
@@ -242,7 +242,7 @@ func buildConnectorCardHeader(lc extmarket.LiveColors, st *stateext.HubState, si
 		if !initItem.CanToggleEnabled() {
 			display.Badge(display.BadgeSpec{Text: "只读托管", Tone: display.BadgeNeutral, Outlined: true})
 		} else {
-			form.Switch("ext-conn-enable-"+serverID, "启用连接器 "+initItem.Config.Name, swSig, reduced, func(next bool) {
+			form.Switch("ext-conn-enable-"+serverID, "启用连接器 "+initItem.Config.Name, swSig, func(next bool) {
 				if host.OnToggleServer != nil {
 					if !applyHubErr(st, host.OnToggleServer(serverID, next)) {
 						swSig.Set(readItem().Config.Enabled)

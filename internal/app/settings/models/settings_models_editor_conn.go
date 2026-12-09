@@ -51,7 +51,7 @@ type readOnlyConnSnap struct {
 	test        providerTestSnap
 }
 
-func (a *view) buildProviderConnectionCard(providerID string, reduced bool, m locales.Messages) {
+func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages) {
 	prov := setproviders.FindDisplayProvider(a.App, providerID)
 	if prov == nil {
 		return
@@ -167,7 +167,7 @@ func (a *view) buildProviderConnectionCard(providerID string, reduced bool, m lo
 				return detailW < 440
 			}, func(compactSeg bool) {
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
-					anim.PlumeSegmented("provider-api-"+providerID, apiSig, providerAPIFormatLabels, compactSeg, reduced, func(idx int) {
+					anim.PlumeSegmented("provider-api-"+providerID, apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
 						nextAPI := providerAPIFormats[idx]
 						setproviders.UpdateProvider(a.App, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
 					})

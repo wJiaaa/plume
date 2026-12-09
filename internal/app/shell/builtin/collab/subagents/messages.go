@@ -39,6 +39,7 @@ type msgBundle struct {
 }
 
 func currentUIContext() (c *ui.Context) { defer func() { _ = recover() }(); return ui.Current() }
+
 func uiNow() time.Time {
 	if c := currentUIContext(); c != nil {
 		return c.Now()
@@ -46,20 +47,40 @@ func uiNow() time.Time {
 	return time.Now()
 }
 
-func mountSecondTicker(active bool) *ui.Signal[uint64] {
+func mountDynamicSecondTicker(activeFn func() bool) *ui.Signal[uint64] {
 	tickSig, c := ui.NewSignal[uint64](0), currentUIContext()
-	if !active || c == nil {
+	if c == nil {
 		return tickSig
 	}
 	var cancel func()
-	var schedule func()
-	schedule = func() {
-		cancel = c.After(time.Second, func() { tickSig.Update(func(v uint64) uint64 { return v + 1 }); schedule() })
-	}
-	schedule()
-	ui.OnCleanup(func() {
+	stop := func() {
 		if cancel != nil {
 			cancel()
+			cancel = nil
+		}
+	}
+	var schedule func()
+	schedule = func() {
+		stop()
+		cancel = c.After(time.Second, func() {
+			if activeFn != nil && !ui.Untrack(activeFn) {
+				stop()
+				return
+			}
+			tickSig.Update(func(v uint64) uint64 { return v + 1 })
+			schedule()
+		})
+	}
+	ui.OnCleanup(stop)
+	if activeFn == nil {
+		schedule()
+		return tickSig
+	}
+	ui.Watch(activeFn, func(active, _ bool) {
+		if active && cancel == nil {
+			schedule()
+		} else if !active {
+			stop()
 		}
 	})
 	return tickSig
@@ -87,16 +108,6 @@ func readLocalesForUI(c *ui.Context, m locales.Messages) func() locales.Messages
 func readBundleForUI(c *ui.Context, m locales.Messages) func() msgBundle {
 	readM := readLocalesForUI(c, m)
 	return func() msgBundle { return bundleForLocales(readM()) }
-}
-func readBundleOrFallback(c *ui.Context, fallback msgBundle) func() msgBundle {
-	return func() msgBundle {
-		if c != nil {
-			if loc := strings.TrimSpace(c.Locale()); loc != "" {
-				return bundleForLocales(locales.In(loc))
-			}
-		}
-		return fallback
-	}
 }
 func bundleForLocales(m locales.Messages) msgBundle {
 	return bundleByLang(strings.HasPrefix(m.MenuAboutApp(), "About"))
@@ -170,21 +181,6 @@ func (b msgBundle) warningsSummary(n int) string {
 func (b msgBundle) countPhrase(n int, enWord, zhWord string) string {
 	return fmt.Sprintf("%d %s", n, chooseStr(b.en, enWord, zhWord))
 }
-func (b msgBundle) barHeadline(running, queued int, leadDesc string) (headline, sub string) {
-	switch {
-	case running == 1 && strings.TrimSpace(leadDesc) != "":
-		headline = strings.TrimSpace(leadDesc)
-	case running > 0:
-		headline = b.countPhrase(running, "running", "个运行中")
-	default:
-		headline = b.StatusStarting
-	}
-	if queued > 0 {
-		sub = b.countPhrase(queued, "queued", "个排队中")
-	}
-	return headline, sub
-}
-
 func (b msgBundle) envAttention(running, queued int) string {
 	var parts []string
 	if running > 0 {
@@ -195,7 +191,16 @@ func (b msgBundle) envAttention(running, queued int) string {
 	}
 	return strings.Join(parts, " · ")
 }
-
+func (b msgBundle) headerMetaLine(st domain.TaskState, metrics domain.TaskMetrics) string {
+	var parts []string
+	if dur := domain.FormatElapsed(metrics.Elapsed); dur != "" && st != domain.TaskQueued {
+		parts = append(parts, chooseStr(b.en, dur, chooseStr(st.IsActive(), "已运行 "+dur, "运行了 "+dur)))
+	}
+	if st != domain.TaskQueued {
+		parts = append(parts, chooseStr(b.en && metrics.ToolCalls == 1, "1 call", b.countPhrase(metrics.ToolCalls, "calls", "次调用")))
+	}
+	return strings.Join(parts, " · ")
+}
 func (b msgBundle) taskCardStatus(st domain.TaskState, waiting, showCalls bool, metrics domain.TaskMetrics) string {
 	parts := []string{chooseStr(waiting, b.StatusWaitingApproval, chooseStr(metrics.Reconnecting, b.ReconnectingLabel, b.statusLabel(st)))}
 	if dur := domain.FormatElapsed(metrics.Elapsed); dur != "" && st != domain.TaskQueued {
@@ -387,9 +392,6 @@ func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
 }
 func palLine(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Line })
-}
-func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
 }
 func palShell(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Shell })

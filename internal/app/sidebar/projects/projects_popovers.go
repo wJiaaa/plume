@@ -58,7 +58,6 @@ func filterBranchNames(names []string, needle string) []string {
 // buildProjectPickerPopover 画输入框上方点击项目签弹出的项目选择列表（对齐旧 Plume ProjectPicker）。
 func (a *view) buildProjectPickerPopover() {
 	c := ui.Current()
-	r := theme.Reader()
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Workspace.ProjectPickerOpen
@@ -68,7 +67,6 @@ func (a *view) buildProjectPickerPopover() {
 		ui.Watch(querySig.Get, func(v, _ string) { a.Workspace.ProjectPickerQuery = v })
 		scrollSt := kit.EnsureScroll(&a.Workspace.ProjectPickerScroll)
 
-		rowRadius := kit.PopoverRowRadius(r.Peek())
 		anchorHandle := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ProjectPickerHandle }, a.Workspace.ProjectPickerHandle)
 		placement := kit.PopoverTop
 		if anchorHandle != (ui.Element{}) {
@@ -139,7 +137,7 @@ func (a *view) buildProjectPickerPopover() {
 			},
 			Footer: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(kit.PopoverMenuInset), s.Gap(2)).Children(func() {
-					sessions.SessionMenuItem(a.App, "ppick-add", icons.Plus, m.SidebarNewProject(), false, rowRadius, func() {
+					sessions.SessionMenuItem(a.App, "ppick-add", icons.Plus, m.SidebarNewProject(), false, 0, func() {
 						a.closeProjectPicker()
 						a.addProjectFromDialog()
 					})
@@ -147,7 +145,7 @@ func (a *view) buildProjectPickerPopover() {
 						_ = a.Signals.Watch(kit.DomainSidebar)
 						return a.ProjectForSession(state.AnchorSessionID(a.App)) != nil
 					}, func() {
-						sessions.SessionMenuItem(a.App, "ppick-none", icons.Close, locales.In(c.Locale()).WorkspaceNoProject(), false, rowRadius, func() {
+						sessions.SessionMenuItem(a.App, "ppick-none", icons.Close, locales.In(c.Locale()).WorkspaceNoProject(), false, 0, func() {
 							a.selectWorkspaceProjectFromPicker("")
 						})
 					})
@@ -311,7 +309,6 @@ func (a *view) buildBranchMenuPopover() {
 
 // buildProjectMenu 画侧栏项目行的操作菜单。
 func (a *view) buildProjectMenu() {
-	r := theme.Reader()
 	ui.DynamicOn(func() *state.ProjectMenuState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -340,37 +337,36 @@ func (a *view) buildProjectMenu() {
 		} else {
 			spec.Anchor = a.Workspace.ProjectMenuAnchorHandle
 		}
-		rowRadius := kit.PopoverRowRadius(r.Peek())
 		spec.Body = func(_ ui.Element) {
-			sessions.SessionMenuItem(a.App, "pmenu-new", icons.SquarePen, m.ProjectMenuNewSession(), false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-new", icons.SquarePen, m.ProjectMenuNewSession(), false, 0, func() {
 				closeMenu()
 				a.newChatInProject(projCopy.ID)
 			})
-			sessions.SessionMenuItem(a.App, "pmenu-files", icons.FileCode, m.ProjectMenuOpenFiles(), false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-files", icons.FileCode, m.ProjectMenuOpenFiles(), false, 0, func() {
 				closeMenu()
 				a.Prefs.SelectedProjectID = projCopy.ID
 				if a.host.OpenFilesPanelFor != nil {
 					a.host.OpenFilesPanelFor(projCopy.Path, projCopy.ExtraFolders())
 				}
 			})
-			sessions.SessionMenuItem(a.App, "pmenu-git", icons.GitBranch, m.ProjectMenuOpenGit(), false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-git", icons.GitBranch, m.ProjectMenuOpenGit(), false, 0, func() {
 				closeMenu()
 				if a.host.OpenGitPanelFor != nil {
 					a.host.OpenGitPanelFor(projCopy.Path)
 				}
 			})
 			kit.PopoverMenuSeparator()
-			sessions.SessionMenuItem(a.App, "pmenu-add-folder", icons.FolderPlus, m.ProjectMenuAddFolder(), false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-add-folder", icons.FolderPlus, m.ProjectMenuAddFolder(), false, 0, func() {
 				closeMenu()
 				a.addFolderToProjectFromDialog(projCopy.ID)
 			})
-			sessions.SessionMenuItem(a.App, "pmenu-folders", icons.Pencil, m.ProjectMenuEdit(), false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-folders", icons.Pencil, m.ProjectMenuEdit(), false, 0, func() {
 				a.Workspace.ProjectMenu = nil
 				a.Workspace.ProjectFoldersModal = projCopy.ID
 				a.Workspace.ProjectEditName = projCopy.Name
 				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 			})
-			sessions.SessionMenuItem(a.App, "pmenu-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), false, 0, func() {
 				closeMenu()
 				mygo.Shell.ShowItemInFolder(projCopy.Path)
 			})
@@ -385,11 +381,11 @@ func (a *view) buildProjectMenu() {
 			if unarchivedCount > 0 {
 				archiveAllLabel = m.ProjectMenuArchiveCount(unarchivedCount)
 			}
-			sessions.SessionMenuItem(a.App, "pmenu-archive-all", icons.Archive, archiveAllLabel, false, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-archive-all", icons.Archive, archiveAllLabel, false, 0, func() {
 				closeMenu()
 				a.archiveProjectSessions(projCopy.ID)
 			})
-			sessions.SessionMenuItem(a.App, "pmenu-remove", icons.Trash2, m.ProjectMenuRemove(), true, rowRadius, func() {
+			sessions.SessionMenuItem(a.App, "pmenu-remove", icons.Trash2, m.ProjectMenuRemove(), true, 0, func() {
 				a.Workspace.ProjectMenu = nil
 				a.Workspace.ProjectRemoveConfirm = &state.ProjectRemoveState{ProjectID: projCopy.ID, Name: projCopy.Name, Path: projCopy.Path}
 				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)

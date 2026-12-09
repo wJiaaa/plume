@@ -1,4 +1,6 @@
-// subagents_roster_stability_test.go 验证 UI-02：4 个并发运行中子 Agent 展开名单浮层后高频 revSig 刷新零重建、零闪白、零跳动且 348px 窄宽不截断调用数。
+// subagents_roster_stability_test.go 验证主会话灵动岛展开卡片与右侧纯净 AI Mascot 单智能体详情头：
+// 4 个并发运行中子智能体高频 revSig 刷新零重建、零闪白、零位置跳动、37 次调用完整可见，
+// 且右侧边栏彻底无筛选下拉菜单、320px 窄宽下副标题与停止钮零碰撞。
 package subagents
 
 import (
@@ -16,7 +18,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testing.T) {
+func TestUI02StatusIslandAndPureDetailHeaderStayStableUnderHighFreqUpdates(t *testing.T) {
 	h := newUITestHarness(t)
 	st := h.plugin.Registry().Store()
 	now := time.Now().Add(-3*time.Minute - 41*time.Second).UnixMilli()
@@ -28,7 +30,6 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 			Description: fmt.Sprintf("并发行研分析章节 %d（含详细数据校验与汇总）", i),
 			State:       domain.TaskRunning, CreatedAt: now, StartedAt: now,
 		})
-		// 为每个子会话注入 37 次工具调用，验证 348px 浮层内「37 次调用」完整可见
 		calls := make([]*state.ToolCallEntry, 37)
 		for k := range calls {
 			calls[k] = &state.ToolCallEntry{Id: fmt.Sprintf("tc-%d-%d", i, k), Name: "read_file", Done: true}
@@ -42,14 +43,14 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 	pal := theme.Compute(false, s.Color{}, 0)
 	pal.Reduced = true
 	m := locales.In("zh-Hans")
-	barKey := "subagents-agents-bar-primary-parent-1"
+	islandKey := "subagents-status-island-primary-parent-1"
 
-	// 1. 验证主输入框上方 AgentsBar 名单浮层在 20 次高频 revSig 刷新下零重建、零跳动
+	// 1. 验证主会话灵动岛展开卡片在 20 次高频 revSig 刷新下零重建、零闪白、零跳动且 37 次调用完整可见。
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(20)).Children(func() {
 			h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
-				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir,
+				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 600,
 			})
 		})
 	}, 720, 560)
@@ -57,46 +58,35 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 	tt.Frame()
 	tt.Frame()
 
-	anchorBefore := *h.plugin.ui.barAnchors[barKey]
-	if !anchorBefore.Valid() {
-		t.Fatalf("AgentsBar 锚点句柄应有效")
-	}
-
-	// 点击展开「4 个运行中」浮层
-	h.plugin.ui.setBarMenuOpen(barKey, true)
+	h.plugin.ui.setIslandOpen(islandKey, true)
 	tt.Frame()
 	tt.Frame()
 
 	firstRowRect, ok := tt.Find("并发行研分析章节 1（含详细数据校验与汇总）")
 	if !ok {
-		t.Fatalf("展开名单浮层后应展示第 1 条任务，texts=%q", tt.Texts())
+		t.Fatalf("展开灵动岛卡片后应展示第 1 条任务，texts=%q", tt.Texts())
 	}
 	if !tt.HasText("37 次调用") {
-		t.Fatalf("348px 名单浮层内应完整展示右侧调用数「37 次调用」且不被截断，texts=%q", tt.Texts())
+		t.Fatalf("灵动岛展开卡片内应完整展示右侧调用数「37 次调用」且不被截断，texts=%q", tt.Texts())
 	}
 
-	// 连续触发 20 次高频 revSig 更新（模拟后台 4 个子 Agent 每秒多次工具/流式事件）
 	for i := 0; i < 20; i++ {
 		h.plugin.bumpUI()
 		tt.Frame()
-		if !h.plugin.ui.barMenuOpen[barKey] {
-			t.Fatalf("第 %d 次 revSig 刷新后浮层不应意外关闭", i)
-		}
-		if curAnchor := *h.plugin.ui.barAnchors[barKey]; curAnchor != anchorBefore {
-			t.Fatalf("第 %d 次 revSig 刷新不应销毁重建 AgentsBar 锚点外框", i)
+		if !h.plugin.ui.islandOpen[islandKey] {
+			t.Fatalf("第 %d 次 revSig 刷新后灵动岛卡片不应意外关闭", i)
 		}
 		curRect, ok := tt.Find("并发行研分析章节 1（含详细数据校验与汇总）")
 		if !ok {
-			t.Fatalf("第 %d 次 revSig 刷新后浮层内容消失（闪白空壳）", i)
+			t.Fatalf("第 %d 次 revSig 刷新后灵动岛卡片内容消失（闪白空壳）", i)
 		}
 		if curRect.X != firstRowRect.X || curRect.Y != firstRowRect.Y {
-			t.Fatalf("第 %d 次 revSig 刷新后浮层行位置发生抖动：before=%+v after=%+v", i, firstRowRect, curRect)
+			t.Fatalf("第 %d 次 revSig 刷新后灵动岛卡片行位置发生抖动：before=%+v after=%+v", i, firstRowRect, curRect)
 		}
 	}
 	assertCleanReactive(t, tt)
 
-	// 2. 验证右侧子 Agent 面板顶部下拉名单在 20 次高频 revSig 刷新下同样零重建、零跳动
-	hdrKey := "subagents-hdr-7-parent-1"
+	// 2. 验证右侧子 Agent 面板纯净单智能体详情头在 20 次高频 revSig 刷新下零抖动、零下拉菜单。
 	ttPanel := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -109,37 +99,28 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 	ttPanel.Frame()
 	ttPanel.Frame()
 
-	hdrAnchorBefore := *h.plugin.ui.headerAnchors[hdrKey]
-	if !hdrAnchorBefore.Valid() {
-		t.Fatalf("右侧子 Agent 面板头部锚点句柄应有效")
+	if _, hasMenu := ttPanel.AccessByRole(ui.RoleMenu, "子 Agent"); hasMenu {
+		t.Fatal("右侧面板绝不应出现旧版筛选下拉菜单")
 	}
-	h.plugin.ui.setHeaderMenuOpen(hdrKey, true)
-	ttPanel.Frame()
-	ttPanel.Frame()
-
-	pRowRect, ok := ttPanel.Find("并发行研分析章节 2（含详细数据校验与汇总）")
+	titleBefore, ok := ttPanel.Find("并发行研分析章节 1（含详细数据校验与汇总）")
 	if !ok {
-		t.Fatalf("右侧子 Agent 面板展开下拉名单后应展示第 2 条任务，texts=%q", ttPanel.Texts())
+		t.Fatalf("右侧纯净单智能体详情头应展示当前聚焦任务标题，texts=%q", ttPanel.Texts())
 	}
 	for i := 0; i < 20; i++ {
 		h.plugin.bumpUI()
 		ttPanel.Frame()
-		if curAnchor := *h.plugin.ui.headerAnchors[hdrKey]; curAnchor != hdrAnchorBefore {
-			t.Fatalf("右侧面板第 %d 次 revSig 刷新不应重建头部锚点外框", i)
-		}
-		curRect, ok := ttPanel.Find("并发行研分析章节 2（含详细数据校验与汇总）")
-		if !ok || curRect.X != pRowRect.X || curRect.Y != pRowRect.Y {
-			t.Fatalf("右侧面板第 %d 次 revSig 刷新后浮层发生闪白或抖动：ok=%v before=%+v after=%+v", i, ok, pRowRect, curRect)
+		titleNow, ok := ttPanel.Find("并发行研分析章节 1（含详细数据校验与汇总）")
+		if !ok || titleNow.X != titleBefore.X || titleNow.Y != titleBefore.Y {
+			t.Fatalf("右侧纯净详情头第 %d 次 revSig 刷新发生抖动：ok=%v before=%+v after=%+v", i, ok, titleBefore, titleNow)
 		}
 	}
 	assertCleanReactive(t, ttPanel)
 }
 
-func TestUI05AndUI07NarrowHeaderSubtitleNoOverlapAndActiveOnlyPileCount(t *testing.T) {
+func TestUI05AndUI07NarrowPureDetailHeaderNoOverlapAndNoDropdownSwitcher(t *testing.T) {
 	h := newUITestHarness(t)
 	st := h.plugin.Registry().Store()
 	now := time.Now().Add(-2 * time.Minute).UnixMilli()
-	// 注入 12 个已完成历史任务 + 4 个当前活跃任务（模拟 UI-07 中 +12 与 +4 打架场景）
 	for i := 1; i <= 12; i++ {
 		_ = st.SaveTask(domain.TaskRecord{
 			ID: fmt.Sprintf("hist-%d", i), ParentID: "parent-ui07", SessionID: fmt.Sprintf("child-hist-%d", i),
@@ -165,6 +146,7 @@ func TestUI05AndUI07NarrowHeaderSubtitleNoOverlapAndActiveOnlyPileCount(t *testi
 	pal.Reduced = true
 	m := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			h.plugin.BuildPanelBody(m, stateplugins.PanelBodyReq{
 				TabID: 9, Kind: domain.PanelKind, SessionID: "parent-ui07", CWD: h.wsDir, PanelW: 320, PanelH: 520, Shown: true,
@@ -175,17 +157,18 @@ func TestUI05AndUI07NarrowHeaderSubtitleNoOverlapAndActiveOnlyPileCount(t *testi
 	tt.Frame()
 	tt.Frame()
 
-	// UI-07：4 个活跃任务 + 12 个历史任务，头部头像叠堆 Max=2 应仅显示 1 焦点头像 + "+3"（1+3=4 活跃），严禁把历史任务混入显示 +12/+13/+14
-	for _, forbidden := range []string{"+12", "+13", "+14", "+15"} {
+	// 右侧顶栏彻底移除筛选下拉菜单与多任务叠堆计数（不再出现 +3/+12/+15 叠堆按钮）。
+	for _, forbidden := range []string{"+3", "+12", "+13", "+14", "+15"} {
 		if tt.HasText(forbidden) {
-			t.Fatalf("UI-07 头部叠堆不应把历史任务混入计数显示 %q，texts=%q", forbidden, tt.Texts())
+			t.Fatalf("右侧纯净单智能体详情头不应渲染旧版多任务叠堆切换器 %q，texts=%q", forbidden, tt.Texts())
 		}
 	}
-	if !tt.HasText("+3") {
-		t.Fatalf("UI-07 4 个活跃任务（Max=2，1 头像 + 余数）头部叠堆应显示 +3，texts=%q", tt.Texts())
+	// 确认聚焦单只智能体并带 AI Mascot 图像角色。
+	if _, hasMascot := tt.AccessByRole(ui.RoleImage, "@general 撰写真实长章节报告第 1 章"); !hasMascot {
+		t.Fatalf("右侧纯净单智能体详情头应渲染带无障碍标签的 AI Mascot")
 	}
 
-	// UI-05：窄面板 320px 下停止按钮完整留在右缘内，且副标题不得与停止按钮重叠碰撞
+	// UI-05：窄面板 320px 下停止按钮完整留在右缘内，且副标题不得与停止按钮重叠碰撞。
 	stopRect, ok := tt.Find(bundleFor(m).StopBtn)
 	if !ok {
 		t.Fatalf("UI-05 活跃任务头部应渲染停止按钮，texts=%q", tt.Texts())
@@ -233,7 +216,6 @@ func TestUI08TaskBriefTrueAlphaFadeAndMultiGeneralDistinctAvatars(t *testing.T) 
 		}
 		seenColors[string(av.Color)] = true
 	}
-	// 追加第 5 个任务后，前 4 个任务的颜色必须保持稳定不跳变
 	_ = st.SaveTask(domain.TaskRecord{
 		ID: "gen-task-4", ParentID: "parent-ui08", SessionID: "child-ui08-4",
 		Agent: "general", Description: "并行写作任务 5",
@@ -243,7 +225,6 @@ func TestUI08TaskBriefTrueAlphaFadeAndMultiGeneralDistinctAvatars(t *testing.T) 
 		t.Fatalf("新增同角色任务后首个任务头像不应跳变：want=%+v got=%+v", base, got)
 	}
 
-	// 验证长任务简报卡折叠态使用真 Alpha 遮罩、可完整展开且无旧实色白罩覆盖
 	longBody := "第 1 行：请撰写完整章节报告并写入 chapters2/ch01-02.md（用详实行业数据支撑）\n" +
 		"第 2 行：分析冷链市场供需规模与区域分布\n第 3 行：评估一期冷库库容与周转率指标\n" +
 		"第 4 行：测算冷链运输半径与损耗控制方案\n第 5 行：编写项目选址与交通物流配套说明\n" +
@@ -255,6 +236,7 @@ func TestUI08TaskBriefTrueAlphaFadeAndMultiGeneralDistinctAvatars(t *testing.T) 
 	m := locales.In("zh-Hans")
 	msg := bundleFor(m)
 	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(320), s.Padding(8), s.Background(pal.Shell)).Children(func() {
 			h.plugin.buildTaskBrief(msg, "ui08-brief", longBody)
 		})

@@ -131,7 +131,7 @@ func (st *State) buildDashboardSettingsSurface(
 		}
 
 		ui.Row().Key(stableKey+"-tabbar").Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.GapX(theme.Space12), s.GapY(theme.Space8)).Children(func() {
-			form.Segmented(stableKey+"-tabs", uiSt.activeTab, tabLabels, false, false)
+			form.Segmented(stableKey+"-tabs", uiSt.activeTab, tabLabels, false)
 			if len(vm.headerActions) > 0 {
 				ui.Row().Key(keyPrefix+"-hdr-acts").Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 					for i, btn := range vm.headerActions {

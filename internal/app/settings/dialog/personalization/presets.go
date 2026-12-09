@@ -25,8 +25,7 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 			ui.Text(m.PromptPresetsIntro()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 		})
 
-		ui.Dynamic(func() {
-			_ = st.presetsRev.Get()
+		ui.DynamicOn(st.presetsRev.Get, func(uint64) {
 			view := st.PresetsView
 
 			if view.Problem != nil {

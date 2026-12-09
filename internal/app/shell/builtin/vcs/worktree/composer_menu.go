@@ -39,91 +39,106 @@ func revealMenuLabel(m locales.Messages) string {
 	}
 }
 
-func (p *Plugin) buildWorktreeMenuPopover(
-	r ui.Reader[theme.Palette], c *ui.Context,
-	slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool,
-) {
-	anchor := *p.menuAnchorFor(slotKey)
-	curM := wtLocNow(c)
-	curP := r.Peek()
-	rec := snap.Record
-	rawBase := strings.TrimSpace(rec.Base)
-	baseLabel := rawBase
-	if baseLabel == "" {
-		baseLabel = "main"
+func (p *Plugin) buildWorktreeMenuPopover(r ui.Reader[theme.Palette], c *ui.Context, slotKey, sid string) {
+	if !p.composer.menuOpen || p.composer.menuSessionID != sid || p.composer.menuSlotKey != slotKey {
+		return
 	}
-	probed := !snap.ProbedAt.IsZero()
-	uncommitted := len(snap.Probe.Uncommitted)
-	ahead, behind := snap.Probe.UnmergedCount, snap.Probe.BehindCount
-	busyKind := p.composerBusyKind(sid)
-	busy := busyKind != ""
-
-	mergeWhy := computeMergeDisabledReason(curM, rawBase, probed, detached, conflicted, running, uncommitted, ahead)
-	syncWhy := computeSyncDisabledReason(curM, rawBase, probed, detached, running, uncommitted, behind)
-
+	anchor := *p.menuAnchorFor(slotKey)
 	closeMenu := func() {
 		p.composer.menuOpen, p.composer.menuSessionID, p.composer.menuSlotKey = false, "", ""
 		p.notifyMenuUI()
 	}
 
-	var footerFn func()
-	if note := p.composer.menuNote; note != nil && note.sessionID == sid && note.text != "" {
-		noteCopy := *note
-		footerFn = func() { p.buildWorktreeMenuFooter(r, c, slotKey, sid, noteCopy, closeMenu) }
+	type menuBodyKey struct {
+		cRev uint64
+		mRev uint64
+		loc  string
 	}
-
 	overlay.Popover(overlay.PopoverSpec{
 		Key: "wt-menu-" + slotKey, Anchor: anchor, Placement: overlay.PlacementTop, Align: overlay.AlignStart,
 		Width: overlay.PopoverWidthWide, MaxHeight: overlay.PopoverMaxHeight,
-		Label: curM.WtMenuTitle(), Footer: footerFn, OnClose: closeMenu,
+		Label: wtLocNow(c).WtMenuTitle(), OnClose: closeMenu,
 		Body: func(ui.Element) {
-			buildWorktreeStatusHeader(r, c, rec.Branch, baseLabel, snap, detached, conflicted)
-			overlay.MenuSeparator()
+			ui.DynamicOn(func() menuBodyKey {
+				return menuBodyKey{cRev: p.watchComposer(), mRev: p.watchComposerMenu(), loc: c.Locale()}
+			}, func(k menuBodyKey) {
+				snap, ok := p.snapshotOf(sid)
+				if !ok || !snap.Record.HasActiveWorktree() {
+					return
+				}
+				curM := locales.In(k.loc)
+				curP := r.Peek()
+				rec := snap.Record
+				detached := rec.Detached || (!snap.ProbedAt.IsZero() && !snap.Probe.Exists)
+				conflicted := !detached && snap.Probe.Conflicted
+				running := p.isSessionRunning(sid)
+				rawBase := strings.TrimSpace(rec.Base)
+				baseLabel := rawBase
+				if baseLabel == "" {
+					baseLabel = "main"
+				}
+				probed := !snap.ProbedAt.IsZero()
+				uncommitted := len(snap.Probe.Uncommitted)
+				ahead, behind := snap.Probe.UnmergedCount, snap.Probe.BehindCount
+				busyKind := p.composerBusyKind(sid)
+				busy := busyKind != ""
 
-			if conflicted {
-				p.buildWorktreeConflictSection(r, c, slotKey, sid, baseLabel, snap.Probe.ConflictFiles, running || busy, closeMenu)
+				mergeWhy := computeMergeDisabledReason(curM, rawBase, probed, detached, conflicted, running, uncommitted, ahead)
+				syncWhy := computeSyncDisabledReason(curM, rawBase, probed, detached, running, uncommitted, behind)
+
+				buildWorktreeStatusHeader(r, c, rec.Branch, baseLabel, snap, detached, conflicted)
 				overlay.MenuSeparator()
-			}
 
-			mergeIconCol := s.Color{}
-			if busyKind == "merge" {
-				mergeIconCol = curP.Accent
-			}
-			overlay.MenuItem(overlay.MenuItemSpec{
-				Key: "wt-act-merge-" + slotKey, Title: curM.WtMenuMergeToBase(baseLabel), Subtitle: mergeWhy,
-				TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
-				Icon: icons.GitMerge, IconSize: 13, IconSlotWidth: 18, IconColor: mergeIconCol,
-				Disabled: mergeWhy != "" || busy, OnClick: func() { p.runMergeToBase(sid) },
-			})
+				if conflicted {
+					p.buildWorktreeConflictSection(r, c, slotKey, sid, baseLabel, snap.Probe.ConflictFiles, running || busy, closeMenu)
+					overlay.MenuSeparator()
+				}
 
-			if !conflicted {
-				syncIconCol := s.Color{}
-				if busyKind == "sync" {
-					syncIconCol = curP.Accent
+				mergeIconCol := s.Color{}
+				if busyKind == "merge" {
+					mergeIconCol = curP.Accent
 				}
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: "wt-act-sync-" + slotKey, Title: curM.WtMenuSyncFromBase(baseLabel), Subtitle: syncWhy,
+					Key: "wt-act-merge-" + slotKey, Title: curM.WtMenuMergeToBase(baseLabel), Subtitle: mergeWhy,
 					TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
-					Icon: icons.RefreshCw, IconSize: 13, IconSlotWidth: 18, IconColor: syncIconCol,
-					Disabled: syncWhy != "" || busy, OnClick: func() { p.runSyncFromBase(sid) },
+					Icon: icons.GitMerge, IconSize: 13, IconSlotWidth: 18, IconColor: mergeIconCol,
+					Disabled: mergeWhy != "" || busy, OnClick: func() { p.runMergeToBase(sid) },
 				})
-			}
 
-			revealTarget := strings.TrimSpace(rec.CWD)
-			if revealTarget == "" {
-				revealTarget = strings.TrimSpace(rec.Root)
-			}
-			overlay.MenuItem(overlay.MenuItemSpec{
-				Key: "wt-act-reveal-" + slotKey, Title: revealMenuLabel(curM),
-				TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
-				Icon: icons.FolderOpen, IconSize: 13, IconSlotWidth: 18,
-				Disabled: detached || revealTarget == "",
-				OnClick: func() {
-					closeMenu()
-					if p.revealFn != nil && revealTarget != "" {
-						p.revealFn(revealTarget)
+				if !conflicted {
+					syncIconCol := s.Color{}
+					if busyKind == "sync" {
+						syncIconCol = curP.Accent
 					}
-				},
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key: "wt-act-sync-" + slotKey, Title: curM.WtMenuSyncFromBase(baseLabel), Subtitle: syncWhy,
+						TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+						Icon: icons.RefreshCw, IconSize: 13, IconSlotWidth: 18, IconColor: syncIconCol,
+						Disabled: syncWhy != "" || busy, OnClick: func() { p.runSyncFromBase(sid) },
+					})
+				}
+
+				revealTarget := strings.TrimSpace(rec.CWD)
+				if revealTarget == "" {
+					revealTarget = strings.TrimSpace(rec.Root)
+				}
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key: "wt-act-reveal-" + slotKey, Title: revealMenuLabel(curM),
+					TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+					Icon: icons.FolderOpen, IconSize: 13, IconSlotWidth: 18,
+					Disabled: detached || revealTarget == "",
+					OnClick: func() {
+						closeMenu()
+						if p.revealFn != nil && revealTarget != "" {
+							p.revealFn(revealTarget)
+						}
+					},
+				})
+
+				if note := p.composer.menuNote; note != nil && note.sessionID == sid && note.text != "" {
+					overlay.MenuSeparator()
+					p.buildWorktreeMenuFooter(r, c, slotKey, sid, *note, closeMenu)
+				}
 			})
 		},
 	})

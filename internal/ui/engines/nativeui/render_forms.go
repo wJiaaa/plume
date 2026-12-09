@@ -340,7 +340,7 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 		if lbl != "" {
 			ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0))
 		}
-		sw := form.Switch(key+"-sw", lbl, valSig, r.opts.ReducedMotion, func(next bool) {
+		sw := form.Switch(key+"-sw", lbl, valSig, func(next bool) {
 			if !disabled && r.state.SetValue(name, next) {
 				r.persist()
 			}

@@ -240,7 +240,6 @@ const (
 func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64]) {
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	modeFn := func() searchViewMode {
 		_ = panelRev.Get()
 		if st.Searching {
@@ -332,7 +331,6 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 				st.SearchScrollTo = func(i int) { listEl.ScrollTo(i, s.Center) }
 				ui.OnCleanup(func() { st.SearchScrollTo = nil })
 				anim.AttachNativeListPhysics(fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				})

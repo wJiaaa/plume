@@ -90,11 +90,16 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 
 	initWS := ui.Untrack(readWS)
 	snapSig := ui.NewSignalFunc(scanOnce(initWS), sameCommandDiagSnapshot)
+	snapRev := ui.NewSignal(uint64(0))
 
 	var cancelTTL func()
 	var scheduleTTL func()
 	runScan := func(rawWS string) {
-		snapSig.Set(scanOnce(rawWS))
+		next := scanOnce(rawWS)
+		if !sameCommandDiagSnapshot(snapSig.Peek(), next) {
+			snapSig.Set(next)
+			snapRev.Set(snapRev.Peek() + 1)
+		}
 		scheduleTTL()
 	}
 	scheduleTTL = func() {
@@ -149,8 +154,8 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 			})
 		})
 
-		ui.Dynamic(func() {
-			snap := snapSig.Get()
+		ui.DynamicOn(snapRev.Get, func(uint64) {
+			snap := snapSig.Peek()
 			builtins := make([]skills.CommandItem, 0, len(snap.result.Items))
 			for _, item := range snap.result.Items {
 				if item.Builtin {

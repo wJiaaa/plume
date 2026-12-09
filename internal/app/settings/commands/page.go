@@ -32,8 +32,7 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		buildScopeButton(r, m, st, host, reducedFn)
 
 		// 页面主体列表与诊断区随 st.pageRev 增量刷新；顶部 ScopeBtn 始终保持挂载以稳定锚点。
-		ui.Dynamic(func() {
-			_ = st.pageRev.Get()
+		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			choices := DeduplicateProjects(host.currentProjects())
 			activeProj := st.ActiveProject(choices)
 			activeCWD := ""

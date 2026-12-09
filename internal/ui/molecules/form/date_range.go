@@ -10,6 +10,7 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -165,7 +166,6 @@ func DateRangePicker(spec DateRangeSpec) {
 		setOpen(true)
 	}
 
-	locale := c.Locale()
 	root := ui.Column().Key(spec.Key).Style(style.Width(style.Fill), style.Gap(theme.Space8))
 	root.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.GapX(theme.Space10), style.GapY(theme.Space8), style.Align(style.Center)).Children(func() {
@@ -178,7 +178,7 @@ func DateRangePicker(spec DateRangeSpec) {
 					calKey:   spec.Key + "-start-cal",
 					value:    startSig,
 					label:    startLabel,
-					calLabel: calendarTriggerLabel(locale, startLabel),
+					calLabel: func() string { return calendarTriggerLabel(c.Locale(), startLabel) },
 					invalid:  invalidFn,
 					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotStart },
 					open:     st.open,
@@ -208,7 +208,7 @@ func DateRangePicker(spec DateRangeSpec) {
 					calKey:   spec.Key + "-end-cal",
 					value:    endSig,
 					label:    endLabel,
-					calLabel: calendarTriggerLabel(locale, endLabel),
+					calLabel: func() string { return calendarTriggerLabel(c.Locale(), endLabel) },
 					invalid:  invalidFn,
 					active:   func() bool { return st.open.Get() && st.activeSlot.Get() == dateSlotEnd },
 					open:     st.open,
@@ -271,7 +271,7 @@ func DateRangePicker(spec DateRangeSpec) {
 		})
 	})
 
-	ui.Show(st.open, func() {
+	overlay.PopoverHost(st.open.Get, overlay.PopoverHostOptions{}, func() {
 		renderDateRangeCalendarPopover(spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
 	})
 }
@@ -282,7 +282,7 @@ type dateSlotSpec struct {
 	calKey      string
 	value       *ui.Signal[string]
 	label       string
-	calLabel    string
+	calLabel    func() string
 	invalid     func() bool
 	active      func() bool
 	open        *ui.Signal[bool]

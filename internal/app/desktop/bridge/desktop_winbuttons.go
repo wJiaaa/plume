@@ -147,8 +147,6 @@ func (a *view) buildWindowsCaptionButtonsContentLive(
 }
 
 func (a *view) winCaptionBtn(key string, labelFn func() string, icon *ui.SVG, danger, maximize bool, r ui.Reader[theme.Palette], onClick func()) {
-	reducedFn := theme.ReducedOf(r)
-	staticReduced := !theme.IsBound() && (ui.Untrack(reducedFn) || (a.App != nil && a.ReduceMotion()))
 	btn := ui.ButtonBase().Key(key).
 		Label(labelFn).
 		Tooltip(labelFn).
@@ -175,7 +173,7 @@ func (a *view) winCaptionBtn(key string, labelFn func() string, icon *ui.SVG, da
 		btn.MaximizeButton()
 	}
 	btn.Children(func() {
-		action.AnimatedIconGroup(key+"-ico", icon, 12.5, s.Color{}, staticReduced)
+		action.AnimatedIconGroup(key+"-ico", icon, 12.5, s.Color{})
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)

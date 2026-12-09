@@ -204,7 +204,6 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
 	anim.NativeScroll(paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
-		ReducedFn:       readRed,
 		TopInset:        6,
 		BottomInset:     6,
 		OnScrollElement: func(sc ui.Element) { scSize = sc.Size() },

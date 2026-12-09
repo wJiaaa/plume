@@ -89,7 +89,7 @@ func buildSSHTerminalTheme(pal theme.Palette) *terminal.Theme {
 	}
 }
 
-func (p *Plugin) buildNewHostCapsule(m locales.Messages, kp string, reducedFn func() bool) {
+func (p *Plugin) buildNewHostCapsule(m locales.Messages, kp string) {
 	c := ui.Current()
 	r := theme.Reader()
 	addLbl := func() string { return liveMessages(c, m).SshHostsAdd() }
@@ -103,14 +103,14 @@ func (p *Plugin) buildNewHostCapsule(m locales.Messages, kp string, reducedFn fu
 				s.Radius(cur.RBtn), s.Background(baseBg), s.TextColor(cur.Ink),
 				s.Hover(s.Background(hoverBg)),
 				s.Pressed(s.Background(cur.Elevated)),
-				theme.PressMotionStateAttr(reducedFn()),
 				theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
 			)
 		}),
+		theme.LivePressMotionState(),
 	).Label(addLbl)
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			kit.AnimatedIconGroup(kp+"ssh-add-host-plus", icons.Plus, 15, s.Color{}, ui.Untrack(reducedFn))
+			kit.AnimatedIconGroup(kp+"ssh-add-host-plus", icons.Plus, 15, s.Color{})
 			ui.Text(addLbl).Style(
 				s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
@@ -183,13 +183,13 @@ func (p *Plugin) buildSidebarSearchBox(m locales.Messages, kp string) {
 	})
 }
 
-func (p *Plugin) buildSidebarOpsBar(m locales.Messages, kp string, reducedFn func() bool) {
+func (p *Plugin) buildSidebarOpsBar(m locales.Messages, kp string) {
 	c := ui.Current()
 	ui.Row().Key(kp+"ssh-left-actions").Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
-		p.buildSidebarOpsButton(kp+"ssh-batch-open-btn", func() string { return liveMessages(c, m).SshHostsBatch() }, icons.Terminal, reducedFn, func() {
+		p.buildSidebarOpsButton(kp+"ssh-batch-open-btn", func() string { return liveMessages(c, m).SshHostsBatch() }, icons.Terminal, func() {
 			p.openBatchModal()
 		})
-		p.buildSidebarOpsButton(kp+"ssh-import-xlsx-btn", func() string { return liveMessages(c, m).SshHostsImport() }, icons.FileSpreadsheet, reducedFn, func() {
+		p.buildSidebarOpsButton(kp+"ssh-import-xlsx-btn", func() string { return liveMessages(c, m).SshHostsImport() }, icons.FileSpreadsheet, func() {
 			p.openImportDialog(peekMessages(c, m))
 		})
 		expLbl := func() string { return liveMessages(c, m).SshHostsExportTemplate() }
@@ -207,7 +207,7 @@ func (p *Plugin) buildSidebarOpsBar(m locales.Messages, kp string, reducedFn fun
 	})
 }
 
-func (p *Plugin) buildSidebarOpsButton(key string, labelFn func() string, icon *ui.SVG, reducedFn func() bool, onClick func()) {
+func (p *Plugin) buildSidebarOpsButton(key string, labelFn func() string, icon *ui.SVG, onClick func()) {
 	r := theme.Reader()
 	btn := ui.ButtonBase().Key(key).Group().Style(
 		s.Grow(1), s.MinWidth(0), s.Height(28), s.Padding(0, 6), s.Cursor(s.CursorPointer),
@@ -219,15 +219,15 @@ func (p *Plugin) buildSidebarOpsButton(key string, labelFn func() string, icon *
 				s.TextColor(cur.InkMuted),
 				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
 				s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-				theme.PressMotionStateAttr(reducedFn()),
 				theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
 			)
 		}),
+		theme.LivePressMotionState(),
 	).Label(labelFn)
 	theme.AttachTooltip(btn, labelFn, theme.TooltipBottom)
 	btn.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			kit.AnimatedIconGroup(key+"-ic", icon, 13.5, s.Color{}, ui.Untrack(reducedFn))
+			kit.AnimatedIconGroup(key+"-ic", icon, 13.5, s.Color{})
 			ui.Text(labelFn).Style(s.FontSize(12), s.FontWeight(theme.WeightRegular), s.SingleLine(true), s.MinWidth(0))
 		})
 	})

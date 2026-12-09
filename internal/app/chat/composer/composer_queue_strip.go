@@ -368,13 +368,12 @@ func (a *view) buildQueueRowActions(view *state.SessionView, pc paneComposer, it
 			kit.IconButton(kit.IconButtonSpec{Key: pc.scoped("qmore-" + itemID), Icon: icons.MoreHorizontal, Label: "更多操作", Tooltip: "更多操作", Size: 26, IconSize: 14, Radius: p.RSM, Ref: &moreEl, OnClick: func() { moreOpen.Set(!moreOpen.Peek()) }})
 		})
 	})
-	ui.Show(func() bool { return hasPluginActs.Get() && moreOpen.Get() }, func() {
-		acts := ui.Untrack(pluginActsMemo.Get)
+	ui.Show(hasPluginActs, func() {
 		kit.Popover(kit.PopoverSpec{
-			Key: pc.scoped("qmore-pop-" + itemID), Anchor: moreEl, Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: 180, Role: ui.RoleMenu, Label: "更多操作", OnClose: func() { moreOpen.Set(false) },
+			Key: pc.scoped("qmore-pop-" + itemID), Open: moreOpen.Get, Anchor: moreEl, Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: 180, Role: ui.RoleMenu, Label: "更多操作", OnClose: func() { moreOpen.Set(false) },
 			Body: func(_ ui.Element) {
 				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: pc.scoped("qmore-edit-" + itemID), Icon: icons.Pencil, Label: ui.Untrack(readMsgs).ChatEditMessageLabel(), OnClick: func() { moreOpen.Set(false); runItem(a.host.EditQueueItem)() }})
-				for _, item := range acts {
+				for _, item := range ui.Untrack(pluginActsMemo.Get) {
 					act := item
 					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: pc.scoped("qplug-" + itemID + "-" + act.Key), Icon: act.Icon, Label: act.Label, Disabled: act.Disabled, OnClick: func() {
 						moreOpen.Set(false)

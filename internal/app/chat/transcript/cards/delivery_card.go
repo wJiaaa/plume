@@ -4,7 +4,6 @@ package cards
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -171,11 +170,16 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		buildDeliveryDiffPopover(a, host, ctrl, entry, target, &diffCacheKey, detailSize, captionSize, ui.Untrack(readMsgs))
 	})
 
-	ui.DynamicOn(ctrl.ctxMenuSig.Get, func(st deliveryCtxMenuState) {
+	var lastCtxMenu deliveryCtxMenuState
+	kit.PopoverHostKeyed(func() string {
+		st := ctrl.ctxMenuSig.Get()
 		if !st.Open {
-			return
+			return ""
 		}
-		buildDeliveryContextMenu(host, ctrl, cacheKey, st, ui.Untrack(readMsgs))
+		lastCtxMenu = st
+		return fmt.Sprintf("%s@%.0f,%.0f", st.Path, st.Point.X, st.Point.Y)
+	}, kit.PopoverHostOptions{}, func(string) {
+		buildDeliveryContextMenu(host, ctrl, cacheKey, lastCtxMenu, ui.Untrack(readMsgs))
 	})
 }
 
@@ -372,29 +376,4 @@ func buildDeliveryExpandFooter(a *state.App, view *state.SessionView, ctrl *deli
 		entry.Expanded = next
 		expandedSig.Set(next)
 	})
-}
-
-func collectTurnChangeRefs(turnMsgs []*state.ChatMessage, rev int) ([]*llm.FileChangeRef, string) {
-	var refs []*llm.FileChangeRef
-	var parts []string
-	for _, m := range turnMsgs {
-		if m == nil {
-			continue
-		}
-		if m.FileChanges != nil {
-			refs = append(refs, m.FileChanges)
-			parts = append(parts, strings.Join(m.FileChanges.IDs, "+"), m.FileChanges.Warning)
-		}
-		for _, tc := range m.ToolCalls {
-			if tc == nil || tc.Changes == nil {
-				continue
-			}
-			refs = append(refs, tc.Changes)
-			parts = append(parts, strings.Join(tc.Changes.IDs, "+"), tc.Changes.Warning)
-		}
-	}
-	if len(refs) == 0 {
-		return nil, ""
-	}
-	return refs, fmt.Sprintf("r%d:%s", rev, strings.Join(parts, "|"))
 }

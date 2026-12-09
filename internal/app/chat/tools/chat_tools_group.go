@@ -146,15 +146,12 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 	wrap.Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "toolgrp-headrow-"+groupKey)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			hdr = ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-hdr-"+groupKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26), s.Padding(3, 10, 3, 9), s.Align(s.Center), s.BorderWidth(1), s.When(expMemo.Get, s.Cursor(s.CursorPointer)), s.Dynamic(func() s.Attr {
-				cur, border, press := pal.Get(), s.Transparent, s.Attr{}
+				cur, border := pal.Get(), s.Transparent
 				if openMemo.Get() {
 					border = cur.LineSoft.Alpha(0.75)
 				}
-				if expMemo.Get() {
-					press = theme.PressMotionAttr(a.ReduceMotion() || cur.Reduced)
-				}
-				return s.Of(s.Radius(min(cur.RPill, float32(14))), s.Background(chipBg()), s.BorderColor(border), theme.HoverAttr(cur.Animating), press)
-			})).Label(func() string {
+				return s.Of(s.Radius(min(cur.RPill, float32(14))), s.Background(chipBg()), s.BorderColor(border), theme.HoverAttr(cur.Animating))
+			}), theme.LivePressMotion()).Label(func() string {
 				_, _, text, _, _, _ := a.resolveGroupHead(sid, cwd, readMsgs(), snapMemo.Get(), heldKey.Get())
 				return text
 			}).Disabled(func() bool { return !expMemo.Get() }).DimDisabled(false).Expanded(openMemo.Get).OnHover(hdrHovered.Set)

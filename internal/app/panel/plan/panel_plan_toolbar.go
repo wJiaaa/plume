@@ -102,7 +102,7 @@ func (a *view) buildPlanToolbar(
 				btn.Children(func() {
 					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 						ui.Text(labelFn).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
-						ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint))
+						action.DropdownChevron(fmt.Sprintf("plan-picker-chev-%d", tabID), func() bool { return snapMemo.Get().pickerOpen }, 11, inkFaint)
 					})
 				})
 				btn.OnClick(func() {
@@ -219,8 +219,7 @@ func (a *view) buildPlanPickerPopover(
 			bump()
 		},
 		Body: func(_ ui.Element) {
-			ui.Dynamic(func() {
-				_ = revTick()
+			ui.DynamicOn(revTick, func(_ uint64) {
 				pending, _, _ := a.syncPlanMetadata(st)
 				if pending != nil && pending.PlanPayload != nil {
 					pp := pending.PlanPayload

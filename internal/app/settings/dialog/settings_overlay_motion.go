@@ -153,7 +153,7 @@ func (a *view) findExternalSettingsNavEntry(m locales.Messages, pluginID string)
 	return stateplugins.SettingsNavEntry{}, false
 }
 
-func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size], reducedFn func() bool) {
+func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 	c := ui.Current()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -203,7 +203,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size], reducedFn func() boo
 						s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating),
 					)
 				}),
-				s.Dynamic(func() s.Attr { return theme.PressMotionAttr(reducedFn()) }),
+				theme.LivePressMotion(),
 			}
 			if nk.metrics.compact {
 				attrs = append(attrs, s.Align(s.Center), s.Justify(s.Center))
@@ -228,13 +228,13 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size], reducedFn func() boo
 			btn.Children(func() {
 				if nk.metrics.compact {
 					ui.Box().Style(s.TextColor(iconColor), s.NoShrink(true)).Children(func() {
-						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered, false)
+						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
 					})
 					return
 				}
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Box().Style(s.TextColor(iconColor), s.NoShrink(true)).Children(func() {
-						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered, false)
+						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
 					})
 					ui.Text(label).Style(
 						s.FontSize(nk.fontSize), s.TextColor(ink),
@@ -261,7 +261,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size], reducedFn func() boo
 			}),
 		).Children(func() {
 			anim.NativeScroll("settings-nav-scroll", nil, anim.NativeScrollOptions{
-				ReducedFn: reducedFn, TopInset: 4, BottomInset: 4,
+				TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Style(s.Padding(padTop, padX, theme.Space16, padX), s.Gap(theme.Space8)).Children(func() {
 					for _, group := range SettingsNavGroups {

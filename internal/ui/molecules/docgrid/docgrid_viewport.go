@@ -62,8 +62,6 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 	hostHoveredSig := ui.NewSignal(false)
 	host.OnHover(hostHoveredSig.Set)
 	hostSize := host.Size()
-	themeReduced := theme.ReducedOf(r)
-	reducedFn := func() bool { return spec.Reduced || themeReduced() }
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	rowStyle := s.Of(
@@ -81,7 +79,7 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 
 	host.Children(func() {
 		hsc := ui.ScrollView().Key(spec.Key + "-hscroll").Scrollbars(false).TrackScroll(st.HScroll).Style(dgHScrollStyle)
-		overX := layout.AttachNativeHorizontalPhysics(hsc, st.HScroll, layout.NativeScrollHorizontalOptions{Reduced: spec.Reduced, ReducedFn: reducedFn})
+		overX := layout.AttachNativeHorizontalPhysics(hsc, st.HScroll, layout.NativeScrollHorizontalOptions{})
 		hsc.Children(func() {
 			ui.Column().Key(spec.Key+"-hinner").Style(
 				s.MinWidth(s.Percent(100)),
@@ -100,8 +98,6 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 
 				// 竖向滚动正文：全站统一 layout.NativeScroll + ui.For 虚拟化行窗口切片
 				layout.NativeScroll(fmt.Sprintf("%s-vscroll-%d", spec.Key, tabIdx), st.VScroll, layout.NativeScrollOptions{
-					Reduced:     spec.Reduced,
-					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 10,
 				}, func() {

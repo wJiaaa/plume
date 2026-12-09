@@ -152,7 +152,7 @@ func (a *view) buildGitBranchesView(tab *state.PanelTab, st *state.GitPanelState
 				return
 			}
 			layout.NativeScroll(fmt.Sprintf("git-br-scroll-%d", tab.Id), sc, layout.NativeScrollOptions{
-				ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 4, BottomInset: 4,
+				TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Key(fmt.Sprintf("git-br-list-%d", tab.Id)).Style(s.Width(s.Fill), s.Padding(4, 6, 10, 6)).Children(func() {
 					if bk.cmpBase != "" && bk.cmpHead != "" {

@@ -35,7 +35,7 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Box().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			SplitPaneToggle("split-btn", "切换侧栏", "展开或收起", true, false, true, func() {
+			SplitPaneToggle("split-btn", "切换侧栏", "展开或收起", true, false, func() {
 				toggled = true
 			})
 			EdgeResizer(&st, EdgeResizerSpec{
@@ -53,7 +53,7 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 			ui.ScrollView().Key("dummy-sc").TrackScroll(scrollSt).Style(s.Width(100), s.Height(200)).Children(func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(600))
 			})
-			VerticalScrollThumb("vthumb", scrollSt, float32(300), true, true)
+			VerticalScrollThumb("vthumb", scrollSt, float32(300), true)
 			HorizontalEdgeFade("hfade", p.Shell, float32(16), float32(16))
 		})
 	}, 600, 400)

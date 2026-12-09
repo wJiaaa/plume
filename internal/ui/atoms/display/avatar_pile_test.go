@@ -61,15 +61,16 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 			tester := ui.NewTester(func() {
 				c := ui.Current()
 				c.Root().Style(s.Background(p.Shell))
-				AvatarPile(AvatarPileOptions{
-					Key:      "test-pile",
-					Items:    items,
-					FocusID:  "t4",
-					Size:     26,
-					Max:      3,
-					Surface:  p.Card,
-					Expanded: expanded,
-					Reduced:  true,
+				theme.With(p, func() {
+					AvatarPile(AvatarPileOptions{
+						Key:      "test-pile",
+						Items:    items,
+						FocusID:  "t4",
+						Size:     26,
+						Max:      3,
+						Surface:  p.Card,
+						Expanded: expanded,
+					})
 				})
 			}, 300, 80)
 			tester.Frame()
@@ -91,7 +92,9 @@ func TestAgentAvatarAnimatedMoodTransitionsAndReduced(t *testing.T) {
 		tester := ui.NewTester(func() {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
-			AgentAvatarAnimated("anim-av", av, 22, mood, hovered)
+			theme.With(p, func() {
+				AgentAvatarAnimated("anim-av", av, 22, mood, hovered)
+			})
 		}, 120, 80)
 		tester.Frame()
 		hovered.Set(true)
@@ -123,9 +126,11 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 	measure := func(expanded bool) float32 {
 		var el ui.Element
 		tester := ui.NewTester(func() {
-			el = AvatarPile(AvatarPileOptions{
-				Key: "fixed-w-pile", Items: items, Size: 22, Max: 4,
-				Surface: p.Card.Alpha(0.60), Expanded: expanded, Reduced: true,
+			theme.With(p, func() {
+				el = AvatarPile(AvatarPileOptions{
+					Key: "fixed-w-pile", Items: items, Size: 22, Max: 4,
+					Surface: p.Card.Alpha(0.60), Expanded: expanded,
+				})
 			})
 		}, 300, 80)
 		tester.Frame()
@@ -145,4 +150,54 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 	if origHex := AvatarColorHex("blue"); desaturateHex(origHex, 0.25) == origHex {
 		t.Fatalf("desaturateHex(%s, 0.25) should reduce saturation", origHex)
 	}
+}
+
+func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {
+	cases := []struct {
+		mood AvatarMood
+		want string
+	}{
+		{AvatarMoodIdle, "idle"},
+		{AvatarMoodWaiting, "listening"},
+		{AvatarMoodListening, "listening"},
+		{AvatarMoodWorking, "thinking"},
+		{AvatarMoodThinking, "thinking"},
+		{AvatarMoodWriting, "writing"},
+		{AvatarMoodDone, "done"},
+		{AvatarMoodFailed, "error"},
+		{AvatarMoodError, "error"},
+		{AvatarMoodStopped, "stopped"},
+	}
+	for _, tc := range cases {
+		if got := string(MascotStateForMood(tc.mood)); got != tc.want {
+			t.Fatalf("MascotStateForMood(%q) = %q, want %q", tc.mood, got, tc.want)
+		}
+	}
+
+	// 验证 AgentMascot 透传实时 6 态切换、悬停信号与 RoleImage 标签，且 0 Untracked/OwnedWrites/StaticEffects。
+	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	mood := ui.NewSignal(AvatarMoodThinking)
+	hovered := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			AgentMascot("island-lead", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, hovered, "@explore, 思考中")
+		})
+	}, 96, 64)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleImage, "@explore, 思考中"); !ok {
+		t.Fatal("AgentMascot 应暴露 RoleImage 无障碍标签")
+	}
+	hovered.Set(true)
+	tester.Advance(120 * time.Millisecond)
+	mood.Set(AvatarMoodWriting)
+	tester.Advance(210 * time.Millisecond)
+	mood.Set(AvatarMoodListening)
+	tester.Advance(210 * time.Millisecond)
+	mood.Set(AvatarMoodDone)
+	tester.Advance(950 * time.Millisecond)
+	if tester.FrameRequested() || tester.Timers() > 0 {
+		t.Fatalf("AgentMascot 进入 done 并定格后必须停钟：FrameRequested=%v Timers=%d", tester.FrameRequested(), tester.Timers())
+	}
+	assertCleanReactive(t, tester)
 }

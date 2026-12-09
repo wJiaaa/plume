@@ -65,7 +65,7 @@ func (p *Plugin) buildAgentEditorDialog(r ui.Reader[theme.Palette], readSM func(
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "subagents-editor-backdrop", DialogKey: "subagents-editor-dialog",
-		Label: ui.Untrack(titleFn), Width: 640, ReducedFn: readReduced,
+		Label: ui.Untrack(titleFn), Width: 640,
 		BlockCloseFunc: func() bool { return ed.avatarPickerOpenSig.Get() || ed.scopeOpenSig.Get() || st.deleteTarget != nil },
 		OnClose:        func() { st.stashEditorDraft(); st.editor = nil; p.bumpOverlay() },
 		Body: func() {
@@ -74,7 +74,7 @@ func (p *Plugin) buildAgentEditorDialog(r ui.Reader[theme.Palette], readSM func(
 					ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(palInk(r)))
 					ui.Text(subtitleFn).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(palMuted(r)))
 				})
-				layout.NativeScroll("subagents-ed-scroll", ed.ensureScroll(), layout.NativeScrollOptions{ReducedFn: readReduced, TopInset: 4, BottomInset: 4}, func() {
+				layout.NativeScroll("subagents-ed-scroll", ed.ensureScroll(), layout.NativeScrollOptions{TopInset: 4, BottomInset: 4}, func() {
 					p.buildEditorFields(r, readSM, readReduced, ed, editing, tools)
 				})
 				p.buildEditorFooter(r, readSM, ed, editing, submit)
@@ -204,7 +204,7 @@ func (p *Plugin) buildEditorToolsField(r ui.Reader[theme.Palette], readSM func()
 
 	ui.Column().Key("subagents-ed-tools").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6)).Children(func() {
 		ui.Text(func() string { return readSM().allowedTools }).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)))
-		form.Segmented("subagents-ed-tools-seg", ed.toolsSegSig, []string{smInit.allToolsOption, smInit.customTools}, false, p.appReducedStatic(), func(segIdx int) {
+		form.Segmented("subagents-ed-tools-seg", ed.toolsSegSig, []string{smInit.allToolsOption, smInit.customTools}, false, func(segIdx int) {
 			ed.draft.AllTools = segIdx == 0
 			if !ed.draft.AllTools && len(ed.draft.Tools) == 0 {
 				ed.draft.Tools = starterToolNames(tools)
@@ -361,7 +361,6 @@ func chooseColor(cond bool, yes, no s.Color) s.Color {
 	}
 	return no
 }
-
 func (p *Plugin) appReducedStatic() bool {
 	return !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 }
@@ -376,20 +375,23 @@ func (p *Plugin) reducedReader(r ui.Reader[theme.Palette]) func() bool {
 	}
 }
 
-func (p *Plugin) makeAvatarPileItems(parentID string, tasks []domain.TaskRecord, avatars map[string]display.Avatar) []display.AvatarPileItem {
-	items := make([]display.AvatarPileItem, 0, len(tasks))
-	for _, t := range tasks {
-		items = append(items, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(parentID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
-	}
-	return items
+func cardSurfaceStyle(r ui.Reader[theme.Palette], danger bool) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(chooseColor(danger, cur.Danger.Alpha(0.45), cur.LineSoft)))
+	})
 }
 
-func buildRotateChevron(key string, openSig *ui.Signal[bool], r ui.Reader[theme.Palette]) {
-	rot := theme.AnimateToOrJump(func() float32 {
-		if openSig.Get() {
-			return 180
+func (p *Plugin) handleStatusIslandAction(sessionID, islandKey, actionID string, tasks []domain.TaskRecord) {
+	p.ui.setIslandOpen(islandKey, false)
+	if actionID == "approve" {
+		for _, t := range tasks {
+			if t.State.IsActive() && p.hasPendingApproval(t.SessionID) {
+				p.OpenPanelForTask(sessionID, t.ID)
+				return
+			}
 		}
-		return 0
-	}, ui.Animation{Duration: panelChevronDur, Ease: theme.EasePlumeOut}, theme.ReducedOf(r))
-	ui.Icon(icons.ChevronDown).Key(key).Style(s.Width(12), s.Height(12), s.TextColor(palFaint(r)), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
+	}
+	if len(tasks) > 0 {
+		p.OpenPanelForTask(sessionID, p.resolveSelectedTask(sessionID, tasks).ID)
+	}
 }

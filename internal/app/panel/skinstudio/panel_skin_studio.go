@@ -256,12 +256,11 @@ type skinStudioGridKey struct {
 func (a *view) buildSkinStudioBody(winSize ui.Reader[ui.Size]) {
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 
 	var scrollSize ui.Reader[ui.Size]
 	anim.NativeScroll("skin-studio-scroll", kit.EnsureScroll(&a.SkinStudio.Scroll), anim.NativeScrollOptions{
-		ReducedFn: func() bool { return a.ReduceMotion() || reducedFn() }, TopInset: 6, BottomInset: 6,
+		TopInset: 6, BottomInset: 6,
 		OnScrollElement: func(sc ui.Element) { scrollSize = sc.Size() },
 	}, func() {
 		colsMemo := ui.NewMemo(func() int {

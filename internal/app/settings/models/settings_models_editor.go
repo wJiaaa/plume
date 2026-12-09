@@ -69,12 +69,10 @@ func (a *view) providerModelsSectionSignature(providerID string) uint64 {
 
 func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 	st := &a.Settings.SettingsModels
-	reduced := a.ReduceMotion()
 	scrollSt := kit.EnsureScroll(&st.EditorScroll)
 	winSize := ui.Current().Size()
 
 	anim.NativeScroll("provider-editor-scroll-"+providerID, scrollSt, anim.NativeScrollOptions{
-		ReducedFn:   a.ReduceMotion,
 		TopInset:    6,
 		BottomInset: 6,
 	}, func() {
@@ -113,7 +111,7 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 					return prov != nil && !prov.Enabled
 				}, s.Opacity(0.62)),
 			).Children(func() {
-				a.buildProviderConnectionCard(providerID, reduced, m)
+				a.buildProviderConnectionCard(providerID, m)
 				ui.DynamicOn(func() uint64 {
 					_ = a.Signals.Watch(kit.DomainSettings)
 					return a.providerModelsSectionSignature(providerID)
@@ -244,7 +242,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 			}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true))
 		})
 
-		kit.SettingsSwitch("provider-enable-"+providerID, m.ProviderEnable(), enabledSig, a.ReduceMotion(), func(on bool) {
+		kit.SettingsSwitch("provider-enable-"+providerID, m.ProviderEnable(), enabledSig, func(on bool) {
 			setproviders.UpdateProvider(a.App, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
 		})
 

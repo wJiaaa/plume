@@ -52,7 +52,6 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			DialogKey: "wt-settings-del-dlg-" + item.SessionID,
 			Label:     curM.WtSettingsDeleteConfirmTitle(),
 			Width:     440,
-			ReducedFn: p.wtReducedFn(r),
 			OnClose:   closeDlg,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {

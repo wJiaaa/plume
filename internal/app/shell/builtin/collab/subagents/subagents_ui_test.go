@@ -232,7 +232,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	// 1. 浅色模式渲染：包含单行顶栏、流内 TaskBrief、结论优先报告、按严重度排序发现（中文化严重度）、单枚「接着跑」与禁用 SteerMode 输入框。
 	tester.Frame()
 	tester.Frame()
-	for _, want := range []string{"@review", "审阅并发锁", "已停止 · 运行了 <1s", "主 Agent 交代的任务", "结论", "发现 1 处高危锁顺序倒置", "发现的问题 · 2", "严重", "低", "双锁死锁风险", "接着跑", "这个子 Agent 已结束"} {
+	for _, want := range []string{"@review", "审阅并发锁", "已停止", "运行了 <1s", "主 Agent 交代的任务", "结论", "发现 1 处高危锁顺序倒置", "发现的问题 · 2", "严重", "低", "双锁死锁风险", "接着跑", "这个子 Agent 已结束"} {
 		if !tester.HasText(want) {
 			t.Fatalf("panel missing expected text %q; actual=%q", want, tester.Texts())
 		}
@@ -262,14 +262,15 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 		t.Fatalf("clicked WayBack button should flip to drafted state; texts=%q", tester.Texts())
 	}
 
-	// 3. 点击多任务单行 Header 打开向下 RosterMenu 名单浮层，切换到运行中任务并验证暗色模式与审批不认领。
-	if err := tester.Click("@review 审阅并发锁"); err != nil {
-		t.Fatalf("open header roster menu failed: %v", err)
+	// 3. 验证右侧面板顶栏已彻底移除筛选下拉菜单（零 RoleMenu 浮层、纯净 AI Mascot 单智能体详情头），
+	// 通过主会话灵动岛同源跳转入口 OpenPanelForTask 平滑切换至运行中任务并验证暗色模式与审批不认领。
+	if _, hasMenu := tester.AccessByRole(ui.RoleMenu, "子 Agent"); hasMenu {
+		t.Fatal("right subagents panel must NOT render legacy header filter dropdown menu")
 	}
-	tester.Frame()
-	if err := tester.Click("@explore 梳理调用链"); err != nil {
-		t.Fatalf("switch to running task via roster menu failed: %v", err)
+	if _, hasDropdownTrigger := tester.AccessByRole(ui.RoleButton, "@review 审阅并发锁"); hasDropdownTrigger {
+		t.Fatal("right subagents panel header must be pure single-agent detail header without dropdown trigger button")
 	}
+	h.plugin.OpenPanelForTask("parent-1", "sa-run1")
 	darkSig.Set(true)
 	tester.Frame()
 	tester.Frame()

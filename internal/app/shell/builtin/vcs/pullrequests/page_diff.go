@@ -27,11 +27,10 @@ func (p *Plugin) buildPRDiffSection(
 	prKey string,
 	diff forge.PRDiff,
 	paneWidth float32,
-	reducedFn func() bool,
+	_ func() bool,
 ) {
 	c, r := ui.Current(), theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	appReduced := p.app != nil && p.app.ReduceMotion()
 
 	ui.Column().Key("pr-diff-sec-"+prKey).Style(
 		s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill),
@@ -98,7 +97,7 @@ func (p *Plugin) buildPRDiffSection(
 					{Label: initM.GitDiffUnified(), Tooltip: initM.GitDiffUnified(), Icon: icons.Rows3, IconSize: 12, IconOnly: true},
 					{Label: initM.GitDiffSplit(), Tooltip: initM.GitDiffSplit(), Icon: icons.Columns, IconSize: 12, IconOnly: true},
 				}
-				form.SegmentedOptions("pr-diff-layout-"+prKey, splitSig, opts, true, appReduced, func(next int) {
+				form.SegmentedOptions("pr-diff-layout-"+prKey, splitSig, opts, true, func(next int) {
 					p.diffSplit = next == 1
 					p.bumpPage()
 				})
@@ -158,7 +157,6 @@ func (p *Plugin) buildPRDiffSection(
 		}
 
 		layout.NativeScroll("pr-code-scroll-"+prKey, kit.EnsureScroll(&p.codeScroll), layout.NativeScrollOptions{
-			ReducedFn:   reducedFn,
 			TopInset:    2,
 			BottomInset: 10,
 		}, func() {

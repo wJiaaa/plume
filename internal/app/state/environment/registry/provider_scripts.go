@@ -196,16 +196,16 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 	lbl := ctx.labels()
 	ic := ctx.icons()
 	overlay.Popover(overlay.PopoverSpec{
-		Key:              "env-scripts-popover",
-		Anchor:           rt.ScriptsAnchor,
-		Placement:        overlay.PlacementBottom,
-		Align:            overlay.AlignStart,
-		Width:            overlay.PopoverWidthDefault,
-		MatchAnchorWidth: true,
-		MaxHeight:        overlay.PopoverMaxHeight,
-		Surface:          overlay.SurfaceMenu,
-		Role:             ui.RoleMenu,
-		Label:            lbl.ScriptActions,
+		Key:       "env-scripts-popover",
+		Anchor:    rt.ScriptsAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthDefault,
+		WidthMode: overlay.WidthMatchAnchor,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     lbl.ScriptActions,
 		OnClose: func() {
 			rt.ScriptsMenuOpen = false
 			rt.Touch()
@@ -270,8 +270,9 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 		s.Align(s.Center),
 		s.Padding(0, theme.Space4, 0, 0),
 		s.Background(s.Transparent),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+			return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 		}),
 	)
 	row.Children(func() {

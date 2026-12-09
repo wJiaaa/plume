@@ -98,7 +98,6 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		a.ensureWorkspaceConfigFor(snap.cwd)
 		gitSt := a.gitStatusForCWD(snap.cwd)
 		uiSize := max(float32(12), snap.fontSize-1)
-		reduced := a.ReduceMotion() || r.Peek().Reduced
 		pickerOpenHere := func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
 			return a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || pane == nil || a.Overlays.AnchorPaneID == pane.ID)
@@ -111,8 +110,8 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		ui.Row().Key(paneScopedKey(pane, "composer-workspace-bar")).Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 8, 3, 8), s.Gap(2),
 		).Children(func() {
-			a.buildWorkspaceProjectChip(pane, isLegacy, snap.projName, snap.projID != "", pickerOpenHere, uiSize, reduced, r, m)
-			a.buildWorkspaceGitChip(pane, isLegacy, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, reduced, r, m)
+			a.buildWorkspaceProjectChip(pane, isLegacy, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
+			a.buildWorkspaceGitChip(pane, isLegacy, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
 			a.buildWorkspaceWorktreeControl(pane, snap.sid, curProj, gitSt, m)
 			ui.Box().Style(s.Grow(1), s.MinWidth(8))
 			a.buildWorkspaceChangesControls(pane, snap.cwd, gitSt, uiSize, r, m)
@@ -122,7 +121,7 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 
 func (a *view) buildWorkspaceProjectChip(
 	cp *state.ChatPane, isLegacy bool, projName string, hasProj bool,
-	pickerOpenHere func() bool, uiSize float32, reduced bool, r ui.Reader[theme.Palette], m locales.Messages,
+	pickerOpenHere func() bool, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	projLabel, projIcon, projTip := m.SidebarSectionChats(), icons.MessageSquare, m.SidebarSectionChats()
 	if hasProj {
@@ -160,15 +159,13 @@ func (a *view) buildWorkspaceProjectChip(
 					}
 					return cur.Icon
 				})).Children(func() {
-					kit.AnimatedIcon(paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, s.Color{}, projHover, reduced)
+					kit.AnimatedIcon(paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, s.Color{}, projHover)
 				})
 				ui.Text(projLabel).Style(
 					s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(200), s.SingleLine(true), s.MinWidth(0),
 				)
 				ui.Show(func() bool { return !showClear() }, func() {
-					ui.Box().Style(s.NoShrink(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))).Children(func() {
-						kit.AnimatedIcon(paneScopedKey(cp, "ws-proj-chev"), icons.ChevronDown, 12, s.Color{}, projHover, reduced)
-					})
+					kit.DropdownChevron(paneScopedKey(cp, "ws-proj-chev"), pickerOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 				})
 				ui.Show(showClear, func() {
 					ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true))
@@ -210,7 +207,7 @@ func (a *view) buildWorkspaceProjectChip(
 
 func (a *view) buildWorkspaceGitChip(
 	cp *state.ChatPane, isLegacy bool, sid, cwd string, gitSt *gitutil.Status,
-	branchOpenHere func() bool, uiSize float32, reduced bool, r ui.Reader[theme.Palette], m locales.Messages,
+	branchOpenHere func() bool, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	if cwd == "" || gitSt == nil {
 		return
@@ -265,7 +262,7 @@ func (a *view) buildWorkspaceGitChip(
 					}
 					return cur.Icon
 				})).Children(func() {
-					kit.AnimatedIcon(paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, s.Color{}, gHover, reduced)
+					kit.AnimatedIcon(paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, s.Color{}, gHover)
 				})
 				ui.Text(branch).Style(
 					s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(180), s.SingleLine(true), s.MinWidth(0),
@@ -281,9 +278,7 @@ func (a *view) buildWorkspaceGitChip(
 						}
 					})
 				}
-				ui.Box().Style(s.NoShrink(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))).Children(func() {
-					kit.AnimatedIcon(paneScopedKey(cp, "ws-git-chev"), icons.ChevronDown, 12, s.Color{}, gHover, reduced)
-				})
+				kit.DropdownChevron(paneScopedKey(cp, "ws-git-chev"), branchOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 			})
 		})
 		targetCWD := cwd

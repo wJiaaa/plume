@@ -168,7 +168,7 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 		sc := ui.ScrollView().Key("mdtbl-sc-"+tableKey).Style(
 			s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill),
 		).TrackScroll(hscroll).Scrollbars(false)
-		overX := anim.AttachNativeHorizontalPhysics(sc, hscroll, anim.NativeScrollHorizontalOptions{Reduced: reduced})
+		overX := anim.AttachNativeHorizontalPhysics(sc, hscroll, anim.NativeScrollHorizontalOptions{})
 
 		sc.Children(func() {
 			grid := ui.Column().Key("mdtbl-grid-"+tableKey).Role(ui.RoleTable).Style(

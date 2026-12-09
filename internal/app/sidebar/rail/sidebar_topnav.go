@@ -99,7 +99,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 			}
 		})
 		ui.Show(func() bool { return len(snapMemo.Get().overflow) > 0 }, func() {
-			a.buildTopNavMoreButton(r, keyPrefix, snapMemo, reduced)
+			a.buildTopNavMoreButton(r, keyPrefix, snapMemo)
 		})
 	})
 }
@@ -204,7 +204,7 @@ func (a *view) buildTopNavCapsuleItem(
 			}
 			return liveItem().Tooltip
 		}, theme.TooltipBottom)
-		theme.ApplyPressMotion(btn, reduced)
+		theme.ApplyPressMotion(btn)
 
 		consumeGesture := a.bindNavItemGesture(btn, navGestureSpec{
 			Slot: state.SidebarNavSlotTopBar, ItemID: itemID, Title: initItem.Title, Horizontal: true,
@@ -243,7 +243,7 @@ func (a *view) buildTopNavCapsuleItem(
 				).Children(func() {
 					kit.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
 						return hoveredSig.Get() && !isDragging()
-					}, reduced)
+					})
 				})
 				ui.Show(func() bool { return topNavLabelWrapWidth(liveItem().Title)*clamp01(expand.Get()) > 1 }, func() {
 					ui.Row().Key(itemKey+"-label-wrap").Style(
@@ -293,7 +293,7 @@ func (a *view) buildTopNavCapsuleItem(
 	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-after-"+itemID, r) })
 }
 
-func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix string, snapMemo *ui.Memo[*topNavSnap], reduced bool) {
+func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix string, snapMemo *ui.Memo[*topNavSnap]) {
 	st := &a.SessionList.Shortcuts
 	btnKey, radius := keyPrefix+"topnav-more", topNavItemHeight/2
 
@@ -334,8 +334,8 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 			}),
 		).Label("更多顶部导航")
 		theme.AttachTooltip(btn, tipFn, theme.TooltipBottom)
-		theme.ApplyPressMotion(btn, reduced)
-		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}, reduced) })
+		theme.ApplyPressMotion(btn)
+		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
 		btn.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Button == 1 {
 				a.openTopNavContextMenu(shell, "", "")

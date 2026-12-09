@@ -89,7 +89,7 @@ func (st *State) renderSettingsToggleRow(key string, surf Surface, n uischema.No
 			lblBtn.OnClick(func() { commit(!valSig.Peek()) })
 			onChange = commit
 		}
-		sw := form.Switch(key+"-tgl-sw-"+n.ID, n.Label, valSig, false, onChange)
+		sw := form.Switch(key+"-tgl-sw-"+n.ID, n.Label, valSig, onChange)
 		if disabled {
 			sw.Disabled(true).Style(s.Cursor(s.CursorDefault))
 		}
@@ -193,7 +193,7 @@ func (st *State) renderSettingsSegmentedSelect(
 		})
 
 		owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
-		form.Segmented(stableKey+"-seg-"+n.ID, segSig, labels, false, false, func(next int) {
+		form.Segmented(stableKey+"-seg-"+n.ID, segSig, labels, false, func(next int) {
 			if disabled || draft == nil || next < 0 || next >= len(n.Options) {
 				if prev := findIdx(valSig.Peek()); segSig.Peek() != prev {
 					segSig.Set(prev)

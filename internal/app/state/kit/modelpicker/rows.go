@@ -16,7 +16,6 @@ import (
 )
 
 type pickerRenderCtx struct {
-	p             theme.Palette
 	r             ui.Reader[theme.Palette]
 	c             *ui.Context
 	st            *State
@@ -24,7 +23,6 @@ type pickerRenderCtx struct {
 	rowGroupLabel func() string
 	searchable    bool
 	reduced       bool
-	readReduced   func() bool
 	selectedMemo  *ui.Memo[string]
 	layoutMemo    *ui.Memo[pickerSnapshot]
 	activeSel     *ui.Selector[int]
@@ -105,7 +103,6 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
 	).Children(func() {
 		anim.NativeScroll(rc.popKey+"-rail-scroll", nil, anim.NativeScrollOptions{
-			ReducedFn:     rc.readReduced,
 			HideScrollbar: true,
 			GuardNested:   true,
 		}, func() {
@@ -170,8 +167,9 @@ func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
 		s.Width(s.Fill), s.Height(pickerSectionHeadH),
 		s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
 		s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+			return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 		}),
 	).Expanded(openFn)
 
@@ -234,10 +232,10 @@ func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
 	attrs := []s.Attr{
 		s.Width(s.Fill), s.Height(pickerRowHeight),
 		s.Padding(0, 10, 0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			useAct := rc.searchable || st.keyedSig.Get()
 			return s.Of(
-				s.Radius(kit.PopoverRowRadius(cur)),
 				s.Background(rowBackground(cur, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)),
 				theme.HoverAttr(cur.Animating),
 			)
@@ -292,10 +290,10 @@ func buildModelRow(rc *pickerRenderCtx, row visibleRow) {
 	attrs := []s.Attr{
 		s.Width(s.Fill), s.Height(pickerRowHeight),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Radius(kit.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			useAct := rc.searchable || st.keyedSig.Get()
 			return s.Of(
-				s.Radius(kit.PopoverRowRadius(cur)),
 				s.Background(rowBackground(cur, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)),
 				theme.HoverAttr(cur.Animating),
 			)

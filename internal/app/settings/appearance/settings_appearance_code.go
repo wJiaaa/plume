@@ -64,8 +64,6 @@ func (a *view) resetCodeAppearanceDefaults() {
 }
 
 func (a *view) buildCodeAppearanceSection(m locales.Messages) {
-	reduced := a.ReduceMotion()
-
 	table.SectionBlockWithAction(m.SettingsCodeAppearanceGroup(), func() {
 		action.Button(action.ButtonSpec{
 			Key:      "reset-code-appearance",
@@ -138,7 +136,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 				return 0
 			})
 			labels := []string{m.SettingsInlineCodeApp(), m.SettingsInlineCodeSyntax(), m.SettingsInlineCodeCustom()}
-			anim.PlumeSegmented("set-inline-code-mode", modeSig, labels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-inline-code-mode", modeSig, labels, false, func(idx int) {
 				a.Prefs.InlineCodeMode = inlineCodeModeValues[idx]
 				a.saveAndNotify()
 			})
@@ -158,7 +156,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 
 		kit.SettingsRow("行内代码描边", "为行内代码标签显示细描边，增强与正文的边界区分。", func() {
 			borderSig := watchAppearanceSignal(a, func() bool { return a.Prefs.InlineCodeBorderEnabled() })
-			kit.SettingsSwitch("set-inline-code-border", "行内代码描边", borderSig, reduced, func(on bool) {
+			kit.SettingsSwitch("set-inline-code-border", "行内代码描边", borderSig, func(on bool) {
 				a.Prefs.InlineCodeBorder = state.BoolPtr(on)
 				a.saveAndNotify()
 			})
@@ -234,7 +232,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 				m.SettingsCodeLineHeightWidest(),
 			}
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
-				anim.PlumeSegmented("set-code-lh-preset", lhPresetSig, labels, false, reduced, func(idx int) {
+				anim.PlumeSegmented("set-code-lh-preset", lhPresetSig, labels, false, func(idx int) {
 					if idx >= 0 && idx < len(codeLineHeightPresetVals) {
 						a.Prefs.CodeLineHeight = codeLineHeightPresetVals[idx]
 						a.saveAndNotify()

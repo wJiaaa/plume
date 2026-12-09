@@ -225,7 +225,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: fmt.Sprintf("git-commit-dlg-%d", tabID), Label: fmt.Sprintf("%s (%s)", initTitle, initSnap.branch), Width: 480,
-		ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, OnClose: closeDialog,
+		OnClose:        closeDialog,
 		BlockCloseFunc: func() bool { return isDisabled() || st.CommitBranchMenuOpen || st.CommitLangMenuOpen },
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20), s.Gap(10)).Children(func() {

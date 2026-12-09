@@ -111,7 +111,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	saveModelSwitchPNG(t, "02_menu_open", tester)
 
 	// 2. 点击切换为 gpt-6-astra：
-	// - 当帧菜单瞬间收起，输入框占位区绝无半透明残影；
+	// - 菜单立即关闭并从无障碍树隐藏，以 110ms 完整内容纯 GPU 轻收淡出（零惨白空壳），110ms 后彻底卸载还原占位区零残影；
 	// - 0~75ms 仅旧项向下轻快淡出，新项因 AfterExits 保持隐藏，杜绝新旧叠绘拖影；
 	// - 75~245ms 旧项彻底清零后新项优雅落入，且按钮宽度按临界阻尼弹簧平滑推开右侧「高」。
 	if err := tester.Click("gpt-6-astra"); err != nil {
@@ -122,22 +122,19 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	if a.Overlays.ModelMenuOpen {
 		t.Fatal("选中模型后菜单应关闭")
 	}
-	if !bytes.Equal(cleanPlaceholderPix, cropPlaceholder()) {
-		t.Fatal("选中模型关闭菜单当帧，输入框占位文字区不应出现菜单半透明退场残影")
-	}
 
 	// +35ms（< 75ms 退旧期）：右侧哨兵正随弹簧平滑右移（尚未跳到终点）。
 	tester.Advance(35 * time.Millisecond)
 	saveModelSwitchPNG(t, "04_switch_35ms_exiting_old", tester)
 	tail35, _ := tester.Find("高")
-	if !bytes.Equal(cleanPlaceholderPix, cropPlaceholder()) {
-		t.Fatal("切换 +35ms 时输入框占位区不应残留菜单淡出叠影")
-	}
 
-	// +115ms（> 75ms 退旧完毕、处于接力入场中段）：旧项彻底卸载，仅新项柔和滑入，宽度继续平滑推进。
+	// +115ms（> 110ms 菜单退场完成、> 75ms 退旧完毕处于接力入场中段）：菜单已彻底卸载占位区 100% 干净，旧项卸载仅新项柔和滑入。
 	tester.Advance(80 * time.Millisecond)
 	saveModelSwitchPNG(t, "05_switch_115ms_entering_new", tester)
 	tail115, _ := tester.Find("高")
+	if !bytes.Equal(cleanPlaceholderPix, cropPlaceholder()) {
+		t.Fatal("切换 +115ms（菜单 110ms 退场完成后）输入框占位文字区不应残留任何菜单残影")
+	}
 	if tester.HasText("qwen4") {
 		t.Fatalf("切换 +115ms（旧项 75ms 退场结束后）不得再残留 qwen4，texts=%q", tester.Texts())
 	}
@@ -155,7 +152,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 			tail0.X, tail35.X, tail115.X, tailEnd.X)
 	}
 
-	// 3. 验证 ReduceMotion 下瞬时切换无等待。
+	// 3. 验证 ReduceMotion 下瞬时切换无等待（菜单亦 0 帧瞬消、占位区当帧即 100% 干净）。
 	a.Prefs.ReduceMotion = "on"
 	if err := tester.Click("gpt-6-astra"); err != nil {
 		t.Fatalf("ReduceMotion 下打开菜单失败：%v", err)
@@ -165,6 +162,9 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 		t.Fatalf("ReduceMotion 下选择 gpt-5.6-sol 失败：%v", err)
 	}
 	tester.Frame()
+	if !bytes.Equal(cleanPlaceholderPix, cropPlaceholder()) {
+		t.Fatal("ReduceMotion 下关闭菜单当帧输入框占位文字区应立即还原零残影")
+	}
 	if tester.HasText("gpt-6-astra") || !tester.HasText("gpt-5.6-sol") {
 		t.Fatalf("ReduceMotion 下应单帧瞬切至 gpt-5.6-sol，texts=%q", tester.Texts())
 	}

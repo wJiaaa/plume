@@ -294,7 +294,6 @@ func previewRelPathInRoots(clean string, roots []string) string {
 
 func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanelState) {
 	pal := theme.Reader()
-	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	if a.host.ReplyMarkdownTheme != nil {
 		st.Md.Theme = a.host.ReplyMarkdownTheme(pal.Peek())
 	}
@@ -350,14 +349,14 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 				TrackScroll(scrollSt).Scrollbars(false).
 				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 			layout.AttachNativeListPhysics(fmt.Sprintf("prev-md-scroll-%d-%d", tab.Id, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
-				ReducedFn: reducedFn, TopInset: 6, BottomInset: 6,
+				TopInset: 6, BottomInset: 6,
 				OnScrollEvent: func(_ ui.ScrollEvent) { anchor.ClearLock() },
 			})
 		})
 		return
 	}
 	layout.NativeScroll(fmt.Sprintf("prev-md-scroll-%d", tab.Id), scrollSt, layout.NativeScrollOptions{
-		ReducedFn: reducedFn, TopInset: 6, BottomInset: 6,
+		TopInset: 6, BottomInset: 6,
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 			ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id)).Style(

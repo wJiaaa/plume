@@ -184,7 +184,7 @@ func (a *view) buildComposerAttachBtn(pal ui.Reader[theme.Palette], pc paneCompo
 	}
 	btn.Children(func() {
 		ui.Box().Style(s.TextColor(palIcon(pal)), s.NoShrink(true)).Children(func() {
-			kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, s.Color{}, func() bool { return !disabled && attHovered.Get() }, ui.Untrack(readRed))
+			kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, s.Color{}, func() bool { return !disabled && attHovered.Get() })
 		})
 	})
 }
@@ -331,7 +331,7 @@ func (a *view) buildComposerSendBtn(pal ui.Reader[theme.Palette], pc paneCompose
 				if isStop {
 					icon, iconSize = icons.Stop, 12
 				}
-				kit.AnimatedIcon(pc.scoped("send-stop-ico"), icon, iconSize, s.Color{}, func() bool { return actMode.Get() != 0 && actHovered.Get() }, ui.Untrack(readRed))
+				kit.AnimatedIcon(pc.scoped("send-stop-ico"), icon, iconSize, s.Color{}, func() bool { return actMode.Get() != 0 && actHovered.Get() })
 			})
 		})
 	})

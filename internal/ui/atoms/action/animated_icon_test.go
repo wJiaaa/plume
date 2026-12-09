@@ -211,7 +211,7 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 			tt := ui.NewTester(func() {
 				c := ui.Current()
 				c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					AnimatedIcon("anim-"+tc.name, tc.icon, 24, p.Ink, hovered, false)
+					AnimatedIcon("anim-"+tc.name, tc.icon, 24, p.Ink, hovered)
 				})
 			}, 64, 64)
 			tt.Frame()
@@ -243,11 +243,15 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 			assertCleanReactive(t, tt)
 
 			// 4. reduced=true 时悬停零位移。
+			pRed := p
+			pRed.Reduced = true
 			hoveredRed := ui.NewSignal(false)
 			ttReduced := ui.NewTester(func() {
 				c := ui.Current()
-				c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, p.Ink, hoveredRed, true)
+				c.Root().Style(s.Background(pRed.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					theme.With(pRed, func() {
+						AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, pRed.Ink, hoveredRed)
+					})
 				})
 			}, 64, 64)
 			ttReduced.Frame()
@@ -326,7 +330,7 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 						for _, item := range showcase {
 							ui.Column().Key(rowTag+"-"+item.label).Style(s.Width(44), s.Gap(4), s.Align(s.Center)).Children(func() {
 								ui.Box().Style(s.Width(34), s.Height(34), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-									AnimatedIcon(rowTag+"-ic-"+item.label, item.icon, 18, p.Icon, hovCond, false)
+									AnimatedIcon(rowTag+"-ic-"+item.label, item.icon, 18, p.Icon, hovCond)
 								})
 								ui.Text(item.label).Style(s.FontSize(9), s.TextColor(p.InkFaint), s.SingleLine(true))
 							})
@@ -371,7 +375,7 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 						for _, item := range settingsShowcase {
 							ui.Column().Key("s-"+tag+"-"+item.label).Style(s.Width(40), s.Gap(4), s.Align(s.Center)).Children(func() {
 								ui.Box().Style(s.Width(32), s.Height(32), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-									AnimatedIcon("s-"+tag+"-ic-"+item.label, item.icon, 16, p.Icon, hovCond, false)
+									AnimatedIcon("s-"+tag+"-ic-"+item.label, item.icon, 16, p.Icon, hovCond)
 								})
 								ui.Text(item.label).Style(s.FontSize(9), s.TextColor(p.InkFaint), s.SingleLine(true))
 							})

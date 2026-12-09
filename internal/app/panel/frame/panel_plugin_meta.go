@@ -155,11 +155,11 @@ func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unrea
 	icon := a.panelTabIcon(tab)
 	icoKey := fmt.Sprintf("panel-tab-ico-%d", tab.Id)
 	if !unread {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, a.ReduceMotion())
+		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered)
 		return
 	}
 	ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Children(func() {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, a.ReduceMotion())
+		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered)
 		ui.Box().Style(
 			s.Position(s.Absolute), s.Top(s.Offset(-2)), s.Left(s.Offset(-2)),
 			s.Width(6), s.Height(6), s.Radius(3),

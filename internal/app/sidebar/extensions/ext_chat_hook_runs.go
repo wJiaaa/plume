@@ -97,7 +97,6 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	reducedFn := theme.ReducedOf(r)
 	sig := acquireHookRunsSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
@@ -118,7 +117,6 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 			DialogKey:   "ext-hook-runs-dialog",
 			Label:       lbl.HookRunsTitle,
 			Width:       stateext.HookRunsModalWidth,
-			ReducedFn:   reducedFn,
 			OnEscape: func() bool {
 				if sig.focus.Peek() == "search" {
 					st.FocusField = "dialog"
@@ -161,7 +159,7 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 					})
 					ui.Show(func() bool { return len(filteredMemo.Get()) > 0 }, func() {
 						layout.NativeScroll("ext-hook-runs-scroll", st.ScrollState(), layout.NativeScrollOptions{
-							MinHeight: 200, MaxHeight: 400, Grow: true, TopInset: 4, BottomInset: 4, ReducedFn: reducedFn,
+							MinHeight: 200, MaxHeight: 400, Grow: true, TopInset: 4, BottomInset: 4,
 						}, func() {
 							ui.Column().Key("ext-hook-runs-list").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 								ui.For(filteredMemo, func(rec hooks.RunRecord) string { return rec.ID }, func(rec hooks.RunRecord) {

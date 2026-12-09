@@ -71,10 +71,10 @@ func BuildPlanApprovalCard(a *state.App, h *Host, pa *state.PendingApproval, ext
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int) {
 	v, readExtra := &view{App: a, host: h.orEmpty()}, func() int { return extraCount }
-	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra) {
+	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra, false) {
 		return
 	}
-	v.buildPlanApprovalCardFor(cp, pa, readExtra)
+	v.buildPlanApprovalCardFor(cp, pa, readExtra, true)
 }
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
 	return (&view{App: a}).pendingPlanApprovalForSession(sessionID)
@@ -282,7 +282,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	return a.RT.Plugins.FindRequestCardContributor(a.baseRequestCardReq(cp, pa)) != nil
 }
 
-func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int) bool {
+func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, hostManagedMotion bool) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
 		return false
 	}
@@ -304,7 +304,7 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 	if readExtra != nil {
 		req.ExtraCount = ui.Untrack(readExtra)
 	}
-	req.ExtraCountReader, req.ExpiresAt, req.BuildFallback = readExtra, pa.ExpiresAt, func() {}
+	req.ExtraCountReader, req.ExpiresAt, req.BuildFallback, req.HostManagedMotion = readExtra, pa.ExpiresAt, func() {}, hostManagedMotion
 	req.Popout, req.WindowID, req.NewWebView = state.ResolveSessionWebViewTarget(a.App, cp)
 	rc := a.RT.Plugins.FindRequestCardContributor(req)
 	if rc == nil {
@@ -321,10 +321,10 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		}
 		rendered = rc.BuildRequestCard(req)
 	})
-	if rendered {
+	if rendered && !hostManagedMotion {
 		pal := theme.Reader()
 		theme.ApplyMotion(wrap, anim.FloatCardTransition(a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))))
-	} else if srcLabel != "" {
+	} else if !rendered && srcLabel != "" {
 		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}
 	return rendered

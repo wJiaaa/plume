@@ -34,8 +34,6 @@ type NativeScrollOptions struct {
 	TopInset          float32        // 滚动条顶部内缩
 	BottomInset       float32        // 滚动条底部内缩
 	RightInset        float32        // 滚动条右侧内缩
-	Reduced           bool           // 减弱动态效果（自动关闭一切弹性与平滑过渡）
-	ReducedFn         func() bool    // 可选实时减弱动态效果读取器（热切换偏好不重建视图树时即时生效）
 	EdgeFadeColor     s.Color        // 非透明时按实际滚动位置在上下边界绘制纯 GPU 渐隐虚化遮罩
 	EdgeFadeColorFunc func() s.Color // 可选响应式渐隐底色（优先于 EdgeFadeColor，用于主题零重建同步）
 	EdgeFadeHeight    float32        // 上下渐隐遮罩高度（<=0 时默认 26）
@@ -44,6 +42,10 @@ type NativeScrollOptions struct {
 	OnScrollElement func(sc ui.Element)
 	// OnScrollEvent 可选只读回调，在每次滚轮输入到达时通知业务层（如取消自动跟随）。
 	OnScrollEvent func(ev ui.ScrollEvent)
+	// OnUserDrag 可选回调，在用户按下滚动条滑块或点击轨道翻页的第 0 帧触发（如立即解除自动跟底）。
+	OnUserDrag func()
+	// OnDragState 可选回调，在用户开始或结束拖拽滚动条滑块时同步拖拽态。
+	OnDragState func(dragging bool)
 	// OnOverflow 可选只读回调，在竖向溢出状态（st.MaxY() > 1）变化时通知调用方。
 	OnOverflow func(overflow bool)
 	// listWheelGlide 仅供 AttachNativeListPhysics 内部启用虚拟列表外接鼠标滚轮 150ms 平滑滑行。
@@ -61,20 +63,23 @@ func attachVerticalScrollChrome(
 ) (*scrollPhysicsDriver, func() float32, func() bool) {
 	claim := sharedScrollClaim(ui.Current())
 	palReader := theme.Reader()
-	themeReduced := theme.ReducedOf(palReader)
-	reducedFn := func() bool {
-		return opts.Reduced || (opts.ReducedFn != nil && opts.ReducedFn()) || themeReduced()
-	}
+	reducedFn := theme.ReducedOf(palReader)
 	effOpts := opts
-	effOpts.Reduced = opts.Reduced
 	if effOpts.GuardNested {
 		effOpts.DisableBounce = true
 	}
 
-	drv := mountScrollPhysics(key, scrollEl, st, false, opts.Reduced)
+	drv := mountScrollPhysics(key, scrollEl, st, false)
 	drv.reducedFn = func() bool { return ui.Untrack(reducedFn) }
 	hostHoveredSig := ui.NewSignal(false)
 	edgeHotSig := ui.NewSignal(false)
+	var scrollIntentDir int
+	var scrollIntentAt time.Time
+	noteIntent := func(dy float32, now time.Time) {
+		if d := scrollDir(dy); d != 0 {
+			scrollIntentDir, scrollIntentAt = d, now
+		}
+	}
 	targetSize := scrollEl.Size()
 	wrapSize := wrap.Size()
 
@@ -117,17 +122,23 @@ func attachVerticalScrollChrome(
 		if opts.OnScrollEvent != nil {
 			opts.OnScrollEvent(ev)
 		}
-		curOpts := effOpts
-		curOpts.Reduced = drv.isReduced()
-		if curOpts.listWheelGlide && !curOpts.Reduced && !curOpts.DisableWheel && !curOpts.GuardNested &&
+		now := drv.c.Now()
+		if ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
+			noteIntent(ev.DY, now)
+		}
+		reduced := drv.isReduced()
+		if effOpts.listWheelGlide && !reduced && !effOpts.DisableWheel && !effOpts.GuardNested &&
 			!ev.Precise && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
-			if drv.handleListWheel(drv.c.Now(), ev, claim) {
+			if drv.handleListWheel(now, ev, claim) {
 				return true
 			}
 		}
+		// 触控板或反向非列表滑行接管竖向滚动时立即中止旧鼠标滚轮滑行，避免双源争抢。
+		if drv.wheelActive && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
+			drv.stopWheelGlide()
+		}
 		_, viewH := viewDims()
-		now := drv.c.Now()
-		took := drv.ph.handleScroll(now, ev, drv.axis, viewH, curOpts, claim)
+		took := drv.ph.handleScroll(now, ev, drv.axis, viewH, reduced, effOpts, claim)
 		if took {
 			drv.afterScroll(now)
 		}
@@ -143,14 +154,24 @@ func attachVerticalScrollChrome(
 			OverscrollFunc:  drv.overSig.Get,
 			HostHoveredFunc: hostHoveredSig.Get,
 			EdgeHoveredFunc: func() bool { return edgeHotSig.Get() && hostHoveredSig.Get() },
-			Reduced:         opts.Reduced,
-			ReducedFn:       reducedFn,
 			TopInset:        opts.TopInset,
 			BottomInset:     opts.BottomInset,
 			RightInset:      opts.RightInset,
 			AlwaysShow:      opts.AlwaysShowBar,
 			ShowOnHover:     opts.ShowBarOnHover,
-			OnUserDrag:      drv.cancel,
+			OnUserDrag: func() {
+				drv.cancel()
+				if opts.OnUserDrag != nil {
+					opts.OnUserDrag()
+				}
+			},
+			OnDragState: opts.OnDragState,
+			ScrollIntentFn: func() (int, time.Time) {
+				if drv.wheelActive && drv.wheelTotal != 0 {
+					return scrollDir(drv.wheelTotal), drv.c.Now()
+				}
+				return scrollIntentDir, scrollIntentAt
+			},
 		})
 	}
 	return drv, viewHeightFn, reducedFn
@@ -171,7 +192,7 @@ func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, chil
 		if opts.OnScrollElement != nil {
 			opts.OnScrollElement(sc)
 		}
-		drv, viewHeightFn, reducedFn := attachVerticalScrollChrome(key, wrap, sc, st, opts)
+		drv, viewHeightFn, _ := attachVerticalScrollChrome(key, wrap, sc, st, opts)
 
 		sc.Children(func() {
 			content := ui.Column().Key(key+"-native-body").Style(
@@ -215,7 +236,6 @@ func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, chil
 					key+"-edge", bgFn, fadeH,
 					func() bool { return st.Y() > 0.5 },
 					func() bool { return st.MaxY()-st.Y() > 0.5 },
-					reducedFn,
 				)
 			})
 		}
@@ -300,13 +320,13 @@ func (ph *nativeScrollPhysics) nestedHitBoundary(now time.Time, ev ui.ScrollEven
 }
 
 func (ph *nativeScrollPhysics) handleNested(
-	now time.Time, ev ui.ScrollEvent, axis scrollAxis, opts NativeScrollOptions, claim *innerScrollClaim,
+	now time.Time, ev ui.ScrollEvent, axis scrollAxis, reduced bool, opts NativeScrollOptions, claim *innerScrollClaim,
 ) bool {
 	dir := scrollDir(ev.DY)
 	curY := axis.pos()
 	maxY := axis.maxPos()
 	effPos := curY
-	if !ev.Precise && !opts.Reduced && ph.glideDir == dir && now.Before(ph.glideUntil) {
+	if !ev.Precise && !reduced && ph.glideDir == dir && now.Before(ph.glideUntil) {
 		if dir > 0 && ph.glideTarget > effPos {
 			effPos = ph.glideTarget
 		} else if dir < 0 && ph.glideTarget < effPos {
@@ -316,7 +336,7 @@ func (ph *nativeScrollPhysics) handleNested(
 	canMove := (dir > 0 && effPos < maxY-0.5) || (dir < 0 && effPos > 0.5)
 	if canMove {
 		ph.nestedLockDir, ph.nestedLastAt, ph.nestedWasMomentum = dir, now, ev.Momentum
-		if !ev.Precise && !opts.Reduced {
+		if !ev.Precise && !reduced {
 			ph.glideDir = dir
 			ph.glideTarget = max(float32(0), min(effPos+ev.DY, maxY))
 			ph.glideUntil = now.Add(nestedWheelGlideWindow)
@@ -326,7 +346,7 @@ func (ph *nativeScrollPhysics) handleNested(
 		if claim != nil {
 			claim.mark(now, ev)
 		}
-		if opts.Reduced && !ev.Precise && !opts.DisableWheel {
+		if reduced && !ev.Precise && !opts.DisableWheel {
 			nextY := max(float32(0), min(maxY, curY+ev.DY))
 			if axis.setPos != nil {
 				axis.setPos(nextY)

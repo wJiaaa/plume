@@ -74,14 +74,14 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				ClearLabel:  "清空浮层搜索",
 				OnEscape:    func() { escaped = true },
 			})
-			Switch("sw-auto", "自动保存", checked, true, func(v bool) { switchChanged = v })
-			Segmented("seg-view", seg, []string{"列表", "网格", "树形"}, false, true, func(int) {
+			Switch("sw-auto", "自动保存", checked, func(v bool) { switchChanged = v })
+			Segmented("seg-view", seg, []string{"列表", "网格", "树形"}, false, func(int) {
 				segChanged = true
 			})
 			SegmentedOptions("seg-diff-layout", iconSeg, []SegmentedOption{
 				{Label: "统一视图", Icon: icons.Rows3, IconOnly: true},
 				{Label: "分栏视图", Icon: icons.Columns, IconOnly: true},
-			}, true, true)
+			}, true)
 		})
 	}, 520, 460)
 	tester.Frame()
@@ -134,7 +134,7 @@ func TestSegmentedUnselectedMinusOneCanPickFirstOption(t *testing.T) {
 	changed := false
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-			Segmented("seg-unselected", selected, []string{"关闭", "低", "中", "高"}, false, true, func(int) {
+			Segmented("seg-unselected", selected, []string{"关闭", "低", "中", "高"}, false, func(int) {
 				changed = true
 			})
 		})
@@ -202,8 +202,8 @@ func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
 			}
 		})
 		card.Children(func() {
-			Segmented("sim-lang", langSel, []string{"跟随系统", "简体中文", "English"}, false, true)
-			permTrack = Segmented("sim-perm", permSel, []string{"请求批准", "帮我批准", "完全访问"}, false, true)
+			Segmented("sim-lang", langSel, []string{"跟随系统", "简体中文", "English"}, false)
+			permTrack = Segmented("sim-perm", permSel, []string{"请求批准", "帮我批准", "完全访问"}, false)
 		})
 	}, 1512, 400)
 
@@ -261,7 +261,7 @@ func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
 		ui.Box().Style(s.Scale(0.85), s.Padding(12)).Children(func() {
-			Segmented("sim-scale", scaleSel, []string{"左项", "中项", "右项"}, false, true)
+			Segmented("sim-scale", scaleSel, []string{"左项", "中项", "右项"}, false)
 		})
 	}, 600, 180)
 	scaleTester.Frame()
@@ -288,7 +288,7 @@ func TestSegmentedKeyboardAndCheckedState(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-			Segmented("seg-kb", sel, []string{"请求批准", "帮我批准", "完全访问"}, false, true, func(idx int) {
+			Segmented("seg-kb", sel, []string{"请求批准", "帮我批准", "完全访问"}, false, func(idx int) {
 				history = append(history, idx)
 			}).Label("默认权限模式")
 		})

@@ -105,7 +105,6 @@ func (a *ExternalUIAdapter) BuildPanelTabOverlay(_ locales.Messages) {
 
 func (a *ExternalUIAdapter) renderPanelCloseOverlay(prompt *panelClosePrompt) {
 	winSize, r := ui.Current().Size(), theme.Reader()
-	reducedFn := theme.ReducedOf(r)
 	dismiss := func() {
 		if a.closePrompt.CompareAndSwap(prompt, nil) {
 			a.promptNotif.Notify()
@@ -114,9 +113,8 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlay(prompt *panelClosePrompt) {
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("ext-panel-close-backdrop").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Background(s.RGBA(0, 0, 0, theme.Lerp(0.40, 0.50, cur.DarkMix))), theme.DialogBackdropAttr(cur.Reduced))
-			}),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, theme.Lerp(0.40, 0.50, cur.DarkMix)) })),
+			theme.LiveDialogBackdrop(),
 		)
 		backdrop.OnPress(func(down bool) {
 			if down {
@@ -125,7 +123,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlay(prompt *panelClosePrompt) {
 		})
 		ui.Box().Key("ext-panel-close-host").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return theme.DialogBackdropAttr(cur.Reduced) }),
+			theme.LiveDialogBackdrop(),
 		).PassThrough(true).Children(func() {
 			card := ui.Column().Key("ext-panel-close-dialog").Style(
 				s.Width(func() s.Length { return s.Px(min(float32(380), max(float32(280), winSize.Get().Width-32))) }),
@@ -135,7 +133,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlay(prompt *panelClosePrompt) {
 					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix))
 				}),
 			).Modal().Role(ui.RoleDialog).Label(prompt.title)
-			theme.AttachDialogEnterScale(card, ui.Untrack(reducedFn))
+			theme.AttachDialogEnterScale(card)
 			card.OverlayShortcut(0, ui.KeyEscape, dismiss)
 			card.Children(func() {
 				ui.Text(prompt.title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))

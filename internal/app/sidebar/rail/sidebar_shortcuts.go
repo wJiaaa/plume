@@ -247,7 +247,7 @@ func (a *view) buildSidebarShortcutRow(
 			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
 		).Label(func() string { return liveItem().Title }).IgnoreInput(closingFn)
 		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
-		theme.ApplyPressMotion(mainBtn, reduced)
+		theme.ApplyPressMotion(mainBtn)
 
 		consumeGesture := a.bindNavItemGesture(mainBtn, navGestureSpec{
 			Slot: state.SidebarNavSlotShortcutList, ItemID: itemID, Title: initItem.Title,
@@ -277,7 +277,7 @@ func (a *view) buildSidebarShortcutRow(
 				})).Children(func() {
 					kit.AnimatedIcon(rowKey+"-icon", initItem.Icon, 15, s.Color{}, func() bool {
 						return !closingFn() && hoveredSig.Get() && !isDragging()
-					}, reduced)
+					})
 				})
 				ui.Box().Key(rowKey+"-ic-gap").Style(s.Width(8), s.NoShrink(true))
 				ui.Text(func() string { return liveItem().Title }).Style(

@@ -23495,6 +23495,270 @@ func (msgs Messages) TodoPendingCount(count int) string {
 	return Catalog.Format(msgs.locale, "todoPendingCount", map[string]any{"count": count})
 }
 
+// TodoPlanTitle says "计划"
+// in the language the app shows.
+func TodoPlanTitle() string {
+	return i18n.Say(func(l string) string { return In(l).TodoPlanTitle() })
+}
+
+// TodoPlanTitle says "计划"
+// in the language of msgs.
+func (msgs Messages) TodoPlanTitle() string {
+	return Catalog.Format(msgs.locale, "todoPlanTitle", nil)
+}
+
+// TodoStepCount says "{count} 步"
+// in the language the app shows.
+//
+// Total number of steps in the agent plan header.
+func TodoStepCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoStepCount(count) })
+}
+
+// TodoStepCount says "{count} 步"
+// in the language of msgs.
+//
+// Total number of steps in the agent plan header.
+func (msgs Messages) TodoStepCount(count int) string {
+	return Catalog.Format(msgs.locale, "todoStepCount", map[string]any{"count": count})
+}
+
+// TodoProgressOf says "{done}/{total}"
+// in the language the app shows.
+//
+// Progress count shown on the right of the agent plan header.
+func TodoProgressOf(done int, total int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoProgressOf(done, total) })
+}
+
+// TodoProgressOf says "{done}/{total}"
+// in the language of msgs.
+//
+// Progress count shown on the right of the agent plan header.
+func (msgs Messages) TodoProgressOf(done int, total int) string {
+	return Catalog.Format(msgs.locale, "todoProgressOf", map[string]any{"done": done, "total": total})
+}
+
+// TodoAddedByAgent says "由 Agent 新增"
+// in the language the app shows.
+func TodoAddedByAgent() string {
+	return i18n.Say(func(l string) string { return In(l).TodoAddedByAgent() })
+}
+
+// TodoAddedByAgent says "由 Agent 新增"
+// in the language of msgs.
+func (msgs Messages) TodoAddedByAgent() string {
+	return Catalog.Format(msgs.locale, "todoAddedByAgent", nil)
+}
+
+// TodoSkipped says "已跳过"
+// in the language the app shows.
+func TodoSkipped() string {
+	return i18n.Say(func(l string) string { return In(l).TodoSkipped() })
+}
+
+// TodoSkipped says "已跳过"
+// in the language of msgs.
+func (msgs Messages) TodoSkipped() string {
+	return Catalog.Format(msgs.locale, "todoSkipped", nil)
+}
+
+// TodoRetry says "重试"
+// in the language the app shows.
+func TodoRetry() string {
+	return i18n.Say(func(l string) string { return In(l).TodoRetry() })
+}
+
+// TodoRetry says "重试"
+// in the language of msgs.
+func (msgs Messages) TodoRetry() string {
+	return Catalog.Format(msgs.locale, "todoRetry", nil)
+}
+
+// TodoSkip says "跳过"
+// in the language the app shows.
+func TodoSkip() string {
+	return i18n.Say(func(l string) string { return In(l).TodoSkip() })
+}
+
+// TodoSkip says "跳过"
+// in the language of msgs.
+func (msgs Messages) TodoSkip() string {
+	return Catalog.Format(msgs.locale, "todoSkip", nil)
+}
+
+// TodoRunningStep says "正在执行第 {step} 步"
+// in the language the app shows.
+//
+// Footer status text when a plan step is running.
+func TodoRunningStep(step int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoRunningStep(step) })
+}
+
+// TodoRunningStep says "正在执行第 {step} 步"
+// in the language of msgs.
+//
+// Footer status text when a plan step is running.
+func (msgs Messages) TodoRunningStep(step int) string {
+	return Catalog.Format(msgs.locale, "todoRunningStep", map[string]any{"step": step})
+}
+
+// TodoPausedStep says "已暂停于第 {step} 步"
+// in the language the app shows.
+//
+// Footer status text when a plan step is paused.
+func TodoPausedStep(step int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoPausedStep(step) })
+}
+
+// TodoPausedStep says "已暂停于第 {step} 步"
+// in the language of msgs.
+//
+// Footer status text when a plan step is paused.
+func (msgs Messages) TodoPausedStep(step int) string {
+	return Catalog.Format(msgs.locale, "todoPausedStep", map[string]any{"step": step})
+}
+
+// TodoFailedStep says "第 {step} 步失败"
+// in the language the app shows.
+//
+// Footer status text when a plan step failed.
+func TodoFailedStep(step int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoFailedStep(step) })
+}
+
+// TodoFailedStep says "第 {step} 步失败"
+// in the language of msgs.
+//
+// Footer status text when a plan step failed.
+func (msgs Messages) TodoFailedStep(step int) string {
+	return Catalog.Format(msgs.locale, "todoFailedStep", map[string]any{"step": step})
+}
+
+// TodoStalledStep says "停在第 {step} 步"
+// in the language the app shows.
+//
+// Footer status text when an active step is idle or interrupted.
+func TodoStalledStep(step int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoStalledStep(step) })
+}
+
+// TodoStalledStep says "停在第 {step} 步"
+// in the language of msgs.
+//
+// Footer status text when an active step is idle or interrupted.
+func (msgs Messages) TodoStalledStep(step int) string {
+	return Catalog.Format(msgs.locale, "todoStalledStep", map[string]any{"step": step})
+}
+
+// TodoCompletedPlain says "已完成"
+// in the language the app shows.
+func TodoCompletedPlain() string {
+	return i18n.Say(func(l string) string { return In(l).TodoCompletedPlain() })
+}
+
+// TodoCompletedPlain says "已完成"
+// in the language of msgs.
+func (msgs Messages) TodoCompletedPlain() string {
+	return Catalog.Format(msgs.locale, "todoCompletedPlain", nil)
+}
+
+// TodoCompletedWithDuration says "已完成 · 总耗时 {duration}"
+// in the language the app shows.
+//
+// Footer status text when all plan steps finished with known duration.
+func TodoCompletedWithDuration(duration string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoCompletedWithDuration(duration) })
+}
+
+// TodoCompletedWithDuration says "已完成 · 总耗时 {duration}"
+// in the language of msgs.
+//
+// Footer status text when all plan steps finished with known duration.
+func (msgs Messages) TodoCompletedWithDuration(duration string) string {
+	return Catalog.Format(msgs.locale, "todoCompletedWithDuration", map[string]any{"duration": duration})
+}
+
+// TodoSubstepRead says "读取 {target}"
+// in the language the app shows.
+//
+// Substep trace line for reading a file.
+func TodoSubstepRead(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepRead(target) })
+}
+
+// TodoSubstepRead says "读取 {target}"
+// in the language of msgs.
+//
+// Substep trace line for reading a file.
+func (msgs Messages) TodoSubstepRead(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepRead", map[string]any{"target": target})
+}
+
+// TodoSubstepCreate says "创建 {target}"
+// in the language the app shows.
+//
+// Substep trace line for creating a file.
+func TodoSubstepCreate(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepCreate(target) })
+}
+
+// TodoSubstepCreate says "创建 {target}"
+// in the language of msgs.
+//
+// Substep trace line for creating a file.
+func (msgs Messages) TodoSubstepCreate(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepCreate", map[string]any{"target": target})
+}
+
+// TodoSubstepEdit says "编辑 {target}"
+// in the language the app shows.
+//
+// Substep trace line for editing a file.
+func TodoSubstepEdit(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepEdit(target) })
+}
+
+// TodoSubstepEdit says "编辑 {target}"
+// in the language of msgs.
+//
+// Substep trace line for editing a file.
+func (msgs Messages) TodoSubstepEdit(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepEdit", map[string]any{"target": target})
+}
+
+// TodoSubstepSearch says "搜索 {target}"
+// in the language the app shows.
+//
+// Substep trace line for searching code or web.
+func TodoSubstepSearch(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepSearch(target) })
+}
+
+// TodoSubstepSearch says "搜索 {target}"
+// in the language of msgs.
+//
+// Substep trace line for searching code or web.
+func (msgs Messages) TodoSubstepSearch(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepSearch", map[string]any{"target": target})
+}
+
+// TodoSubstepRun says "运行 {target}"
+// in the language the app shows.
+//
+// Substep trace line for running a command or tests.
+func TodoSubstepRun(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepRun(target) })
+}
+
+// TodoSubstepRun says "运行 {target}"
+// in the language of msgs.
+//
+// Substep trace line for running a command or tests.
+func (msgs Messages) TodoSubstepRun(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepRun", map[string]any{"target": target})
+}
+
 // SettingsTodoPositionTitle says "待办清单位置"
 // in the language the app shows.
 func SettingsTodoPositionTitle() string {
@@ -31673,4 +31937,288 @@ func SidebarNavMarketplaceDesc() string {
 // in the language of msgs.
 func (msgs Messages) SidebarNavMarketplaceDesc() string {
 	return Catalog.Format(msgs.locale, "sidebarNavMarketplaceDesc", nil)
+}
+
+// AgentStatusHeaderTitle says "子智能体状态"
+// in the language the app shows.
+func AgentStatusHeaderTitle() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusHeaderTitle() })
+}
+
+// AgentStatusHeaderTitle says "子智能体状态"
+// in the language of msgs.
+func (msgs Messages) AgentStatusHeaderTitle() string {
+	return Catalog.Format(msgs.locale, "agentStatusHeaderTitle", nil)
+}
+
+// AgentStatusExpandTip says "展开子智能体详情"
+// in the language the app shows.
+func AgentStatusExpandTip() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusExpandTip() })
+}
+
+// AgentStatusExpandTip says "展开子智能体详情"
+// in the language of msgs.
+func (msgs Messages) AgentStatusExpandTip() string {
+	return Catalog.Format(msgs.locale, "agentStatusExpandTip", nil)
+}
+
+// AgentStatusCollapseTip says "收起子智能体详情"
+// in the language the app shows.
+func AgentStatusCollapseTip() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusCollapseTip() })
+}
+
+// AgentStatusCollapseTip says "收起子智能体详情"
+// in the language of msgs.
+func (msgs Messages) AgentStatusCollapseTip() string {
+	return Catalog.Format(msgs.locale, "agentStatusCollapseTip", nil)
+}
+
+// AgentStatusInspectTip says "在右侧边栏查看详情"
+// in the language the app shows.
+func AgentStatusInspectTip() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusInspectTip() })
+}
+
+// AgentStatusInspectTip says "在右侧边栏查看详情"
+// in the language of msgs.
+func (msgs Messages) AgentStatusInspectTip() string {
+	return Catalog.Format(msgs.locale, "agentStatusInspectTip", nil)
+}
+
+// AgentStatusWorkingMany says "{count} 个子智能体运行中"
+// in the language the app shows.
+//
+// Dynamic island pill headline when multiple sub-agents are running.
+func AgentStatusWorkingMany(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusWorkingMany(count) })
+}
+
+// AgentStatusWorkingMany says "{count} 个子智能体运行中"
+// in the language of msgs.
+//
+// Dynamic island pill headline when multiple sub-agents are running.
+func (msgs Messages) AgentStatusWorkingMany(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusWorkingMany", map[string]any{"count": count})
+}
+
+// AgentStatusDoneMany says "已完成 {count} 个子智能体"
+// in the language the app shows.
+//
+// Dynamic island pill headline when multiple sub-agents finished.
+func AgentStatusDoneMany(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusDoneMany(count) })
+}
+
+// AgentStatusDoneMany says "已完成 {count} 个子智能体"
+// in the language of msgs.
+//
+// Dynamic island pill headline when multiple sub-agents finished.
+func (msgs Messages) AgentStatusDoneMany(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusDoneMany", map[string]any{"count": count})
+}
+
+// AgentStatusDoneOne says "已完成 1 个子智能体"
+// in the language the app shows.
+func AgentStatusDoneOne() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusDoneOne() })
+}
+
+// AgentStatusDoneOne says "已完成 1 个子智能体"
+// in the language of msgs.
+func (msgs Messages) AgentStatusDoneOne() string {
+	return Catalog.Format(msgs.locale, "agentStatusDoneOne", nil)
+}
+
+// AgentStatusFailedMany says "{count} 个子智能体出错"
+// in the language the app shows.
+//
+// Dynamic island pill headline when multiple sub-agents failed.
+func AgentStatusFailedMany(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusFailedMany(count) })
+}
+
+// AgentStatusFailedMany says "{count} 个子智能体出错"
+// in the language of msgs.
+//
+// Dynamic island pill headline when multiple sub-agents failed.
+func (msgs Messages) AgentStatusFailedMany(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusFailedMany", map[string]any{"count": count})
+}
+
+// AgentStatusFailedOne says "1 个子智能体出错"
+// in the language the app shows.
+func AgentStatusFailedOne() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusFailedOne() })
+}
+
+// AgentStatusFailedOne says "1 个子智能体出错"
+// in the language of msgs.
+func (msgs Messages) AgentStatusFailedOne() string {
+	return Catalog.Format(msgs.locale, "agentStatusFailedOne", nil)
+}
+
+// AgentStatusNeedsApproval says "{count} 项等待你的审批"
+// in the language the app shows.
+//
+// Dynamic island summary when one or more sub-agents await user approval.
+func AgentStatusNeedsApproval(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusNeedsApproval(count) })
+}
+
+// AgentStatusNeedsApproval says "{count} 项等待你的审批"
+// in the language of msgs.
+//
+// Dynamic island summary when one or more sub-agents await user approval.
+func (msgs Messages) AgentStatusNeedsApproval(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusNeedsApproval", map[string]any{"count": count})
+}
+
+// AgentStatusPausedMany says "{count} 个子智能体排队中"
+// in the language the app shows.
+//
+// Dynamic island pill headline when sub-agents are queued or paused.
+func AgentStatusPausedMany(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusPausedMany(count) })
+}
+
+// AgentStatusPausedMany says "{count} 个子智能体排队中"
+// in the language of msgs.
+//
+// Dynamic island pill headline when sub-agents are queued or paused.
+func (msgs Messages) AgentStatusPausedMany(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusPausedMany", map[string]any{"count": count})
+}
+
+// AgentStatusStoppedMany says "{count} 个子智能体已停止"
+// in the language the app shows.
+//
+// Dynamic island pill headline when sub-agents were stopped.
+func AgentStatusStoppedMany(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusStoppedMany(count) })
+}
+
+// AgentStatusStoppedMany says "{count} 个子智能体已停止"
+// in the language of msgs.
+//
+// Dynamic island pill headline when sub-agents were stopped.
+func (msgs Messages) AgentStatusStoppedMany(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusStoppedMany", map[string]any{"count": count})
+}
+
+// AgentStatusSummaryTotal says "{count} 个子智能体"
+// in the language the app shows.
+//
+// Expanded dynamic island header total agent count.
+func AgentStatusSummaryTotal(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusSummaryTotal(count) })
+}
+
+// AgentStatusSummaryTotal says "{count} 个子智能体"
+// in the language of msgs.
+//
+// Expanded dynamic island header total agent count.
+func (msgs Messages) AgentStatusSummaryTotal(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusSummaryTotal", map[string]any{"count": count})
+}
+
+// AgentStatusSummaryRunning says "{count} 运行中"
+// in the language the app shows.
+//
+// Expanded dynamic island header running agent count.
+func AgentStatusSummaryRunning(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusSummaryRunning(count) })
+}
+
+// AgentStatusSummaryRunning says "{count} 运行中"
+// in the language of msgs.
+//
+// Expanded dynamic island header running agent count.
+func (msgs Messages) AgentStatusSummaryRunning(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusSummaryRunning", map[string]any{"count": count})
+}
+
+// AgentStatusSummaryQueued says "{count} 排队中"
+// in the language the app shows.
+//
+// Expanded dynamic island header queued agent count.
+func AgentStatusSummaryQueued(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusSummaryQueued(count) })
+}
+
+// AgentStatusSummaryQueued says "{count} 排队中"
+// in the language of msgs.
+//
+// Expanded dynamic island header queued agent count.
+func (msgs Messages) AgentStatusSummaryQueued(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusSummaryQueued", map[string]any{"count": count})
+}
+
+// AgentStatusSummaryDone says "{count} 已完成"
+// in the language the app shows.
+//
+// Expanded dynamic island header completed agent count.
+func AgentStatusSummaryDone(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusSummaryDone(count) })
+}
+
+// AgentStatusSummaryDone says "{count} 已完成"
+// in the language of msgs.
+//
+// Expanded dynamic island header completed agent count.
+func (msgs Messages) AgentStatusSummaryDone(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusSummaryDone", map[string]any{"count": count})
+}
+
+// AgentStatusSummaryFailed says "{count} 出错"
+// in the language the app shows.
+//
+// Expanded dynamic island header failed agent count.
+func AgentStatusSummaryFailed(count int) string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusSummaryFailed(count) })
+}
+
+// AgentStatusSummaryFailed says "{count} 出错"
+// in the language of msgs.
+//
+// Expanded dynamic island header failed agent count.
+func (msgs Messages) AgentStatusSummaryFailed(count int) string {
+	return Catalog.Format(msgs.locale, "agentStatusSummaryFailed", map[string]any{"count": count})
+}
+
+// AgentStatusActionApprove says "处理审批"
+// in the language the app shows.
+func AgentStatusActionApprove() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusActionApprove() })
+}
+
+// AgentStatusActionApprove says "处理审批"
+// in the language of msgs.
+func (msgs Messages) AgentStatusActionApprove() string {
+	return Catalog.Format(msgs.locale, "agentStatusActionApprove", nil)
+}
+
+// AgentStatusActionOpenPanel says "右侧查看"
+// in the language the app shows.
+func AgentStatusActionOpenPanel() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusActionOpenPanel() })
+}
+
+// AgentStatusActionOpenPanel says "右侧查看"
+// in the language of msgs.
+func (msgs Messages) AgentStatusActionOpenPanel() string {
+	return Catalog.Format(msgs.locale, "agentStatusActionOpenPanel", nil)
+}
+
+// AgentStatusFooterHint says "点击任意智能体在右侧查看完整过程"
+// in the language the app shows.
+func AgentStatusFooterHint() string {
+	return i18n.Say(func(l string) string { return In(l).AgentStatusFooterHint() })
+}
+
+// AgentStatusFooterHint says "点击任意智能体在右侧查看完整过程"
+// in the language of msgs.
+func (msgs Messages) AgentStatusFooterHint() string {
+	return Catalog.Format(msgs.locale, "agentStatusFooterHint", nil)
 }

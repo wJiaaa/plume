@@ -355,7 +355,7 @@ func (a *view) buildPDFPreviewPane(tab *state.PanelTab, st *state.PreviewPanelSt
 		return
 	}
 	layout.NativeScroll(fmt.Sprintf("prev-pdf-scroll-%d", tab.Id), nil, layout.NativeScrollOptions{
-		ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 6, BottomInset: 6,
+		TopInset: 6, BottomInset: 6,
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(16), s.Gap(12)).Children(func() {
 			if st.Bitmap != nil {

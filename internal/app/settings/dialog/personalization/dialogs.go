@@ -29,7 +29,7 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	}
 	st.mount(host)
 
-	ui.Show(st.toneMenuOpenSig, func() {
+	overlay.PopoverHost(st.toneMenuOpenSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildTonePopover(m, st, host)
 	})
 	ui.Show(st.editorOpenSig, func() {
@@ -71,9 +71,10 @@ func buildTonePopover(m locales.Messages, st *State, host Host) {
 			for _, tc := range allToneChoices {
 				tone := tc
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "pers-tone-opt-" + string(tone),
-					Title:    toneLabel(tone, m),
-					Selected: cur == tone,
+					Key:              "pers-tone-opt-" + string(tone),
+					Title:            toneLabel(tone, m),
+					Selected:         cur == tone,
+					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.toneSig.Set(tone)
 						st.setToneMenuOpen(false)

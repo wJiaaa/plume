@@ -40,7 +40,7 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 }
 
 // buildReplySegmentFor 渲染一段回复正文与操作栏：历史已完成回复直走静态 markdown.View；流式回复消费 msg.EnsureStream() 走 markdown.Stream + 释放层追高。
-func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, readSnap func() transcriptSnap, onReveal func(bool)) {
+func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, readSnap func() transcriptSnap, readFollow func() bool, onReveal func(bool)) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
@@ -52,21 +52,15 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 		}
 		return snapReplyMeta(readSnap(), rowKey)
 	}
+	// 若无有效文本或被过滤则无需挂操作栏。
 	if m.Done && m.Pace == nil {
-		if len(m.Text) > m.RevealedPrefix {
-			m.RevealedPrefix = len(m.Text)
-		}
+		m.RevealedPrefix = max(m.RevealedPrefix, len(m.Text))
 		c := ui.Current()
 		if onReveal != nil {
 			c.Post(func() { onReveal(true) })
 		}
 		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
-			vp := a.TranscriptViewportFor(cp, view)
-			sy, sm := float32(0), float32(0)
-			if vp != nil {
-				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
-			}
-			if vp == nil || (vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2) {
+			if vp := a.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
 				c.Post(func() { a.Signals.Notify(kit.DomainChat) })
 			}
@@ -149,15 +143,13 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	advancePace = func(now time.Time) {
 		stopWake()
 		txt, done, live, sup, wake := evalPace(now)
-		setIfChanged(suppressedSig, sup)
+		kit.SetSignalIfChanged(suppressedSig, sup)
 		if !sup {
-			if len(txt) > m.RevealedPrefix {
-				m.RevealedPrefix = len(txt)
-			}
-			setIfChanged(renderedSig, txt)
+			m.RevealedPrefix = max(m.RevealedPrefix, len(txt))
+			kit.SetSignalIfChanged(renderedSig, txt)
 		}
-		setIfChanged(streamDoneSig, done)
-		setIfChanged(liveGrowthSig, live)
+		kit.SetSignalIfChanged(streamDoneSig, done)
+		kit.SetSignalIfChanged(liveGrowthSig, live)
 		scheduleWake(now, wake)
 	}
 	scheduleWake(c.Now(), initWake)
@@ -176,7 +168,7 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 		if mdOpts != nil {
 			msgOpts.Reveal = mdOpts.Reveal
 		}
-		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, func() ui.Element {
+		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
 			mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
 			mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 			return mdEl.Element
@@ -190,24 +182,21 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 			if suppressedSig.Get() {
 				return revealState{true, true, act}
 			}
-			rev := streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get())
-			return revealState{rev, false, act}
+			return revealState{streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get()), false, act}
 		})
 		type promoteKey struct {
 			rs    revealState
 			atEnd bool
 		}
-		readPromote := func() promoteKey {
-			sy, sm := float32(0), float32(0)
-			if vp != nil {
-				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
-			}
-			return promoteKey{revealedMemo.Get(), vp != nil && ((vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2))}
-		}
+		readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
 		maybePromote := func(pk promoteKey) {
 			if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
-				m.ReplyRevealedOnce = true
-				c.Post(func() { a.Signals.Notify(kit.DomainChat) })
+				c.Post(func() {
+					if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
+						m.ReplyRevealedOnce = true
+						a.Signals.Notify(kit.DomainChat)
+					}
+				})
 			}
 		}
 		initPK := ui.Untrack(readPromote)
@@ -249,7 +238,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 		a.watchDomains(kit.DomainChat)
 		return liveMemo.Get() && !m.Done && !m.ThinkingStartedAt.IsZero()
 	})
-	watchIntervalTicker(c, 250*time.Millisecond, timerActiveMemo.Get, func() bool { return liveMemo.Peek() && !m.Done && !m.ThinkingStartedAt.IsZero() }, nowSig.Set)
+	cards.WatchIntervalTicker(c, 250*time.Millisecond, timerActiveMemo.Get, func() bool { return liveMemo.Peek() && !m.Done && !m.ThinkingStartedAt.IsZero() }, nowSig.Set)
 	summaryMemo := ui.NewMemo(func() [2]string {
 		a.watchDomains(kit.DomainChat)
 		msgs := readMsgs()
@@ -297,7 +286,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 				}
 				openSig.Set(next)
 			})
-			theme.ApplyPressMotion(hdr, ui.Untrack(readRed))
+			theme.ApplyPressMotion(hdr)
 			hdr.Children(func() {
 				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
 					ui.Show(liveMemo.Get, func() {
@@ -346,6 +335,13 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 			})
 		})
 	})
+}
+func transcriptAtEnd(vp *state.TranscriptViewport) bool {
+	if vp == nil {
+		return false
+	}
+	sy, sm := kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
+	return (vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2)
 }
 func thoughtDurationLabelFor(m locales.Messages, durationMs int64) string {
 	if durationMs < 1000 {

@@ -70,9 +70,6 @@ func (a *view) buildUpdateDialog() {
 
 func (a *view) buildUpdateDialogContent(c *ui.Context) {
 	r := theme.Reader()
-	reducedFn := func() bool {
-		return theme.ReducedOf(r)() || a.WatchReduceMotion()
-	}
 	isZHFn := func() bool {
 		return NormalizeReleaseLocale(c.Locale()) == LocaleZhHans
 	}
@@ -112,7 +109,6 @@ func (a *view) buildUpdateDialogContent(c *ui.Context) {
 		Label:       initLabel,
 		Width:       480,
 		MinWidth:    300,
-		ReducedFn:   reducedFn,
 		OnClose:     closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
@@ -183,7 +179,6 @@ func (a *view) buildUpdateDialogContent(c *ui.Context) {
 						}),
 					).Children(func() {
 						layout.NativeScroll("upd-dialog-notes-scroll", kit.EnsureScroll(&a.Host.Upd.NotesScroll), layout.NativeScrollOptions{
-							ReducedFn:   reducedFn,
 							FitContent:  true,
 							TopInset:    4,
 							BottomInset: 4,

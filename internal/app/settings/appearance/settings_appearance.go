@@ -25,7 +25,6 @@ type skinBannerKey struct {
 }
 
 func (a *view) buildAppearancePage(m locales.Messages) {
-	reduced := a.ReduceMotion()
 	widthLabels := []string{m.SettingsChatWidthStandard(), m.SettingsChatWidthWide()}
 	todoPosLabels := []string{m.SettingsTodoPositionCorner(), m.SettingsTodoPositionTranscript()}
 	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
@@ -44,9 +43,9 @@ func (a *view) buildAppearancePage(m locales.Messages) {
 
 	a.buildCodeAppearanceSection(m)
 
-	a.buildTypographySection(m, reduced, diffLabels, widthLabels, todoPosLabels)
+	a.buildTypographySection(m, diffLabels, widthLabels, todoPosLabels)
 
-	a.buildMotionSection(m, reduced, runStyleLabels, reduceMotionLabels)
+	a.buildMotionSection(m, runStyleLabels, reduceMotionLabels)
 }
 
 func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
@@ -96,7 +95,7 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 	})
 }
 
-func (a *view) buildTypographySection(m locales.Messages, reduced bool, diffLabels, widthLabels, todoPosLabels []string) {
+func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabels, todoPosLabels []string) {
 	kit.SettingsSectionBlock(m.SettingsAppearanceTypographyGroup(), func() {
 		kit.SettingsRow(m.SettingsFontSizeTitle(), m.SettingsFontSizeDetail(), func() {
 			fontSizeSig := watchAppearanceSignal(a, func() float64 { return float64(a.Prefs.FontSizeValue()) })
@@ -117,7 +116,7 @@ func (a *view) buildTypographySection(m locales.Messages, reduced bool, diffLabe
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRow(m.SettingsFontSmoothingTitle(), m.SettingsFontSmoothingDetail(), func() {
 				smoothSig := watchAppearanceSignal(a, func() bool { return a.Prefs.FontSmoothingEnabled() })
-				kit.SettingsSwitch("set-fontsmoothing", m.SettingsFontSmoothingTitle(), smoothSig, reduced, func(on bool) {
+				kit.SettingsSwitch("set-fontsmoothing", m.SettingsFontSmoothingTitle(), smoothSig, func(on bool) {
 					if a.host.SetFontSmoothingPreference != nil {
 						a.host.SetFontSmoothingPreference(on, m.SettingsFontSmoothingRestartToast())
 					}
@@ -132,7 +131,7 @@ func (a *view) buildTypographySection(m locales.Messages, reduced bool, diffLabe
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-diffmarkers", diffSig, diffLabels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-diffmarkers", diffSig, diffLabels, false, func(idx int) {
 				if idx == 1 {
 					a.Prefs.DiffMarkers = "symbols"
 				} else {
@@ -148,7 +147,7 @@ func (a *view) buildTypographySection(m locales.Messages, reduced bool, diffLabe
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-chatwidth", widthSig, widthLabels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-chatwidth", widthSig, widthLabels, false, func(idx int) {
 				a.Prefs.WideChat = idx == 1
 				a.saveAndNotify()
 			})
@@ -160,7 +159,7 @@ func (a *view) buildTypographySection(m locales.Messages, reduced bool, diffLabe
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-todo-position", todoSig, todoPosLabels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-todo-position", todoSig, todoPosLabels, false, func(idx int) {
 				if idx == 1 {
 					a.Prefs.TodoPosition = "transcript"
 				} else {
@@ -172,7 +171,7 @@ func (a *view) buildTypographySection(m locales.Messages, reduced bool, diffLabe
 	})
 }
 
-func (a *view) buildMotionSection(m locales.Messages, reduced bool, runStyleLabels, reduceMotionLabels []string) {
+func (a *view) buildMotionSection(m locales.Messages, runStyleLabels, reduceMotionLabels []string) {
 	kit.SettingsSectionBlock(m.SettingsAppearanceMotionGroup(), func() {
 		kit.SettingsRow(m.SettingsRunningIndicatorTitle(), m.SettingsRunningIndicatorDetail(), func() {
 			runSig := watchAppearanceSignal(a, func() int {
@@ -181,7 +180,7 @@ func (a *view) buildMotionSection(m locales.Messages, reduced bool, runStyleLabe
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-runstyle", runSig, runStyleLabels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-runstyle", runSig, runStyleLabels, false, func(idx int) {
 				a.Prefs.RunningIndicator = kit.RunStyleValues[idx]
 				a.saveAndNotify()
 			})
@@ -196,14 +195,14 @@ func (a *view) buildMotionSection(m locales.Messages, reduced bool, runStyleLabe
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-reducemotion", rmSig, reduceMotionLabels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-reducemotion", rmSig, reduceMotionLabels, false, func(idx int) {
 				a.Prefs.ReduceMotion = kit.ReduceMotionValues[idx]
 				a.saveAndNotify()
 			})
 		})
 		kit.SettingsRow("使用指针光标", "悬停按钮与可交互控件时显示手型指针光标。", func() {
 			ptrSig := watchAppearanceSignal(a, func() bool { return a.Prefs.UsePointerCursorEnabled() })
-			kit.SettingsSwitch("set-pointer-cursor", "使用指针光标", ptrSig, reduced, func(on bool) {
+			kit.SettingsSwitch("set-pointer-cursor", "使用指针光标", ptrSig, func(on bool) {
 				a.Prefs.UsePointerCursor = state.BoolPtr(on)
 				a.saveAndNotify()
 			})

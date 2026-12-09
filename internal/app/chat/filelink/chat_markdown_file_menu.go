@@ -313,8 +313,6 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 	c := ui.Current()
 	r := theme.Reader()
 	winSize := c.Size()
-	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(r)() }
-	initRed := ui.Untrack(readRed)
 	titleFn := func() string { return locales.In(c.Locale()).MdFileCandidatesTitle() }
 	closeMenu := func() {
 		a.Overlays.FileCandidatesMenu = nil
@@ -326,7 +324,7 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, kit.LerpFloat32(0.22, 0.38, cur.DarkMix)) })),
 		)
-		theme.ApplyDialogBackdrop(backdrop, initRed)
+		theme.ApplyDialogBackdrop(backdrop)
 		backdrop.OnPress(func(down bool) {
 			if down {
 				closeMenu()
@@ -344,8 +342,8 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix))
 			}),
 		).Modal().Role(ui.RoleDialog).Label(titleFn)
-		theme.ApplyDialogBackdrop(card, initRed)
-		theme.AttachDialogEnterScale(card, initRed)
+		theme.ApplyDialogBackdrop(card)
+		theme.AttachDialogEnterScale(card)
 		card.OverlayShortcut(0, ui.KeyEscape, closeMenu)
 
 		card.Children(func() {
@@ -353,7 +351,7 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 			ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 			listMaxH := min(float32(320), max(float32(140), winSize.Peek().Height-200))
 			layout.NativeScroll("fcand-scroll", nil, layout.NativeScrollOptions{
-				MaxHeight: listMaxH, ReducedFn: readRed, TopInset: 4, BottomInset: 4,
+				MaxHeight: listMaxH, TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(4, 0, 0, 0)).Children(func() {
 					for _, cand := range st.Candidates {

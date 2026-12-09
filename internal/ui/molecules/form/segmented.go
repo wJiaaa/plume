@@ -22,18 +22,18 @@ type SegmentedOption struct {
 }
 
 // Segmented 渲染无外描边、2px 同心内衬的纯文字分段选择器（compact=true 为 24px 紧凑档，false 为 30px 常规档）。
-func Segmented(key string, selected *ui.Signal[int], labels []string, compact, reduced bool, onChange ...func(int)) ui.Element {
+func Segmented(key string, selected *ui.Signal[int], labels []string, compact bool, onChange ...func(int)) ui.Element {
 	opts := make([]SegmentedOption, len(labels))
 	for i, l := range labels {
 		opts[i] = SegmentedOption{Label: l}
 	}
-	return SegmentedOptions(key, selected, opts, compact, reduced, onChange...)
+	return SegmentedOptions(key, selected, opts, compact, onChange...)
 }
 
 // SegmentedOptions 基于 MyGo 1.0 原生 ui.SegmentedBase 渲染支持图标与文字选项的分段选择器：
 // 自带单选组无障碍（RoleRadioGroup/RoleRadio）、方向键/Home/End 键盘导航与 NewSelector 精准响应；
 // 液态指示块通过 satin EdgeTrack 在 Draw 阶段基于无 Pose 布局相对坐标按 painter.Now() 推进，免疫离屏 Effect/Cache 与外层缩放偏移。
-func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOption, compact, reduced bool, onChange ...func(int)) ui.Element {
+func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOption, compact bool, onChange ...func(int)) ui.Element {
 	n := len(opts)
 	if n == 0 {
 		return ui.Element{}
@@ -42,9 +42,7 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 		selected = ui.NewSignal(-1)
 	}
 	pal := theme.Reader()
-	themeReduced := theme.ReducedOf(pal)
-	isReducedFn := func() bool { return reduced || themeReduced() }
-	initReduced := ui.Untrack(isReducedFn)
+	isReducedFn := theme.ReducedOf(pal)
 
 	trackH := theme.HeightDefault
 	cellH := theme.HeightCompact
@@ -123,10 +121,10 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, idx)
 				switch {
 				case opt.Icon != nil && opt.IconOnly:
-					action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{}, initReduced)
+					action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{})
 				case opt.Icon != nil:
 					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-						action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{}, initReduced)
+						action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{})
 						ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 					})
 				default:

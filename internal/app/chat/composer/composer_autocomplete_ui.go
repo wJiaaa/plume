@@ -131,15 +131,15 @@ func (a *view) resolveAcPopoverPane() paneComposer {
 	return a.composerBinding(a.ActivePane())
 }
 func (a *view) buildComposerAutocompletePopover() {
-	ui.Show(ui.NewMemo(func() bool {
+	kit.PopoverHostKeyed(func() string {
 		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
-		return a.resolveAcPopoverPane().ac.Open
-	}), func() {
-		kindMemo := ui.NewMemo(func() state.ComposerTriggerKind {
-			a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
-			return a.resolveAcPopoverPane().ac.Trigger.Kind
-		})
-		ui.DynamicOn(kindMemo.Get, func(kind state.ComposerTriggerKind) { a.buildComposerAutocompletePopoverOpen(kind) })
+		if ac := a.resolveAcPopoverPane().ac; ac.Open {
+			return strconv.Itoa(int(ac.Trigger.Kind))
+		}
+		return ""
+	}, kit.PopoverHostOptions{MotionPreset: kit.PopoverMotionCrisp}, func(kindKey string) {
+		k, _ := strconv.Atoi(kindKey)
+		a.buildComposerAutocompletePopoverOpen(state.ComposerTriggerKind(k))
 	})
 }
 
@@ -151,17 +151,15 @@ type acPopoverRow struct {
 	groupDivider         bool
 }
 type acPopoverSnap struct {
-	ids          []string
-	byID         map[string]acPopoverRow
-	emptyText    string
-	query        string
-	slashCmdColW float32
+	ids              []string
+	byID             map[string]acPopoverRow
+	emptyText, query string
+	slashCmdColW     float32
 }
 
 func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKind) {
-	c, pal := ui.Current(), theme.Reader()
+	c, pal, pc := ui.Current(), theme.Reader(), a.resolveAcPopoverPane()
 	readMsgs, inkFaintCol, inkMutedCol := func() locales.Messages { return locales.In(c.Locale()) }, palFaint(pal), palMuted(pal)
-	pc := a.resolveAcPopoverPane()
 	ac, anchorEl, pointerGate := pc.ac, a.Composer.ComposerHandle, kit.NewPointerHoverGate()
 	if pc.compEl != nil && pc.compEl.Valid() {
 		anchorEl = *pc.compEl
@@ -186,8 +184,12 @@ func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKi
 	winSize := c.Size()
 	widthMemo := ui.NewMemo(func() float32 { return min(popWidth, max(float32(160), winSize.Get().Width-kit.PopoverEdgeMargin*2)) })
 	compactMemo := ui.NewMemo(func() bool { return isSlash && widthMemo.Get() < kit.CommandMenuCompactBreakpoint })
+	var lastSnap acPopoverSnap
 	itemsSnapMemo := ui.NewMemoFunc(func() acPopoverSnap {
 		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
+		if !ac.Open && len(lastSnap.ids) > 0 {
+			return lastSnap
+		}
 		m, curW := readMsgs(), widthMemo.Get()
 		if isSlash {
 			ac.MenuWidth, ac.MenuViewH = curW, kit.CommandMenuMaxHeight-82
@@ -197,12 +199,12 @@ func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKi
 			pointerGate.LockKeyboard()
 		}
 		if len(ac.Items) == 0 {
-			return acPopoverSnap{emptyText: acEmptyText(m, kind, ac.FileCacheLoading), query: ac.Trigger.Query}
+			lastSnap = acPopoverSnap{emptyText: acEmptyText(m, kind, ac.FileCacheLoading), query: ac.Trigger.Query}
+			return lastSnap
 		}
 		ids, byID, lastGrp, showGroups := make([]string, 0, len(ac.Items)), make(map[string]acPopoverRow, len(ac.Items)), "", !isSlash || ac.Trigger.Query == ""
 		hdrCmd, widest := m.AcGroupCommands(), float32(0)
-		cmdStyle := s.Of(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium))
-		argStyle := s.Of(s.Font("monospace"), s.FontSize(theme.FontLabel))
+		cmdStyle, argStyle := s.Of(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium)), s.Of(s.Font("monospace"), s.FontSize(theme.FontLabel))
 		for i, it := range ac.Items {
 			row := acPopoverRow{idx: i, item: it}
 			if showGroups && it.Group != "" {
@@ -226,7 +228,8 @@ func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKi
 			ids, byID[it.Id] = append(ids, it.Id), row
 		}
 		cmdColW := min(max(widest+8, float32(104)), max(float32(104), min(float32(280), curW*0.58)))
-		return acPopoverSnap{ids: ids, byID: byID, query: ac.Trigger.Query, slashCmdColW: cmdColW}
+		lastSnap = acPopoverSnap{ids: ids, byID: byID, query: ac.Trigger.Query, slashCmdColW: cmdColW}
+		return lastSnap
 	}, func(x, y acPopoverSnap) bool {
 		if x.emptyText != y.emptyText || x.query != y.query || x.slashCmdColW != y.slashCmdColW || !slices.Equal(x.ids, y.ids) {
 			return false
@@ -242,7 +245,7 @@ func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKi
 	spec := kit.PopoverSpec{
 		Key: pc.scoped("composer-autocomplete"), Anchor: anchorEl, Column: state.AnchorPaneHandle(a.App),
 		Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: popWidth, MaxHeight: maxH,
-		Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: true, OnClose: func() { a.dismissAc(ac) },
+		MotionPreset: kit.PopoverMotionCrisp, Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: true, OnClose: func() { a.dismissAc(ac) },
 		OnCard: func(card ui.Element) {
 			card.OnPointerMove(func(px, py float32) { pointerGate.ObserveMove(card, px, py) })
 			ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
@@ -289,7 +292,7 @@ func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKi
 		},
 	}
 	if isSlash {
-		spec.Surface, spec.ScrollEdgeFade, spec.NoExit = kit.PopoverSurfaceMenu, true, true
+		spec.Surface, spec.ScrollEdgeFade = kit.PopoverSurfaceMenu, true
 		spec.Footer = func() {
 			ui.Row().Key(pc.scoped("ac-footer")).Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 14), s.Align(s.Center), s.Gap(12), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(theme.Lerp(0.02, 0.03, cur.DarkMix)) }))).Children(func() {
 				ui.Text(func() string { return readMsgs().AcFooterHints() }).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaintCol), s.SingleLine(true))
@@ -317,13 +320,13 @@ func (a *view) buildAcPopoverItemRow(pc paneComposer, ac *state.ComposerAutocomp
 			ui.Text(func() string { return rowMemo.Get().groupLabel }).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(inkFaintCol), s.SingleLine(true))
 		})
 	})
-	rowAttrs := []s.Attr{s.Width(s.Fill), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-		bg := s.Transparent
+	rowBg := func() s.Color {
 		if isActive() {
-			bg = cur.CardHover
+			return pal.Get().CardHover
 		}
-		return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Background(bg), s.Pressed(s.Background(cur.Elevated)))
-	})}
+		return s.Transparent
+	}
+	rowAttrs := []s.Attr{s.Width(s.Fill), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Radius(kit.PopoverRowRadius()), s.Background(rowBg), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Pressed(s.Background(cur.Elevated)) })}
 	if isSlash {
 		rowAttrs = append(rowAttrs, s.Padding(0, 10), s.Gap(10), s.Height(func() s.Length {
 			if compactMemo.Get() {

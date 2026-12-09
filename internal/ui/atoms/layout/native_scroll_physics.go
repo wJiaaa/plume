@@ -198,14 +198,14 @@ func (ph *nativeScrollPhysics) handleTouchEnded(now time.Time, pos float32, gest
 
 func (ph *nativeScrollPhysics) handleScroll(
 	now time.Time, ev ui.ScrollEvent, axis scrollAxis, viewH float32,
-	opts NativeScrollOptions, claim *innerScrollClaim,
+	reduced bool, opts NativeScrollOptions, claim *innerScrollClaim,
 ) bool {
 	if axis.pos == nil || axis.maxPos == nil {
 		return false
 	}
 	gesture := resolveScrollGesture(ev)
 	if ev.DY == 0 {
-		return ph.handleTouchEnded(now, axis.pos(), gesture, !opts.Reduced && !opts.DisableBounce && !opts.GuardNested)
+		return ph.handleTouchEnded(now, axis.pos(), gesture, !reduced && !opts.DisableBounce && !opts.GuardNested)
 	}
 	// 放行缩放、Shift 水平滚轮以及横向主导手势（避免斜滑宽表格时被竖向橡皮筋截胡）。
 	if ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || (ev.Mods&ui.Shift != 0 && ev.DX == 0) || abs32(ev.DX) > abs32(ev.DY) {
@@ -227,13 +227,13 @@ func (ph *nativeScrollPhysics) handleScroll(
 		return false
 	}
 	if opts.GuardNested {
-		return ph.handleNested(now, ev, axis, opts, claim)
+		return ph.handleNested(now, ev, axis, reduced, opts, claim)
 	}
 	dt := ph.sampleDeltaTime(now)
 	if gesture.AllowsBounce(ev) {
-		return ph.handleAxisTrackpad(axis, maxY, ev.DY, viewH, dt, now, ev, gesture, !opts.Reduced && !opts.DisableBounce, claim)
+		return ph.handleAxisTrackpad(axis, maxY, ev.DY, viewH, dt, now, ev, gesture, !reduced && !opts.DisableBounce, claim)
 	}
-	return ph.handleAxisMouse(axis, maxY, ev.DY, now, ev, opts.Reduced, opts.DisableWheel, claim)
+	return ph.handleAxisMouse(axis, maxY, ev.DY, now, ev, reduced, opts.DisableWheel, claim)
 }
 
 func (ph *nativeScrollPhysics) handleAxisTrackpad(

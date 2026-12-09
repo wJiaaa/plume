@@ -242,7 +242,7 @@ func (a *view) buildSkinStudioQuickPopover() {
 		return lastAnchorRect
 	}
 
-	ui.Show(openSig, func() {
+	kit.PopoverHost(openSig.Get, kit.PopoverHostOptions{}, func() {
 		winH := winSize.Peek().Height
 		scrollMaxH := float32(268)
 		if winH > 0 {
@@ -355,8 +355,7 @@ func (a *view) buildSkinStudioQuickPopover() {
 						}
 						anim.NativeScroll("skin-quick-scroll", kit.EnsureScroll(&st.QuickScroll), anim.NativeScrollOptions{
 							MaxHeight: scrollMaxH, Shrink: true, DisableBounce: true,
-							ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced },
-							TopInset:  2, BottomInset: 2,
+							TopInset: 2, BottomInset: 2,
 						}, func() {
 							skins := st.View.Skins
 							ui.Column().Key("skin-quick-grid").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {

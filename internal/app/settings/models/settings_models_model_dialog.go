@@ -129,7 +129,6 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 		}
 		return min(float32(560), max(float32(200), h*0.58))
 	}
-	reduced := a.ReduceMotion()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
@@ -138,7 +137,6 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 		Label:     title,
 		Width:     560,
 		EstHeight: min(winH-48, 680),
-		ReducedFn: a.ReduceMotion,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
@@ -153,7 +151,6 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 				ui.Column().Style(s.Width(s.Fill), s.MaxHeight(maxScrollH), s.Overflow(s.Clip)).Children(func() {
 					anim.NativeScroll("medit-body-scroll", scrollSt, anim.NativeScrollOptions{
 						FitContent:      true,
-						ReducedFn:       a.ReduceMotion,
 						TopInset:        4,
 						BottomInset:     4,
 						OnScrollElement: func(sc ui.Element) { sc.Style(s.MaxHeight(maxScrollH)) },
@@ -165,23 +162,23 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 								buildModelEditorLimits(d, ms, valMemo, m)
 							})
 							kit.SettingsSectionBlock(m.ModelEditorCapabilities(), func() {
-								buildCapSwitchRow("medit-cap-image-output", m.ModelCapImageOutput(), ms.imageOut, reduced, func(on bool) {
+								buildCapSwitchRow("medit-cap-image-output", m.ModelCapImageOutput(), ms.imageOut, func(on bool) {
 									d.ImageTouched = true
 									d.ImageOutput = on
 								})
 								ui.Show(func() bool { return !ms.imageOut.Get() }, func() {
-									buildCapSwitchRow("medit-cap-think", m.ModelCapThinking(), ms.thinking, reduced, func(on bool) {
+									buildCapSwitchRow("medit-cap-think", m.ModelCapThinking(), ms.thinking, func(on bool) {
 										d.SupportsThinking = on
 									})
 									ui.Show(ms.thinking.Get, func() {
 										buildModelThinkingLevels(d, ms.thinkingRev, m)
 									})
 								})
-								buildCapSwitchRow("medit-cap-img", m.ModelCapImages(), ms.images, reduced, func(on bool) {
+								buildCapSwitchRow("medit-cap-img", m.ModelCapImages(), ms.images, func(on bool) {
 									d.SupportsImages = on
 								})
 								ui.Show(func() bool { return !ms.imageOut.Get() }, func() {
-									buildCapSwitchRow("medit-cap-tools", m.ModelCapTools(), ms.tools, reduced, func(on bool) {
+									buildCapSwitchRow("medit-cap-tools", m.ModelCapTools(), ms.tools, func(on bool) {
 										d.SupportsTools = on
 									})
 								})
@@ -340,10 +337,10 @@ func buildModelEditorPrices(d *state.ModelEditorModalState, ms *modelEditorSigna
 	})
 }
 
-func buildCapSwitchRow(key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) {
+func buildCapSwitchRow(key, label string, checked *ui.Signal[bool], onChange func(bool)) {
 	ink := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Ink })
 	ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center)).Children(func() {
 		ui.Text(label).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
-		kit.PlumeSwitch(key, label, checked, reduced, onChange)
+		kit.PlumeSwitch(key, label, checked, onChange)
 	})
 }

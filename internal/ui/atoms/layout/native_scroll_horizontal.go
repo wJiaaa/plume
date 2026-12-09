@@ -15,8 +15,6 @@ import (
 // NativeScrollHorizontalOptions 配置横向原生滚动物理挂载行为。
 type NativeScrollHorizontalOptions struct {
 	DisableBounce bool                         // 显式禁用横向越界橡皮筋回弹
-	Reduced       bool                         // 减弱动态效果（关闭一切横向弹性回弹）
-	ReducedFn     func() bool                  // 可选实时减弱动态效果读取器（热切换偏好不重建视图树时即时生效）
 	OnScroll      func(ev ui.ScrollEvent) bool // 可选前置滚轮钩子（如标签条将普通滚轮转为横滚）
 }
 
@@ -31,10 +29,10 @@ func AttachNativeHorizontalPhysics(
 		st = ui.NewScrollState()
 		sc.TrackScroll(st)
 	}
-	drv := mountScrollPhysics("hscroll", sc, st, true, opts.Reduced)
+	drv := mountScrollPhysics("hscroll", sc, st, true)
 	themeReduced := theme.Reduced()
 	drv.reducedFn = func() bool {
-		return (opts.ReducedFn != nil && opts.ReducedFn()) || ui.Untrack(themeReduced)
+		return ui.Untrack(themeReduced)
 	}
 	claim := sharedScrollClaim(ui.Current())
 

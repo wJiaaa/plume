@@ -17,6 +17,7 @@ import (
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -68,7 +69,7 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 			})
 		})
 
-		// 2. 中部可滚动区：外层 NativeScroll 永久挂载，内部分组与 PR 行按需增量更新。
+		// 2. 中部可滚动区：复用主侧栏与 SSH 同款纯 GPU 真 Alpha 上下边缘渐隐、吸顶底板与可折叠分组（外层 NativeScroll 永久挂载）。
 		var scrollEl ui.Element
 		scrollTopY := func() float32 {
 			if scrollEl.Valid() {
@@ -77,8 +78,8 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 			return 0
 		}
 		layout.NativeScroll(kp+"pr-list-scroll", scroll, layout.NativeScrollOptions{
-			ReducedFn: reducedFn, TopInset: 4, BottomInset: 4,
-			OnScrollElement: func(sc ui.Element) { scrollEl = sc },
+			TopInset: 4, BottomInset: 4,
+			OnScrollElement: func(sc ui.Element) { scrollEl = sc; edgefade.AttachVerticalScroll(sc, scroll, 14, 22) },
 		}, func() {
 			ui.Column().Key(kp+"pr-list-body").Style(s.Width(s.Fill), s.Padding(6, 10, 8, 10)).Children(func() {
 				ui.Show(func() bool { return !hasAcctsMemo.Get() }, func() {
@@ -128,7 +129,6 @@ func sidebarCapsuleAttr(cur theme.Palette, disabled bool) s.Attr {
 
 func (p *Plugin) buildAddAccountCapsule(r ui.Reader[theme.Palette], c *ui.Context, kp string, reducedFn func() bool) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	appReduced := p.app != nil && p.app.ReduceMotion()
 	row := ui.ButtonBase().Key(kp+"pr-add-account-btn").Group().Style(
 		s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Cursor(s.CursorPointer), s.TextColor(ink),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return sidebarCapsuleAttr(cur, false) }),
@@ -136,7 +136,7 @@ func (p *Plugin) buildAddAccountCapsule(r ui.Reader[theme.Palette], c *ui.Contex
 	).Label(prLocFn(c, locales.Messages.PrEmptyAddAccount))
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			kit.AnimatedIconGroup(kp+"pr-add-account-ic", icons.UserPlus, 15, s.Color{}, appReduced)
+			kit.AnimatedIconGroup(kp+"pr-add-account-ic", icons.UserPlus, 15, s.Color{})
 			ui.Text(prLocFn(c, locales.Messages.PrEmptyAddAccount)).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 		})
 	})
@@ -145,7 +145,6 @@ func (p *Plugin) buildAddAccountCapsule(r ui.Reader[theme.Palette], c *ui.Contex
 
 func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Context, kp string, reducedFn func() bool) {
 	refreshingMemo := ui.NewMemo(func() bool { _ = p.pageRevFn(); return p.refreshing.Load() })
-	appReduced := p.app != nil && p.app.ReduceMotion()
 	fgFn := func() s.Color {
 		cur := r.Get()
 		if refreshingMemo.Get() {
@@ -165,12 +164,9 @@ func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Cont
 		refBtn := ui.ButtonBase().Key(kp+"pr-refresh-btn").Group().Style(
 			s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(0, 10), s.Cursor(s.CursorPointer), s.TextColor(fgFn),
 			s.Dynamic(func() s.Attr {
-				cur, busy := r.Get(), refreshingMemo.Get()
-				if busy {
-					return sidebarCapsuleAttr(cur, true)
-				}
-				return s.Of(sidebarCapsuleAttr(cur, false), theme.PressMotionAttr(cur.Reduced || reducedFn()))
+				return sidebarCapsuleAttr(r.Get(), refreshingMemo.Get())
 			}),
+			prPressAttr(r, reducedFn),
 		).Disabled(refreshingMemo.Get).Label(refreshLabelFn)
 		refBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -178,7 +174,7 @@ func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Cont
 					ui.Icon(icons.RefreshCw).Style(s.Width(14.5), s.Height(14.5), s.TextColor(fgFn), s.NoShrink(true))
 				})
 				ui.Show(func() bool { return !refreshingMemo.Get() }, func() {
-					kit.AnimatedIconGroup(kp+"pr-refresh-ic", icons.RefreshCw, 14.5, s.Color{}, appReduced)
+					kit.AnimatedIconGroup(kp+"pr-refresh-ic", icons.RefreshCw, 14.5, s.Color{})
 				})
 				ui.Text(refreshLabelFn).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(fgFn), s.SingleLine(true), s.MinWidth(0))
 			})
@@ -192,7 +188,7 @@ func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Cont
 			prPressAttr(r, reducedFn),
 		).Label(prLocFn(c, locales.Messages.SettingsNavHosting))
 		theme.AttachTooltip(setBtn, prLocFn(c, locales.Messages.SettingsNavHosting), theme.TooltipBottom)
-		setBtn.Children(func() { kit.AnimatedIconGroup(kp+"pr-settings-ic", icons.Settings2, 14.5, s.Color{}, appReduced) })
+		setBtn.Children(func() { kit.AnimatedIconGroup(kp+"pr-settings-ic", icons.Settings2, 14.5, s.Color{}) })
 		setBtn.OnClick(func() { p.openHostingSettings() })
 	})
 }

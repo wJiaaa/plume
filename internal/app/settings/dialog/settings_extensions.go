@@ -224,10 +224,17 @@ func (a *view) buildExtSettingsOverlays() {
 			memset.BuildMemoryOverlays(a.memorySettingsState(), a.memorySettingsHost())
 		default:
 			if isPluginSettingsSection(k.sec) && a.RT != nil && a.RT.Plugins != nil {
-				ui.Dynamic(func() {
-					_ = a.Signals.Watch(kit.DomainSettings)
-					_ = a.Signals.Watch(kit.DomainOverlays)
-					m := locales.In(c.Locale())
+				type pluginOverlayKey struct {
+					settings uint64
+					overlays uint64
+				}
+				m := locales.In(k.loc)
+				ui.DynamicOn(func() pluginOverlayKey {
+					return pluginOverlayKey{
+						settings: a.Signals.Watch(kit.DomainSettings),
+						overlays: a.Signals.Watch(kit.DomainOverlays),
+					}
+				}, func(pluginOverlayKey) {
 					for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
 						if soc.HasSettingsOverlay() {
 							soc.BuildSettingsOverlays(m)

@@ -27,19 +27,18 @@ func (a *view) buildCmdKOverlay() {
 	reopenGen := theme.DialogReopenGen(openReader, mounted)
 	ui.Show(mounted.Get, func() {
 		ui.DynamicOn(reopenGen.Get, func(_ int) {
-			a.buildCmdKOverlayBody(r, track, openReader, animating, reducedFn)
+			a.buildCmdKOverlayBody(r, track, openReader, animating)
 		})
 	})
 }
 
 func (a *view) buildCmdKOverlayBody(
 	r ui.Reader[theme.Palette], track *theme.DialogMotionTrack,
-	openReader func() bool, animating ui.Reader[bool], reducedFn func() bool,
+	openReader func() bool, animating ui.Reader[bool],
 ) {
 	c := ui.Current()
 	winSize := c.Size()
 	leavingReader := func() bool { return !openReader() }
-	staticReduced := !theme.IsBound() && ui.Untrack(reducedFn)
 	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -254,7 +253,7 @@ func (a *view) buildCmdKOverlayBody(
 
 				ui.Column().Key("cmdk-list-wrap").Style(s.Width(s.Fill), s.Height(maxListHFn)).Children(func() {
 					anim.NativeScroll("cmdk-scroll", scrollSt, anim.NativeScrollOptions{
-						ReducedFn: reducedFn, TopInset: 4, BottomInset: 4,
+						TopInset: 4, BottomInset: 4,
 					}, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 6, 14, 6), s.Gap(2)).Children(func() {
 							ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
@@ -263,7 +262,7 @@ func (a *view) buildCmdKOverlayBody(
 								})
 							})
 							ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
-								a.buildCmdKRow(rowKey, snapMemo, activeSig, r, inkCol, inkFaintCol, leavingReader, animating, pointerGate, staticReduced, execEntry)
+								a.buildCmdKRow(rowKey, snapMemo, activeSig, r, inkCol, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
 							})
 						})
 					})
@@ -286,7 +285,7 @@ func (a *view) buildCmdKRow(
 	rowKey string, snapMemo ui.Reader[cmdKViewSnap], activeSig *ui.Signal[int],
 	r ui.Reader[theme.Palette], inkCol, inkFaintCol func() s.Color,
 	leavingReader func() bool, animating ui.Reader[bool], pointerGate *kit.PointerHoverGate,
-	staticReduced bool, execEntry func(CmdKEntry),
+	execEntry func(CmdKEntry),
 ) {
 	initEntry, _, _ := snapMemo.Peek().lookup(rowKey)
 	hoveredSig := ui.NewSignal(false)
@@ -355,7 +354,7 @@ func (a *view) buildCmdKRow(
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				kit.AnimatedIcon("cmdk-ic-"+rowKey, initEntry.Icon, 15, s.Color{}, func() bool {
 					return !leavingReader() && (isSelected() || hoveredSig.Get())
-				}, staticReduced)
+				})
 				ui.Text(func() string { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Title }).Style(
 					s.FontSize(13.5), s.TextColor(inkCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)

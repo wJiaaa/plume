@@ -252,7 +252,7 @@ func TestUI18NarrowColumnTodoEllipsisAndSingleLinePlaceholder(t *testing.T) {
 	}
 	setupRound3TodoSession(t, h, "sess-ui18", true, todos)
 
-	// (1) 右上角 220px 任务浮层内，超长条目应保持单行高度（<=24px）且宽度不撑出浮层外。
+	// (1) 右上角 320px Arc Agent Plan 任务浮层内，超长条目应保持单行高度（<=24px）且宽度不撑出浮层外。
 	todoRect, ok := h.tester.Find(longTodo)
 	if !ok {
 		t.Fatalf("未找到待办长条目，texts=%q", h.tester.Texts())
@@ -260,8 +260,8 @@ func TestUI18NarrowColumnTodoEllipsisAndSingleLinePlaceholder(t *testing.T) {
 	if todoRect.H > 24 {
 		t.Fatalf("待办长条目应走单行省略（H<=24），实际 H=%.1f rect=%+v", todoRect.H, todoRect)
 	}
-	if todoRect.W > 220 {
-		t.Fatalf("待办长条目宽度不应撑破 220px 浮卡，实际 W=%.1f rect=%+v", todoRect.W, todoRect)
+	if todoRect.W > 320 {
+		t.Fatalf("待办长条目宽度不应撑破 320px 浮卡，实际 W=%.1f rect=%+v", todoRect.W, todoRect)
 	}
 	dumpRound3PNGIfRequested(t, "08_light_wide_todo_ellipsis.png", h.tester)
 

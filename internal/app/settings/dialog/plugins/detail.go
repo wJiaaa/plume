@@ -76,8 +76,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 				).Children(func() {
 					buildPluginDetailIcon(item.Icon)
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
-						ui.Dynamic(func() {
-							_ = st.pageRev.Get()
+						ui.DynamicOn(st.pageRev.Get, func(uint64) {
 							buildPluginDetailTitleLine(m, liveItem())
 						})
 						if desc := strings.TrimSpace(item.Desc); desc != "" {
@@ -85,8 +84,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 						}
 						if item.Source == stateplugins.SourceExternal {
 							buildCapabilityBadges(id+"-detail", item.Capabilities, 0)
-							ui.Dynamic(func() {
-								_ = st.pageRev.Get()
+							ui.DynamicOn(st.pageRev.Get, func(uint64) {
 								buildExternalDiagnosticLine(m, liveItem())
 							})
 						} else {

@@ -57,8 +57,6 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 	}
 	c := ui.Current()
 	pal := theme.Reader()
-	reducedFn := theme.ReducedOf(pal)
-	isReduced := func() bool { return a.ReduceMotion() || reducedFn() }
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 	localRev := ui.NewSignal[uint64](0)
@@ -280,13 +278,12 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 								TrackScroll(scrollSt).Scrollbars(false).
 								Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 							layout.AttachNativeListPhysics(fmt.Sprintf("plan-scroll-%d", tab.Id), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
-								ReducedFn: isReduced, TopInset: 6, BottomInset: 6,
+								TopInset: 6, BottomInset: 6,
 							})
 						})
 						return
 					}
 					layout.NativeScroll(fmt.Sprintf("plan-scroll-%d", tab.Id), st.ScrollState(), layout.NativeScrollOptions{
-						ReducedFn:   isReduced,
 						TopInset:    6,
 						BottomInset: 6,
 					}, func() {
@@ -325,7 +322,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		})
 	})
 
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		_ = revTick()
 		st := tab.Plan
 		if st == nil || !st.PickerOpen {
@@ -333,14 +330,14 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		}
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildPlanPickerPopover(tab, revTick, bump, msgsFn())
 	})
 
-	ui.Show(func() bool {
+	kit.PopoverHost(func() bool {
 		_ = revTick()
 		return extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen, msgsFn())
 	})
 }

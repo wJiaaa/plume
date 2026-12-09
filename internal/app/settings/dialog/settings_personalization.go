@@ -116,16 +116,23 @@ func (a *view) buildPersonalizationSettingsPage(m locales.Messages) {
 
 func (a *view) buildPersonalizationSettingsOverlays() {
 	c := ui.Current()
-	active := ui.NewMemo(func() bool {
+	type overlayKey struct {
+		on  bool
+		loc string
+	}
+	active := ui.NewMemo(func() overlayKey {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization
+		return overlayKey{
+			on:  a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization,
+			loc: c.Locale(),
+		}
 	})
-	ui.DynamicOn(active.Get, func(on bool) {
-		if !on {
+	ui.DynamicOn(active.Get, func(k overlayKey) {
+		if !k.on {
 			return
 		}
-		m := locales.In(c.Locale())
+		m := locales.In(k.loc)
 		persview.BuildOverlays(m, a.personalizationState(), a.personalizationHost(m))
 	})
 }

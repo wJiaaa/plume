@@ -32,7 +32,6 @@ type ModalDialogSpec struct {
 	BlockEscape     bool
 	BlockEscapeFunc func() bool // 可选动态阻断 Escape 关闭回调（如输入框聚焦时先退焦）
 	OnEscape        func() bool // 可选 Escape 拦截回调（返回 true 表示已消费，如输入框退焦；false 则继续走默认关闭）
-	ReducedFn       func() bool // 可选动态 ReduceMotion 读取器（未提供时自动跟随窗口主题绑定）
 	OnClose         func()
 	Body            func()
 }
@@ -58,6 +57,7 @@ type ConfirmDialogSpec struct {
 	Body              func()
 	CancelKey         string
 	CancelLabel       string
+	CancelLabelFunc   func() string // 可选响应式取消按钮文案，非空时优先于 CancelLabel
 	CancelDisabled    bool
 	AlternateKey      string // 可选次确认按钮（如「只撤回对话」与「连文件一起撤回」并列）
 	AlternateLabel    string
@@ -88,15 +88,7 @@ func ModalDialog(spec ModalDialogSpec) {
 	}
 
 	pal := theme.Reader()
-	readReduced := func() bool {
-		if spec.ReducedFn != nil {
-			return spec.ReducedFn()
-		}
-		return pal.Get().Reduced
-	}
-	backdropAttr := s.Dynamic(func() s.Attr {
-		return theme.DialogBackdropAttr(readReduced())
-	})
+	backdropAttr := theme.LiveDialogBackdrop()
 
 	backdropKey := spec.BackdropKey
 	if backdropKey == "" {
@@ -159,7 +151,7 @@ func ModalDialog(spec ModalDialogSpec) {
 				s.Dynamic(func() s.Attr { return theme.DialogShadowAttr(pal.Get().DarkMix) }),
 			).Modal().Role(ui.RoleDialog).Label(spec.Label)
 
-			theme.AttachDialogEnterScale(card, ui.Untrack(readReduced))
+			theme.AttachDialogEnterScale(card)
 			// 统一在此处承接弹窗内 Escape：先交由 OnEscape 处理（如输入框退焦），未消费再按阻断条件关闭弹窗。
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				if spec.OnEscape != nil && spec.OnEscape() {
@@ -248,7 +240,15 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 				}
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				DialogActionButton(spec.CancelKey, cancelLabel, DialogToneSecondary, spec.CancelDisabled, spec.OnCancel)
+				action.Button(action.ButtonSpec{
+					Key:       spec.CancelKey,
+					Label:     cancelLabel,
+					LabelFunc: spec.CancelLabelFunc,
+					Tone:      action.ToneSecondary,
+					Size:      action.SizeXL,
+					Disabled:  spec.CancelDisabled,
+					OnClick:   spec.OnCancel,
+				})
 				if spec.AlternateLabel != "" {
 					DialogActionButton(spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
 				}

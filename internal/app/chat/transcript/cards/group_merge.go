@@ -383,12 +383,12 @@ func isSubagentSummary(s session.Summary) bool {
 	return strings.TrimSpace(s.Owner) == "plume.subagents"
 }
 
-// CountIncompleteTodos 返回会话最新待办清单中尚未完成（非 completed）的条目数。
+// CountIncompleteTodos 返回会话最新待办清单中尚未完结（非 completed/skipped）的条目数。
 func CountIncompleteTodos(view *state.SessionView) int {
 	todos := ExtractSessionTodos(view)
 	n := 0
 	for _, it := range todos {
-		if it.Status != workflow.TodoCompleted {
+		if !workflow.IsTodoSettled(it.Status) {
 			n++
 		}
 	}

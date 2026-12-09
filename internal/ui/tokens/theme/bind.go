@@ -84,6 +84,14 @@ func With(p Palette, fn func()) {
 	fn()
 }
 
+// Scoped 返回当前是否正处于 theme.With 局部静态主题作用域中及其静态色板。
+func Scoped() (Palette, bool) {
+	if n := len(scopedStack); n > 0 {
+		return scopedStack[n-1], true
+	}
+	return Palette{}, false
+}
+
 // ThemedBox 创建一个以静态 Palette p 渲染的局部主题容器，同时同步 MyGo 原生 ui.Themed（让 s.Palette.* 与 theme.Color 均取自 p）。
 func ThemedBox(p Palette, fn func()) ui.Element {
 	uiTheme := BuildUITheme(p, p.Dark, "")
@@ -160,18 +168,12 @@ func Reduced() func() bool {
 
 // LiveHover 返回自动跟随当前窗口主题动画期的标准 120ms 悬停色过渡属性。
 func LiveHover() s.Attr {
-	if n := len(scopedStack); n > 0 {
-		return HoverAttr(scopedStack[n-1].Animating)
-	}
-	return HoverStyle(Reader())
+	return HoverOf(Reader())
 }
 
 // LiveHoverWith 返回自动跟随当前窗口主题动画期的自定义交互过渡属性。
 func LiveHoverWith(sp motion.Spec) s.Attr {
-	if n := len(scopedStack); n > 0 {
-		return HoverWithAttr(sp, scopedStack[n-1].Animating)
-	}
-	return HoverWithStyle(Reader(), sp)
+	return HoverWithOf(Reader(), sp)
 }
 
 // LiveDialogShadow 返回随当前窗口 DarkMix 连续过渡的模态弹窗双层阴影属性。
@@ -190,17 +192,52 @@ func LivePopoverShadow() s.Attr {
 
 // LivePressMotion 返回实时响应当前窗口 ReduceMotion 的统一按压缩放样式属性。
 func LivePressMotion() s.Attr {
+	if n := len(scopedStack); n > 0 {
+		if scopedStack[n-1].Reduced {
+			return s.Attr{}
+		}
+		return pressMotionAttr
+	}
 	reduced := Reduced()
 	return s.Dynamic(func() s.Attr {
-		return PressMotionAttr(reduced())
+		if reduced() {
+			return s.Attr{}
+		}
+		return pressMotionAttr
+	})
+}
+
+// LivePressMotionState 返回实时响应当前窗口 ReduceMotion 的按下态缩放样式属性（供外层已有 Transition 的按钮组合）。
+func LivePressMotionState() s.Attr {
+	if n := len(scopedStack); n > 0 {
+		if scopedStack[n-1].Reduced {
+			return s.Attr{}
+		}
+		return pressMotionStateAttr
+	}
+	reduced := Reduced()
+	return s.Dynamic(func() s.Attr {
+		if reduced() {
+			return s.Attr{}
+		}
+		return pressMotionStateAttr
 	})
 }
 
 // LiveDialogBackdrop 返回实时响应当前窗口 ReduceMotion 的弹窗遮罩淡入淡出样式属性。
 func LiveDialogBackdrop() s.Attr {
+	if n := len(scopedStack); n > 0 {
+		if scopedStack[n-1].Reduced {
+			return s.Attr{}
+		}
+		return dialogBackdropFadeAttr
+	}
 	reduced := Reduced()
 	return s.Dynamic(func() s.Attr {
-		return DialogBackdropAttr(reduced())
+		if reduced() {
+			return s.Attr{}
+		}
+		return dialogBackdropFadeAttr
 	})
 }
 
@@ -258,7 +295,9 @@ func HoverOf(r ui.Reader[Palette]) s.Attr {
 	if sr, ok := r.(staticPaletteReader); ok {
 		return HoverAttr(sr.p.Animating)
 	}
-	return HoverStyle(r)
+	return s.Dynamic(func() s.Attr {
+		return HoverAttr(r.Get().Animating)
+	})
 }
 
 // HoverWithOf 基于指定读取器返回自动跟随主题动画期的自定义交互过渡属性。
@@ -269,7 +308,9 @@ func HoverWithOf(r ui.Reader[Palette], sp motion.Spec) s.Attr {
 	if sr, ok := r.(staticPaletteReader); ok {
 		return HoverWithAttr(sp, sr.p.Animating)
 	}
-	return HoverWithStyle(r, sp)
+	return s.Dynamic(func() s.Attr {
+		return HoverWithAttr(sp, r.Get().Animating)
+	})
 }
 
 // RepaintOn 监听指定读取器的主题变化并触发自定义绘制元素重绘；静态读取器下不创建无效 Watch（零 StaticEffects）。

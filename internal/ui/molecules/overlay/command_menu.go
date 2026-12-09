@@ -46,6 +46,7 @@ type CommandMenuItem struct {
 // CommandMenuSpec 描述命令菜单浮层的定位、展示选项与交互回调。
 type CommandMenuSpec struct {
 	Key          string
+	Open         func() bool
 	Anchor       ui.Element
 	Column       ui.Element
 	Width        float32
@@ -124,8 +125,20 @@ func CommandMenuActiveScrollY(items []CommandMenuItem, active int, showGroups, c
 	return curY
 }
 
-// CommandMenu 渲染锚定于输入框上方的原生命令补全菜单（窗口缩放仅在断点切换布局，绝不随 1px 重建 Popover）。
+// CommandMenu 渲染锚定于输入框上方的原生命令补全菜单（采用 MotionCrisp 极速动效预设；窗口缩放仅在断点切换布局，绝不随 1px 重建 Popover）。
 func CommandMenu(spec CommandMenuSpec) {
+	if spec.Open != nil {
+		openFn := spec.Open
+		spec.Open = nil
+		PopoverHost(openFn, PopoverHostOptions{MotionPreset: MotionCrisp}, func() {
+			renderCommandMenu(spec)
+		})
+		return
+	}
+	renderCommandMenu(spec)
+}
+
+func renderCommandMenu(spec CommandMenuSpec) {
 	r := theme.Reader()
 	winSize := ui.Current().Size()
 	gate := spec.PointerGate
@@ -157,9 +170,9 @@ func CommandMenu(spec CommandMenuSpec) {
 		MaxHeight:      maxH,
 		Role:           ui.RoleMenu,
 		Label:          label,
+		MotionPreset:   MotionCrisp,
 		ScrollState:    spec.ScrollState,
 		ScrollEdgeFade: true,
-		NoExit:         true,
 		HandleEscape:   spec.HandleEscape,
 		OnClose:        spec.OnClose,
 		OnCard: func(card ui.Element) {

@@ -94,15 +94,15 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 	}
 	action.IconButton(action.IconSpec{
 		Key: "rail-nav-chats", Icon: ic.Chat, LabelFunc: chatLabel, TooltipFunc: chatLabel,
-		TooltipPlacement: theme.TooltipRight, AnimatedIcon: true,
-		Size: theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
+		TooltipPlacement: theme.TooltipRight,
+		Size:             theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
 		ActiveFunc: func() bool { _ = sig.rev.Get(); return !isSettingsOpen() && sig.page.Get() == stateext.PageChats },
 		OnClick:    func() { selectPage(stateext.PageChats) },
 	})
 	action.IconButton(action.IconSpec{
 		Key: "rail-nav-extensions", Icon: ic.Extensions, LabelFunc: extLabel, TooltipFunc: extLabel,
-		TooltipPlacement: theme.TooltipRight, AnimatedIcon: true,
-		Size: theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
+		TooltipPlacement: theme.TooltipRight,
+		Size:             theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
 		ActiveFunc: func() bool { _ = sig.rev.Get(); return !isSettingsOpen() && sig.page.Get() == stateext.PageExtensions },
 		BadgeFunc:  readBadge,
 		OnClick:    func() { selectPage(stateext.PageExtensions) },
@@ -245,7 +245,7 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 			).Children(func() { BuildHubTopBar(st, host) })
 		}
 		layout.NativeScroll("ext-hub-scroll", st.HubScrollState(), layout.NativeScrollOptions{
-			ReducedFn: reducedFn, TopInset: 6, BottomInset: 6,
+			TopInset: 6, BottomInset: 6,
 			OnScrollElement: func(sc ui.Element) {
 				scSize := sc.Size()
 				ui.Watch(scSize.Get, func(sz, _ ui.Size) {
@@ -314,7 +314,7 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 				switch tab {
 				case stateext.TabConnectors:
 					if installed {
-						buildConnectorsTab(st, sig, host, colsFn, lbl, ic, initReduced)
+						buildConnectorsTab(st, sig, host, colsFn, lbl, ic)
 						return
 					}
 					extmarket.BuildCatalogView(st, stateext.TabConnectors, 0, nil, "", "其他", catalogCallbacksForTab(st, sig, host, coremarket.KindConnector, colsFn))
@@ -335,7 +335,7 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 					})
 				default:
 					if installed {
-						buildSkillsTab(st, sig, host, colsFn, lbl, ic, initReduced)
+						buildSkillsTab(st, sig, host, colsFn, lbl, ic)
 						return
 					}
 					extmarket.BuildCatalogView(st, stateext.TabSkills, 0, nil, "", "其他", catalogCallbacksForTab(st, sig, host, coremarket.KindSkill, colsFn))

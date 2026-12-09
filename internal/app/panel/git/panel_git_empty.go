@@ -33,7 +33,7 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *state.GitPanelState) {
 		Actions: func() {
 			ui.Column().Style(s.Width(280), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(12)).Children(func() {
 				layout.NativeScroll(fmt.Sprintf("git-problem-scroll-%d", tabID), nil, layout.NativeScrollOptions{
-					MaxHeight: 144, DisableBounce: true, ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 4, BottomInset: 4,
+					MaxHeight: 144, DisableBounce: true, TopInset: 4, BottomInset: 4,
 				}, func() {
 					ui.Box().Style(s.Width(s.Fill), s.Padding(10)).Children(func() {
 						ui.Text(func() string { _ = panelRev.Get(); return st.ErrText }).Style(
@@ -155,11 +155,11 @@ func gitRepoPickerEntries(st *state.GitPanelState, baseCWD string) []gitRepoPick
 
 func (a *view) buildGitRepoPickerPopover(tabID int, st *state.GitPanelState) {
 	c := ui.Current()
-	ui.Show(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainPanel)
 		return st.RepoMenuOpen && (len(st.Worktrees) > 1 || len(st.SubRepos) > 1)
-	}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		m := locales.In(c.Locale())
 		entries := gitRepoPickerEntries(st, a.CurrentSessionCWD())
 		if len(entries) <= 1 {

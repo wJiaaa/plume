@@ -93,6 +93,7 @@ func (a *view) buildContextPopover() {
 			a.Signals.Notify(kit.DomainOverlays)
 		},
 		Body: func(_ ui.Element) {
+			var lastSnap ctxUsageSnap
 			usageMemo := ui.NewMemoFunc(func() ctxUsageSnap {
 				_ = a.Signals.Watch(kit.DomainChat)
 				_ = a.Signals.Watch(kit.DomainComposer)
@@ -100,6 +101,9 @@ func (a *view) buildContextPopover() {
 				_ = a.Signals.Watch(kit.DomainOverlays)
 				info, ok := resolveUsage()
 				if !ok {
+					if lastSnap.ok && !a.Overlays.ContextMenuOpen {
+						return lastSnap
+					}
 					return ctxUsageSnap{}
 				}
 				snap := ctxUsageSnap{info: info, ok: true}
@@ -108,6 +112,7 @@ func (a *view) buildContextPopover() {
 					snap.newInput = max(0, info.Input+info.CacheWrite)
 					snap.stepTotal = snap.cacheReused + snap.newInput
 				}
+				lastSnap = snap
 				return snap
 			}, nil)
 			v := &ctxPopoverView{
