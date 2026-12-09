@@ -470,14 +470,6 @@ func (a *app) notifyWorkspaceMutated(cwd string, paths ...string) {
 	}
 }
 func (a *app) notifyBranchWorkspaceMutated(cwd string) { a.notifyWorkspaceMutated(cwd, ".git/HEAD") }
-func (a *app) ensureUnifiedPlanPanel(sid, reqID, title, filePath, md string) {
-	a.AgentRuntime.Workflow.EnsureInit()
-	if a.AgentRuntime.Workflow.Plans.ActivePlan(sid) != nil {
-		panelplan.EnsureUnifiedPlanPanel(&a.App, &a.panels.plan, sid)
-		return
-	}
-	a.openPlanPanel(sid, reqID, title, filePath, md)
-}
 func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)) {
 	s, carryOn := &a.App, func(sid, p string) {
 		if a.turns != nil {

@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -21,7 +20,6 @@ import (
 
 type planContentViewKey struct {
 	sessionID string
-	showRep   bool
 	stepID    string
 	isDraft   bool
 }
@@ -29,7 +27,6 @@ type planContentViewKey struct {
 type planHeaderSnap struct {
 	sessionID  string
 	title      string
-	showReport bool
 	stepIdx    int
 	totalSteps int
 	prevStepID string
@@ -84,7 +81,6 @@ func (a *view) buildUnifiedPlanPane(
 		return planHeaderSnap{
 			sessionID:  sid,
 			title:      up.DisplayGoal(),
-			showReport: st.DetailTab == statewf.DetailTabReport,
 			stepIdx:    stepIdx,
 			totalSteps: len(up.Steps),
 			prevStepID: prevID,
@@ -117,13 +113,12 @@ func (a *view) buildUnifiedPlanPane(
 		isDraft := st.Plan.Phase == corewf.PhaseDraft || st.Plan.Phase == corewf.PhaseReviewing
 		return planContentViewKey{
 			sessionID: sid,
-			showRep:   st.DetailTab == statewf.DetailTabReport,
 			stepID:    stepID,
 			isDraft:   isDraft,
 		}
 	})
 
-	// 极简常驻顶栏：彻底移除「节点/总览/报告」三 Tab 监控后台，回归纯净文档标题 + 步骤步进 + 原文入口。
+	// 极简常驻顶栏：纯净文档标题 + 步骤步进 + 原文入口（零三 Tab 监控后台与完成总报告）。
 	a.buildUnifiedPlanHeader(tabID, headerSnapMemo, onOpenRawDoc)
 
 	enterSpec := ui.Animation{
@@ -142,7 +137,7 @@ func (a *view) buildUnifiedPlanPane(
 			return
 		}
 		curIdx := ui.Untrack(func() int { return headerSnapMemo.Get().stepIdx })
-		if next.sessionID == prev.sessionID && !next.showRep && !prev.showRep && curIdx >= 0 && lastIdx >= 0 && curIdx != lastIdx {
+		if next.sessionID == prev.sessionID && curIdx >= 0 && lastIdx >= 0 && curIdx != lastIdx {
 			if curIdx > lastIdx {
 				slideDir = 1
 			} else {
@@ -177,10 +172,6 @@ func (a *view) buildUnifiedPlanPane(
 			if k.sessionID == "" {
 				return
 			}
-			if k.showRep {
-				a.buildPlanReportView(tabID, k.sessionID, planRev, detailScroll)
-				return
-			}
 			if k.isDraft {
 				a.buildDraftNodeDetail(tabID, k.sessionID, k.stepID, planRev, detailScroll)
 				return
@@ -209,38 +200,10 @@ func (a *view) buildUnifiedPlanHeader(
 		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		// 左侧：报告态提供返回计划节点按钮；常规态简洁呈现文档图标与计划主题。
-		ui.Show(func() bool { return snapMemo.Get().showReport }, func() {
-			action.Button(action.ButtonSpec{
-				Key: fmt.Sprintf("plan-report-back-%d", tabID), Icon: icons.ArrowLeft,
-				LabelFunc: func() string { return msgsFn().PlanDetailTabNode() },
-				Tone:      action.ToneGhost, Size: action.SizeSM, IconSize: 12,
-				OnClick: func() {
-					h := snapMemo.Peek()
-					if h.sessionID == "" || plans == nil {
-						return
-					}
-					st := plans.Get(h.sessionID)
-					targetID := ""
-					if st != nil && st.Plan != nil {
-						targetID = st.SelectedStepID
-						if targetID == "" && len(st.Plan.Steps) > 0 {
-							targetID = st.Plan.Steps[0].ID
-						}
-					}
-					plans.SelectStep(h.sessionID, targetID)
-				},
-			})
-		}, func() {
-			ui.Icon(icons.FileText).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
-		})
+		ui.Icon(icons.FileText).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
 
 		ui.Text(func() string {
-			h := snapMemo.Get()
-			if h.showReport {
-				return msgsFn().PlanDetailReportTitle()
-			}
-			if t := strings.TrimSpace(h.title); t != "" {
+			if t := strings.TrimSpace(snapMemo.Get().title); t != "" {
 				return t
 			}
 			return msgsFn().PlanPanelTab()
@@ -251,8 +214,7 @@ func (a *view) buildUnifiedPlanHeader(
 
 		// 右侧：步骤步进（< 1 / 3 >）+ 查看计划原文入口。
 		ui.Show(func() bool {
-			h := snapMemo.Get()
-			return !h.showReport && h.totalSteps > 0
+			return snapMemo.Get().totalSteps > 0
 		}, func() {
 			prevLabel := func() string { return msgsFn().PlanDetailPrevStep() }
 			nextLabel := func() string { return msgsFn().PlanDetailNextStep() }

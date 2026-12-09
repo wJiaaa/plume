@@ -57,8 +57,11 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	h.app.Signals.Notify()
 	h.settle()
 
-	if !h.tester.HasText("计划") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") || !h.tester.HasText("停在第 2 步") {
-		t.Fatalf("应渲染 Arc Agent Plan 待办清单顶栏、进度计数、进行中条目与状态底栏，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("计划") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") {
+		t.Fatalf("应渲染 Arc Agent Plan 待办清单顶栏、进度计数与进行中条目，画面=%q", h.tester.Texts())
+	}
+	if h.tester.HasText("停在第 2 步") {
+		t.Fatalf("执行态计划卡不应再渲染已取消的状态底栏，画面=%q", h.tester.Texts())
 	}
 	dockHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
 	if !ok {
@@ -213,16 +216,17 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 			t.Fatalf("对话流统一计划草案缺少预期元素 %q，画面=%q", want, h.tester.Texts())
 		}
 	}
-	if err := h.tester.Click("查看节点详情: 核心重构计划"); err != nil {
-		t.Fatalf("点击计划节点查看详情失败: %v", err)
+	// #010-D：计划草案不再呈现「查看节点详情」按钮，点击步骤仅原地编辑且绝不打开右侧计划侧边栏。
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, "查看节点详情: 核心重构计划"); ok {
+		t.Fatal("计划草案不应再渲染右侧详情联动按钮")
+	}
+	if err := h.tester.Click("核心重构计划"); err != nil {
+		t.Fatalf("点击计划步骤原地编辑失败: %v", err)
 	}
 	h.settle()
-	planTab := h.app.FindPanelTabByKind(state.PanelPlan)
-	if !h.app.Panels.PanelOpen || planTab == nil || planTab.Plan == nil || planTab.Plan.RequestID != reqID {
-		t.Fatalf("点击计划节点应联动打开右侧 PanelPlan 并绑定等批请求 %s，实际=%+v", reqID, planTab)
-	}
-	if st := h.app.AgentRuntime.Workflow.Plans.Get(sess.ID); st == nil || st.SelectedStepID == "" {
-		t.Fatalf("点击计划节点应同步写入 SelectedStepID，实际=%+v", st)
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("点击计划草案步骤绝不应自动打开右侧计划面板：open=%v tab=%+v",
+			h.app.Panels.PanelOpen, h.app.FindPanelTabByKind(state.PanelPlan))
 	}
 }
 

@@ -1,10 +1,9 @@
-// unified_plan_006_e2e_test.go 端到端与逐帧回归验证需求 #006 全链路与 Bug #018 默认收起/共存约束：
-// 1. 计划模式草案严格落在对话流上下文正下方（正文之下、底部操作栏与主输入框之上），绝不压盖底部输入框；
+// unified_plan_006_e2e_test.go 端到端与逐帧回归验证统一计划全链路、#018 默认收起与 #010 极简减法约束：
+// 1. 计划模式草案严格落在对话流上下文正下方（正文之下、底部操作栏与主输入框之上），绝不压盖底部输入框且绝不自动弹出右侧计划栏；
 // 2. Draft 原地改名/加步/删步/调序 → Keep planning 回传结构化 diff 进入 PhaseReviewing → 二次 submit_plan 合并保留用户编辑并标 Suggested=true；
-// 3. 点击「批准执行」同实例原地无缝变形进入 PhaseRunning（0 销毁重建、0 瞬移、ReduceMotion 单帧瞬切）；
-// 4. 普通自动模式 todo_write 跳过 Draft 直接进入 PhaseRunning（默认收起）并在全部完结后生成结构化 PlanReport 原地展开/折叠；
-// 5. 点击中栏任意计划节点（Draft/Running/Done）或完成报告「查看完整报告」联动打开右侧「计划」面板；
-// 6. 普通审批卡浮于输入框上方 0 回归，且与 #016 ItemAgentStatus 同屏共存、层次清晰零重叠。
+// 3. 点击「批准执行」同实例原地进入 PhaseRunning（Draft 底栏平滑退场、执行态零底栏、点击步骤仅原地展开/收起子项不弹右侧栏）；
+// 4. 普通自动模式 todo_write 跳过 Draft 直接进入 PhaseRunning（默认收起）并在全部完结 PhaseDone 后平滑退场消失、零总报告、dockH 归位；
+// 5. 普通审批卡浮于输入框上方 0 回归，且与 #016 ItemAgentStatus 同屏共存、层次清晰零重叠。
 package shell
 
 import (
@@ -116,7 +115,11 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 		st := h.app.AgentRuntime.Workflow.Plans.Get(sess.ID)
 		return st != nil && st.Plan != nil && st.Plan.Phase == workflow.PhaseDraft
 	})
-	h.app.Panels.PanelOpen = false
+	// #010-D：计划草案到达时绝不自动弹出右侧计划侧边栏！
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("submit_plan 草案到达时绝不应自动弹出右侧计划侧边栏：open=%v tab=%+v",
+			h.app.Panels.PanelOpen, h.app.FindPanelTabByKind(state.PanelPlan))
+	}
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -162,19 +165,18 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 		t.Fatalf("Draft 原地编辑（改名/加步/删步）应实时反映在对话流卡片内，texts=%q", h.tester.Texts())
 	}
 
-	// 点击中栏计划节点，验证选中高亮与右侧「计划」面板双栏联动。
-	if err := h.tester.Click("查看节点详情: 定义统一计划与 Diff 协议"); err != nil {
-		t.Fatalf("Draft 态点击节点查看详情失败: %v", err)
+	// #010-D：Draft 态不再呈现右侧详情联动图标，点击计划标题仅原地编辑，绝不打开右侧计划侧边栏。
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, "查看节点详情: 定义统一计划与 Diff 协议"); ok {
+		t.Fatal("Draft 态不应再展示「查看节点详情」右侧栏联动按钮")
+	}
+	if err := h.tester.Click("定义统一计划与 Diff 协议"); err != nil {
+		t.Fatalf("Draft 态点击步骤标题原地编辑失败: %v", err)
 	}
 	h.settle()
-	if !h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) == nil {
-		t.Fatalf("点击中栏计划节点应联动打开右侧「计划」面板")
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatal("Draft 态点击计划步骤绝不应打开右侧「计划」面板")
 	}
-	if st := plans.Get(sess.ID); st == nil || st.SelectedStepID != "s1" {
-		t.Fatalf("点击中栏节点 s1 应更新 SelectedStepID=s1，got=%+v", st)
-	}
-	h.app.Panels.PanelOpen = false
-	h.app.Signals.Notify()
+	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 
 	if err := h.tester.Click("继续规划"); err != nil {
@@ -221,7 +223,9 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 		st := plans.Get(sess.ID)
 		return st != nil && st.Plan != nil && st.Plan.Phase == workflow.PhaseDraft && st.RequestID == "plan-req-r2"
 	})
-	h.app.Panels.PanelOpen = false
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatal("AI Review 二次 submit_plan 到达时绝不应自动弹出右侧计划侧边栏")
+	}
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	if !h.tester.Animating() {
@@ -268,11 +272,15 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	if !ok || math.Abs(float64(headRunning.X-headDraft.X)) > 1.5 {
 		t.Fatalf("原地变形后计划卡片水平坐标应零瞬移：draft=%+v running=%+v", headDraft, headRunning)
 	}
-	if h.tester.HasText("批准执行") || h.tester.HasText("添加步骤") {
-		t.Fatalf("进入 PhaseRunning 后 Draft 专属按钮应平滑退场，texts=%q", h.tester.Texts())
+	if h.tester.HasText("批准执行") || h.tester.HasText("添加步骤") || h.tester.HasText("正在执行第") || h.tester.HasText("暂停") {
+		t.Fatalf("进入 PhaseRunning 后 Draft 操作栏与执行态底栏均不应存在，texts=%q", h.tester.Texts())
 	}
+	if h.app.Panels.PanelOpen {
+		t.Fatal("批准进入 PhaseRunning 后绝不应自动弹出右侧计划侧边栏")
+	}
+	baseDockHBeforeDone := cp.EnsureComposerDockH().Peek()
 
-	// 4. 推进全部步骤完成 → 自动生成结构化完成报告（支持原地展开/折叠 + 点击「查看完整报告」打开右侧计划面板）。
+	// 4. 推进全部步骤完成进入 PhaseDone（即使携带 PlanReport）：计划卡片平滑退场消失、绝不渲染总报告/验证结论/查看完整报告，dockH 精准归回纯输入框高度！
 	curSteps := plans.Get(sess.ID).Plan.Steps
 	doneTodos := make([]workflow.TodoItem, len(curSteps))
 	for i, sp := range curSteps {
@@ -291,33 +299,29 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	})
 	plans.SyncFromToolDone(sess.ID, draftPlan.Goal, "todo_write", doneDetails, nil)
 	h.app.Signals.Notify()
+	h.tester.Advance(320 * time.Millisecond)
 	h.settle()
 
-	if !h.tester.HasText("全部 4 步均已落地并通过门禁验证。") || !h.tester.HasText("查看完整报告") {
-		t.Fatalf("Done 态应在对话尾区展示结构化完成报告与「查看完整报告」入口，texts=%q", h.tester.Texts())
+	for _, banned := range []string{
+		"全部 4 步均已落地并通过门禁验证。",
+		"查看完整报告",
+		"展开要点",
+		"验证结论",
+		"go test -race 全绿",
+		"打通 Draft 编辑、AI Review、原地执行与完成报告",
+	} {
+		if h.tester.HasText(banned) {
+			t.Fatalf("PhaseDone 后计划卡片与总报告必须彻底消失，不应残留 %q，texts=%q", banned, h.tester.Texts())
+		}
 	}
-	if err := h.tester.Click("展开要点"); err != nil {
-		t.Fatalf("点击完成报告「展开要点」失败: %v", err)
+	if h.app.Panels.PanelOpen {
+		t.Fatal("PhaseDone 后绝不应自动打开右侧计划面板")
 	}
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
-	if !h.tester.HasText("打通 Draft 原地编辑与 AI Review 合并") || !h.tester.HasText("go test -race 全绿") {
-		t.Fatalf("展开完成报告后应展示核心产出与验证结论，texts=%q", h.tester.Texts())
-	}
-	if err := h.tester.Click("查看完整报告"); err != nil {
-		t.Fatalf("点击「查看完整报告」失败: %v", err)
-	}
-	h.settle()
-	if !h.app.Panels.PanelOpen || plans.Get(sess.ID).DetailTab != statewf.DetailTabReport {
-		t.Fatalf("点击「查看完整报告」应设置 DetailTab=DetailTabReport 并打开右侧计划面板：open=%v st=%+v", h.app.Panels.PanelOpen, plans.Get(sess.ID))
+	if doneDockH := cp.EnsureComposerDockH().Peek(); baseDockHBeforeDone > 0 && doneDockH >= baseDockHBeforeDone-20 {
+		t.Fatalf("PhaseDone 退场后底部 dockH 应显著回落（移除停靠计划卡高度），before=%.1f after=%.1f", baseDockHBeforeDone, doneDockH)
 	}
 
-	// 5. #016 ItemAgentStatus 同屏共存验证：计划卡与子智能体状态胶囊层次清爽零重叠。
-	if err := h.tester.Click("收起"); err != nil {
-		t.Fatalf("收起完成报告要点失败: %v", err)
-	}
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
+	// 5. #016 ItemAgentStatus 同屏共存验证：计划完成消失后子智能体状态胶囊仍正常清晰渲染。
 	spyStatus := &spy006AgentStatusPlugin{
 		enabled: true,
 		snap: &agentstatus.Snapshot{
@@ -335,20 +339,11 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	if err := h.app.RT.Plugins.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("激活 spy006AgentStatusPlugin 失败: %v", err)
 	}
-	h.app.Panels.PanelOpen = false
 	h.app.Signals.Notify(kit.DomainPlugins, kit.DomainChat, kit.DomainPanel)
 	h.settle()
 
-	statusAcc, ok := h.tester.AccessByRole(ui.RoleRegion, "Agent status")
-	if !ok {
-		t.Fatalf("计划卡存在时 #016 ItemAgentStatus 应正常共存渲染，texts=%q", h.tester.Texts())
-	}
-	reportBtn, ok := h.tester.AccessByRole(ui.RoleButton, "查看完整报告")
-	if !ok {
-		t.Fatalf("计划完成报告应与 ItemAgentStatus 同时可见")
-	}
-	if reportBtn.Bounds.Y < statusAcc.Bounds.Y+statusAcc.Bounds.H-2 {
-		t.Fatalf("ItemAgentStatus 应位于计划完成报告之上且零垂直重叠（#021/#008）：status=%+v planReport=%+v", statusAcc.Bounds, reportBtn.Bounds)
+	if _, ok := h.tester.AccessByRole(ui.RoleRegion, "Agent status"); !ok {
+		t.Fatalf("计划完成消失后 #016 ItemAgentStatus 应正常渲染，texts=%q", h.tester.Texts())
 	}
 }
 
@@ -452,7 +447,10 @@ func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 		t.Fatalf("panel/plan.Host 6 项联动回调须全部非空: %+v", ph)
 	}
 
-	// 2. 加载统一计划草案并验证 cards.Host.OpenPlanPanel 复用既有 PlanPanelState（零重建覆盖）。
+	// 2. 核验 cards.Host.OpenPlanPanel 已彻底断开（#010-D：点击计划卡片步骤绝不再联动右侧计划面板）。
+	if h.app.chat.cards.OpenPlanPanel != nil {
+		t.Fatal("cards.Host.OpenPlanPanel 应为 nil（已取消点击计划卡片弹出右侧计划侧边栏联动）")
+	}
 	reqID := "plan-dual-1"
 	draft := &workflow.UnifiedPlan{
 		PlanID: "plan-dual", Title: "双栏联动核验计划", Goal: "双栏联动核验计划", Phase: workflow.PhaseDraft,
@@ -464,17 +462,8 @@ func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 	payload := &statewf.PlanPayload{Title: draft.Title, Plan: draft.RenderMarkdown(), File: "/tmp/orig-plan.md", Draft: draft}
 	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID, "Claude", "anthropic", payload)
 	h.app.openPlanPanel(sess.ID, reqID, payload.Title, "/tmp/orig-plan.md", "# 原始方案")
-	firstTab := h.app.FindPanelTabByKind(state.PanelPlan)
-	if firstTab == nil || firstTab.Plan == nil {
-		t.Fatal("预期已打开右侧计划面板")
-	}
-	origPlanState := firstTab.Plan
-	h.app.Panels.PanelOpen = false
-	h.app.chat.cards.OpenPlanPanel(sess.ID, reqID, "不应覆写", "/tmp/other.md", "# 覆写")
-	reusedTab := h.app.FindPanelTabByKind(state.PanelPlan)
-	if !h.app.Panels.PanelOpen || reusedTab == nil || reusedTab.Plan != origPlanState || reusedTab.Plan.FilePath != "/tmp/orig-plan.md" {
-		t.Fatalf("cards.Host.OpenPlanPanel 应经 EnsureUnifiedPlanPanel 复用原 PlanPanelState：open=%v same=%v file=%q",
-			h.app.Panels.PanelOpen, reusedTab != nil && reusedTab.Plan == origPlanState, reusedTab.Plan.FilePath)
+	if firstTab := h.app.FindPanelTabByKind(state.PanelPlan); firstTab == nil || firstTab.Plan == nil {
+		t.Fatal("显式调用 openPlanPanel 应能打开计划面板")
 	}
 
 	// 3. 验证 OnKeepPlanning 与 OnApprovePlan 完整送达等待中的 submit_plan。

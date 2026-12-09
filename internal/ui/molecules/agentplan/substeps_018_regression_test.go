@@ -36,8 +36,6 @@ func TestIssue018PlanSubstepsCapAtThreeAndNoStepTitleClipping(t *testing.T) {
 	snap := Snapshot{
 		Goal:          "Multi-module architecture refactor",
 		Status:        StatusRunning,
-		ActiveStepNum: 2,
-		HasHeadAction: true,
 		ListMaxHeight: 280,
 		Steps: []Step{
 			{ID: "1", Title: "Audit existing boundaries", State: StepDone, DurationSec: 14},

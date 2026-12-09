@@ -1,7 +1,6 @@
-// agentplan_lifecycle_test.go 无头真渲染验证 Agent Plan 全生命周期闭环与 2x 逐帧胶片自审：
+// agentplan_lifecycle_test.go 无头真渲染验证 Agent Plan 极简生命周期闭环与 2x 逐帧胶片自审：
 // Draft → Running/Paused 同实例原地无缝变形（16ms 逐帧采样零重建、手柄↔状态环错峰交叉、
-// 模型名↔X of N 交叉、2px 进度条非线性展开、双按钮↔Pause 原地切换）、全生命周期节点选中高亮、
-// Done 结构化完成报告区（收敛/260ms 弹簧展开/OnOpenReport/空报告向后兼容）与 ReduceMotion 单帧瞬切。
+// 模型名↔X of N 交叉、Draft 底栏折叠为 0 高度）→ StatusCompleted 平滑退场消失与 ReduceMotion 单帧瞬切。
 package agentplan
 
 import (
@@ -31,16 +30,13 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
 			openSig := ui.NewSignal(true)
-			reportOpenSig := ui.NewSignal(false)
 			reducedSig := ui.NewSignal(false)
 			selectedLog := []string{}
-			openReportCount := 0
 
 			snapSig := ui.NewSignal(&Snapshot{
-				Goal:          "Ship unified Arc Agent Plan lifecycle",
-				Status:        StatusDraft,
-				ModelName:     "Claude Sonnet 4.6",
-				HasHeadAction: true,
+				Goal:      "Ship unified Arc Agent Plan lifecycle",
+				Status:    StatusDraft,
+				ModelName: "Claude Sonnet 4.6",
 				Steps: []Step{
 					{ID: "1", Title: "Audit core plan schema", HasDetail: true},
 					{ID: "2", Title: "Implement draft edit and morph transitions", HasDetail: true},
@@ -55,10 +51,9 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 				theme.Bind(res)
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
 					Card(Options{
-						Key:        "morph-card-" + tc.name,
-						Open:       openSig,
-						ReportOpen: reportOpenSig,
-						Snapshot:   func() Snapshot { return *snapSig.Get() },
+						Key:      "morph-card-" + tc.name,
+						Open:     openSig,
+						Snapshot: func() Snapshot { return *snapSig.Get() },
 						Callbacks: Callbacks{
 							OnSelectStep: func(id string) {
 								selectedLog = append(selectedLog, id)
@@ -66,7 +61,6 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 								cur.SelectedStepID = id
 								snapSig.Set(&cur)
 							},
-							OnOpenReport: func() { openReportCount++ },
 						},
 					})
 				})
@@ -122,12 +116,12 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 			if !openSig.Peek() {
 				t.Fatalf("[%s] 原地变形不应重置展开态 openSig", tc.name)
 			}
-			for _, stale := range []string{"Claude Sonnet 4.6", "Approve plan", "Keep planning", "Add step"} {
+			for _, stale := range []string{"Claude Sonnet 4.6", "Approve plan", "Keep planning", "Add step", "Running step 2", "Pause"} {
 				if tt.HasText(stale) {
-					t.Fatalf("[%s] Running 稳态不应残留 Draft 文案 %q，画面=%q", tc.name, stale, tt.Texts())
+					t.Fatalf("[%s] Running 稳态不应残留 Draft 或执行底栏文案 %q，画面=%q", tc.name, stale, tt.Texts())
 				}
 			}
-			for _, want := range []string{"1 of 3", "Running step 2", "Pause", "2 actions"} {
+			for _, want := range []string{"1 of 3", "2 actions"} {
 				if !tt.HasText(want) {
 					t.Fatalf("[%s] Running 稳态缺少预期文案 %q，画面=%q", tc.name, want, tt.Texts())
 				}
@@ -159,94 +153,46 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 					tc.name, snapSig.Peek().SelectedStepID, tt.Texts())
 			}
 
-			// 3. 推进至 Done 完成态 + 结构化 ReportData：校验收敛摘要、260ms 弹簧展开要点与 OnOpenReport。
+			// 3. 推进至 StatusCompleted 全完成态：校验整张计划卡片平滑退场消失且绝不渲染总报告/验证结论。
 			doneSnap := *snapSig.Peek()
 			doneSnap.Status = StatusCompleted
-			doneSnap.HasHeadAction = false
 			doneSnap.TotalDoneSec = 134
 			doneSnap.Steps = []Step{
 				{ID: "1", Title: "Audit core plan schema", State: StepDone, DurationSec: 18},
 				{ID: "2", Title: "Implement draft edit and morph transitions", State: StepDone, DurationSec: 74},
 				{ID: "3", Title: "Verify 2x filmstrip renders", State: StepDone, DurationSec: 42},
 			}
-			doneSnap.Report = &ReportData{
-				Summary:        "Unified plan draft editing, seamless morphing, and structured completion report.",
-				Highlights:     []string{"Added pointer + keyboard drag reorder with 260ms critical-damping shift", "Implemented 34ms/chunk suggested reveal with 1.8s accent wash"},
-				FilesChanged:   []string{"plan_card.go", "plan_step_row.go", "plan_draft_drag.go", "plan_report.go"},
-				Verification:   "All headless animation and race tests green (0 Untracked/OwnedWrites)",
-				TotalDuration:  "2m 14s",
-				CompletedCount: 3,
-				SkippedCount:   0,
-			}
 			snapSig.Set(&doneSnap)
 			tt.Advance(320 * time.Millisecond)
 			tt.Frame()
 
-			for _, want := range []string{
-				"3 of 3", "Done in 2m 14s", "3 done",
-				"Unified plan draft editing, seamless morphing, and structured completion report.",
-				"Details", "Full report",
+			for _, banned := range []string{
+				"Plan", "3 of 3", "Done in", "Details", "Full report",
+				"Highlights", "Verification", "Completed",
 			} {
-				if !tt.HasText(want) {
-					t.Fatalf("[%s] Done 完成报告收敛态缺少文案 %q，画面=%q", tc.name, want, tt.Texts())
-				}
-			}
-			if tt.HasText("Highlights") {
-				t.Fatalf("[%s] 报告默认收拢时不应提前露出 Highlights 要点", tc.name)
-			}
-
-			if err := tt.Click("Details"); err != nil {
-				t.Fatalf("[%s] 点击 Details 展开完成报告失败: %v", tc.name, err)
-			}
-			for f := 0; f < 20; f++ {
-				tt.Advance(16 * time.Millisecond)
-				tt.Frame()
-			}
-			for _, want := range []string{
-				"Highlights", "Files changed", "plan_report.go",
-				"Verification", "All headless animation and race tests green (0 Untracked/OwnedWrites)", "Hide",
-			} {
-				if !tt.HasText(want) {
-					t.Fatalf("[%s] 展开完成报告后缺少文案 %q，画面=%q", tc.name, want, tt.Texts())
+				if tt.HasText(banned) {
+					t.Fatalf("[%s] Completed 完成态计划卡片应平滑消失且绝不渲染 %q，画面=%q", tc.name, banned, tt.Texts())
 				}
 			}
 
-			if err := tt.Click("Full report"); err != nil {
-				t.Fatalf("[%s] 点击 Full report 失败: %v", tc.name, err)
-			}
-			if openReportCount != 1 {
-				t.Fatalf("[%s] openReportCount=%d want 1", tc.name, openReportCount)
-			}
-
-			// 4. ReduceMotion=true 单帧瞬切验证（报告收起 + 切回 Draft 单帧瞬切）。
+			// 4. ReduceMotion=true 单帧瞬切验证（切回 Draft 单帧恢复 + 再入 Completed 单帧消失）。
 			reducedSig.Set(true)
 			tt.Frame()
-			if err := tt.Click("Hide"); err != nil {
-				t.Fatalf("[%s] ReduceMotion 下点击 Hide 失败: %v", tc.name, err)
-			}
-			tt.Frame()
-			if tt.HasText("Highlights") {
-				t.Fatalf("[%s] ReduceMotion=true 收起报告要点应单帧卸载", tc.name)
-			}
-
 			backDraft := *snapSig.Peek()
 			backDraft.Status = StatusDraft
-			backDraft.Report = nil
 			snapSig.Set(&backDraft)
 			tt.Frame()
-			if !tt.HasText("Claude Sonnet 4.6") || !tt.HasText("Approve plan") || tt.HasText("3 of 3") {
-				t.Fatalf("[%s] ReduceMotion=true 切回 Draft 应单帧瞬切完成，画面=%q", tc.name, tt.Texts())
+			if !tt.HasText("Claude Sonnet 4.6") || !tt.HasText("Approve plan") || !tt.HasText("Keep planning") || !tt.HasText("Add step") {
+				t.Fatalf("[%s] ReduceMotion=true 切回 Draft 应单帧恢复草案操作栏，画面=%q", tc.name, tt.Texts())
 			}
 
-			// 5. 未传 ReportData 时退回简洁 Done 收口，验证 100% 向后兼容。
 			plainDone := *snapSig.Peek()
 			plainDone.Status = StatusCompleted
-			plainDone.Report = nil
 			plainDone.TotalDoneSec = 95
 			snapSig.Set(&plainDone)
 			tt.Frame()
-			if !tt.HasText("Completed · 1m 35s") || tt.HasText("Full report") {
-				t.Fatalf("[%s] Report=nil 完成态应退回简洁 Completed 收口，画面=%q", tc.name, tt.Texts())
+			if tt.HasText("Plan") || tt.HasText("Approve plan") || tt.HasText("Completed") {
+				t.Fatalf("[%s] ReduceMotion=true 进入 Completed 应单帧卸载卡片，画面=%q", tc.name, tt.Texts())
 			}
 			if len(selectedLog) < 2 {
 				t.Fatalf("[%s] OnSelectStep 应记录至少 2 次选中回调，实际=%v", tc.name, selectedLog)
@@ -276,13 +222,11 @@ func TestAgentPlanExport2xFilmstrips(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
-			reportOpen := ui.NewSignal(false)
 			snapSig := ui.NewSignal(&Snapshot{
 				Goal:           "Unify Plan Mode & Arc Agent Plan lifecycle",
 				Status:         StatusDraft,
 				ModelName:      "Claude Sonnet 4.6",
 				SelectedStepID: "s2",
-				HasHeadAction:  true,
 				Steps: []Step{
 					{ID: "s1", Title: "Map public routes under api/v1", HasDetail: true},
 					{ID: "s2", Title: "Add sliding-window rate limiter middleware", HasDetail: true},
@@ -294,10 +238,9 @@ func TestAgentPlanExport2xFilmstrips(t *testing.T) {
 				theme.With(p, func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(18)).Children(func() {
 						Card(Options{
-							Key:        "film-" + tc.name,
-							Floating:   false,
-							ReportOpen: reportOpen,
-							Snapshot:   func() Snapshot { return *snapSig.Get() },
+							Key:      "film-" + tc.name,
+							Floating: false,
+							Snapshot: func() Snapshot { return *snapSig.Get() },
 							Callbacks: Callbacks{
 								OnSelectStep:   func(string) {},
 								OnEditStep:     func(string, string) {},
@@ -306,7 +249,6 @@ func TestAgentPlanExport2xFilmstrips(t *testing.T) {
 								OnReorderStep:  func(int, int) {},
 								OnKeepPlanning: func() {},
 								OnApprove:      func() {},
-								OnOpenReport:   func() {},
 							},
 						})
 					})
@@ -386,7 +328,6 @@ func TestAgentPlanExport2xFilmstrips(t *testing.T) {
 
 			snDone := *snapSig.Peek()
 			snDone.Status = StatusCompleted
-			snDone.HasHeadAction = false
 			snDone.TotalDoneSec = 148
 			snDone.SelectedStepID = ""
 			snDone.Steps = []Step{
@@ -395,20 +336,7 @@ func TestAgentPlanExport2xFilmstrips(t *testing.T) {
 				{ID: "s3", Title: "Write burst & reset verification suite", State: StepDone, DurationSec: 41},
 				{ID: "s4", Title: "Add fallback in-memory counter for Redis outage", State: StepDone, DurationSec: 28, AddedByAgent: true},
 			}
-			snDone.Report = &ReportData{
-				Summary:        "Shipped sliding-window limiter with Redis fallback across all 23 public routes.",
-				Highlights:     []string{"Added per-tenant sliding window middleware with X-RateLimit headers", "Implemented automatic in-memory fallback on Redis timeout"},
-				FilesChanged:   []string{"internal/api/limiter.go", "internal/api/router.go", "limiter_test.go"},
-				Verification:   "go test -race ./internal/api/... passed (24/24 green)",
-				TotalDuration:  "2m 28s",
-				CompletedCount: 4,
-			}
 			snapSig.Set(&snDone)
-			tt.Advance(320 * time.Millisecond)
-			tt.Frame()
-			morphFrames = append(morphFrames, cloneRGBA(tt.Image()))
-
-			_ = tt.Click("Details")
 			tt.Advance(320 * time.Millisecond)
 			tt.Frame()
 			morphFrames = append(morphFrames, cloneRGBA(tt.Image()))
@@ -457,64 +385,43 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 		},
 	})
 	openSig := ui.NewSignal(true)
-	reportOpenSig := ui.NewSignal(true)
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	viewRuns := 0
 
 	labelsFor := func(lang string) Labels {
 		if lang == "en" {
 			return Labels{
-				PlanTitle:          "Plan",
-				StepCount:          func(n int) string { return fmt.Sprintf("%d steps", n) },
-				ProgressCount:      func(done, total int) string { return fmt.Sprintf("%d of %d", done, total) },
-				AddStep:            "Add step",
-				KeepPlanning:       "Keep planning",
-				ApprovePlan:        "Approve plan",
-				SuggestedBadge:     "Suggested",
-				DraftFooterHint:    "Draft hint EN",
-				FailedBadge:        "Failed",
-				SkippedBadge:       "Skipped",
-				Retry:              "Retry",
-				RetryTip:           "Retry step",
-				Skip:               "Skip",
-				Pause:              "Pause",
-				Resume:             "Resume",
-				PausedAtStep:       func(step int) string { return fmt.Sprintf("Paused at step %d", step) },
-				FailedAtStep:       func(step int) string { return fmt.Sprintf("Step %d failed", step) },
-				DoneIn:             func(dur string) string { return "Done in " + dur },
-				ReportHighlights:   "Highlights",
-				ReportFiles:        "Files changed",
-				ReportVerification: "Verification",
-				ReportCollapse:     "Hide details",
-				OpenFullReport:     "Full report",
-				ReportCounts:       func(done, skipped, failed int) string { return fmt.Sprintf("%d done", done) },
+				PlanTitle:       "Plan",
+				StepCount:       func(n int) string { return fmt.Sprintf("%d steps", n) },
+				ProgressCount:   func(done, total int) string { return fmt.Sprintf("%d of %d", done, total) },
+				AddStep:         "Add step",
+				KeepPlanning:    "Keep planning",
+				ApprovePlan:     "Approve plan",
+				SuggestedBadge:  "Suggested",
+				DraftFooterHint: "Draft hint EN",
+				FailedBadge:     "Failed",
+				SkippedBadge:    "Skipped",
+				Retry:           "Retry",
+				RetryTip:        "Retry step",
+				Skip:            "Skip",
+				Pause:           "Pause",
 			}
 		}
 		return Labels{
-			PlanTitle:          "执行计划",
-			StepCount:          func(n int) string { return fmt.Sprintf("%d 步", n) },
-			ProgressCount:      func(done, total int) string { return fmt.Sprintf("%d/%d", done, total) },
-			AddStep:            "添加步骤",
-			KeepPlanning:       "继续规划",
-			ApprovePlan:        "批准并执行",
-			SuggestedBadge:     "AI 建议",
-			DraftFooterHint:    "草案提示 ZH",
-			FailedBadge:        "失败",
-			SkippedBadge:       "已跳过",
-			Retry:              "重试",
-			RetryTip:           "重试该步骤",
-			Skip:               "跳过",
-			Pause:              "暂停",
-			Resume:             "继续",
-			PausedAtStep:       func(step int) string { return fmt.Sprintf("已暂停在第 %d 步", step) },
-			FailedAtStep:       func(step int) string { return fmt.Sprintf("第 %d 步失败", step) },
-			DoneIn:             func(dur string) string { return "总耗时 " + dur },
-			ReportHighlights:   "核心产出",
-			ReportFiles:        "改动文件",
-			ReportVerification: "验证结论",
-			ReportCollapse:     "收起详情",
-			OpenFullReport:     "完整报告",
-			ReportCounts:       func(done, skipped, failed int) string { return fmt.Sprintf("已完成 %d", done) },
+			PlanTitle:       "执行计划",
+			StepCount:       func(n int) string { return fmt.Sprintf("%d 步", n) },
+			ProgressCount:   func(done, total int) string { return fmt.Sprintf("%d/%d", done, total) },
+			AddStep:         "添加步骤",
+			KeepPlanning:    "继续规划",
+			ApprovePlan:     "批准并执行",
+			SuggestedBadge:  "AI 建议",
+			DraftFooterHint: "草案提示 ZH",
+			FailedBadge:     "失败",
+			SkippedBadge:    "已跳过",
+			Retry:           "重试",
+			RetryTip:        "重试该步骤",
+			Skip:            "跳过",
+			Pause:           "暂停",
 		}
 	}
 
@@ -525,7 +432,6 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 				Card(Options{
 					Key:        "plan-reactive-labels",
 					Open:       openSig,
-					ReportOpen: reportOpenSig,
 					Snapshot:   func() Snapshot { return *snapSig.Get() },
 					LabelsFunc: func() Labels { return labelsFor(langSig.Get()) },
 					Callbacks: Callbacks{
@@ -534,7 +440,6 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 						OnApprove:      func() {},
 						OnRetryStep:    func(string) {},
 						OnSkipStep:     func(string) {},
-						OnOpenReport:   func() {},
 					},
 				})
 			})
@@ -560,11 +465,10 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 		}
 	}
 
-	// 切换至失败+跳过执行态，再切回中文，验证徽标与内联操作按钮原地更新。
+	// 切换至失败+跳过执行态，再切回中文，验证徽标与内联操作按钮原地更新且无执行底栏。
 	snapSig.Set(&Snapshot{
-		Goal:          "Refactor i18n labels",
-		Status:        StatusFailed,
-		HasHeadAction: true,
+		Goal:   "Refactor i18n labels",
+		Status: StatusFailed,
 		Steps: []Step{
 			{ID: "s1", Title: "Audit static labels", State: StepFailed, Error: "boom"},
 			{ID: "s2", Title: "Optional cleanup", State: StepSkipped},
@@ -577,36 +481,32 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 	if viewRuns != 1 {
 		t.Fatalf("失败态切换语言不应重建外层视图：viewRuns=%d", viewRuns)
 	}
-	for _, want := range []string{"执行计划", "失败", "已跳过", "重试", "跳过", "第 1 步失败"} {
+	for _, want := range []string{"执行计划", "失败", "已跳过", "重试", "跳过"} {
 		if !tt.HasText(want) {
 			t.Fatalf("Exec 切回中文后应原地更新为 %q，texts=%q", want, tt.Texts())
 		}
 	}
 
-	// 切换至暂停态，验证底栏 Resume 按钮与状态文案原地切回英文。
+	// 切换至暂停态：顶栏语言原地切回英文，且绝不渲染执行态底栏。
 	snapSig.Set(&Snapshot{
-		Goal:          "Refactor i18n labels",
-		Status:        StatusPaused,
-		HasHeadAction: true,
+		Goal:   "Refactor i18n labels",
+		Status: StatusPaused,
 		Steps: []Step{
 			{ID: "s1", Title: "Audit static labels", State: StepPaused},
 		},
 	})
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("继续") || !tt.HasText("已暂停在第 1 步") {
-		t.Fatalf("Paused 中文态缺少继续按钮或状态文案，texts=%q", tt.Texts())
-	}
 	langSig.Set("en")
 	tt.Frame()
 	if viewRuns != 1 {
 		t.Fatalf("暂停态切换语言不应重建外层视图：viewRuns=%d", viewRuns)
 	}
-	if !tt.HasText("Resume") || !tt.HasText("Paused at step 1") {
-		t.Fatalf("Paused 切换英文后应原地更新 Resume 与状态文案，texts=%q", tt.Texts())
+	if !tt.HasText("Plan") || !tt.HasText("0 of 1") || tt.HasText("Resume") || tt.HasText("Paused at step") {
+		t.Fatalf("Paused 切换英文后应原地更新顶栏且无执行态底栏，texts=%q", tt.Texts())
 	}
 
-	// 切换至 Done 完成报告态，再切英文，验证报告区所有静态/动态文案原地更新。
+	// 切换至 Completed 完成态：卡片平滑消失不再常驻。
 	snapSig.Set(&Snapshot{
 		Goal:         "Refactor i18n labels",
 		Status:       StatusCompleted,
@@ -614,26 +514,14 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 		Steps: []Step{
 			{ID: "s1", Title: "Audit static labels", State: StepDone, DurationSec: 65},
 		},
-		Report: &ReportData{
-			Summary:        "All reactive labels wired.",
-			Highlights:     []string{"Zero rebuild on locale switch"},
-			FilesChanged:   []string{"plan_card.go"},
-			Verification:   "go test green",
-			TotalDuration:  "1m 05s",
-			CompletedCount: 1,
-		},
 	})
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
-	langSig.Set("en")
-	tt.Frame()
 	if viewRuns != 1 {
-		t.Fatalf("完成报告态切换语言不应重建外层视图：viewRuns=%d", viewRuns)
+		t.Fatalf("完成态退场不应重建外层视图：viewRuns=%d", viewRuns)
 	}
-	for _, want := range []string{"Done in 1m 05s", "1 done", "Highlights", "Files changed", "Verification", "Hide details", "Full report"} {
-		if !tt.HasText(want) {
-			t.Fatalf("Done 切换英文后应原地更新为 %q，texts=%q", want, tt.Texts())
-		}
+	if tt.HasText("Plan") || tt.HasText("Audit static labels") {
+		t.Fatalf("Completed 态计划卡应自动消失不再常驻，texts=%q", tt.Texts())
 	}
 
 	assertCleanReactive(t, tt)

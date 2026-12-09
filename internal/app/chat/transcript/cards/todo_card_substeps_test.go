@@ -5,7 +5,6 @@ package cards
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -128,12 +127,11 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 		t.Fatalf("缓存刷新后 ag-1 应立刻转为 Done + 5s，实际=%+v", tl2.StepMeta["2"].Substeps[1])
 	}
 
-	// 3. UI 渲染与交互全链路校验：全量 10 条明细呈现、已完成步点击展开/收起、Footer 仅保留单一暂停/继续钮。
+	// 3. UI 渲染与交互全链路校验：全量 10 条明细呈现、已完成步点击展开/收起、执行/暂停态零底栏且不弹右侧计划栏。
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	stoppedID, carrySID, carryPrompt := "", "", ""
+	openPlanCalls := 0
 	host := &Host{
-		StopSession:    func(id string) { stoppedID = id },
-		CarryOnSession: func(id, prompt string) { carrySID, carryPrompt = id, prompt },
+		OpenPlanPanel: func(_, _, _, _, _ string) { openPlanCalls++ },
 	}
 	a.Prefs.TodoPosition = "transcript"
 
@@ -224,30 +222,20 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 		t.Fatal("再次点击已完成步骤 1 后历史轨迹应收起卸载")
 	}
 
-	// 整张卡片运行态有且仅有 1 个「暂停」按钮（Footer 右侧），Header 与步骤行零重复。
-	if cnt := countAccessButtonsByLabel(tt, "暂停"); cnt != 1 {
-		t.Fatalf("整张卡片运行态应仅有 1 个 Footer 暂停按钮（消除 Header/步骤行重复），实际=%d", cnt)
+	// #010-C/D：运行态与暂停态均零执行态底栏（0 个暂停/继续按钮），且点击步骤展开/收起绝不触发右侧计划面板。
+	if openPlanCalls != 0 {
+		t.Fatalf("点击计划步骤展开/收起子项绝不应触发 OpenPlanPanel，实际=%d", openPlanCalls)
 	}
-	if err := tt.Click("暂停"); err != nil {
-		t.Fatalf("点击 Footer 暂停按钮失败: %v", err)
-	}
-	if stoppedID != "s-seven" {
-		t.Fatalf("点击 Footer 暂停应触发 StopSession(s-seven)，实际=%q", stoppedID)
+	if cnt := countAccessButtonsByLabel(tt, "暂停"); cnt != 0 {
+		t.Fatalf("运行态计划卡不应渲染底栏暂停按钮，实际=%d", cnt)
 	}
 
-	// 切换至暂停态：Footer 显示单一「继续」按钮并触发 CarryOnSession。
 	view.Cancel = nil
 	view.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
-	if cnt := countAccessButtonsByLabel(tt, "继续"); cnt != 1 {
-		t.Fatalf("暂停态应仅有 1 个 Footer 继续按钮，实际=%d", cnt)
-	}
-	if err := tt.Click("继续"); err != nil {
-		t.Fatalf("点击 Footer 继续按钮失败: %v", err)
-	}
-	if carrySID != "s-seven" || !strings.Contains(carryPrompt, "暂停") {
-		t.Fatalf("点击 Footer 继续应发送暂停续跑指令，实际 sid=%q prompt=%q", carrySID, carryPrompt)
+	if cnt := countAccessButtonsByLabel(tt, "继续"); cnt != 0 {
+		t.Fatalf("暂停态计划卡不应渲染底栏继续按钮，实际=%d", cnt)
 	}
 
 	assertCleanReactive(t, tt)

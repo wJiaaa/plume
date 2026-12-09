@@ -52,14 +52,6 @@ func resolveTodoStepState(view *state.SessionView) todoStepState {
 func resolveTodoCarryOnPrompt(st todoStepState, unfinished int) string {
 	return statewf.TodoCarryOnPrompt(st.Failed, string(st.StopReason), unfinished)
 }
-func triggerTodoPause(a *state.App, h *Host, sessionID string) {
-	if host := h.orEmpty(); sessionID != "" && host.StopSession != nil {
-		host.StopSession(sessionID)
-	} else if host.StopCurrent != nil {
-		host.StopCurrent()
-	}
-	_ = a
-}
 func triggerTodoCarryOn(a *state.App, h *Host, sessionID string, st todoStepState, unfinished int, customPrompt string) {
 	host, prompt := h.orEmpty(), customPrompt
 	if prompt == "" {
@@ -86,43 +78,31 @@ func triggerTodoSkipStep(a *state.App, h *Host, sessionID, stepID string) {
 
 func buildAgentPlanLabels(m locales.Messages) agentplan.Labels {
 	return agentplan.Labels{
-		PlanTitle: m.TodoPlanTitle(), StepCount: m.TodoStepCount,
-		ProgressCount: m.TodoProgressOf,
-		AddedByAgent:  m.TodoAddedByAgent(), FailedBadge: m.TodoFailed(), SkippedBadge: m.TodoSkipped(),
-		Retry: m.TodoRetry(), RetryTip: m.TodoRetryStep(), Skip: m.TodoSkip(), Pause: m.TodoPause(), Resume: m.TodoResume(),
-		RunningStep:      m.TodoRunningStep,
-		PausedAtStep:     m.TodoPausedStep,
-		FailedAtStep:     m.TodoFailedStep,
-		StalledAtStep:    m.TodoStalledStep,
-		NotStarted:       m.TodoNotStarted(),
-		CompletedSummary: m.TodoCompletedWithDuration,
-		CompletedPlain:   m.TodoCompletedPlain(),
-		PendingCount:     m.TodoPendingCount,
-		SubstepCount:     m.TodoSubstepCount,
-		SubstepShowAll:   m.TodoSubstepShowAll,
-		SubstepShowLess:  m.TodoSubstepShowLess(),
-		AddStep:          m.PlanDraftAddStep(), AddStepPlaceholder: m.PlanDraftAddStepPlaceholder(),
-		CancelAddStep: m.PlanDraftCancelAddStep(), KeepPlanning: m.PlanDraftKeepPlanning(),
-		ReviewingPlan: m.PlanDraftReviewing(), ApprovePlan: m.PlanDraftApprove(),
-		SuggestedBadge: m.PlanDraftSuggested(), DragToReorder: m.PlanDraftDragToReorder(),
-		DeleteStep: m.PlanDraftDeleteStep(), StepTitleLabel: m.PlanDraftStepTitleLabel(),
-		InspectStep: m.PlanDraftInspectStep(), DoneIn: m.PlanReportDoneIn,
-		ReportSummaryTitle: m.PlanReportTitle(), ReportHighlights: m.PlanReportHighlights(),
-		ReportFiles: m.PlanReportFiles(), ReportVerification: m.PlanReportVerification(),
-		ReportExpand: m.PlanReportExpand(), ReportCollapse: m.PlanReportCollapse(), OpenFullReport: m.PlanReportOpenFull(),
-		ReportCounts: func(done, skipped, failed int) string {
-			var parts []string
-			if done > 0 {
-				parts = append(parts, m.PlanReportDoneCount(done))
-			}
-			if skipped > 0 {
-				parts = append(parts, m.PlanReportSkippedCount(skipped))
-			}
-			if failed > 0 {
-				parts = append(parts, m.PlanReportFailedCount(failed))
-			}
-			return strings.Join(parts, " · ")
-		},
+		PlanTitle:          m.TodoPlanTitle(),
+		StepCount:          m.TodoStepCount,
+		ProgressCount:      m.TodoProgressOf,
+		AddedByAgent:       m.TodoAddedByAgent(),
+		FailedBadge:        m.TodoFailed(),
+		SkippedBadge:       m.TodoSkipped(),
+		Retry:              m.TodoRetry(),
+		RetryTip:           m.TodoRetryStep(),
+		Skip:               m.TodoSkip(),
+		Pause:              m.TodoPause(),
+		PendingCount:       m.TodoPendingCount,
+		SubstepCount:       m.TodoSubstepCount,
+		SubstepShowAll:     m.TodoSubstepShowAll,
+		SubstepShowLess:    m.TodoSubstepShowLess(),
+		AddStep:            m.PlanDraftAddStep(),
+		AddStepPlaceholder: m.PlanDraftAddStepPlaceholder(),
+		CancelAddStep:      m.PlanDraftCancelAddStep(),
+		KeepPlanning:       m.PlanDraftKeepPlanning(),
+		ReviewingPlan:      m.PlanDraftReviewing(),
+		ApprovePlan:        m.PlanDraftApprove(),
+		SuggestedBadge:     m.PlanDraftSuggested(),
+		DragToReorder:      m.PlanDraftDragToReorder(),
+		DeleteStep:         m.PlanDraftDeleteStep(),
+		StepTitleLabel:     m.PlanDraftStepTitleLabel(),
+		InspectStep:        m.PlanDraftInspectStep(),
 	}
 }
 
@@ -147,11 +127,6 @@ func buildAgentPlanHooks(sid string, readModel func() (string, string), readRedu
 		},
 		Chevron: func(open *ui.Signal[bool], size float32, col func() s.Color) {
 			kit.DropdownChevron("todo-chevron-"+sid, open, size, col)
-		},
-		StatusText: func(key string, text func() string, fontSize float32, col func() s.Color) {
-			if text != nil {
-				anim.PlumeSwapText(key, text, text, fontSize, col, col, false, initReduced())
-			}
 		},
 		ActiveTitle: func(text func() string, fontSize float32, baseCol, litCol func() s.Color) {
 			anim.PlumeGlideText(text, fontSize, baseCol, litCol, initReduced())
@@ -205,21 +180,14 @@ func buildAgentPlanSnapshot(
 		})
 	}
 	return agentplan.Snapshot{
-		Goal: proj.Goal, Status: projectedPlanStatusMap[proj.Status], Steps: steps, TotalDoneSec: proj.TotalDoneSec,
-		HasHeadAction: proj.HasHeadAction, ActiveStepNum: proj.ActiveStepNum, ListMaxHeight: listMaxH,
-		CompactHint: compactHint, ModelName: proj.ModelName, Reviewing: proj.Reviewing,
-		SelectedStepID: proj.SelectedStepID, Report: toAgentPlanReport(proj.Report),
-	}
-}
-
-func toAgentPlanReport(rep *workflow.PlanReport) *agentplan.ReportData {
-	if rep == nil {
-		return nil
-	}
-	return &agentplan.ReportData{
-		Summary: rep.Summary, Highlights: rep.Highlights, FilesChanged: rep.FilesChanged,
-		Verification: rep.Verification, TotalDuration: agentplan.FormatDuration(rep.TotalDurationSec),
-		CompletedCount: rep.CompletedCount, SkippedCount: rep.SkippedCount, FailedCount: rep.FailedCount,
+		Goal:          proj.Goal,
+		Status:        projectedPlanStatusMap[proj.Status],
+		Steps:         steps,
+		TotalDoneSec:  proj.TotalDoneSec,
+		ListMaxHeight: listMaxH,
+		CompactHint:   compactHint,
+		ModelName:     proj.ModelName,
+		Reviewing:     proj.Reviewing,
 	}
 }
 

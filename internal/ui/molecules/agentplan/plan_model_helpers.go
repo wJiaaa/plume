@@ -1,17 +1,15 @@
-// plan_model_helpers.go 提供默认本地化文案兜底、耗时格式化、计划进度指标汇聚、
-// 快照结构等值判定与 Footer 状态文案解析，保持数据模型零冗余渲染。
+// plan_model_helpers.go 提供默认本地化文案兜底、耗时格式化、计划进度指标汇聚
+// 与快照结构等值判定，保持数据模型零冗余渲染。
 package agentplan
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 )
 
 func (l Labels) withDefaults() Labels {
 	l = l.withCoreDefaults()
 	l = l.withDraftDefaults()
-	l = l.withReportDefaults()
 	return l
 }
 
@@ -52,30 +50,6 @@ func (l Labels) withCoreDefaults() Labels {
 	}
 	if l.Pause == "" {
 		l.Pause = "Pause"
-	}
-	if l.Resume == "" {
-		l.Resume = "Resume"
-	}
-	if l.RunningStep == nil {
-		l.RunningStep = func(step int) string { return fmt.Sprintf("Running step %d", step) }
-	}
-	if l.PausedAtStep == nil {
-		l.PausedAtStep = func(step int) string { return fmt.Sprintf("Paused at step %d", step) }
-	}
-	if l.FailedAtStep == nil {
-		l.FailedAtStep = func(step int) string { return fmt.Sprintf("Step %d failed", step) }
-	}
-	if l.StalledAtStep == nil {
-		l.StalledAtStep = func(step int) string { return fmt.Sprintf("Stopped at step %d", step) }
-	}
-	if l.NotStarted == "" {
-		l.NotStarted = "Not started"
-	}
-	if l.CompletedSummary == nil {
-		l.CompletedSummary = func(dur string) string { return "Completed · " + dur }
-	}
-	if l.CompletedPlain == "" {
-		l.CompletedPlain = "Completed"
 	}
 	if l.PendingCount == nil {
 		l.PendingCount = func(n int) string { return fmt.Sprintf("%d to go", n) }
@@ -129,49 +103,6 @@ func (l Labels) withDraftDefaults() Labels {
 	return l
 }
 
-func (l Labels) withReportDefaults() Labels {
-	if l.DoneIn == nil {
-		l.DoneIn = func(dur string) string { return "Done in " + dur }
-	}
-	if l.ReportSummaryTitle == "" {
-		l.ReportSummaryTitle = "Plan report"
-	}
-	if l.ReportHighlights == "" {
-		l.ReportHighlights = "Highlights"
-	}
-	if l.ReportFiles == "" {
-		l.ReportFiles = "Files changed"
-	}
-	if l.ReportVerification == "" {
-		l.ReportVerification = "Verification"
-	}
-	if l.ReportExpand == "" {
-		l.ReportExpand = "Details"
-	}
-	if l.ReportCollapse == "" {
-		l.ReportCollapse = "Hide"
-	}
-	if l.OpenFullReport == "" {
-		l.OpenFullReport = "Full report"
-	}
-	if l.ReportCounts == nil {
-		l.ReportCounts = func(done, skipped, failed int) string {
-			var parts []string
-			if done > 0 {
-				parts = append(parts, fmt.Sprintf("%d done", done))
-			}
-			if skipped > 0 {
-				parts = append(parts, fmt.Sprintf("%d skipped", skipped))
-			}
-			if failed > 0 {
-				parts = append(parts, fmt.Sprintf("%d failed", failed))
-			}
-			return strings.Join(parts, " · ")
-		}
-	}
-	return l
-}
-
 // FormatDuration 将秒数格式化为紧凑等宽耗时文本（如 21s、1m 12s、1h 02m）。
 func FormatDuration(sec int) string {
 	if sec <= 0 {
@@ -198,26 +129,20 @@ func isDraftSnapshot(sn Snapshot, optDraftMode bool) bool {
 }
 
 type planMetrics struct {
-	total          int
-	done           int
-	skipped        int
-	failed         int
-	settled        int
-	pending        int
-	activeStepNum  int // 1-based
-	activeStepID   string
-	activeSubTotal int
-	activeSubDone  int
-	totalDoneSec   int
-	hasValidSteps  bool
+	total         int
+	done          int
+	skipped       int
+	failed        int
+	settled       int
+	pending       int
+	totalDoneSec  int
+	hasValidSteps bool
 }
 
 func computeMetrics(sn Snapshot) planMetrics {
 	m := planMetrics{total: len(sn.Steps), totalDoneSec: sn.TotalDoneSec}
 	var sumSec int
-	var failIdx, activeIdx, pausedIdx int
-	var failID, activeID, pausedID string
-	for i, st := range sn.Steps {
+	for _, st := range sn.Steps {
 		if strings.TrimSpace(st.Title) != "" {
 			m.hasValidSteps = true
 		}
@@ -233,50 +158,9 @@ func computeMetrics(sn Snapshot) planMetrics {
 			m.settled++
 		case StepFailed:
 			m.failed++
-			if failIdx == 0 {
-				failIdx, failID = i+1, st.ID
-			}
-		case StepActive:
-			if activeIdx == 0 {
-				activeIdx, activeID = i+1, st.ID
-			}
-		case StepPaused:
-			if pausedIdx == 0 {
-				pausedIdx, pausedID = i+1, st.ID
-			}
 		case StepPending:
 			m.pending++
 		}
-	}
-	switch {
-	case sn.Status == StatusFailed && failIdx > 0:
-		m.activeStepNum, m.activeStepID = failIdx, failID
-	case sn.Status == StatusRunning && activeIdx > 0:
-		m.activeStepNum, m.activeStepID = activeIdx, activeID
-	case sn.Status == StatusPaused && pausedIdx > 0:
-		m.activeStepNum, m.activeStepID = pausedIdx, pausedID
-	case failIdx > 0:
-		m.activeStepNum, m.activeStepID = failIdx, failID
-	case activeIdx > 0:
-		m.activeStepNum, m.activeStepID = activeIdx, activeID
-	case pausedIdx > 0:
-		m.activeStepNum, m.activeStepID = pausedIdx, pausedID
-	}
-	if m.activeStepID != "" {
-		for _, st := range sn.Steps {
-			if st.ID == m.activeStepID {
-				m.activeSubTotal = len(st.Substeps)
-				for _, sub := range st.Substeps {
-					if sub.State != SubstepRunning {
-						m.activeSubDone++
-					}
-				}
-				break
-			}
-		}
-	}
-	if sn.ActiveStepNum > 0 {
-		m.activeStepNum = sn.ActiveStepNum
 	}
 	if m.totalDoneSec <= 0 && sumSec > 0 {
 		m.totalDoneSec = sumSec
@@ -300,27 +184,11 @@ func stepEqual(a, b Step) bool {
 	return true
 }
 
-func reportEqual(a, b *ReportData) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Summary == b.Summary &&
-		a.Verification == b.Verification &&
-		a.TotalDuration == b.TotalDuration &&
-		a.CompletedCount == b.CompletedCount &&
-		a.SkippedCount == b.SkippedCount &&
-		a.FailedCount == b.FailedCount &&
-		slices.Equal(a.Highlights, b.Highlights) &&
-		slices.Equal(a.FilesChanged, b.FilesChanged)
-}
-
 func snapshotEqual(a, b Snapshot) bool {
 	if a.Goal != b.Goal || a.Status != b.Status || a.TotalDoneSec != b.TotalDoneSec ||
-		a.HasHeadAction != b.HasHeadAction || a.ActiveStepNum != b.ActiveStepNum ||
 		a.ListMaxHeight != b.ListMaxHeight || a.CompactHint != b.CompactHint ||
 		a.ModelName != b.ModelName || a.Reviewing != b.Reviewing ||
-		a.SelectedStepID != b.SelectedStepID || !reportEqual(a.Report, b.Report) ||
-		len(a.Steps) != len(b.Steps) {
+		a.SelectedStepID != b.SelectedStepID || len(a.Steps) != len(b.Steps) {
 		return false
 	}
 	for i := range a.Steps {
@@ -329,26 +197,4 @@ func snapshotEqual(a, b Snapshot) bool {
 		}
 	}
 	return true
-}
-
-func formatFooterStatusText(sn Snapshot, m planMetrics, labels Labels) string {
-	stepNum := max(1, m.activeStepNum)
-	switch sn.Status {
-	case StatusRunning:
-		return labels.RunningStep(stepNum)
-	case StatusPaused:
-		return labels.PausedAtStep(stepNum)
-	case StatusFailed:
-		return labels.FailedAtStep(stepNum)
-	case StatusCompleted:
-		if dur := FormatDuration(m.totalDoneSec); dur != "" {
-			return labels.CompletedSummary(dur)
-		}
-		return labels.CompletedPlain
-	default:
-		if m.activeStepNum > 0 {
-			return labels.StalledAtStep(m.activeStepNum)
-		}
-		return labels.NotStarted
-	}
 }

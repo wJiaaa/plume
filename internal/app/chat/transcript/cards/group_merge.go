@@ -386,13 +386,13 @@ func CountIncompleteTodos(view *state.SessionView) (n int) {
 	return n
 }
 
-// HasDockedComposerPlan 报告是否应在底部输入框正上方专属停靠区挂载执行/暂停/收起态统一计划卡片。
+// HasDockedComposerPlan 报告是否应在底部输入框正上方专属停靠区挂载执行/暂停/收起态统一计划卡片（完成后自动隐藏）。
 func HasDockedComposerPlan(a *state.App, view *state.SessionView, sid string) bool {
 	if a == nil || view == nil || !HasActiveUnifiedPlan(a, view, sid) || ShouldEmbedPlanInTranscript(a, view, sid) {
 		return false
 	}
 	if plans := a.AgentRuntime.Workflow.Plans; plans != nil {
-		if st := plans.Get(planSessionKey(view, sid)); st != nil && st.Plan != nil && st.Plan.Phase == workflow.PhaseDone && st.Plan.Report == nil {
+		if isUnifiedPlanDone(plans.Get(planSessionKey(view, sid))) {
 			return false
 		}
 	}

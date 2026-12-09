@@ -1,15 +1,12 @@
-// panel_plan_detail_overview.go 提供统一计划的轻量纯统计汇总与耗时格式化辅助。
+// panel_plan_detail_overview.go 提供统一计划节点详情的草案输入外壳与耗时格式化辅助。
 package plan
 
 import (
 	"fmt"
-	"slices"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -47,60 +44,6 @@ func buildDraftInputShell(pal ui.Reader[theme.Palette], padY, padX float32, chil
 			)
 		}),
 	).Children(child)
-}
-
-func computePlanCounts(plan *corewf.UnifiedPlan) (done, skipped, failed, total, totalSec int) {
-	if plan == nil {
-		return 0, 0, 0, 0, 0
-	}
-	total = len(plan.Steps)
-	for _, st := range plan.Steps {
-		switch st.State {
-		case corewf.TodoCompleted:
-			done++
-		case corewf.TodoSkipped:
-			skipped++
-		case corewf.TodoFailed:
-			failed++
-		}
-		if st.DurationSec > 0 {
-			totalSec += st.DurationSec
-		}
-	}
-	if plan.Report != nil {
-		if plan.Report.TotalDurationSec > totalSec {
-			totalSec = plan.Report.TotalDurationSec
-		}
-		if done == 0 && skipped == 0 && failed == 0 {
-			done, skipped, failed = plan.Report.CompletedCount, plan.Report.SkippedCount, plan.Report.FailedCount
-		}
-	}
-	return
-}
-
-func collectAllPlanFiles(plan *corewf.UnifiedPlan) []string {
-	if plan == nil {
-		return nil
-	}
-	var out []string
-	seen := map[string]bool{}
-	add := func(f string) {
-		if clean := strings.TrimSpace(f); clean != "" && !seen[clean] {
-			seen[clean] = true
-			out = append(out, clean)
-		}
-	}
-	if plan.Report != nil {
-		for _, f := range plan.Report.FilesChanged {
-			add(f)
-		}
-	}
-	for _, st := range plan.Steps {
-		for _, f := range st.Files {
-			add(f)
-		}
-	}
-	return slices.Clip(out)
 }
 
 func formatPlanDuration(sec int) string {

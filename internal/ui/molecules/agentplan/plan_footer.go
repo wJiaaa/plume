@@ -1,7 +1,6 @@
-// plan_footer.go 实现全生命周期原地无缝变形的卡片 Footer：
-// Draft 态双按钮（柔和次按钮 Keep planning + 高对比实心主按钮 Approve plan，含 Reviewing 柔态反馈）
-// 与 Running/Paused/Failed/Done 态（状态文案 + 单一 1px 描边 Pause/Resume 按钮）之间
-// 以 260ms 临界阻尼弹簧平滑过渡；当 Done 态附带结构化 ReportData 时无缝让位于完成报告区避免信息重复。
+// plan_footer.go 实现 Draft 草案审核态专属的极简操作底栏：
+// 柔和次按钮 Keep planning（含 Reviewing 柔态反馈）+ 高对比实心主按钮 Approve plan；
+// 批准进入 Running/Paused/Failed 执行态后以 260ms 临界阻尼弹簧平滑折叠为 0 高度，使步骤列表直接清爽收底。
 package agentplan
 
 import (
@@ -11,69 +10,20 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	planFooterBtnHeight      float32 = 24
-	planFooterIconSize       float32 = 12
-	planDraftFooterBtnHeight float32 = 28
-)
+const planDraftFooterBtnHeight float32 = 28
 
 func buildPlanFooter(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
-	metricsMemo *ui.Memo[planMetrics], isDraftMemo, hasReportMemo *ui.Memo[bool],
-	morphAnim *ui.Animated, compactMemo *ui.Memo[bool], ctrl *draftController,
-	readReduced func() bool, labels labelSource, hooks Hooks, cb Callbacks,
+	metricsMemo *ui.Memo[planMetrics], isDraftMemo *ui.Memo[bool],
+	compactMemo *ui.Memo[bool], ctrl *draftController,
+	readReduced func() bool, labels labelSource, cb Callbacks,
 ) {
-	withScope := theme.CaptureScope()
-	showAnyFooter := ui.NewMemo(func() bool { return isDraftMemo.Get() || !hasReportMemo.Get() })
-	showDraftBar := ui.NewMemo(func() bool { return isDraftMemo.Get() || morphAnim.Get() < 0.98 })
-	showExecBar := ui.NewMemo(func() bool { return !isDraftMemo.Get() || morphAnim.Get() > 0.02 })
-	bothBars := ui.NewMemo(func() bool { return showDraftBar.Get() && showExecBar.Get() })
-
-	springCollapse(key+"-footer-wrap", pal, showAnyFooter.Get, readReduced, nil, func() {
+	springCollapse(key+"-footer-wrap", pal, isDraftMemo.Get, readReduced, nil, func() {
 		ui.Column().Key(key+"-footer").Style(s.Width(s.Fill), s.Shrink(0)).Children(func() {
-			// Draft 双按钮与 Exec 状态+Pause/Resume 原位柔和交叉过渡，靠干净留白呼吸分隔，零生硬横分隔线。
-			ui.Box().Style(s.Width(s.Fill), s.MinHeight(42), s.Align(s.Center)).Children(func() {
-				ui.Show(showDraftBar, func() {
-					ui.Box().Key(key+"-ft-draft-layer").Style(
-						s.Width(s.Fill),
-						s.When(bothBars.Get, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0)),
-						s.Opacity(func() float32 { return max(float32(0), 1-morphAnim.Get()) }),
-						ui.LivePose(func() s.Transform {
-							k := morphAnim.Get()
-							if k <= 0.001 || k >= 0.999 {
-								return s.Transform{}
-							}
-							return s.Transform{Y: -3 * k}
-						}),
-					).IgnoreInput(func() bool { return !isDraftMemo.Get() }).Children(func() {
-						withScope(func() {
-							buildDraftFooterBar(key, pal, snapMemo, metricsMemo, compactMemo, ctrl, readReduced, labels, cb)
-						})
-					})
-				})
-
-				ui.Show(showExecBar, func() {
-					ui.Box().Key(key+"-ft-exec-layer").Style(
-						s.Width(s.Fill),
-						s.Opacity(morphAnim.Get),
-						ui.LivePose(func() s.Transform {
-							k := morphAnim.Get()
-							if k <= 0.001 || k >= 0.999 {
-								return s.Transform{}
-							}
-							return s.Transform{Y: 3 * (1 - k)}
-						}),
-					).IgnoreInput(isDraftMemo.Get).Children(func() {
-						withScope(func() {
-							buildExecFooterBar(key, pal, snapMemo, metricsMemo, compactMemo, labels, hooks, cb)
-						})
-					})
-				})
-			})
+			buildDraftFooterBar(key, pal, snapMemo, metricsMemo, compactMemo, ctrl, readReduced, labels, cb)
 		})
 	})
 }
@@ -211,90 +161,6 @@ func buildDraftFooterBar(
 				}
 				if cb.OnApprove != nil {
 					cb.OnApprove()
-				}
-			})
-		})
-	})
-}
-
-func buildExecFooterBar(
-	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
-	metricsMemo *ui.Memo[planMetrics], compactMemo *ui.Memo[bool],
-	labels labelSource, hooks Hooks, cb Callbacks,
-) {
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	statusTextFn := func() string { return formatFooterStatusText(snapMemo.Get(), metricsMemo.Get(), labels.read()) }
-
-	ui.Row().Key(key+"-ft-exec").Style(
-		s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
-		s.Dynamic(func() s.Attr {
-			if compactMemo.Get() {
-				return s.Padding(8, 12)
-			}
-			return s.Padding(9, 16)
-		}),
-	).Children(func() {
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
-			if hooks.StatusText != nil {
-				hooks.StatusText(key+"-ft-status", statusTextFn, theme.FontCaption, mutedCol)
-			} else {
-				ui.Text(statusTextFn).Key(key+"-ft-status").Style(
-					s.FontSize(theme.FontCaption), s.TextColor(mutedCol), s.FontFeatures("tnum"),
-					s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
-				)
-			}
-		})
-
-		showFooterAct := ui.NewMemo(func() bool {
-			sn := snapMemo.Get()
-			return sn.HasHeadAction && (sn.Status == StatusRunning || sn.Status == StatusPaused || sn.Status == StatusIdle)
-		})
-		ui.Show(showFooterAct, func() {
-			actLabelFn := func() string {
-				l := labels.read()
-				if snapMemo.Get().Status == StatusRunning {
-					return l.Pause
-				}
-				return l.Resume
-			}
-			actIconFn := func() *ui.SVG {
-				if snapMemo.Get().Status == StatusRunning {
-					return icons.PauseOutline
-				}
-				return icons.PlayOutline
-			}
-			btn := ui.ButtonBase().Key(key+"-ft-act").Style(
-				s.Height(planFooterBtnHeight), s.Padding(0, 10), s.Gap(5), s.Shrink(0),
-				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-				theme.LivePressMotionState(),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					btnBg := cur.Float.MixOklab(cur.Elevated, cur.DarkMix*0.35)
-					btnBorderHover := cur.Line.MixOklab(cur.InkMuted, 0.28)
-					return s.Of(
-						s.Radius(cur.RSM), s.Background(btnBg), s.BorderWidth(1),
-						s.BorderColor(cur.Line), s.TextColor(cur.Ink.Alpha(0.88)),
-						s.Hover(s.Background(cur.CardHover), s.BorderColor(btnBorderHover), s.TextColor(cur.Ink)),
-						s.Pressed(s.Background(cur.Elevated), s.BorderColor(btnBorderHover), s.TextColor(cur.Ink)),
-						theme.HoverAttr(cur.Animating),
-					)
-				}),
-			).Label(actLabelFn)
-			btn.Children(func() {
-				ui.Icon(actIconFn).Style(
-					s.Width(planFooterIconSize), s.Height(planFooterIconSize), s.Shrink(0),
-					theme.HoverOf(pal),
-				)
-				ui.Text(actLabelFn).Style(
-					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				)
-			})
-			btn.OnClick(func() {
-				if snapMemo.Peek().Status == StatusRunning {
-					if cb.OnPause != nil {
-						cb.OnPause()
-					}
-				} else if cb.OnResume != nil {
-					cb.OnResume()
 				}
 			})
 		})

@@ -207,11 +207,11 @@ func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h.app.Signals.Notify()
 	h.settle()
 
-	// 1. BuildHumanRequester 收到 HumanKindPlan 时应自动展开右侧计划面板，并在 ctx 取消后自动清理。
+	// 1. BuildHumanRequester 收到 HumanKindPlan 时应入队并载入 UnifiedPlanManager Draft，绝不自动弹出右侧计划面板（#010-D），并在 ctx 取消后自动清理。
 	requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
 	payload, _ := json.Marshal(statewf.PlanPayload{
-		Title: "自动开板测试计划",
-		Plan:  "## Goal\n验证自动展开右侧计划面板",
+		Title: "计划草案入队测试",
+		Plan:  "## Goal\n验证草案由对话流承载且不自动弹右侧栏",
 		File:  "/tmp/auto-open-plan.md",
 	})
 	reqCtx, cancel := context.WithCancel(context.Background())
@@ -221,15 +221,19 @@ func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 			ID:        "plan-auto-1",
 			SessionID: sess.ID,
 			Kind:      workflow.HumanKindPlan,
-			Title:     "自动开板测试计划",
+			Title:     "计划草案入队测试",
 			Payload:   payload,
 		})
 		errCh <- rerr
 	}()
-	h.applyUntil("计划自动开板", func() bool {
-		tab := h.app.FindPanelTabByKind(state.PanelPlan)
-		return h.app.Panels.PanelOpen && tab != nil && tab.Plan != nil && tab.Plan.RequestID == "plan-auto-1"
+	h.applyUntil("计划草案入队并载入 Draft", func() bool {
+		st := h.app.AgentRuntime.Workflow.Plans.Get(sess.ID)
+		return st != nil && st.Plan != nil && st.Plan.Phase == workflow.PhaseDraft && st.RequestID == "plan-auto-1"
 	})
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("#010-D 计划草案到达时绝不应自动展开右侧计划面板：open=%v tab=%+v",
+			h.app.Panels.PanelOpen, h.app.FindPanelTabByKind(state.PanelPlan))
+	}
 	cancel()
 	if rerr := <-errCh; rerr == nil {
 		t.Fatalf("取消 ctx 后 BuildHumanRequester 应返回 ctx.Err()")

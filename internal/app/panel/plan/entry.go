@@ -1,6 +1,4 @@
-// Package plan 实现右侧「计划面板」，支持统一计划双栏联动（草案节点详情实时双向编辑、
-// 执行态节点工具调用时间线与子智能体档案、完整结构化完成报告与计划总览）并完整向下兼容
-// 历史只读 Markdown 计划文件浏览与等批态划线评论。
+// Package plan 实现右侧「计划面板」，支持统一计划节点详情查看/编辑与历史只读 Markdown 计划文件浏览。
 package plan
 
 import (
@@ -50,14 +48,8 @@ func OpenPlanPanel(a *state.App, h *Host, sessionID, reqID, title, filePath, md 
 	(&view{App: a, host: h.orEmpty()}).openPlanPanel(sessionID, reqID, title, filePath, md)
 }
 
-// EnsureUnifiedPlanPanel 打开或聚焦指定会话的右侧「计划面板」以展示统一计划节点详情或完成报告，
-// 尽量复用已有面板实例与历史 Markdown 原文上下文，避免整面板销毁闪烁。
-func EnsureUnifiedPlanPanel(a *state.App, h *Host, sessionID string) {
-	(&view{App: a, host: h.orEmpty()}).ensureUnifiedPlanPanel(sessionID)
-}
-
-// BuildPlanPane 渲染右侧「计划面板」：存在结构化统一计划时展示常驻导航顶栏与节点/总览/报告
-// 柔和微位移联动视图；否则无缝兼容历史 Markdown 文档/源码与等批态划线评论区。
+// BuildPlanPane 渲染右侧「计划面板」：存在结构化统一计划时展示极简节点详情视图，
+// 否则无缝兼容历史 Markdown 文档/源码与等批态划线评论区。
 func BuildPlanPane(a *state.App, h *Host, tab *state.PanelTab) {
 	(&view{App: a, host: h.orEmpty()}).buildPlanPane(tab)
 }

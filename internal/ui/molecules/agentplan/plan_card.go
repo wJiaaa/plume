@@ -1,7 +1,7 @@
-// plan_card.go 实现常驻零重建的 L2 Agent Plan 全生命周期卡片壳：
+// plan_card.go 实现常驻零重建的 L2 Agent Plan 极简卡片壳：
 // p.RCard 克制卡片圆角、420px 容器宽响应式内边距、垂直居中双行 Header（Draft 模型名 ↔ Exec tnum 滚数 X of N 交叉淡变）、
-// 顶部二合一 2px 临界阻尼弹簧进度条、可拖拽编辑/执行同实例步骤列表、Draft + Add step 入口、
-// Done 结构化完成报告区与原地变形 Footer。
+// 可拖拽编辑/执行同实例步骤列表、Draft + Add step 与极简操作底栏；
+// 执行态无冗余底栏、完成后自动平滑退场消失为 0 高度不再常驻。
 package agentplan
 
 import (
@@ -29,10 +29,6 @@ func Card(opts Options) ui.Element {
 	if openSig == nil {
 		openSig = ui.NewSignal(true)
 	}
-	reportOpenSig := opts.ReportOpen
-	if reportOpenSig == nil {
-		reportOpenSig = ui.NewSignal(false)
-	}
 	scrollSt := opts.ScrollState
 	if scrollSt == nil {
 		scrollSt = ui.NewScrollState()
@@ -48,10 +44,7 @@ func Card(opts Options) ui.Element {
 	snapMemo := ui.NewMemoFunc(snapFn, snapshotEqual)
 	metricsMemo := ui.NewMemo(func() planMetrics { return computeMetrics(snapMemo.Get()) })
 	isDraftMemo := ui.NewMemo(func() bool { return isDraftSnapshot(snapMemo.Get(), opts.DraftMode) })
-	hasReportMemo := ui.NewMemo(func() bool {
-		sn := snapMemo.Get()
-		return sn.Status == StatusCompleted && sn.Report != nil
-	})
+	visibleMemo := ui.NewMemo(func() bool { return snapMemo.Get().Status != StatusCompleted })
 	selectedIDFn := func() string { return snapMemo.Get().SelectedStepID }
 
 	// 整卡共享的 Draft(0) ↔ Exec(1) 原地变形动画（220ms EasePlumeOut，驱动顶栏右侧交叉与步骤行 180ms 错峰交叉淡变）。
@@ -92,14 +85,6 @@ func Card(opts Options) ui.Element {
 	if opts.Floating {
 		cardAttrs = append(cardAttrs, theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return theme.PopoverShadowAttr(cur.DarkMix) }))
 	}
-	card := ui.Column().Key(key).Style(cardAttrs...)
-	cardSize := card.Size()
-	compactMemo := ui.NewMemo(func() bool {
-		if w := cardSize.Get().Width; w > 0 {
-			return w < compactWidth
-		}
-		return snapMemo.Get().CompactHint
-	})
 	stepIDsMemo := ui.NewMemoFunc(func() []string {
 		steps := snapMemo.Get().Steps
 		ids := make([]string, len(steps))
@@ -109,81 +94,95 @@ func Card(opts Options) ui.Element {
 		return ids
 	}, slices.Equal)
 
-	card.Children(func() {
-		buildPlanHeader(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, openSig, compactMemo, labels, opts.Hooks, opts.Callbacks)
-
-		// 折叠态收口为紧凑纯净顶栏；展开态由 260ms 临界阻尼弹簧平滑驱动无框列表、报告与 Footer（零黑粗进度条、零横分隔线）。
-		springCollapse(key+"-body", pal, openSig.Get, readReduced, nil, func() {
-			maxHAttr := func() s.Attr {
-				if mh := snapMemo.Get().ListMaxHeight; mh > 0 {
-					return s.MaxHeight(mh)
+	shellBgFn := func(cur theme.Palette) s.Color { return cur.Shell }
+	root := ui.Column().Key(key+"-root").Style(s.Width(s.Fill), s.Shrink(0))
+	root.Children(func() {
+		// #010-B：计划全部完成（StatusCompleted）后平滑收拢退场消失为 0 高度，不再常驻。
+		springCollapse(key+"-vis", pal, visibleMemo.Get, readReduced, shellBgFn, func() {
+			card := ui.Column().Key(key).Style(cardAttrs...)
+			cardSize := card.Size()
+			compactMemo := ui.NewMemo(func() bool {
+				if w := cardSize.Get().Width; w > 0 {
+					return w < compactWidth
 				}
-				return s.Attr{}
-			}
-			wrap := layout.NativeScroll(key+"-scroll", scrollSt, layout.NativeScrollOptions{
-				FitContent:      true,
-				GuardNested:     true,
-				TopInset:        2,
-				BottomInset:     2,
-				OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
-			}, func() {
-				ui.Column().Style(
-					s.Width(s.Fill),
-					s.Dynamic(func() s.Attr {
-						if compactMemo.Get() {
-							return s.Of(s.Padding(2, 6, 6, 6), s.Gap(3))
+				return snapMemo.Get().CompactHint
+			})
+			card.Children(func() {
+				buildPlanHeader(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, openSig, compactMemo, labels, opts.Hooks, opts.Callbacks)
+
+				// 折叠态收口为紧凑纯净顶栏；展开态由 260ms 临界阻尼弹簧平滑驱动步骤列表与 Draft 操作底栏。
+				springCollapse(key+"-body", pal, openSig.Get, readReduced, nil, func() {
+					maxHAttr := func() s.Attr {
+						if mh := snapMemo.Get().ListMaxHeight; mh > 0 {
+							return s.MaxHeight(mh)
 						}
-						return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
-					}),
-				).Children(func() {
-					ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {
-						stepMemo := ui.NewMemoFunc(func() Step {
-							for _, st := range snapMemo.Get().Steps {
-								if st.ID == stepID {
-									return st
+						return s.Attr{}
+					}
+					wrap := layout.NativeScroll(key+"-scroll", scrollSt, layout.NativeScrollOptions{
+						FitContent:      true,
+						GuardNested:     true,
+						TopInset:        2,
+						BottomInset:     2,
+						OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
+					}, func() {
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Dynamic(func() s.Attr {
+								if compactMemo.Get() {
+									return s.Of(s.Padding(2, 6, 6, 6), s.Gap(3))
 								}
-							}
-							return Step{ID: stepID}
-						}, stepEqual)
-						indexMemo := ui.NewMemo(func() int {
-							return slices.Index(stepIDsMemo.Get(), stepID)
-						})
-						initStep := ui.Untrack(stepMemo.Get)
-						isFresh := !initialIDs[stepID]
-						initialIDs[stepID] = true
-						withScope(func() {
-							buildPlanStepRow(stepRowArgs{
-								cardKey:         key,
-								stepID:          stepID,
-								pal:             pal,
-								readStep:        stepMemo.Get,
-								indexFn:         indexMemo.Get,
-								selectedIDFn:    selectedIDFn,
-								isDraftMemo:     isDraftMemo,
-								morphAnim:       morphAnim,
-								ctrl:            ctrl,
-								openSig:         openSig,
-								compactFn:       compactMemo.Get,
-								reducedFn:       readReduced,
-								isDynamicInsert: isFresh && initStep.AddedByAgent,
-								isNewSuggested:  isFresh && initStep.Suggested,
-								labels:          labels,
-								hooks:           opts.Hooks,
-								callbacks:       opts.Callbacks,
+								return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
+							}),
+						).Children(func() {
+							ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {
+								stepMemo := ui.NewMemoFunc(func() Step {
+									for _, st := range snapMemo.Get().Steps {
+										if st.ID == stepID {
+											return st
+										}
+									}
+									return Step{ID: stepID}
+								}, stepEqual)
+								indexMemo := ui.NewMemo(func() int {
+									return slices.Index(stepIDsMemo.Get(), stepID)
+								})
+								initStep := ui.Untrack(stepMemo.Get)
+								isFresh := !initialIDs[stepID]
+								initialIDs[stepID] = true
+								withScope(func() {
+									buildPlanStepRow(stepRowArgs{
+										cardKey:         key,
+										stepID:          stepID,
+										pal:             pal,
+										readStep:        stepMemo.Get,
+										indexFn:         indexMemo.Get,
+										selectedIDFn:    selectedIDFn,
+										isDraftMemo:     isDraftMemo,
+										morphAnim:       morphAnim,
+										ctrl:            ctrl,
+										openSig:         openSig,
+										compactFn:       compactMemo.Get,
+										reducedFn:       readReduced,
+										isDynamicInsert: isFresh && initStep.AddedByAgent,
+										isNewSuggested:  isFresh && initStep.Suggested,
+										labels:          labels,
+										hooks:           opts.Hooks,
+										callbacks:       opts.Callbacks,
+									})
+								})
 							})
+
+							buildDraftAddStepSection(key, pal, isDraftMemo, ctrl, readReduced, labels, opts.Callbacks)
 						})
 					})
+					wrap.Style(s.Dynamic(maxHAttr))
 
-					buildDraftAddStepSection(key, pal, isDraftMemo, ctrl, readReduced, labels, opts.Callbacks)
+					buildPlanFooter(key, pal, snapMemo, metricsMemo, isDraftMemo, compactMemo, ctrl, readReduced, labels, opts.Callbacks)
 				})
 			})
-			wrap.Style(s.Dynamic(maxHAttr))
-
-			buildPlanReportSection(key, pal, snapMemo, metricsMemo, hasReportMemo, reportOpenSig, compactMemo, readReduced, labels, opts.Callbacks)
-			buildPlanFooter(key, pal, snapMemo, metricsMemo, isDraftMemo, hasReportMemo, morphAnim, compactMemo, ctrl, readReduced, labels, opts.Hooks, opts.Callbacks)
 		})
 	})
-	return card
+	return root
 }
 
 func buildPlanHeader(

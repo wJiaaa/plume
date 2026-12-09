@@ -42,7 +42,6 @@ func TestIssue021ArcMinimalNoBlueBoxNoTrailingChevronAndDefaultCollapsedSubsteps
 			snapSig := ui.NewSignal(&Snapshot{
 				Goal:           "Regression check for Arc Agent Plan minimal aesthetics",
 				Status:         StatusRunning,
-				HasHeadAction:  true,
 				SelectedStepID: "s2",
 				Steps: []Step{
 					{
@@ -96,7 +95,6 @@ func TestIssue021ArcMinimalNoBlueBoxNoTrailingChevronAndDefaultCollapsedSubsteps
 								cur.SelectedStepID = id
 								snapSig.Set(&cur)
 							},
-							OnPause: func() {},
 						},
 					})
 				})

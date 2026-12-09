@@ -75,7 +75,7 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	}
 }
 
-func TestBuildHumanRequesterAutoOpensPlanPanelForVisibleSplitSession(t *testing.T) {
+func TestBuildHumanRequesterNeverAutoOpensPlanPanel(t *testing.T) {
 	var updateMu sync.Mutex
 	var queued chan struct{}
 	a := &state.App{
@@ -99,15 +99,16 @@ func TestBuildHumanRequesterAutoOpensPlanPanelForVisibleSplitSession(t *testing.
 		},
 	}
 
-	// 模拟双会话分屏：sess-b 为副屏可见会话，sess-c 为后台不可见会话。
+	// 模拟主屏、副屏可见与后台会话：无论可见与否，提交计划草案均加载至 UnifiedPlanManager，绝不自动弹出右侧计划侧边栏（#010-D）。
 	deskwin.SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-b" })
 	t.Cleanup(func() { deskwin.SetExtraSessionVisibilityCheck(a, nil) })
 
-	payload, _ := json.Marshal(statewf.PlanPayload{Title: "分屏计划", Plan: "## Goal\n测试"})
+	payload, _ := json.Marshal(statewf.PlanPayload{Title: "分屏计划", Plan: "## Goal\n测试\n\n1. 步骤一"})
 	for _, tc := range []struct {
 		id  string
 		sid string
 	}{
+		{id: "req-a", sid: "sess-a"},
 		{id: "req-b", sid: "sess-b"},
 		{id: "req-c", sid: "sess-c"},
 	} {
@@ -131,12 +132,17 @@ func TestBuildHumanRequesterAutoOpensPlanPanelForVisibleSplitSession(t *testing.
 			<-done
 			t.Fatalf("等待计划请求 %s 入队超时", tc.id)
 		}
+		if st := a.AgentRuntime.Workflow.Plans.Get(tc.sid); st == nil || st.Plan == nil || st.Plan.Phase != workflow.PhaseDraft {
+			cancel()
+			<-done
+			t.Fatalf("计划草案请求 %s 应正确载入 UnifiedPlanManager Draft，got=%+v", tc.id, st)
+		}
 		cancel()
 		<-done
 	}
 
-	if len(openedSessions) != 1 || openedSessions[0] != "sess-b" {
-		t.Fatalf("仅可见的副屏会话 sess-b 应自动展开计划面板，隐藏会话 sess-c 不应误开：got=%v", openedSessions)
+	if len(openedSessions) != 0 {
+		t.Fatalf("#010-D 计划草案发起时绝不应自动打开右侧计划侧边栏：got=%v", openedSessions)
 	}
 }
 

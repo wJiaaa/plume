@@ -1,8 +1,8 @@
-// Package agentplan 提供零业务耦合的 L2 通用 Agent Plan / TodoList 全生命周期卡片组件，
-// 1:1 复刻 Arc Agent Plan 完整体验：Draft 原生可编辑审核态（指针拖拽重排、原地改名、
-// Suggested 34ms 流式浮现与 1.8s 浅光洗入、+ Add step 临界阻尼弹簧滑入、双按钮 Footer）
-// → 同实例原地无缝变形 Running/Paused（180ms 错峰交叉淡变、2px 进度条展开、全量多行 Substeps）
-// → Done 对话尾区结构化完成报告，全生命周期支持节点点击选中与右侧详情联动。
+// Package agentplan 提供零业务耦合的 L2 通用 Agent Plan / TodoList 极简卡片组件：
+// Draft 原生可编辑审核态（指针拖拽重排、原地改名、Suggested 34ms 流式浮现与 1.8s 浅光洗入、
+// + Add step 临界阻尼弹簧滑入、极简 Keep planning / Approve plan 操作底栏）
+// → 同实例原地无缝变形 Running/Paused（180ms 错峰交叉淡变、执行态无冗余底栏、点击步骤原地展开/折叠子项）
+// → Completed 全部完成后自动平滑退场消失不再常驻。
 //
 // plan_types.go 定义导出数据模型、文案注入结构、可插拔动效钩子、回调契约与选项配置。
 package agentplan
@@ -60,7 +60,7 @@ type Substep struct {
 	Meta  string // 可选紧凑元信息（如耗时 12s）
 }
 
-// PlanStatus 枚举整张计划卡片的全局生命周期状态，驱动顶栏切换、进度条配色、Footer 与完成报告区。
+// PlanStatus 枚举整张计划卡片的全局生命周期状态，驱动顶栏切换、Draft 操作栏与完成态自动隐藏。
 type PlanStatus uint8
 
 const (
@@ -88,60 +88,36 @@ type Step struct {
 	CanAct       bool
 }
 
-// ReportData 描述计划全部完成后的结构化完成报告摘要，挂载于完成态卡片底部折叠/展开区。
-// Snapshot.Report 为 nil 时保持简洁 Done 收口，100% 向后兼容既有调用方。
-type ReportData struct {
-	Summary        string   // 一句话完成总评
-	Highlights     []string // 核心产出要点
-	FilesChanged   []string // 改动文件摘要列表
-	Verification   string   // 验证结论摘要
-	TotalDuration  string   // 格式化总耗时（为空时回退 Snapshot.TotalDoneSec）
-	CompletedCount int      // 完成步数（全为 0 时自动回退 Steps 统计）
-	SkippedCount   int      // 跳过步数
-	FailedCount    int      // 失败步数
-}
-
 // Snapshot 描述某时刻整张 Agent Plan 卡片的响应式快照，供同实例增量更新零整卡重建。
 type Snapshot struct {
 	Goal           string
 	Status         PlanStatus
 	Steps          []Step
 	TotalDoneSec   int
-	HasHeadAction  bool
-	ActiveStepNum  int // 1-based 当前活跃/暂停/失败步骤序号；0 时按 Steps 自动定位
 	ListMaxHeight  float32
 	CompactHint    bool
-	ModelName      string      // Draft 态顶栏右侧展示的编写计划模型名（切入 Running 时与 X of N 交叉淡变）
-	Reviewing      bool        // Draft 态 Keep planning AI 复核进行中标志
-	SelectedStepID string      // 当前高亮选中的步骤 ID（与右侧边栏节点详情双向联动）
-	Report         *ReportData // 可选：StatusCompleted 时展示于卡片底部的结构化完成报告
+	ModelName      string // Draft 态顶栏右侧展示的编写计划模型名（切入 Running 时与 X of N 交叉淡变）
+	Reviewing      bool   // Draft 态 Keep planning AI 复核进行中标志
+	SelectedStepID string // 可选高亮选中的步骤 ID
 }
 
 // Labels 注入本地化文案（零依赖业务语言包，未填字段自动回退干净英文默认）。
 type Labels struct {
-	PlanTitle        string
-	StepCount        func(n int) string
-	ProgressCount    func(done, total int) string
-	AddedByAgent     string
-	FailedBadge      string
-	SkippedBadge     string
-	Retry            string
-	RetryTip         string
-	Skip             string
-	Pause            string
-	Resume           string
-	RunningStep      func(step int) string
-	PausedAtStep     func(step int) string
-	FailedAtStep     func(step int) string
-	StalledAtStep    func(step int) string
-	NotStarted       string
-	CompletedSummary func(dur string) string
-	CompletedPlain   string
-	PendingCount     func(n int) string
-	SubstepCount     func(n int) string
-	SubstepShowAll   func(n int) string
-	SubstepShowLess  string
-	ToggleLabel      func(snap Snapshot, open bool) string
+	PlanTitle       string
+	StepCount       func(n int) string
+	ProgressCount   func(done, total int) string
+	AddedByAgent    string
+	FailedBadge     string
+	SkippedBadge    string
+	Retry           string
+	RetryTip        string
+	Skip            string
+	Pause           string
+	PendingCount    func(n int) string
+	SubstepCount    func(n int) string
+	SubstepShowAll  func(n int) string
+	SubstepShowLess string
+	ToggleLabel     func(snap Snapshot, open bool) string
 
 	// Draft 草案编辑与审核文案
 	AddStep            string
@@ -156,36 +132,21 @@ type Labels struct {
 	StepTitleLabel     string
 	InspectStep        string
 	DraftFooterHint    string
-
-	// Done 完成态结构化报告文案
-	DoneIn             func(dur string) string
-	ReportSummaryTitle string
-	ReportHighlights   string
-	ReportFiles        string
-	ReportVerification string
-	ReportExpand       string
-	ReportCollapse     string
-	OpenFullReport     string
-	ReportCounts       func(done, skipped, failed int) string
 }
 
-// Hooks 提供可插拔微动效与品牌标识插槽，便于上层无缝接入模型彩标、统一 DropdownChevron 与 PlumeSwapText。
+// Hooks 提供可插拔微动效与品牌标识插槽，便于上层无缝接入模型彩标、统一 DropdownChevron 与扫光标题。
 type Hooks struct {
 	// BrandMark 渲染顶栏 16×16 及新增标 12×12 品牌微标；nil 时默认渲染 icons.Sparkles。
 	BrandMark func(size float32, active func() bool, hovered *ui.Signal[bool])
 	// Chevron 渲染顶栏右侧折叠指示箭头；nil 时使用内置 action.DropdownChevron。
 	Chevron func(open *ui.Signal[bool], size float32, col func() s.Color)
-	// StatusText 渲染底部状态短语；nil 时使用内置零叠字稳定短语组件。
-	StatusText func(key string, text func() string, fontSize float32, col func() s.Color)
 	// ActiveTitle 渲染进行中步骤的扫光标题；nil 时默认渲染加粗主色单行文本。
 	ActiveTitle func(text func() string, fontSize float32, baseCol, litCol func() s.Color)
 }
 
-// Callbacks 汇总卡片全生命周期交互回调（执行控制、Draft 编辑审核、节点详情联动与完成报告入口）。
+// Callbacks 汇总卡片交互回调（失败步骤内联控制、Draft 编辑审核与可选步骤选中）。
 type Callbacks struct {
 	OnToggleOpen func(open bool)
-	OnPause      func()
-	OnResume     func()
 	OnRetryStep  func(stepID string)
 	OnSkipStep   func(stepID string)
 
@@ -197,9 +158,8 @@ type Callbacks struct {
 	OnKeepPlanning func()
 	OnApprove      func()
 
-	// 全生命周期双栏联动：选中步骤查看/编辑右侧详情、打开右侧完整完成报告
+	// 可选步骤选中回调（默认 nil：点击步骤仅在卡片内展开/折叠子项，不联动外部面板）
 	OnSelectStep func(stepID string)
-	OnOpenReport func()
 }
 
 // Options 配置 Agent Plan 卡片实例。
@@ -207,7 +167,6 @@ type Options struct {
 	Key          string
 	Floating     bool             // true: p.LineFloat + 浮层投影；false: p.LineSoft 零浮影
 	Open         *ui.Signal[bool] // 外部受控折叠态；nil 时默认展开
-	ReportOpen   *ui.Signal[bool] // 外部受控完成报告要点展开态；nil 时默认收拢
 	ScrollState  *ui.ScrollState  // 外部受控滚动态；nil 时内部新建
 	Snapshot     func() Snapshot  // 响应式快照读取器
 	Labels       Labels

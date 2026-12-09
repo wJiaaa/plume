@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	planDetailCollapseDur    = 220 * time.Millisecond
 	planDetailPulsePeriodMs  = 1200.0
 	planDetailDecorativeFPS  = 30
 	planDetailMaxContentW    = float32(720)
@@ -342,58 +341,5 @@ func planFileRow(key, path string, onOpen func(string), onRemove func()) {
 				Size: 20, IconSize: 10.5, ShrinkZero: true, OnClick: onRemove,
 			}).Style(planRadiusXSStyle(rc.pal))
 		}
-	})
-}
-
-// planSmoothCollapse 使用 220ms EasePlumeOut 纯高度裁切与透明度展开/收起内容（零 Element.Mask，ReduceMotion 单帧瞬切）。
-func planSmoothCollapse(key string, openFn, reducedFn func() bool, surfaceBgFn func(theme.Palette) s.Color, fn func()) {
-	pal := theme.Reader()
-	palReduced := theme.ReducedOf(pal)
-	effReduced := func() bool { return (reducedFn != nil && reducedFn()) || palReduced() }
-	grow := theme.AnimateToOrJump(func() float32 {
-		if openFn() {
-			return 1
-		}
-		return 0
-	}, ui.Animation{Duration: planDetailCollapseDur, Ease: theme.EasePlumeOut, NonMotion: true}, effReduced)
-
-	mounted := ui.NewMemo(func() bool { return openFn() || grow.Get() > 0.005 })
-	ui.Show(mounted, func() {
-		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
-		var bodySize ui.Reader[ui.Size]
-		clip.Children(func() {
-			body := ui.Column().Key(key+"-body").Style(
-				s.Width(s.Fill), s.NoShrink(true),
-				s.When(func() bool { return grow.Get() < 0.998 }, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0)),
-			).IgnoreInput(func() bool { return !openFn() })
-			bodySize = body.Size()
-			if fn != nil {
-				body.Children(fn)
-			}
-			ui.Show(func() bool {
-				g := grow.Get()
-				return g > 0.02 && g < 0.99 && g*bodySize.Get().Height > 8 && surfaceBgFn != nil && surfaceBgFn(pal.Get()).A > 0
-			}, func() {
-				fadeBox := ui.Box().Key(key+"-fade").Style(
-					s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(10),
-					s.Height(func() s.Length { return s.Px(min(float32(18), grow.Get()*bodySize.Get().Height*0.42)) }),
-				).IgnoreInput(true)
-				theme.RepaintOn(fadeBox, pal)
-				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
-					bg := surfaceBgFn(pal.Peek())
-					painter.FillGradient(r, ui.LinearGradient{
-						Angle: 0,
-						Stops: []ui.GradientStop{{Color: bg.Alpha(1), At: 0}, {Color: bg.Alpha(0.55), At: 0.52}, {Color: bg.Alpha(0), At: 1}},
-					}, 0)
-				})
-			})
-		})
-		clip.Style(s.Dynamic(func() s.Attr {
-			g := grow.Get()
-			if g >= 0.998 {
-				return s.Attr{}
-			}
-			return s.Of(s.Overflow(s.ClipY), s.Height(max(float32(0), g*bodySize.Get().Height)), s.Opacity(min(float32(1), g*1.25)))
-		}))
 	})
 }

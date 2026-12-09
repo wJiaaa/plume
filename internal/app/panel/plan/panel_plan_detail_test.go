@@ -370,7 +370,7 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 	assertNoReactiveIssues(t, ttNil)
 }
 
-func TestUnifiedPlanReportViewAndCrossLink(t *testing.T) {
+func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 	sid := "sess-done"
 	a := &state.App{CurrentID: sid}
 	a.AgentRuntime.Workflow.EnsureInit()
@@ -378,23 +378,24 @@ func TestUnifiedPlanReportViewAndCrossLink(t *testing.T) {
 	plans.SyncExecutionPlan(sid, &corewf.UnifiedPlan{
 		PlanID:    "plan-done",
 		SessionID: sid,
-		Goal:      "交付统一计划模式双栏联动与完成报告",
+		Goal:      "交付统一计划模式极简节点详情",
 		Phase:     corewf.PhaseDone,
 		Steps: []corewf.PlanStep{
-			{ID: "s1", Title: "重构统一状态底座", State: corewf.TodoCompleted, DurationSec: 42, Substeps: []string{"Edited unified_plan_store.go", "Tested internal/app/state/workflow"}},
-			{ID: "s2", Title: "演进右侧节点详情与双向编辑", State: corewf.TodoCompleted, DurationSec: 65, Files: []string{"internal/app/panel/plan/panel_plan_detail_draft.go"}, Substeps: []string{"Created panel_plan_detail_draft.go"}},
+			{ID: "s1", Title: "重构统一状态底座", State: corewf.TodoCompleted, DurationSec: 42, Files: []string{"internal/app/panel/plan/entry.go"}},
+			{ID: "s2", Title: "演进右侧节点详情与双向编辑", State: corewf.TodoCompleted, DurationSec: 65, Files: []string{"internal/app/panel/plan/panel_plan_detail_draft.go"}},
 			{ID: "s3", Title: "清理旧版实验开关", State: corewf.TodoSkipped},
 		},
 		Report: &corewf.PlanReport{
-			Summary:          "已完整打通计划草案双向编辑、执行期工具调用档案与收口报告三态闭环，零重建零闪烁。",
-			Highlights:       []string{"右侧常驻导航顶栏搭配纯 GPU 4px 淡切过渡", "草案态标题/详案/文件/批注实时回写 UnifiedPlanManager", "执行档案自动聚合消息流工具入参输出与子智能体"},
-			FilesChanged:     []string{"internal/app/panel/plan/entry.go", "internal/app/panel/plan/panel_plan_detail_report.go"},
-			Verification:     "go test -race ./internal/app/panel/plan/... 全部通过，mygo vet 与 6 项静态门禁 0 违规。",
+			Summary:          "不应再渲染的冗余总报告总评文案",
+			Highlights:       []string{"不应再渲染的冗余核心产出条目"},
+			FilesChanged:     []string{"internal/app/panel/plan/entry.go"},
+			Verification:     "不应再渲染的冗余绿框验证结论",
 			TotalDurationSec: 107,
 			CompletedCount:   2,
 			SkippedCount:     1,
 		},
 	})
+	// 即使历史或外部状态将 DetailTab 置为 DetailTabReport，右侧计划面板亦不再渲染冗余总报告视图，直接呈现节点详情。
 	plans.OpenReportView(sid)
 
 	var openedFile string
@@ -411,34 +412,25 @@ func TestUnifiedPlanReportViewAndCrossLink(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	for _, want := range []string{
-		"1m 47s",
-		"已完整打通计划草案双向编辑",
-		"go test -race ./internal/app/panel/plan/...",
-		"右侧常驻导航顶栏搭配纯 GPU 4px 淡切过渡",
+	for _, banned := range []string{
+		"不应再渲染的冗余总报告总评文案",
+		"不应再渲染的冗余核心产出条目",
+		"不应再渲染的冗余绿框验证结论",
 	} {
-		if !tt.HasText(want) {
-			t.Fatalf("完成报告视图缺少关键内容 %q，画面=%q", want, tt.Texts())
+		if tt.HasText(banned) {
+			t.Fatalf("右侧计划面板不应再渲染冗余总报告内容 %q，画面=%q", banned, tt.Texts())
 		}
 	}
+	if !tt.HasText("重构统一状态底座") {
+		t.Fatalf("应直接回退展示节点详情视图，画面=%q", tt.Texts())
+	}
 
-	// 点击报告改动文件回调 OnOpenFile。
 	if err := tt.Click("internal/app/panel/plan/entry.go"); err != nil {
-		t.Fatalf("点击报告改动文件失败: %v", err)
+		t.Fatalf("点击节点目标文件失败: %v", err)
 	}
 	tt.Frame()
 	if openedFile != "internal/app/panel/plan/entry.go" {
-		t.Fatalf("点击报告改动文件应触发 OnOpenFile，got=%q", openedFile)
-	}
-
-	// 点击报告内步骤清单项平滑切入该节点执行档案。
-	if err := tt.Click("演进右侧节点详情与双向编辑"); err != nil {
-		t.Fatalf("点击报告步骤项失败: %v", err)
-	}
-	tt.Advance(240 * time.Millisecond)
-	tt.Frame()
-	if cur := plans.Get(sid); cur.DetailTab != statewf.DetailTabNode || cur.SelectedStepID != "s2" {
-		t.Fatalf("点击报告内步骤应切入 DetailTabNode s2，got tab=%s step=%s", cur.DetailTab, cur.SelectedStepID)
+		t.Fatalf("点击目标文件应触发 OnOpenFile，got=%q", openedFile)
 	}
 
 	assertNoReactiveIssues(t, tt)
@@ -552,37 +544,5 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 		ttExec.Frame()
 		ttExec.Frame()
 		savePNG2x(t, outDir, "exec_failed_"+tc.name+".png", ttExec.Image())
-
-		// 3. Done 完整完成报告态
-		sidRep := "vis-report-" + tc.name
-		aRep := &state.App{CurrentID: sidRep}
-		aRep.AgentRuntime.Workflow.EnsureInit()
-		aRep.AgentRuntime.Workflow.Plans.SyncExecutionPlan(sidRep, &corewf.UnifiedPlan{
-			PlanID: "p-rep", SessionID: sidRep, Goal: "交付统一计划模式双栏联动与完整完成报告", Phase: corewf.PhaseDone,
-			Steps: []corewf.PlanStep{
-				{ID: "s1", Title: "统一状态底座与双向选中信号", State: corewf.TodoCompleted, DurationSec: 42, Substeps: []string{"Edited unified_plan_store.go", "Ran go test -race"}},
-				{ID: "s2", Title: "右侧节点详情双向编辑与执行档案", State: corewf.TodoCompleted, DurationSec: 65, Substeps: []string{"Created panel_plan_detail_draft.go", "Created panel_plan_detail_exec.go"}},
-				{ID: "s3", Title: "清理旧版只读开关", State: corewf.TodoSkipped},
-			},
-			Report: &corewf.PlanReport{
-				Summary:          "已完整打通计划草案双向编辑、执行期工具调用档案与结构化完成报告三态闭环，切换流畅零闪烁。",
-				Highlights:       []string{"右侧常驻导航顶栏 + 纯 GPU 4px 淡切过渡", "草案态标题/设计说明/目标文件/批注实时回写 UnifiedPlanManager", "完成报告支持点击任意步骤直达节点执行档案"},
-				FilesChanged:     []string{"internal/app/panel/plan/entry.go", "internal/app/panel/plan/panel_plan_detail_draft.go", "internal/app/panel/plan/panel_plan_detail_report.go"},
-				Verification:     "go test -race ./internal/app/panel/plan/... 全部通过，6 项静态门禁 0 违规。",
-				TotalDurationSec: 107, CompletedCount: 2, SkippedCount: 1,
-			},
-		})
-		aRep.AgentRuntime.Workflow.Plans.OpenReportView(sidRep)
-		tabRep := &state.PanelTab{Id: 21, Kind: state.PanelPlan, Plan: &statewf.PlanPanelState{SessionID: sidRep}}
-		ttRep := ui.NewTester(func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				BuildPlanPane(aRep, hostExec, tabRep)
-			})
-		}, 460, 860)
-		ttRep.SetScale(2)
-		ttRep.Frame()
-		ttRep.Frame()
-		savePNG2x(t, outDir, "report_done_"+tc.name+".png", ttRep.Image())
 	}
 }

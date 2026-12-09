@@ -73,12 +73,10 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
 			var retriedID, skippedID string
-			pausedCnt, resumedCnt := 0, 0
 
 			snapSig := ui.NewSignal(&Snapshot{
-				Goal:          "Add rate limiting to the public API",
-				Status:        StatusFailed,
-				HasHeadAction: true,
+				Goal:   "Add rate limiting to the public API",
+				Status: StatusFailed,
 				Steps: []Step{
 					{ID: "1", Title: "Map the public routes under api/v1", State: StepDone, DurationSec: 21},
 					{ID: "2", Title: "Add a sliding window limiter", State: StepDone, DurationSec: 48},
@@ -106,8 +104,6 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 							Key:      "arc-plan",
 							Snapshot: func() Snapshot { return *snapSig.Get() },
 							Callbacks: Callbacks{
-								OnPause:     func() { pausedCnt++ },
-								OnResume:    func() { resumedCnt++ },
 								OnRetryStep: func(id string) { retriedID = id },
 								OnSkipStep:  func(id string) { skippedID = id },
 							},
@@ -122,10 +118,20 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 				"Plan", "7 steps", "Add rate limiting to the public API", "3 of 7",
 				"21s", "48s", "29s", "Added by agent", "Skipped", "2 actions",
 				"Failed", "2 of 12 tests failed: the window resets one second late",
-				"Retry", "Skip", "Step 6 failed",
+				"Retry", "Skip",
 			} {
 				if !tt.HasText(want) {
 					t.Fatalf("[%s] 缺少预期文案 %q，画面=%q", tc.name, want, tt.Texts())
+				}
+			}
+			for _, banned := range []string{"Step 6 failed", "Resume"} {
+				if tt.HasText(banned) {
+					t.Fatalf("[%s] 失败执行态不应渲染已取消的底部 Footer 文案 %q，画面=%q", tc.name, banned, tt.Texts())
+				}
+			}
+			for _, btnLbl := range []string{"Pause", "Resume"} {
+				if _, ok := tt.AccessByRole(ui.RoleButton, btnLbl); ok {
+					t.Fatalf("[%s] 失败执行态不应渲染底部 Footer %q 按钮", tc.name, btnLbl)
 				}
 			}
 			// 所有非 Draft 步骤（含失败步）子项默认收起，点击步骤后才平滑展开。
@@ -166,7 +172,7 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 				t.Fatalf("[%s] Skip 应回传 stepID=6，实际=%q", tc.name, skippedID)
 			}
 
-			// 切换至运行态：Footer 应显示 Running step 5 + Pause 按钮，点击触发 OnPause。
+			// 切换至运行态与暂停态：均不渲染底部执行态 Footer（零 Running step / Pause / Resume）。
 			next := *snapSig.Peek()
 			next.Steps = append([]Step(nil), next.Steps...)
 			next.Status = StatusRunning
@@ -178,38 +184,38 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 			snapSig.Set(&next)
 			tt.Advance(40 * time.Millisecond)
 			tt.Frame()
-			if !tt.HasText("Running step 5") {
-				t.Fatalf("[%s] 运行态 Footer 应显示 Running step 5，画面=%q", tc.name, tt.Texts())
+			for _, banned := range []string{"Running step 5", "Resume"} {
+				if tt.HasText(banned) {
+					t.Fatalf("[%s] 运行态不应渲染执行态底栏文案 %q，画面=%q", tc.name, banned, tt.Texts())
+				}
 			}
-			if err := tt.Click("Pause"); err != nil {
-				t.Fatalf("[%s] 点击 Pause 失败: %v", tc.name, err)
-			}
-			if pausedCnt != 1 {
-				t.Fatalf("[%s] 点击 Pause 应触发 OnPause，实际=%d", tc.name, pausedCnt)
+			for _, btnLbl := range []string{"Pause", "Resume"} {
+				if _, ok := tt.AccessByRole(ui.RoleButton, btnLbl); ok {
+					t.Fatalf("[%s] 运行态不应渲染执行态底栏 %q 按钮", tc.name, btnLbl)
+				}
 			}
 
-			// 切换至暂停态：Footer 显示 Paused at step 5 + Resume，点击触发 OnResume。
 			paused := *snapSig.Peek()
 			paused.Steps = append([]Step(nil), paused.Steps...)
 			paused.Status = StatusPaused
 			paused.Steps[4].State = StepPaused
 			snapSig.Set(&paused)
 			tt.Frame()
-			if !tt.HasText("Paused at step 5") {
-				t.Fatalf("[%s] 暂停态 Footer 应显示 Paused at step 5，画面=%q", tc.name, tt.Texts())
+			for _, banned := range []string{"Paused at step 5", "Resume"} {
+				if tt.HasText(banned) {
+					t.Fatalf("[%s] 暂停态不应渲染执行态底栏文案 %q，画面=%q", tc.name, banned, tt.Texts())
+				}
 			}
-			if err := tt.Click("Resume"); err != nil {
-				t.Fatalf("[%s] 点击 Resume 失败: %v", tc.name, err)
-			}
-			if resumedCnt != 1 {
-				t.Fatalf("[%s] 点击 Resume 应触发 OnResume，实际=%d", tc.name, resumedCnt)
+			for _, btnLbl := range []string{"Pause", "Resume"} {
+				if _, ok := tt.AccessByRole(ui.RoleButton, btnLbl); ok {
+					t.Fatalf("[%s] 暂停态不应渲染执行态底栏 %q 按钮", tc.name, btnLbl)
+				}
 			}
 
-			// 全部完成态：Footer 显示 Completed · 总耗时。
+			// 全部完成态：卡片自动平滑退场消失，不再常驻。
 			doneSnap := *snapSig.Peek()
 			doneSnap.Steps = append([]Step(nil), doneSnap.Steps...)
 			doneSnap.Status = StatusCompleted
-			doneSnap.HasHeadAction = false
 			doneSnap.TotalDoneSec = 275
 			for i := range doneSnap.Steps {
 				if doneSnap.Steps[i].State != StepSkipped {
@@ -217,9 +223,10 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 				}
 			}
 			snapSig.Set(&doneSnap)
+			tt.Advance(320 * time.Millisecond)
 			tt.Frame()
-			if !tt.HasText("Completed · 4m 35s") {
-				t.Fatalf("[%s] 全完成态 Footer 应显示 Completed · 4m 35s，画面=%q", tc.name, tt.Texts())
+			if tt.HasText("Plan") || tt.HasText("Completed") || tt.HasText("Add rate limiting to the public API") {
+				t.Fatalf("[%s] 全完成态计划卡应自动消失不再常驻，画面=%q", tc.name, tt.Texts())
 			}
 			assertCleanReactive(t, tt)
 		})
@@ -321,14 +328,12 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 	openSig := ui.NewSignal(true)
 	reducedSig := ui.NewSignal(false)
 	chevronHookCalls := 0
-	statusHookCalls := 0
 	brandHookCalls := 0
 
 	longStep := "Implement a comprehensive responsive layout that truncates cleanly when narrower than 420px without wrapping awkwardly"
 	snapSig := ui.NewSignal(&Snapshot{
-		Goal:          "Verify responsive breakpoints",
-		Status:        StatusRunning,
-		HasHeadAction: true,
+		Goal:   "Verify responsive breakpoints",
+		Status: StatusRunning,
 		Steps: []Step{
 			{ID: "1", Title: longStep, State: StepPending},
 			{ID: "2", Title: "Check hooks", State: StepActive, CanAct: true},
@@ -354,10 +359,6 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 						chevronHookCalls++
 						defaultDropdownChevron("resp-chev", open, size, col)
 					},
-					StatusText: func(key string, text func() string, fontSize float32, col func() s.Color) {
-						statusHookCalls++
-						ui.Text(text).Key(key).Style(s.FontSize(fontSize), s.TextColor(col), s.SingleLine(true))
-					},
 				},
 			})
 		})
@@ -365,8 +366,8 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if brandHookCalls == 0 || chevronHookCalls == 0 || statusHookCalls == 0 {
-		t.Fatalf("可插拔钩子应全部被调用：brand=%d chevron=%d status=%d", brandHookCalls, chevronHookCalls, statusHookCalls)
+	if brandHookCalls == 0 || chevronHookCalls == 0 {
+		t.Fatalf("可插拔钩子应全部被调用：brand=%d chevron=%d", brandHookCalls, chevronHookCalls)
 	}
 
 	// 紧凑态（320px < 420px）：长步骤应单行省略不折行（高度 ≤ 28px）。
@@ -401,8 +402,8 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if tt.HasText("Check hooks") || tt.HasText("Running step 2") {
-		t.Fatal("收起 355ms 后列表与 Footer 应一并收口卸载，仅保留紧凑顶栏、进度底线与计数")
+	if tt.HasText("Check hooks") {
+		t.Fatal("收起 355ms 后列表应彻底收口卸载，仅保留紧凑顶栏与计数")
 	}
 	if !tt.HasText("Plan") || !tt.HasText("0 of 2") {
 		t.Fatalf("收起后顶栏标题与计数应保留，画面=%q", tt.Texts())
@@ -413,13 +414,13 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 	tt.Frame()
 	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 14})
 	tt.Frame()
-	if !tt.HasText("Check hooks") || !tt.HasText("Running step 2") {
-		t.Fatal("ReduceMotion=true 展开应单帧到位并恢复列表与 Footer")
+	if !tt.HasText("Check hooks") {
+		t.Fatal("ReduceMotion=true 展开应单帧到位并恢复步骤列表")
 	}
 	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 14})
 	tt.Frame()
-	if tt.HasText("Check hooks") || tt.HasText("Running step 2") {
-		t.Fatal("ReduceMotion=true 收起应单帧卸载列表与 Footer")
+	if tt.HasText("Check hooks") {
+		t.Fatal("ReduceMotion=true 收起应单帧卸载步骤列表")
 	}
 	assertCleanReactive(t, tt)
 }

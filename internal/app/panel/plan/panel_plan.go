@@ -43,69 +43,6 @@ func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 	a.attachOrFocusPlanTab(sessionID, st)
 }
 
-func (a *view) ensureUnifiedPlanPanel(sessionID string) {
-	a.ClosePanelAddMenu()
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		sid = strings.TrimSpace(a.ActiveSessionID())
-	}
-	a.AgentRuntime.Workflow.EnsureInit()
-	var reqID, title, filePath, md string
-	if ps := a.AgentRuntime.Workflow.Plans.Get(sid); ps != nil {
-		reqID = strings.TrimSpace(ps.RequestID)
-		if ps.Plan != nil {
-			title, filePath, md = ps.Plan.DisplayGoal(), ps.Plan.PlanFile, ps.Plan.MarkdownFallback
-		}
-	}
-	// 复用同一会话已存在的 PlanPanelState，避免整面板重建或冲掉历史文件路径与滚动上下文。
-	for _, pw := range a.Panels.PanelWindows {
-		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPlan && pw.OwnerSessionID == sid {
-			if pw.Tab.Plan == nil {
-				pw.Tab.Plan = &statewf.PlanPanelState{SessionID: sid, RequestID: reqID, Title: title, FilePath: filePath, Markdown: md}
-			} else {
-				pw.Tab.Plan.SessionID = sid
-				if reqID != "" {
-					pw.Tab.Plan.RequestID = reqID
-				}
-			}
-			if pw.Win != nil {
-				pw.Win.Update(func() {})
-				pw.Win.Focus()
-			}
-			a.Signals.Notify(kit.DomainPanel)
-			return
-		}
-	}
-	if existing := a.FindPanelTabByKind(state.PanelPlan); existing != nil && existing.Plan != nil && existing.Plan.SessionID == sid {
-		a.Panels.PanelOpen = true
-		a.DropActiveStartTab()
-		a.Panels.ActivePanelTabID = existing.Id
-		if reqID != "" {
-			existing.Plan.RequestID = reqID
-		}
-		if existing.Plan.Title == "" {
-			existing.Plan.Title = title
-		}
-		if existing.Plan.FilePath == "" {
-			existing.Plan.FilePath = filePath
-		}
-		if existing.Plan.Markdown == "" {
-			existing.Plan.Markdown = md
-		}
-		if a.host.SyncCurrentSessionPanelPersistence != nil {
-			a.host.SyncCurrentSessionPanelPersistence()
-		}
-		a.Signals.Notify(kit.DomainPanel)
-		return
-	}
-	st := &statewf.PlanPanelState{
-		SessionID: sid, RequestID: reqID, Title: title, FilePath: filePath, Markdown: md,
-		Plans: collectApprovedPlansCached(a.App, a.Views[sid]),
-	}
-	a.loadPlanContentIfNeeded(st)
-	a.attachOrFocusPlanTab(sid, st)
-}
-
 func (a *view) attachOrFocusPlanTab(sessionID string, st *statewf.PlanPanelState) {
 	// 仅复用归属同一会话的已弹出独立计划窗，防止跨会话覆写 OwnerSessionID 导致收回错切或误删关窗。
 	for _, pw := range a.Panels.PanelWindows {
@@ -217,9 +154,8 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 	type navFocus struct {
 		sid    string
 		stepID string
-		tab    statewf.PlanDetailTab
 	}
-	// 当中栏点击新节点或外部切换详情视图时，自动从历史原文模式切回统一计划详情。
+	// 当切换选中节点时，自动从历史原文模式切回统一计划详情。
 	firstNav := true
 	ui.Watch(func() navFocus {
 		sid := sidMemo.Get()
@@ -231,13 +167,13 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		if st == nil || st.Plan == nil {
 			return navFocus{sid: sid}
 		}
-		return navFocus{sid: sid, stepID: st.SelectedStepID, tab: st.DetailTab}
+		return navFocus{sid: sid, stepID: st.SelectedStepID}
 	}, func(next, prev navFocus) {
 		if firstNav {
 			firstNav = false
 			return
 		}
-		if legacyDocMode.Peek() && (next.sid != prev.sid || next.stepID != prev.stepID || next.tab != prev.tab) {
+		if legacyDocMode.Peek() && (next.sid != prev.sid || next.stepID != prev.stepID) {
 			legacyDocMode.Set(false)
 		}
 	})

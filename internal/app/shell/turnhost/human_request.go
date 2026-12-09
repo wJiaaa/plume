@@ -78,10 +78,7 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 					mName, pID = mdl.Name, mdl.ProviderID
 				}
 				a.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(reqCopy.SessionID, reqCopy.ID, mName, pID, planPayload)
-				// 宽窗口下提交计划等批时自动展开/刷新右侧计划面板；窄窗口（< 760px）不自动开板避免覆盖主列。
-				if h != nil && h.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
-					h.OpenPlanPanel(reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
-				}
+				// #010-D：计划草案由对话流计划卡片直接承接审核与编辑，不再自动弹出右侧计划侧边栏。
 			}
 			notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 			if a.Host.NotifyDesktop != nil {

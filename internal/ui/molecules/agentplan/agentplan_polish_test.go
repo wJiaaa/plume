@@ -41,12 +41,10 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
 			reducedSig := ui.NewSignal(false)
-			pausedCnt, resumedCnt := 0, 0
 
 			snapSig := ui.NewSignal(&Snapshot{
-				Goal:          "Add distributed rate limiting to public API",
-				Status:        StatusRunning,
-				HasHeadAction: true,
+				Goal:   "Add distributed rate limiting to public API",
+				Status: StatusRunning,
 				Steps: []Step{
 					{
 						ID: "1", Title: "Map public routes under api/v1", State: StepDone, DurationSec: 21,
@@ -84,10 +82,6 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 						Key:      "arc-polish-" + tc.name,
 						Floating: true,
 						Snapshot: func() Snapshot { return *snapSig.Get() },
-						Callbacks: Callbacks{
-							OnPause:  func() { pausedCnt++ },
-							OnResume: func() { resumedCnt++ },
-						},
 					})
 				})
 			}, 560, 680)
@@ -96,9 +90,9 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 
-			// Header 零重复暂停按钮：全卡运行态有且仅有 1 个位于 Footer 右侧的 Pause 按钮。
-			if got := countButtonsNamed(tt, "Pause"); got != 1 {
-				t.Fatalf("[%s] 卡片运行态应仅有 1 个 Footer Pause 按钮，实际=%d", tc.name, got)
+			// #010-C：执行态彻底取消底栏 Pause/Resume 按钮，全卡运行态 0 个 Pause 按钮。
+			if got := countButtonsNamed(tt, "Pause"); got != 0 {
+				t.Fatalf("[%s] 卡片运行态不应再渲染任何 Pause 按钮，实际=%d", tc.name, got)
 			}
 			// 按 #021 约定：展开卡片后所有步骤（含进行中步骤）子项默认全部收起，仅呈现轻量计数芯片。
 			if tt.HasText("Delegated @audit · race & lock boundary review") {
@@ -208,22 +202,13 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 				t.Fatalf("[%s] 点击展开全部后应呈现全部 15 条记录并切换为 Show recent，画面=%q", tc.name, tt.Texts())
 			}
 
-			// 验证 Footer Pause / Resume 单一按钮点击回调。
-			if err := tt.Click("Pause"); err != nil {
-				t.Fatalf("[%s] 点击 Footer Pause 失败: %v", tc.name, err)
-			}
-			if pausedCnt != 1 {
-				t.Fatalf("[%s] pausedCnt=%d want 1", tc.name, pausedCnt)
-			}
+			// 校验暂停态同样零执行态底栏（无 Pause/Resume 按钮）。
 			snPaused := *snapSig.Peek()
 			snPaused.Status = StatusPaused
 			snapSig.Set(&snPaused)
 			tt.Frame()
-			if err := tt.Click("Resume"); err != nil {
-				t.Fatalf("[%s] 点击 Footer Resume 失败: %v", tc.name, err)
-			}
-			if resumedCnt != 1 {
-				t.Fatalf("[%s] resumedCnt=%d want 1", tc.name, resumedCnt)
+			if got := countButtonsNamed(tt, "Resume"); got != 0 {
+				t.Fatalf("[%s] 暂停态不应渲染 Resume 按钮，实际=%d", tc.name, got)
 			}
 			assertCleanReactive(t, tt)
 		})

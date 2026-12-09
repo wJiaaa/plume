@@ -59,10 +59,7 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	a := &state.App{CurrentID: "s-run"}
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.TodoOpen["s-run"] = true
-	var stoppedID string
-	host := &Host{
-		StopSession: func(id string) { stoppedID = id },
-	}
+	host := &Host{}
 	view := makeTodoSessionView("s-run", items, true, "", "")
 
 	// 宽屏 1280px 与 960px 下纯 todo_write 会话亦统一落位于 TodoPlacementInline（输入框正上方停靠区），绝不漂浮右上角。
@@ -92,9 +89,14 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	for _, want := range []string{"计划", "3 步", "请按清单推进", "1/3", "21s", "正在执行第 2 步"} {
+	for _, want := range []string{"计划", "3 步", "请按清单推进", "1/3", "21s"} {
 		if !tt.HasText(want) {
 			t.Fatalf("运行态 Arc Plan 卡片缺少预期文案 %q，画面=%q", want, tt.Texts())
+		}
+	}
+	for _, banned := range []string{"正在执行第 2 步", "暂停", "继续"} {
+		if tt.HasText(banned) {
+			t.Fatalf("运行态计划卡不应渲染已取消的执行态底栏文案 %q，画面=%q", banned, tt.Texts())
 		}
 	}
 
@@ -103,17 +105,12 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		t.Fatalf("未找到顶栏折叠按钮，画面=%q", tt.Texts())
 	}
 
-	// 验证 Header 彻底清爽无重复暂停按钮，仅 Footer 右侧保留单一精致描边「暂停」按钮，点击触发停止且不误收起列表。
-	countRect, ok := tt.Find("1/3")
-	if !ok {
+	// 验证运行态零执行底栏与零暂停按钮。
+	if _, ok := tt.Find("1/3"); !ok {
 		t.Fatalf("未找到进度计数 1/3")
 	}
-	actAcc, ok := tt.AccessByRole(ui.RoleButton, "暂停")
-	if !ok {
-		t.Fatalf("运行态 Footer 应显示单一「暂停」动作按钮，画面=%q", tt.Texts())
-	}
-	if actAcc.Bounds.Y <= countRect.Y+countRect.H+40 {
-		t.Fatalf("暂停按钮应位于 Footer 而非 Header：count=%+v act=%+v", countRect, actAcc.Bounds)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "暂停"); ok {
+		t.Fatalf("运行态卡片不应再渲染「暂停」底栏按钮，画面=%q", tt.Texts())
 	}
 
 	// 紧凑列（320px）下超长条目文本本身应单行省略不折行（文本高度 ≤ 24px，宽不超 320px）。
@@ -123,16 +120,6 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	}
 	if longTextAcc.Bounds.H > 24 || longTextAcc.Bounds.W > 320 {
 		t.Fatalf("紧凑停靠卡长条目文本应单行不折行（期望高度 ≤ 24px 且 W ≤ 320），实际=%+v", longTextAcc.Bounds)
-	}
-
-	// 点击 Footer「暂停」触发 StopSession，且不误收起列表。
-	tt.ClickAt(ui.Point{X: actAcc.Bounds.X + actAcc.Bounds.W/2, Y: actAcc.Bounds.Y + actAcc.Bounds.H/2})
-	tt.Frame()
-	if stoppedID != "s-run" {
-		t.Fatalf("点击 Footer 暂停钮应调用 StopSession(s-run)，实际=%q", stoppedID)
-	}
-	if open, ok := a.AgentRuntime.Workflow.TodoOpen[view.UiKey()]; ok && !open {
-		t.Fatalf("点击 Footer 暂停钮不应误收起清单")
 	}
 
 	// 点击标题栏左侧区域切换收起。
@@ -151,14 +138,12 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 		{ID: "2", Content: "执行迁移脚本", ActiveForm: "正在执行迁移", Status: workflow.TodoInProgress},
 	}
 
-	// 1. 人为暂停（aborted）-> Footer「已暂停于第 2 步」+ 单一精致「继续」按钮，步骤行悬停零跳动且无冗余暂停按钮。
+	// 1. 人为暂停（aborted）-> 零执行态底栏（无「已暂停于第 2 步」/「继续」按钮），步骤行悬停零跳动。
 	aPaused := &state.App{CurrentID: "s-pause"}
 	aPaused.AgentRuntime.Workflow.EnsureInit()
 	aPaused.AgentRuntime.Workflow.TodoOpen["s-pause"] = true
 	var gotSID, gotPrompt string
-	hostPaused := &Host{
-		CarryOnSession: func(id, prompt string) { gotSID, gotPrompt = id, prompt },
-	}
+	hostPaused := &Host{}
 	vPaused := makeTodoSessionView("s-pause", baseItems, false, session.StopReasonAborted, "")
 	ttPaused := ui.NewTester(func() {
 		theme.With(p, func() {
@@ -168,8 +153,15 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	ttPaused.Frame()
 	ttPaused.Frame()
 
-	if !ttPaused.HasText("已暂停于第 2 步") {
-		t.Fatalf("暂停态 Footer 应显示「已暂停于第 2 步」，画面=%q", ttPaused.Texts())
+	for _, banned := range []string{"已暂停于第 2 步", "继续"} {
+		if ttPaused.HasText(banned) {
+			t.Fatalf("暂停态不应渲染执行态底栏文案 %q，画面=%q", banned, ttPaused.Texts())
+		}
+	}
+	for _, btnLbl := range []string{"暂停", "继续"} {
+		if _, ok := ttPaused.AccessByRole(ui.RoleButton, btnLbl); ok {
+			t.Fatalf("暂停态不应渲染执行态底栏 %q 按钮", btnLbl)
+		}
 	}
 	txtBefore, ok := ttPaused.Find("执行迁移脚本")
 	if !ok {
@@ -186,16 +178,9 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	if math.Abs(float64(txtBefore.X-txtAfter.X)) > 0.5 || math.Abs(float64(txtBefore.Y-txtAfter.Y)) > 0.5 {
 		t.Fatalf("悬停步骤行时文本位置应零跳动：before=%+v after=%+v", txtBefore, txtAfter)
 	}
-	if err := ttPaused.Click("继续"); err != nil {
-		t.Fatalf("点击 Footer 继续按钮失败: %v", err)
-	}
-	ttPaused.Frame()
-	if want := statewf.TodoCarryOnPrompt(false, string(session.StopReasonAborted), 1); gotSID != "s-pause" || gotPrompt != want {
-		t.Fatalf("暂停态点击继续应发 %q，实际 sid=%q prompt=%q", want, gotSID, gotPrompt)
-	}
 	assertCleanReactive(t, ttPaused)
 
-	// 2. 失败态 -> Footer「第 2 步失败」、失败摘要 + 内联「重试」与「跳过」按钮。
+	// 2. 失败态 -> 零执行底栏，仅保留步骤内联失败摘要 + 「重试」与「跳过」按钮。
 	aFail := &state.App{CurrentID: "s-fail"}
 	aFail.AgentRuntime.Workflow.EnsureInit()
 	aFail.AgentRuntime.Workflow.TodoOpen["s-fail"] = true
@@ -212,10 +197,13 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	ttFail.Frame()
 	ttFail.Frame()
 
-	for _, want := range []string{"第 2 步失败", "失败", "2 of 12 tests failed: timeout", "重试", "跳过"} {
+	for _, want := range []string{"失败", "2 of 12 tests failed: timeout", "重试", "跳过"} {
 		if !ttFail.HasText(want) {
 			t.Fatalf("失败态缺少预期元素 %q，画面=%q", want, ttFail.Texts())
 		}
+	}
+	if ttFail.HasText("第 2 步失败") {
+		t.Fatalf("失败态不应渲染已取消的执行态底栏，画面=%q", ttFail.Texts())
 	}
 	if err := ttFail.Click("重试"); err != nil {
 		t.Fatalf("点击内联重试失败: %v", err)
@@ -233,7 +221,7 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	}
 	assertCleanReactive(t, ttFail)
 
-	// 3. 仅有 pending 项（无 in_progress）-> Footer「待开始」，隐藏快捷继续钮。
+	// 3. 仅有 pending 项（无 in_progress）-> 展示 0/2 进度且零执行态底栏。
 	notStartedItems := []workflow.TodoItem{
 		{ID: "1", Content: "第一步", Status: workflow.TodoPending},
 		{ID: "2", Content: "第二步", Status: workflow.TodoPending},
@@ -248,8 +236,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 		})
 	}, 640, 360)
 	ttNS.Frame()
-	if !ttNS.HasText("待开始") || !ttNS.HasText("0/2") {
-		t.Fatalf("无进行中项时应显示「待开始」与 0/2，画面=%q", ttNS.Texts())
+	if !ttNS.HasText("0/2") || ttNS.HasText("待开始") {
+		t.Fatalf("无进行中项时应显示 0/2 且无执行底栏，画面=%q", ttNS.Texts())
 	}
 	if _, ok := ttNS.AccessByRole(ui.RoleButton, "继续"); ok {
 		t.Fatalf("无进行中项时不应显示「继续」按钮")
@@ -523,8 +511,11 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 		})
 	}, 720, 420)
 	ttTranscript.Frame()
-	if !ttTranscript.HasText("计划") || !ttTranscript.HasText("1/2") || !ttTranscript.HasText("停在第 2 步") {
+	if !ttTranscript.HasText("计划") || !ttTranscript.HasText("1/2") || !ttTranscript.HasText("嵌入消息流末尾") {
 		t.Fatalf("会话末尾模式下 BuildTranscriptTodoCard 应渲染完整待办卡片，画面=%q", ttTranscript.Texts())
+	}
+	if ttTranscript.HasText("停在第 2 步") {
+		t.Fatalf("执行态计划卡不应再渲染已取消的底部状态栏，画面=%q", ttTranscript.Texts())
 	}
 
 	a.Prefs.TodoPosition = "corner"
@@ -536,10 +527,9 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	assertCleanReactive(t, ttTranscript)
 }
 
-// TestTodoCardIntegratedHooksChevronAndSwapStatus 验证批次 1 跨模块联动接线：
-//  1. #010 统一 DropdownChevronDynamic 接到 Agent Plan 顶栏，正常态 150ms 平滑旋转、热切 ReduceMotion 单帧瞬切；
-//  2. #011 新版 PlumeSwapText 接到 Agent Plan Footer 状态切词（glide=false），切换过程旧句冻结先滚出、新句后滚入零叠字，
-//     ReduceMotion 下首帧瞬切到位，且全程零 StaticEffects/Untracked/OwnedWrites。
+// TestTodoCardIntegratedHooksChevronAndReduceMotion 验证跨模块联动接线：
+//  1. 统一 DropdownChevronDynamic 接到 Agent Plan 顶栏，正常态 150ms 平滑旋转、热切 ReduceMotion 单帧瞬切；
+//  2. 步骤推进实时增量刷新 0/2 → 1/2 进度计数且执行态零底栏、全程零 StaticEffects/Untracked/OwnedWrites。
 func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	a := &state.App{CurrentID: "s-hooks"}
@@ -567,42 +557,10 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	initFooterRect, ok := tt.Find("正在执行第 1 步")
-	if !ok {
-		t.Fatalf("初始运行第 1 步 Footer 应显示「正在执行第 1 步」，画面=%q", tt.Texts())
-	}
-	footerInkWeight := func(tester *ui.Tester, rect ui.Rect) int {
-		img := tester.Image()
-		b := img.Bounds()
-		x0, y0 := max(b.Min.X, int(rect.X)-4), max(b.Min.Y, int(rect.Y)-6)
-		x1, y1 := min(b.Max.X, int(rect.X+rect.W)+40), min(b.Max.Y, int(rect.Y+rect.H)+6)
-		bgOff := img.PixOffset(max(b.Min.X, x1-2), max(b.Min.Y, y0))
-		bgR, bgG, bgB := int(img.Pix[bgOff]), int(img.Pix[bgOff+1]), int(img.Pix[bgOff+2])
-		absDiff := func(a, b int) int {
-			if a >= b {
-				return a - b
-			}
-			return b - a
-		}
-		sum := 0
-		for y := y0; y < y1; y++ {
-			for x := x0; x < x1; x++ {
-				off := img.PixOffset(x, y)
-				if d := absDiff(int(img.Pix[off]), bgR) + absDiff(int(img.Pix[off+1]), bgG) + absDiff(int(img.Pix[off+2]), bgB); d > 18 {
-					sum += d
-				}
-			}
-		}
-		return sum
-	}
-	baseInk := footerInkWeight(tt, initFooterRect)
-	if baseInk < 500 {
-		t.Fatalf("初始 Footer 文本墨水强度异常偏低：baseInk=%d rect=%+v", baseInk, initFooterRect)
+	if !tt.HasText("0/2") || tt.HasText("正在执行第 1 步") || tt.HasText("暂停") {
+		t.Fatalf("初始运行第 1 步应显示 0/2 且无执行底栏，画面=%q", tt.Texts())
 	}
 
-	// 1. 触发 Footer 状态从「正在执行第 1 步」切换至「正在执行第 2 步」，校验 PlumeSwapText 错峰净滚出/滚入：
-	// 旧句先经 70ms 退场淡尽，新句因 AfterExits:true 在旧句淡尽后才从 Opacity=0 滑入，
-	// 因此在 T≈64..88ms 交接窗口必须观测到清晰的像素墨水低谷（< 20% 基准），杜绝新旧叠字。
 	step2Det, _ := json.Marshal(workflow.TodoDetails{Todos: []workflow.TodoItem{
 		{ID: "1", Content: "收集依赖", Status: workflow.TodoCompleted, DurationSec: 12},
 		{ID: "2", Content: "运行门禁", ActiveForm: "正在运行门禁", Status: workflow.TodoInProgress},
@@ -612,38 +570,11 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
-
-	minMidInk := baseInk
-	sawAnimating := false
-	for step := 0; step < 30; step++ {
-		if step > 0 {
-			tt.Advance(8 * time.Millisecond)
-		}
-		if tt.Animating() {
-			sawAnimating = true
-		}
-		if w := footerInkWeight(tt, initFooterRect); w < minMidInk {
-			minMidInk = w
-		}
-	}
-	tt.Advance(120 * time.Millisecond)
-	tt.Frame()
-	if !sawAnimating {
-		t.Fatal("正常动效下 Footer 状态切词应激活 PlumeSwapText 错峰动画")
-	}
-	if minMidInk > baseInk/5 {
-		t.Fatalf("PlumeSwapText 交接窗口应出现旧句淡尽再新句入场的低墨水谷底（防叠字），baseInk=%d minMidInk=%d", baseInk, minMidInk)
-	}
-	finalInk := footerInkWeight(tt, initFooterRect)
-	if finalInk < baseInk/2 {
-		t.Fatalf("Footer 新状态词落定后应恢复清晰墨水，baseInk=%d finalInk=%d", baseInk, finalInk)
-	}
-	newFooterRect, ok := tt.Find("正在执行第 2 步")
-	if !ok || math.Abs(float64(newFooterRect.Y-initFooterRect.Y)) > 2 {
-		t.Fatalf("Footer 切词落定后应显示「正在执行第 2 步」且纵坐标稳定：init=%+v new=%+v", initFooterRect, newFooterRect)
+	if !tt.HasText("1/2") || !tt.HasText("12s") || tt.HasText("正在执行第 2 步") {
+		t.Fatalf("步骤 2 推进后应实时刷新 1/2 与 12s 且零执行底栏，画面=%q", tt.Texts())
 	}
 
-	// 2. 验证顶栏统一 DropdownChevronDynamic 在正常态平滑过渡，热切 ReduceMotion="on" 后点击展开/收起单帧瞬切。
+	// 验证顶栏统一 DropdownChevronDynamic 在正常态平滑过渡，热切 ReduceMotion="on" 后点击展开/收起单帧瞬切。
 	headBtn, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
 	if !ok {
 		t.Fatalf("未找到顶栏折叠按钮，画面=%q", tt.Texts())
@@ -655,40 +586,17 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	}
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
+	if tt.HasText("收集依赖") {
+		t.Fatal("收起完成后步骤列表应隐藏")
+	}
 
 	a.Prefs.ReduceMotion = "on"
 	a.Signals.Notify(kit.DomainSettings)
 	tt.Frame()
 	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 16})
 	tt.Frame()
-	if !tt.HasText("正在执行第 2 步") {
-		t.Fatalf("热切 ReduceMotion=on 后重新展开应单帧到位并显示 Footer 状态，画面=%q", tt.Texts())
+	if !tt.HasText("收集依赖") || !tt.HasText("运行门禁") {
+		t.Fatalf("热切 ReduceMotion=on 后重新展开应单帧到位并显示步骤，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
-
-	// 3. 验证 ReduceMotion 初始开启态下 Footer 状态切词首帧瞬切到位（无退场等待期）。
-	pRed := theme.Compute(true, theme.AccentBlue, 0.5)
-	pRed.Reduced = true
-	aRed := &state.App{CurrentID: "s-hooks-red"}
-	aRed.AgentRuntime.Workflow.EnsureInit()
-	aRed.AgentRuntime.Workflow.TodoOpen["s-hooks-red"] = true
-	aRed.Prefs.ReduceMotion = "on"
-	vRed := makeTodoSessionView("s-hooks-red", step1Items, true, "", "")
-	ttRed := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pRed, "")
-		theme.With(pRed, func() {
-			BuildInlineTodoCard(aRed, nil, vRed, 640)
-		})
-	}, 640, 420)
-	ttRed.Frame()
-	if !ttRed.HasText("正在执行第 1 步") {
-		t.Fatalf("ReduceMotion 初始态应显示「正在执行第 1 步」，画面=%q", ttRed.Texts())
-	}
-	vRed.Cancel, vRed.LastStop = nil, &session.TurnStop{Reason: session.StopReasonAborted}
-	aRed.Signals.Notify(kit.DomainChat)
-	ttRed.Frame()
-	if !ttRed.HasText("已暂停于第 1 步") || ttRed.HasText("正在执行第 1 步") {
-		t.Fatalf("ReduceMotion 下 Footer 状态切词应单帧瞬切至「已暂停于第 1 步」，画面=%q", ttRed.Texts())
-	}
-	assertCleanReactive(t, ttRed)
 }

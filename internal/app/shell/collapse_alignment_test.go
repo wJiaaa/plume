@@ -59,14 +59,17 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	if _, ok := h.tester.AccessByRole(ui.RoleButton, todoHeadLabel); !ok {
 		t.Fatalf("收起态应展示紧凑顶栏按钮 %q，画面=%q", todoHeadLabel, h.tester.Texts())
 	}
-	// 点击展开后显示状态摘要与列表条目。
+	// 点击展开后显示全部列表条目，且 #010-C 执行态不渲染底部状态栏。
 	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("点击待办卡标题展开失败: %v", err)
 	}
 	h.tester.Advance(320 * time.Millisecond)
 	h.tester.Frame()
-	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("停在第 2 步") {
-		t.Fatalf("展开待办卡后应显示状态摘要与列表条目，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("实现核心逻辑") {
+		t.Fatalf("展开待办卡后应显示列表条目，画面=%q", h.tester.Texts())
+	}
+	if h.tester.HasText("停在第 2 步") {
+		t.Fatalf("执行态计划卡不应再渲染已取消的底部状态栏，画面=%q", h.tester.Texts())
 	}
 
 	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载。
