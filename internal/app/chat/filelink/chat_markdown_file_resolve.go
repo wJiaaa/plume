@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"plume/internal/app/state"
-	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil"
 )
 
@@ -124,35 +123,51 @@ func matchGitFilesFuzzy(cwd string, gitFiles []string, query string) []string {
 	return matches
 }
 
-// externalPathKindOf 缓存工作区外只读本机路径的文件/目录类型，避免渲染热路径重复 stat。
-func (a *view) externalPathKindOf(absPath string) state.WorkspacePathKind {
-	if absPath == "" {
-		return state.WorkspacePathMissing
+// resolveAbsoluteLocalFileRef 允许把回复中提及的本机绝对路径（含 ~/）识别为只读文件签，仍严格拦截密钥与设备路径。
+// 在具备主循环 Dispatch 的运行态下走后台异步探测缓存（主线程 0 同步 lstat / os.Stat），无主循环的同步单测回落到缓存同步探测。
+func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) state.WorkspaceFileRef {
+	abs, ok := expandCleanAbsolutePath(rawPath)
+	if !ok {
+		return state.WorkspaceFileRef{}
 	}
-	clean := filepath.Clean(absPath)
-	if a.Composer.ExtFileExistCache == nil {
-		a.Composer.ExtFileExistCache = map[string]state.WorkspacePathKind{}
-	}
-	if kind, seen := a.Composer.ExtFileExistCache[clean]; seen {
-		return kind
-	}
-	if len(a.Composer.ExtFileExistCache) > 256 {
-		a.Composer.ExtFileExistCache = map[string]state.WorkspacePathKind{}
-	}
-	kind := state.WorkspacePathMissing
-	if info, err := os.Stat(clean); err == nil {
-		if info.IsDir() {
-			kind = state.WorkspacePathDir
-		} else {
-			kind = state.WorkspacePathFile
+	if a.RT != nil && a.RT.HasDispatch() {
+		var onReady func()
+		if update := a.RT.DispatchFn(); update != nil {
+			var notify func()
+			if a.host != nil {
+				notify = a.host.NotifyPopoutWindows
+			}
+			onReady = func() {
+				update(func() {
+					if notify != nil {
+						notify()
+					}
+				})
+			}
 		}
+		kind, safe, ready := MarkdownWorkspaceIndexes.ProbeExternalLocal(a.DataDir, abs, onReady)
+		if !ready || !safe || kind == state.WorkspacePathMissing || (kind == state.WorkspacePathDir && line > 0) {
+			return state.WorkspaceFileRef{}
+		}
+		return buildExternalFileRef(abs, kind, line, endLine)
 	}
-	a.Composer.ExtFileExistCache[clean] = kind
-	return kind
+	return a.resolveAbsoluteLocalFileRefSync(rawPath, line, endLine)
 }
 
-// resolveAbsoluteLocalFileRef 允许把回复中提及的本机绝对路径（含 ~/）识别为只读文件签，仍严格拦截密钥与设备路径。
-func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) state.WorkspaceFileRef {
+// resolveAbsoluteLocalFileRefSync 供点击打开、右键菜单等低频同步路径与无主循环单元测试使用，完整复核真实符号链接与文件状态。
+func (a *view) resolveAbsoluteLocalFileRefSync(rawPath string, line, endLine int) state.WorkspaceFileRef {
+	abs, ok := expandCleanAbsolutePath(rawPath)
+	if !ok {
+		return state.WorkspaceFileRef{}
+	}
+	kind, safe := MarkdownWorkspaceIndexes.ProbeExternalLocalSync(a.DataDir, abs)
+	if !safe || kind == state.WorkspacePathMissing || (kind == state.WorkspacePathDir && line > 0) {
+		return state.WorkspaceFileRef{}
+	}
+	return buildExternalFileRef(abs, kind, line, endLine)
+}
+
+func expandCleanAbsolutePath(rawPath string) (string, bool) {
 	p := rawPath
 	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -160,20 +175,12 @@ func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) st
 		}
 	}
 	if !filepath.IsAbs(p) {
-		return state.WorkspaceFileRef{}
+		return "", false
 	}
-	abs := filepath.Clean(p)
-	canonAbs := workspace.Canonical(abs)
-	if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.DataDir, canonAbs) {
-		return state.WorkspaceFileRef{}
-	}
-	if err := workspace.IsSafeLocalPreviewPath(abs, nil); err != nil {
-		return state.WorkspaceFileRef{}
-	}
-	kind := a.externalPathKindOf(abs)
-	if kind == state.WorkspacePathMissing || (kind == state.WorkspacePathDir && line > 0) {
-		return state.WorkspaceFileRef{}
-	}
+	return filepath.Clean(p), true
+}
+
+func buildExternalFileRef(abs string, kind state.WorkspacePathKind, line, endLine int) state.WorkspaceFileRef {
 	disp := kit.ShortenHomePath(abs)
 	if kind == state.WorkspacePathDir {
 		disp += string(filepath.Separator)

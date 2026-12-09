@@ -226,4 +226,42 @@ func TestTextFastPathZeroAllocAndAllEdgePatterns(t *testing.T) {
 			t.Fatalf("快筛不应漏检凭据 %q，got=%q", sample, got)
 		}
 	}
+
+	// 3. 50 KB 普通英文源码（高频含 key/pass/basic/thought_process/utf-8）：必须 0 正则触发、0 堆分配。
+	longCode := strings.Repeat(
+		"func inspectKey(basicCfg map[string]any, passCount int) string { // thought_process utf-8 height_px\n\treturn fmt.Sprintf(\"primary_key=%v bypass=%d\", basicCfg[\"mapKey\"], passCount)\n}\n",
+		320,
+	)
+	if len(longCode) < 40_000 {
+		t.Fatalf("代码样本长度不足: %d", len(longCode))
+	}
+	codeAllocs := testing.AllocsPerRun(20, func() {
+		if Text(longCode) != longCode {
+			t.Fatal("普通源码不应被误修改")
+		}
+	})
+	if codeAllocs != 0 {
+		t.Fatalf("50KB 普通源码快筛必须 0 分配，实际 allocs=%.1f", codeAllocs)
+	}
+}
+
+func TestSanitizeDiagnosticMapBoundedClipsAndRedactsInPlace(t *testing.T) {
+	hugeText := strings.Repeat("中文日志段-normal-log-", 2000)
+	raw := map[string]any{
+		"type":      "thinking",
+		"thinking":  hugeText,
+		"signature": "sig-secret-xyz",
+		"extra":     "Authorization: Bearer sk-proj-abcdef1234567890abcdef12",
+	}
+	got := SanitizeDiagnosticMapBounded(raw, 256).(map[string]any)
+	if _, hasSig := got["signature"]; hasSig {
+		t.Fatal("thinking.signature 应被原地移除")
+	}
+	th, _ := got["thinking"].(string)
+	if !strings.HasSuffix(th, "... [truncated]") || len(th) > 280 {
+		t.Fatalf("超长 thinking 字符串应被按字节截断，got len=%d", len(th))
+	}
+	if strings.Contains(got["extra"].(string), "sk-proj-abcdef1234567890abcdef12") {
+		t.Fatalf("凭据未脱敏：%v", got["extra"])
+	}
 }

@@ -14,11 +14,13 @@ import (
 )
 
 const (
-	workspaceIndexFileLimit  = 50_000
-	workspaceLocateLimit     = 8
-	workspaceIndexTTL        = 10 * time.Second
-	workspaceIndexRootLimit  = 16
-	workspaceQueryCacheLimit = 2048
+	workspaceIndexFileLimit      = 50_000
+	workspaceLocateLimit         = 8
+	workspaceIndexTTL            = 30 * time.Second
+	workspaceIndexDirtyDebounce  = 100 * time.Millisecond
+	workspaceIndexRescanCooldown = 1500 * time.Millisecond
+	workspaceIndexRootLimit      = 16
+	workspaceQueryCacheLimit     = 2048
 )
 
 var workspaceIndexSkipDirs = map[string]bool{
@@ -36,12 +38,14 @@ type WorkspacePathSnapshot struct {
 }
 
 type WorkspaceIndexEntry struct {
-	Snapshot  *WorkspacePathSnapshot
-	At        time.Time
-	Indexing  bool
-	Dirty     bool
-	OnRefresh func()
-	Waiters   map[*ui.Context]struct{}
+	Snapshot           *WorkspacePathSnapshot
+	At                 time.Time
+	Indexing           bool
+	Dirty              bool
+	OnRefresh          func()
+	Waiters            map[*ui.Context]struct{}
+	lastInvalidateDone time.Time
+	pendingTimer       *time.Timer
 }
 
 type workspaceQueryEntry struct {
@@ -59,12 +63,16 @@ type revSigEntry struct {
 }
 
 type WorkspaceIndexStore struct {
-	Revision  atomic.Uint64
-	Mu        sync.Mutex
-	Roots     map[string]*WorkspaceIndexEntry
-	Queries   map[string]*workspaceQueryEntry
-	ScanSlots chan struct{}
-	revSigs   map[*ui.Context]*revSigEntry
+	Revision       atomic.Uint64
+	ScanCount      atomic.Uint64
+	DebounceDelay  time.Duration
+	RescanCooldown time.Duration
+	Mu             sync.Mutex
+	Roots          map[string]*WorkspaceIndexEntry
+	Queries        map[string]*workspaceQueryEntry
+	extProbes      map[string]*extProbeEntry
+	ScanSlots      chan struct{}
+	revSigs        map[*ui.Context]*revSigEntry
 }
 
 const WorkspaceScanConcurrency = 4
@@ -74,9 +82,11 @@ var (
 	workspaceLocateLimitError = errors.New("workspace locate limit reached")
 )
 
-// Invalidate 将已缓存的工作区根索引与单路径查询标记为过期并在后台刷新，
-// 期间保留旧快照与命中，避免工具调用后渲染帧回退闪烁。
+// Invalidate 将已缓存的工作区根索引、外部探测与单路径查询标记为过期并在后台防抖节流刷新，
+// 期间保留旧快照与命中，避免并发多智能体写盘反复触发全盘 WalkDir 与渲染帧闪烁。
 func (s *WorkspaceIndexStore) Invalidate(onRefresh func()) {
+	now := time.Now()
+	cooldown := s.rescanCooldown()
 	s.Mu.Lock()
 	for root, entry := range s.Roots {
 		entry.At = time.Time{}
@@ -85,9 +95,29 @@ func (s *WorkspaceIndexStore) Invalidate(onRefresh func()) {
 		}
 		if entry.Indexing {
 			entry.Dirty = true
-		} else {
-			s.startRootIndexLocked(root, entry)
+			continue
 		}
+		if !entry.lastInvalidateDone.IsZero() && cooldown > 0 {
+			if rem := cooldown - now.Sub(entry.lastInvalidateDone); rem > 0 {
+				if entry.pendingTimer == nil {
+					r, e := root, entry
+					entry.pendingTimer = time.AfterFunc(rem, func() {
+						s.Mu.Lock()
+						e.pendingTimer = nil
+						if !e.Indexing && s.Roots[r] == e {
+							s.startRootIndexLocked(r, e, true)
+						}
+						s.Mu.Unlock()
+					})
+				}
+				continue
+			}
+		}
+		if entry.pendingTimer != nil {
+			entry.pendingTimer.Stop()
+			entry.pendingTimer = nil
+		}
+		s.startRootIndexLocked(root, entry, true)
 	}
 	for _, q := range s.Queries {
 		q.at = time.Time{}
@@ -95,10 +125,25 @@ func (s *WorkspaceIndexStore) Invalidate(onRefresh func()) {
 			q.dirty = true
 		}
 	}
+	s.invalidateExtProbesLocked()
 	if len(s.Roots) == 0 && len(s.Queries) > 0 {
 		s.Revision.Add(1)
 	}
 	s.Mu.Unlock()
+}
+
+func (s *WorkspaceIndexStore) dirtyDebounce() time.Duration {
+	if s.DebounceDelay > 0 {
+		return s.DebounceDelay
+	}
+	return workspaceIndexDirtyDebounce
+}
+
+func (s *WorkspaceIndexStore) rescanCooldown() time.Duration {
+	if s.RescanCooldown > 0 {
+		return s.RescanCooldown
+	}
+	return workspaceIndexRescanCooldown
 }
 
 func (a *view) invalidateFileExistCache() {
@@ -171,8 +216,8 @@ func (s *WorkspaceIndexStore) Locate(cwd, written string, ctx *ui.Context) ([]st
 		matches, exact := entry.Snapshot.find(query)
 		if entry.At.IsZero() || now.Sub(entry.At) >= workspaceIndexTTL {
 			addContextWaiter(&entry.Waiters, ctx)
-			if !entry.Indexing {
-				s.startRootIndexLocked(root, entry)
+			if !entry.Indexing && entry.pendingTimer == nil {
+				s.startRootIndexLocked(root, entry, false)
 			}
 		}
 		if exact || entry.Snapshot.Complete {
@@ -187,22 +232,25 @@ func (s *WorkspaceIndexStore) Locate(cwd, written string, ctx *ui.Context) ([]st
 	}
 	addContextWaiter(&entry.Waiters, ctx)
 	if !entry.Indexing {
-		s.startRootIndexLocked(root, entry)
+		s.startRootIndexLocked(root, entry, false)
 	}
 	s.Mu.Unlock()
 	return nil, false
 }
 
-func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *WorkspaceIndexEntry) {
+func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *WorkspaceIndexEntry, fromInvalidate bool) {
 	if entry.Indexing {
 		return
 	}
 	entry.Indexing = true
 	go func() {
+		dirtyDebounce := s.dirtyDebounce()
+		invRun := fromInvalidate
 		for {
 			snapshot, err := func() (*WorkspacePathSnapshot, error) {
 				s.AcquireScanSlot()
 				defer s.ReleaseScanSlot()
+				s.ScanCount.Add(1)
 				return BuildWorkspacePathIndex(root)
 			}()
 			if err != nil {
@@ -218,8 +266,13 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 			if rescan {
 				entry.Dirty = false
 				entry.At = time.Time{}
+				invRun = true
 			} else {
-				entry.At = time.Now()
+				now := time.Now()
+				entry.At = now
+				if invRun {
+					entry.lastInvalidateDone = now
+				}
 				entry.OnRefresh = nil
 				entry.Indexing = false
 			}
@@ -230,6 +283,10 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 			}
 			if !rescan {
 				return
+			}
+			if dirtyDebounce > 0 {
+				t := time.NewTimer(dirtyDebounce)
+				<-t.C
 			}
 		}
 	}()
@@ -299,73 +356,4 @@ func (s *WorkspaceIndexStore) startQueryLocked(entry *workspaceQueryEntry, find 
 			}
 		}
 	}()
-}
-
-func (s *WorkspaceIndexStore) pruneRootsLocked(keep string) {
-	for len(s.Roots) > workspaceIndexRootLimit {
-		oldestKey := ""
-		var oldest time.Time
-		for key, entry := range s.Roots {
-			if key == keep || oldestKey != "" && !entry.At.Before(oldest) {
-				continue
-			}
-			oldestKey, oldest = key, entry.At
-		}
-		if oldestKey == "" {
-			return
-		}
-		delete(s.Roots, oldestKey)
-	}
-}
-
-func (s *WorkspaceIndexStore) pruneQueriesLocked(keep string) {
-	for len(s.Queries) > workspaceQueryCacheLimit {
-		oldestKey := ""
-		var oldest time.Time
-		for key, entry := range s.Queries {
-			if key == keep || oldestKey != "" && !entry.at.Before(oldest) {
-				continue
-			}
-			oldestKey, oldest = key, entry.at
-		}
-		if oldestKey == "" {
-			return
-		}
-		delete(s.Queries, oldestKey)
-	}
-}
-
-func (s *WorkspaceIndexStore) AcquireScanSlot() {
-	s.Mu.Lock()
-	if s.ScanSlots == nil {
-		s.ScanSlots = make(chan struct{}, WorkspaceScanConcurrency)
-	}
-	slots := s.ScanSlots
-	s.Mu.Unlock()
-	slots <- struct{}{}
-}
-
-func (s *WorkspaceIndexStore) ReleaseScanSlot() {
-	s.Mu.Lock()
-	slots := s.ScanSlots
-	s.Mu.Unlock()
-	if slots != nil {
-		<-slots
-	}
-}
-
-func cleanWorkspaceQuery(written string) (string, bool) {
-	clean := strings.TrimSpace(strings.ReplaceAll(written, `\`, "/"))
-	clean = strings.TrimPrefix(clean, "./")
-	clean = strings.TrimRight(clean, "/")
-	if clean == "" || strings.ContainsAny(clean, "\x00*?[]") || strings.HasPrefix(clean, "//") || strings.HasPrefix(clean, "\\\\") {
-		return "", false
-	}
-	parts := strings.Split(clean, "/")
-	for _, part := range parts {
-		if part == "" || part == ".." {
-			return "", false
-		}
-	}
-	return strings.Join(parts, "/"), true
 }

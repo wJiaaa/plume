@@ -94,6 +94,7 @@ func (s *Store) Reconcile(liveIDs map[string]bool) (ReconcileReport, error) {
 	if !changed {
 		return report, nil
 	}
+	s.invalidateTasksCacheLocked()
 	return report, s.flushLocked()
 }
 

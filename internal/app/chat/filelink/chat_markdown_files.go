@@ -137,7 +137,7 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 	// 1. 本机绝对路径（含 ~/）：仅允许行内代码纯路径只读查看工作区外非敏感文件；
 	//    显式 file:// 链接严格限制在当前工作区（及额外源目录）内，阻止越界穿越。
 	if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
-		ref := a.resolveAbsoluteLocalFileRef(pathPart, line, endLine)
+		ref := a.resolveAbsoluteLocalFileRefSync(pathPart, line, endLine)
 		if !ref.Ok {
 			return state.WorkspaceFileRef{}
 		}
@@ -261,11 +261,8 @@ func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ct
 		if !ok {
 			return state.WorkspaceFileRef{}, true
 		}
-		canonAbs := workspace.Canonical(ref.AbsPath)
-		if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.DataDir, canonAbs) {
-			return state.WorkspaceFileRef{}, true
-		}
-		if err := workspace.IsSafeLocalPreviewPath(ref.AbsPath, nil); err != nil {
+		// 渲染热路径严禁同步 Canonical/lstat：进程随机 Nonce 令牌仅在探测通过后签发，此处做零 I/O 纯词法复核，点击打开时仍会真盘复验。
+		if isLexicalUnsafeLocalPath(ref.AbsPath) || workspace.IsSecretPath(ref.AbsPath) || isLexicalSubpath(a.DataDir, ref.AbsPath) {
 			return state.WorkspaceFileRef{}, true
 		}
 		return ref, true

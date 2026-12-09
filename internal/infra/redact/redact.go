@@ -18,7 +18,7 @@ var (
 	pemBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	// 2. HTTP Authorization / Bearer / Basic 凭据头。
 	authHeaderRe = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{8,})`)
-	// 3. 常见认证请求头（x-api-key / api-key / x-auth-token / x-subscription-token 等）。
+	// 3. 常见认证请求头（x-api-key / api-key / x-auth-token / x-access-token / x-subscription-token / private-token）。
 	apiKeyHeaderRe = regexp.MustCompile(`(?i)\b(x-api-key|api-key|x-auth-token|x-access-token|x-subscription-token|private-token)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{8,})["']?`)
 	// 4. URL 内嵌用户密码（https://user:pass@host）。
 	urlCredRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'` + "`" + `]+:)([^/\s@"'` + "`" + `]+)(@)`)
@@ -27,14 +27,13 @@ var (
 	// 6. JWT 三段式令牌（header.payload.signature，header 以 eyJ 开头）。
 	jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
 	// 7. 命令行/环境变量/JSON 键值与 URL 参数中的敏感字段（KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL）。
-	// 要求成对 JSON 双引号键或明确分隔符前导的无引号键，既避免误伤 betoken/max_tokens，也避免误把 URL 路径 "http://host/secret": Refused 错当键值。
 	kvSecretRe = regexp.MustCompile(`(?i)((?:"` + kvSecretKeyPattern + `"\s*[:=]|(?:^|[\s,;&?({\[])` + kvSecretKeyPattern + `\s*[:=])\s*["']?)([^\s"',;}{&)\]` + "`" + `]{6,})(["']?)`)
-	// 8. curl -u user:pass / --user user:pass / -H 'Authorization: ...' 简写密码。
+	// 8. curl -u user:pass / --user user:pass 简写密码。
 	curlUserRe = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)\s+["']?[^:\s"']+:?)([^\s"']{3,})(["']?)`)
 )
 
 // Text 对任意原始文本执行全套密钥与凭据脱敏，替换为统一占位符 [secret]。
-// 先做单遍零分配 ASCII 特征快筛，纯中文长文与无特征正文 1 遍直返 0 堆分配，彻底消除正则回溯热点。
+// 先做单遍零分配 ASCII 特征与词界快筛，纯中文与无敏感特征的代码/JSON 文本直返 0 正则、0 堆分配。
 func Text(s string) string {
 	if s == "" {
 		return s
@@ -59,7 +58,6 @@ func Text(s string) string {
 			hasUnder = true
 		}
 	}
-	// 所有 8 类密钥/凭据正则均必然包含至少一个 ASCII 字母。
 	if !hasAlpha {
 		return s
 	}
@@ -67,10 +65,10 @@ func Text(s string) string {
 	if hasDash && strings.Contains(out, "PRIVATE KEY") {
 		out = pemBlockRe.ReplaceAllString(out, Placeholder)
 	}
-	if containsFoldASCII(out, "bearer") || containsFoldASCII(out, "basic") || (hasSep && containsFoldASCII(out, "authorization")) {
+	if hasAuthHeaderHint(out, hasSep) {
 		out = authHeaderRe.ReplaceAllString(out, "${1}"+Placeholder)
 	}
-	if hasSep && hasDash && (containsFoldASCII(out, "key") || containsFoldASCII(out, "token")) {
+	if hasSep && hasDash && (containsFoldASCII(out, "api-key") || containsFoldASCII(out, "-token")) {
 		out = apiKeyHeaderRe.ReplaceAllString(out, "${1}: "+Placeholder)
 	}
 	if hasAt && hasSep && strings.Contains(out, "://") {
@@ -82,25 +80,74 @@ func Text(s string) string {
 	if hasDot && strings.Contains(out, "eyJ") {
 		out = jwtRe.ReplaceAllString(out, Placeholder)
 	}
-	if hasDash && (containsFoldASCII(out, "-u") || containsFoldASCII(out, "--user")) {
+	if hasDash && hasCurlUserHint(out) {
 		out = curlUserRe.ReplaceAllString(out, "${1}"+Placeholder+"${3}")
 	}
 	if hasSep && hasKVSecretKeyHint(out) {
-		out = kvSecretRe.ReplaceAllStringFunc(out, func(m string) string {
-			sub := kvSecretRe.FindStringSubmatch(m)
-			if len(sub) < 4 {
-				return m
-			}
-			val := strings.TrimSpace(sub[2])
-			// 跳过明显非密钥的占位词或布尔值。
-			low := strings.ToLower(val)
-			if low == Placeholder || low == "true" || low == "false" || low == "null" || low == "none" || strings.HasPrefix(val, "$") {
-				return m
-			}
-			return sub[1] + Placeholder + sub[3]
-		})
+		out = replaceKVSecrets(out)
 	}
 	return out
+}
+
+// replaceKVSecrets 单遍定位并替换 kvSecretRe 命中段，避免 ReplaceAllStringFunc 内部重复执行正则；
+// 若全部命中均为占位符/布尔值/环境变量引用，则零分配返回原串。
+func replaceKVSecrets(out string) string {
+	matches := kvSecretRe.FindAllStringSubmatchIndex(out, -1)
+	if len(matches) == 0 {
+		return out
+	}
+	var b strings.Builder
+	last := 0
+	changed := false
+	for _, idx := range matches {
+		if len(idx) < 8 || idx[4] < 0 || idx[5] < 0 {
+			continue
+		}
+		val := strings.TrimSpace(out[idx[4]:idx[5]])
+		if isNonSecretKVValue(val) {
+			continue
+		}
+		if !changed {
+			b.Grow(len(out))
+			changed = true
+		}
+		b.WriteString(out[last:idx[2]])
+		b.WriteString(out[idx[2]:idx[3]])
+		b.WriteString(Placeholder)
+		if idx[6] >= 0 && idx[7] >= 0 {
+			b.WriteString(out[idx[6]:idx[7]])
+		}
+		last = idx[1]
+	}
+	if !changed {
+		return out
+	}
+	b.WriteString(out[last:])
+	return b.String()
+}
+
+func isNonSecretKVValue(val string) bool {
+	if val == "" || val[0] == '$' {
+		return true
+	}
+	switch len(val) {
+	case 4:
+		return strings.EqualFold(val, "true") || strings.EqualFold(val, "null") || strings.EqualFold(val, "none")
+	case 5:
+		return strings.EqualFold(val, "false")
+	case len(Placeholder):
+		return strings.EqualFold(val, Placeholder)
+	default:
+		return false
+	}
+}
+
+func isASCIISpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+}
+
+func isASCIIWord(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 // containsFoldASCII 零分配检查 s 是否包含指定全小写 ASCII 子串（忽略 ASCII 大小写）。
@@ -138,11 +185,88 @@ func containsFoldASCII(s, lowerNeedle string) bool {
 	return false
 }
 
+// containsWordFollowedBySpace 零分配检查独立词 lowerWord 后紧跟空白字符（过滤 basically/basic_auth 等误触）。
+func containsWordFollowedBySpace(s, lowerWord string) bool {
+	n := len(lowerWord)
+	if n == 0 || len(s) <= n {
+		return false
+	}
+	firstLo := lowerWord[0]
+	firstHi := firstLo - ('a' - 'A')
+	limit := len(s) - n - 1
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c != firstLo && c != firstHi {
+			continue
+		}
+		if i > 0 && isASCIIWord(s[i-1]) {
+			continue
+		}
+		if !isASCIISpace(s[i+n]) {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerWord[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAuthHeaderHint(s string, hasSep bool) bool {
+	if hasSep && containsFoldASCII(s, "authorization") {
+		return true
+	}
+	return containsWordFollowedBySpace(s, "bearer") || containsWordFollowedBySpace(s, "basic")
+}
+
+// hasCurlUserHint 精确快筛 (?:^|\s)(?:-u|--user)\s+，彻底跳过 utf-8 / x-user 等常见连字符词。
+func hasCurlUserHint(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '-' {
+			continue
+		}
+		if i > 0 && !isASCIISpace(s[i-1]) {
+			continue
+		}
+		if i+2 < len(s) && (s[i+1] == 'u' || s[i+1] == 'U') && isASCIISpace(s[i+2]) {
+			return true
+		}
+		if i+6 < len(s) && s[i+1] == '-' && isASCIISpace(s[i+6]) && strings.EqualFold(s[i+2:i+6], "user") {
+			return true
+		}
+	}
+	return false
+}
+
+// hasGitHubShortPrefix 精确检查 gh[pousr]_，避免 thought_process / height_px 等常见英文词误触发正则。
+func hasGitHubShortPrefix(s string) bool {
+	for i := 0; i+3 < len(s); i++ {
+		if s[i] == 'g' && s[i+1] == 'h' && s[i+3] == '_' {
+			switch s[i+2] {
+			case 'p', 'o', 'u', 's', 'r':
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func hasKnownSecretPrefixHint(s string, hasDash, hasUnder bool) bool {
 	if hasDash && (strings.Contains(s, "sk-") || strings.Contains(s, "glpat-") || strings.Contains(s, "xox")) {
 		return true
 	}
-	if hasUnder && (strings.Contains(s, "gh") || strings.Contains(s, "github_pat_") || strings.Contains(s, "hf_") || strings.Contains(s, "npm_") || strings.Contains(s, "_live_") || strings.Contains(s, "_test_")) {
+	if hasUnder && (hasGitHubShortPrefix(s) || strings.Contains(s, "github_pat_") || strings.Contains(s, "hf_") || strings.Contains(s, "npm_") || strings.Contains(s, "_live_") || strings.Contains(s, "_test_")) {
 		return true
 	}
 	return strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA") || strings.Contains(s, "AIza")
@@ -151,77 +275,14 @@ func hasKnownSecretPrefixHint(s string, hasDash, hasUnder bool) bool {
 func hasKVSecretKeyHint(s string) bool {
 	return containsFoldASCII(s, "token") ||
 		containsFoldASCII(s, "secret") ||
-		containsFoldASCII(s, "key") ||
-		containsFoldASCII(s, "pass") ||
+		containsFoldASCII(s, "apikey") ||
+		containsFoldASCII(s, "api_key") ||
+		containsFoldASCII(s, "api-key") ||
+		containsFoldASCII(s, "private_key") ||
+		containsFoldASCII(s, "private-key") ||
+		containsFoldASCII(s, "privatekey") ||
+		containsFoldASCII(s, "password") ||
+		containsFoldASCII(s, "passwd") ||
 		containsFoldASCII(s, "cookie") ||
 		containsFoldASCII(s, "credential")
-}
-
-// SanitizeDiagnosticMap 递归净化诊断落盘前的任意 JSON 树：
-// 1. 按 Electron 基线规则清除 image 块的 data（保留 media 标识，不误伤工具参数中名为 data 的普通字段）；
-// 2. 清除 thinking 块的 signature 与 encrypted 密文字段；
-// 3. 对全部字符串值做密钥脱敏，且拦截敏感键名（authorization/x-api-key/apiKey/token/secret/password）。
-func SanitizeDiagnosticMap(v any) any {
-	switch cur := v.(type) {
-	case string:
-		return Text(cur)
-	case []any:
-		out := make([]any, len(cur))
-		for i, item := range cur {
-			out[i] = SanitizeDiagnosticMap(item)
-		}
-		return out
-	case map[string]any:
-		typ, _ := cur["type"].(string)
-		_, hasMime := cur["mimeType"].(string)
-		_, hasMediaType := cur["media_type"].(string)
-		isImageBlock := typ == "image" && (hasMime || hasMediaType || cur["media"] != nil || cur["path"] != nil)
-		isThinkingBlock := typ == "thinking" && cur["thinking"] != nil
-
-		out := make(map[string]any, len(cur))
-		for k, val := range cur {
-			if isImageBlock && k == "data" {
-				out[k] = ""
-				continue
-			}
-			if isThinkingBlock && (k == "signature" || k == "encrypted") {
-				continue
-			}
-			if isSensitiveHeaderOrKey(k) {
-				if sv, ok := val.(string); ok && strings.TrimSpace(sv) != "" {
-					out[k] = Placeholder
-					continue
-				}
-			}
-			out[k] = SanitizeDiagnosticMap(val)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func isSensitiveHeaderOrKey(key string) bool {
-	trimmed := strings.TrimSpace(key)
-	low := strings.ToLower(trimmed)
-	switch low {
-	case "authorization", "x-api-key", "api-key", "apikey", "api_key",
-		"access_token", "accesstoken", "refresh_token", "refreshtoken",
-		"client_secret", "clientsecret", "private_key", "privatekey",
-		"password", "passwd", "secret", "token", "x-auth-token",
-		"x-access-token", "x-subscription-token", "private-token",
-		"cookie", "set-cookie", "credential", "credentials":
-		return true
-	}
-	for _, suf := range []string{"_token", "-token", ".token", "_secret", "-secret", ".secret", "_api_key", "-api-key", "_apikey"} {
-		if strings.HasSuffix(low, suf) {
-			return true
-		}
-	}
-	for _, suf := range []string{"Token", "Secret", "ApiKey", "APIKey", "Password"} {
-		if len(trimmed) > len(suf) && strings.HasSuffix(trimmed, suf) {
-			return true
-		}
-	}
-	return false
 }

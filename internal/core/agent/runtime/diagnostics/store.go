@@ -1,44 +1,50 @@
 // store.go 实现基于纯 Go mygo/plugins/sqlite（0o600 + WAL）的脱敏诊断库 diagnostics.db：
-// 负责建表初始化、22 字符 base64url SHA-256 内容哈希去重写盘与按需回读完整请求体。
+// 负责建表初始化、两级 LRU 内容哈希去重异步落盘与按需回读完整请求体。
 package diagnostics
 
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
-
-	"plume/internal/infra/redact"
 )
 
 const (
 	diagnosticsSchemaVersion = 1
 	partHashChars            = 22
+	maxObsFieldBytes         = 64 * 1024
 )
 
-// Store 封装 diagnostics.db 的线程安全读写与生命周期清理，实现 Observer 接口。
+// Store 封装 diagnostics.db 的线程安全读写、两级 parts LRU 缓存与异步批量落盘队列，实现 Observer 接口。
 type Store struct {
 	mu       sync.Mutex
 	db       *sqlite.DB
+	dbClosed bool
 	path     string
 	bootID   string
 	verCount atomic.Uint64
-	closed   bool
+
+	parts         *partCache
+	writeMu       sync.RWMutex
+	closed        bool
+	writeCh       chan writeItem
+	flushCh       chan chan struct{}
+	stopCh        chan struct{}
+	workerDone    chan struct{}
+	pendingBytes  atomic.Int64
+	droppedWrites atomic.Uint64
 }
 
-// Open 打开或初始化指定路径的 diagnostics.db（权限 0o600，WAL 模式）。
+// Open 打开或初始化指定路径的 diagnostics.db（权限 0o600，WAL 模式），并启动后台批量落盘协程。
 func Open(dbPath string) (*Store, error) {
 	clean := filepath.Clean(dbPath)
 	if err := os.MkdirAll(filepath.Dir(clean), 0o700); err != nil {
@@ -58,11 +64,18 @@ func Open(dbPath string) (*Store, error) {
 	}
 	var raw [8]byte
 	_, _ = rand.Read(raw[:])
-	return &Store{
-		db:     db,
-		path:   clean,
-		bootID: hex.EncodeToString(raw[:]),
-	}, nil
+	st := &Store{
+		db:         db,
+		path:       clean,
+		bootID:     hex.EncodeToString(raw[:]),
+		parts:      newPartCache(),
+		writeCh:    make(chan writeItem, maxPendingWrites),
+		flushCh:    make(chan chan struct{}, 8),
+		stopCh:     make(chan struct{}),
+		workerDone: make(chan struct{}),
+	}
+	go st.writeWorker()
+	return st, nil
 }
 
 func initSchema(ctx context.Context, db *sqlite.DB) error {
@@ -93,17 +106,37 @@ func initSchema(ctx context.Context, db *sqlite.DB) error {
 	return nil
 }
 
-// Close 关闭底层 SQLite 句柄。
+// Close 排空异步落盘队列、回收后台协程并关闭底层 SQLite 句柄。
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
 	if s.closed {
+		done := s.workerDone
+		s.writeMu.Unlock()
+		if done != nil {
+			<-done
+		}
 		return nil
 	}
 	s.closed = true
+	stopCh, done := s.stopCh, s.workerDone
+	s.writeMu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if done != nil {
+		<-done
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dbClosed {
+		return nil
+	}
+	s.dbClosed = true
 	if s.db != nil {
 		return s.db.Close()
 	}
@@ -118,7 +151,7 @@ func (s *Store) Version() string {
 	return fmt.Sprintf("%s:%d", s.bootID, s.verCount.Load())
 }
 
-// RecordObservation 脱敏并持久化一条普通诊断事件（实现 Observer）。
+// RecordObservation 脱敏并异步入队持久化一条普通诊断事件（实现 Observer）。
 func (s *Store) RecordObservation(obs Observation) {
 	if s == nil || strings.TrimSpace(obs.SessionID) == "" {
 		return
@@ -131,22 +164,18 @@ func (s *Store) RecordObservation(obs Observation) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
-		return
-	}
-	if _, err := s.db.Execute(
-		context.Background(),
-		`INSERT INTO observations(session, at, payload) VALUES (?, ?, ?)`,
-		obs.SessionID, obs.At, string(raw),
-	); err == nil {
-		s.verCount.Add(1)
-	}
+	payload := string(raw)
+	s.enqueueWrite(writeItem{
+		stmts: []sqlite.Statement{{
+			SQL:  `INSERT INTO observations(session, at, payload) VALUES (?, ?, ?)`,
+			Args: []any{obs.SessionID, obs.At, payload},
+		}},
+		approxByte: int64(len(payload) + len(obs.SessionID) + 64),
+	})
 }
 
-// RecordRequest 将单次模型请求的 systemPrompt/tools/messages 脱敏后按内容哈希去重写入 parts，
-// 并在 observations 仅落指纹引用以防 O(N^2) 膨胀（实现 Observer）。
+// RecordRequest 将单次模型请求的 systemPrompt/tools/messages 经两级 LRU 去重缓存与硬体积上限净化后入队落盘，
+// 命中缓存的历史消息 100% 跳过深拷贝、全量正则扫描与重复 SQLite 写入（实现 Observer）。
 func (s *Store) RecordRequest(obs Observation, systemPrompt any, tools any, messages []any) {
 	if s == nil || strings.TrimSpace(obs.SessionID) == "" {
 		return
@@ -161,19 +190,38 @@ func (s *Store) RecordRequest(obs Observation, systemPrompt any, tools any, mess
 		RequestID:    obs.RequestID,
 		MessageCount: len(messages),
 	}
-	var stmts []sqlite.Statement
+	var (
+		stmts      []sqlite.Statement
+		marks      []pendingPartMark
+		approxByte int64
+		batchSeen  map[[32]byte]string
+	)
 	addPart := func(v any) string {
 		if v == nil {
 			return ""
 		}
-		h, body, ok := hashAndSanitizePart(v)
+		h, rawKey, body, needInsert, ok := s.parts.preparePart(obs.SessionID, v)
 		if !ok {
 			return ""
 		}
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  `INSERT OR IGNORE INTO parts(session, hash, body) VALUES (?, ?, ?)`,
-			Args: []any{obs.SessionID, h, body},
-		})
+		if needInsert {
+			if batchSeen == nil {
+				batchSeen = make(map[[32]byte]string, 4)
+			}
+			if _, dup := batchSeen[rawKey]; !dup {
+				batchSeen[rawKey] = h
+				stmts = append(stmts, sqlite.Statement{
+					SQL:  `INSERT OR IGNORE INTO parts(session, hash, body) VALUES (?, ?, ?)`,
+					Args: []any{obs.SessionID, h, body},
+				})
+				marks = append(marks, pendingPartMark{
+					sessionID: obs.SessionID,
+					rawKey:    rawKey,
+					cleanHash: h,
+				})
+				approxByte += int64(len(body) + len(obs.SessionID) + len(h) + 64)
+			}
+		}
 		return h
 	}
 	ref.SystemPromptHash = addPart(systemPrompt)
@@ -191,19 +239,18 @@ func (s *Store) RecordRequest(obs Observation, systemPrompt any, tools any, mess
 	if err != nil {
 		return
 	}
+	obsPayload := string(rawObs)
 	stmts = append(stmts, sqlite.Statement{
 		SQL:  `INSERT INTO observations(session, at, payload) VALUES (?, ?, ?)`,
-		Args: []any{obs.SessionID, obs.At, string(rawObs)},
+		Args: []any{obs.SessionID, obs.At, obsPayload},
 	})
+	approxByte += int64(len(obsPayload) + len(obs.SessionID) + 64)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
-		return
-	}
-	if _, err := s.db.Transaction(context.Background(), stmts); err == nil {
-		s.verCount.Add(1)
-	}
+	s.enqueueWrite(writeItem{
+		stmts:      stmts,
+		partMarks:  marks,
+		approxByte: approxByte,
+	})
 }
 
 // RecordHookTrace 记录一条零内容泄漏的钩子执行轨迹（实现 Observer；无挂层时跳过）。
@@ -232,9 +279,10 @@ func (s *Store) List(sessionID string) ([]Observation, error) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
+	s.Flush()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	if s.dbClosed || s.db == nil {
 		return nil, nil
 	}
 	rows, err := s.db.Query(
@@ -286,7 +334,7 @@ func (s *Store) ReadRequest(sessionID, requestID string) (*RequestPayload, error
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	if s.dbClosed || s.db == nil {
 		return nil, nil
 	}
 	ctx := context.Background()
@@ -314,67 +362,4 @@ func (s *Store) ReadRequest(sessionID, requestID string) (*RequestPayload, error
 		}
 	}
 	return req, nil
-}
-
-func sanitizeObservation(obs Observation) Observation {
-	obs.Summary = redact.Text(obs.Summary)
-	obs.Detail = redact.Text(obs.Detail)
-	obs.Input = redact.Text(obs.Input)
-	obs.Output = redact.Text(obs.Output)
-	return obs
-}
-
-func hashAndSanitizePart(v any) (hash string, body string, ok bool) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return "", "", false
-	}
-	var generic any
-	if err := json.Unmarshal(raw, &generic); err != nil {
-		clean := redact.Text(string(raw))
-		return shortHash(clean), clean, true
-	}
-	sanitized := redact.SanitizeDiagnosticMap(generic)
-	cleanBytes, err := json.Marshal(sanitized)
-	if err != nil {
-		return "", "", false
-	}
-	cleanStr := string(cleanBytes)
-	return shortHash(cleanStr), cleanStr, true
-}
-
-func shortHash(body string) string {
-	sum := sha256.Sum256([]byte(body))
-	enc := base64.RawURLEncoding.EncodeToString(sum[:])
-	if len(enc) > partHashChars {
-		return enc[:partHashChars]
-	}
-	return enc
-}
-
-func asInt64(v any) int64 {
-	switch x := v.(type) {
-	case int64:
-		return x
-	case int:
-		return int64(x)
-	case float64:
-		return int64(x)
-	case string:
-		n, _ := strconv.ParseInt(x, 10, 64)
-		return n
-	default:
-		return 0
-	}
-}
-
-func asString(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case []byte:
-		return string(x)
-	default:
-		return ""
-	}
 }

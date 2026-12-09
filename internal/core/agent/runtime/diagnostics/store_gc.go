@@ -3,10 +3,15 @@ package diagnostics
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+
+	"plume/internal/infra/redact"
 )
 
 // TruncateAfter 撤回会话记录时按时间戳截断诊断事件并单事务清除孤儿 parts。
@@ -14,9 +19,10 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
+	s.Flush()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	if s.dbClosed || s.db == nil {
 		return nil
 	}
 	ctx := context.Background()
@@ -25,6 +31,9 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 	}
 	if err := s.pruneOrphanPartsLocked(ctx, sessionID); err != nil {
 		return err
+	}
+	if s.parts != nil {
+		s.parts.deleteSession(sessionID)
 	}
 	s.verCount.Add(1)
 	return nil
@@ -35,9 +44,10 @@ func (s *Store) DeleteSession(sessionID string) error {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
+	s.Flush()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	if s.dbClosed || s.db == nil {
 		return nil
 	}
 	_, err := s.db.Transaction(context.Background(), []sqlite.Statement{
@@ -46,6 +56,9 @@ func (s *Store) DeleteSession(sessionID string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if s.parts != nil {
+		s.parts.deleteSession(sessionID)
 	}
 	s.verCount.Add(1)
 	return nil
@@ -56,9 +69,10 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 	if s == nil {
 		return nil
 	}
+	s.Flush()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	if s.dbClosed || s.db == nil {
 		return nil
 	}
 	ctx := context.Background()
@@ -85,6 +99,9 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
 		return err
 	}
+	if s.parts != nil {
+		s.parts.keepOnlySessions(liveSessionIDs)
+	}
 	s.verCount.Add(1)
 	return nil
 }
@@ -94,9 +111,10 @@ func (s *Store) CountParts(sessionID string) int {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return 0
 	}
+	s.Flush()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	if s.dbClosed || s.db == nil {
 		return 0
 	}
 	rows, err := s.db.Query(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
@@ -153,4 +171,55 @@ func (s *Store) pruneOrphanPartsLocked(ctx context.Context, sessionID string) er
 	}
 	_, err = s.db.Transaction(ctx, stmts)
 	return err
+}
+
+func sanitizeField(v string) string {
+	if len(v) > maxObsFieldBytes {
+		v, _ = redact.ClipUTF8Bytes(v, maxObsFieldBytes)
+	}
+	return redact.Text(v)
+}
+
+func sanitizeObservation(obs Observation) Observation {
+	obs.Summary = sanitizeField(obs.Summary)
+	obs.Detail = sanitizeField(obs.Detail)
+	obs.Input = sanitizeField(obs.Input)
+	obs.Output = sanitizeField(obs.Output)
+	return obs
+}
+
+func shortHash(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	enc := base64.RawURLEncoding.EncodeToString(sum[:])
+	if len(enc) > partHashChars {
+		return enc[:partHashChars]
+	}
+	return enc
+}
+
+func asInt64(v any) int64 {
+	switch x := v.(type) {
+	case int64:
+		return x
+	case int:
+		return int64(x)
+	case float64:
+		return int64(x)
+	case string:
+		n, _ := strconv.ParseInt(x, 10, 64)
+		return n
+	default:
+		return 0
+	}
+}
+
+func asString(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []byte:
+		return string(x)
+	default:
+		return ""
+	}
 }

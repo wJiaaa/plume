@@ -4,6 +4,8 @@ package subagents
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -359,4 +361,26 @@ func formatYAMLPrimitive(v any) string {
 	default:
 		return jsonQuoteString(fmt.Sprint(c))
 	}
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func defaultRoleTag(name string) string {
+	if upper := strings.ToUpper(strings.ReplaceAll(name, "-", "")); len(upper) > 3 {
+		return upper[:3]
+	}
+	return firstNonEmpty(strings.ToUpper(strings.ReplaceAll(name, "-", "")), "AGT")
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
