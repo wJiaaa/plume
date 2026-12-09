@@ -30,7 +30,9 @@ func Segmented(p theme.Palette, key string, selected *ui.Signal[int], labels []s
 	return SegmentedOptions(p, key, selected, opts, compact, reduced, onChange...)
 }
 
-// SegmentedOptions 渲染支持图标与文字选项的分段选择器；指示块通过 satin EdgeTrack 在 Draw 阶段按 painter.Now() 推进。
+// SegmentedOptions 基于 MyGo 1.0 原生 ui.SegmentedBase 渲染支持图标与文字选项的分段选择器：
+// 自带单选组无障碍（RoleRadioGroup/RoleRadio）、方向键/Home/End 键盘导航与 NewSelector 精准响应；
+// 液态指示块通过 satin EdgeTrack 在 Draw 阶段基于无 Pose 布局相对坐标按 painter.Now() 推进，免疫离屏 Effect/Cache 与外层缩放偏移。
 func SegmentedOptions(p theme.Palette, key string, selected *ui.Signal[int], opts []SegmentedOption, compact, reduced bool, onChange ...func(int)) ui.Element {
 	n := len(opts)
 	if n == 0 {
@@ -57,14 +59,25 @@ func SegmentedOptions(p theme.Palette, key string, selected *ui.Signal[int], opt
 	}
 	railR := max(float32(0), outerR-2)
 
+	parts := ui.SegmentedBase(selected)
 	edge := &motion.EdgeTrack{}
-	track := ui.Row().Key(key).Style(
+	track := parts.Group.Key(key).Style(
 		s.Height(trackH), s.Padding(2), s.Gap(2),
 		s.Radius(outerR), s.Background(p.Ink.Alpha(0.06)),
 		s.Align(s.Center), s.NoShrink(true),
 	)
+	if len(onChange) > 0 {
+		track.OnChange(func() {
+			idx := selected.Peek()
+			for _, cb := range onChange {
+				if cb != nil {
+					cb(idx)
+				}
+			}
+		})
+	}
 
-	btns := make([]ui.Element, n)
+	segs := make([]ui.Element, n)
 	track.Children(func() {
 		for i, opt := range opts {
 			idx := i
@@ -72,24 +85,25 @@ func SegmentedOptions(p theme.Palette, key string, selected *ui.Signal[int], opt
 			if opt.IconOnly && opt.Icon != nil {
 				cellPadX = 6
 			}
-			btn := ui.ButtonBase().Key(fmt.Sprintf("%s-opt-%d", key, idx)).Group().Style(
+			seg := parts.Segment().Key(fmt.Sprintf("%s-opt-%d", key, idx)).Group().Style(
 				s.Height(cellH), s.Padding(0, cellPadX),
 				s.Radius(railR), s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorPointer),
 				s.TextColor(p.Icon),
 				s.Hover(s.TextColor(p.Ink)),
-				s.When(func() bool { return selected.Get() == idx }, s.TextColor(p.Ink)),
+				s.Checked(s.TextColor(p.Ink)),
+				theme.HoverAttr(p.Animating),
 			).Label(opt.Label)
 			if tip := opt.Tooltip; tip != "" {
-				btn.Tooltip(tip)
+				seg.Tooltip(tip)
 			} else if opt.IconOnly && opt.Label != "" {
-				btn.Tooltip(opt.Label)
+				seg.Tooltip(opt.Label)
 			}
 			icSize := opt.IconSize
 			if icSize <= 0 {
 				icSize = defaultIconSize
 			}
-			btn.Children(func() {
+			seg.Children(func() {
 				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, idx)
 				switch {
 				case opt.Icon != nil && opt.IconOnly:
@@ -103,18 +117,7 @@ func SegmentedOptions(p theme.Palette, key string, selected *ui.Signal[int], opt
 					ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 				}
 			})
-			btn.OnClick(func() {
-				if selected.Peek() == idx {
-					return
-				}
-				selected.Set(idx)
-				for _, cb := range onChange {
-					if cb != nil {
-						cb(idx)
-					}
-				}
-			})
-			btns[idx] = btn
+			segs[idx] = seg
 		}
 	})
 
@@ -128,13 +131,15 @@ func SegmentedOptions(p theme.Palette, key string, selected *ui.Signal[int], opt
 	track.Draw(func(painter *ui.Painter, tr ui.Rect) {
 		cur := selected.Peek()
 		if cur < 0 || cur >= n {
+			*edge = motion.EdgeTrack{}
 			return
 		}
-		target := btns[cur].Bounds()
-		if target.W <= 0 || tr.W <= 0 {
+		origin := track.LayoutBounds()
+		target := segs[cur].LayoutBounds()
+		if target.W <= 0 || origin.W <= 0 || tr.W <= 0 {
 			return
 		}
-		left := target.X - tr.X
+		left := target.X - origin.X
 		right := left + target.W
 		now := painter.Now()
 		edge.Sync(now, cur, left, right, isReduced, true)

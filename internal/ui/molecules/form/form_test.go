@@ -1,6 +1,7 @@
 package form
 
 import (
+	"image"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -150,6 +151,188 @@ func TestSegmentedUnselectedMinusOneCanPickFirstOption(t *testing.T) {
 	tester.Frame()
 	if !changed || selected.Peek() != 0 {
 		t.Fatalf("无选中态(-1)点击第 0 项应成功触发变更：selected=%d changed=%v", selected.Peek(), changed)
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func avgHorizontalLuma(img *image.RGBA, x0, x1, y int) float64 {
+	b := img.Bounds()
+	if y < b.Min.Y {
+		y = b.Min.Y
+	}
+	if y >= b.Max.Y {
+		y = b.Max.Y - 1
+	}
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if x1 <= x0 {
+		return 0
+	}
+	var sum float64
+	for x := x0; x < x1; x++ {
+		c := img.RGBAAt(x, y)
+		sum += (float64(c.R) + float64(c.G) + float64(c.B)) / 3.0
+	}
+	return sum / float64(x1-x0)
+}
+
+func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	langSel := ui.NewSignal(0)
+	permSel := ui.NewSignal(2)
+	useEffect := ui.NewSignal(true)
+	var permTrack ui.Element
+
+	// 对齐设置页 1512pt 窗口 + 1280pt 居中弹窗（cardX=116, DialogEffectMargin.X=44 → 旧代码右偏 +72 DIP）
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
+		card := ui.Column().Key("settings-card-sim").Style(
+			s.Width(1280), s.Height(220), s.Background(p.Shell),
+			s.Align(s.Center), s.Justify(s.Center), s.Gap(20),
+		)
+		ui.Effect(func() {
+			if useEffect.Get() {
+				card.Effect(theme.ScaleFadeEffect(1.0, 1.0, theme.DialogEffectMargin))
+			} else {
+				card.Effect(nil)
+			}
+		})
+		card.Children(func() {
+			Segmented(p, "sim-lang", langSel, []string{"跟随系统", "简体中文", "English"}, false, true)
+			permTrack = Segmented(p, "sim-perm", permSel, []string{"请求批准", "帮我批准", "完全访问"}, false, true)
+		})
+	}, 1512, 400)
+
+	assertPillAligned := func(phase string) {
+		t.Helper()
+		img := tester.Image()
+		b0, ok0 := tester.Find("跟随系统")
+		b1, ok1 := tester.Find("简体中文")
+		if !ok0 || !ok1 {
+			t.Fatalf("%s: 未找到语言分段选项", phase)
+		}
+		yLang := int(b0.Y) + 2
+		l0 := avgHorizontalLuma(img, int(b0.X)+8, int(b0.X+b0.W)-8, yLang)
+		l1 := avgHorizontalLuma(img, int(b1.X)+8, int(b1.X+b1.W)-8, yLang)
+		if l0 <= l1+10 {
+			t.Fatalf("%s: 语言分段器胶囊未对齐到第 0 项（luma opt0=%.1f opt1=%.1f）", phase, l0, l1)
+		}
+
+		p1, okP1 := tester.Find("帮我批准")
+		p2, okP2 := tester.Find("完全访问")
+		if !okP1 || !okP2 {
+			t.Fatalf("%s: 未找到权限分段选项", phase)
+		}
+		yPerm := int(p2.Y) + 2
+		lp1 := avgHorizontalLuma(img, int(p1.X)+8, int(p1.X+p1.W)-8, yPerm)
+		lp2 := avgHorizontalLuma(img, int(p2.X)+8, int(p2.X+p2.W)-8, yPerm)
+		trBox := permTrack.Bounds()
+		outside := avgHorizontalLuma(img, int(trBox.X+trBox.W)+6, int(trBox.X+trBox.W)+56, yPerm)
+		if lp2 <= lp1+10 {
+			t.Fatalf("%s: 权限分段器胶囊未对齐到第 2 项（luma opt1=%.1f opt2=%.1f）", phase, lp1, lp2)
+		}
+		if outside > lp1+4 {
+			t.Fatalf("%s: 权限分段器胶囊越界溢出轨道右侧（outside=%.1f trackBg=%.1f）", phase, outside, lp1)
+		}
+	}
+
+	// 1. 入场挂 Effect 期间（首帧离屏烘焙）
+	tester.Frame()
+	assertPillAligned("enter-with-effect")
+
+	// 2. 落定卸载 Effect(nil)
+	useEffect.Set(false)
+	tester.Frame()
+	assertPillAligned("settled-no-effect")
+
+	// 3. 退场重新挂回 Effect
+	useEffect.Set(true)
+	tester.Frame()
+	assertPillAligned("exit-with-effect")
+	assertNoReactiveIssues(t, tester)
+
+	// 4. 外层带 Pose Scale 时，胶囊不得因 Bounds 二次缩放而偏移
+	scaleSel := ui.NewSignal(1)
+	scaleTester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
+		ui.Box().Style(s.Scale(0.85), s.Padding(12)).Children(func() {
+			Segmented(p, "sim-scale", scaleSel, []string{"左项", "中项", "右项"}, false, true)
+		})
+	}, 600, 180)
+	scaleTester.Frame()
+	sImg := scaleTester.Image()
+	s0, okS0 := scaleTester.Find("左项")
+	s1, okS1 := scaleTester.Find("中项")
+	s2, okS2 := scaleTester.Find("右项")
+	if !okS0 || !okS1 || !okS2 {
+		t.Fatal("scale 场景下未找到分段选项")
+	}
+	yS := int(s1.Y) + 2
+	ls0 := avgHorizontalLuma(sImg, int(s0.X)+6, int(s0.X+s0.W)-6, yS)
+	ls1 := avgHorizontalLuma(sImg, int(s1.X)+6, int(s1.X+s1.W)-6, yS)
+	ls2 := avgHorizontalLuma(sImg, int(s2.X)+6, int(s2.X+s2.W)-6, yS)
+	if ls1 <= ls0+10 || ls1 <= ls2+10 {
+		t.Fatalf("外层 Scale 下胶囊未对齐到中项（opt0=%.1f opt1=%.1f opt2=%.1f）", ls0, ls1, ls2)
+	}
+	assertNoReactiveIssues(t, scaleTester)
+}
+
+func TestSegmentedKeyboardAndCheckedState(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	sel := ui.NewSignal(0)
+	var history []int
+
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			Segmented(p, "seg-kb", sel, []string{"请求批准", "帮我批准", "完全访问"}, false, true, func(idx int) {
+				history = append(history, idx)
+			}).Label("默认权限模式")
+		})
+	}, 420, 120)
+	tester.Frame()
+
+	if !tester.Checked("请求批准") || tester.Checked("帮我批准") {
+		t.Fatal("初始选中项 Checked 状态不匹配")
+	}
+	// 重复点击当前已选项不触发 onChange
+	if err := tester.Click("请求批准"); err != nil {
+		t.Fatalf("点击已选项失败：%v", err)
+	}
+	if len(history) != 0 {
+		t.Fatalf("点击已选项不应触发 onChange，got=%v", history)
+	}
+	// 键盘方向键与 Home/End 循环切换并触发 onChange
+	for _, tc := range []struct {
+		key   ui.Key
+		want  int
+		label string
+	}{
+		{ui.KeyRight, 1, "帮我批准"},
+		{ui.KeyRight, 2, "完全访问"},
+		{ui.KeyRight, 0, "请求批准"},
+		{ui.KeyLeft, 2, "完全访问"},
+		{ui.KeyHome, 0, "请求批准"},
+		{ui.KeyEnd, 2, "完全访问"},
+	} {
+		tester.Key(0, tc.key)
+		if sel.Peek() != tc.want || !tester.Checked(tc.label) {
+			t.Fatalf("按键 %v 后状态异常：sel=%d checked(%s)=%v", tc.key, sel.Peek(), tc.label, tester.Checked(tc.label))
+		}
+	}
+	if len(history) != 6 {
+		t.Fatalf("6 次键盘切换应触发 6 次 onChange，got=%v", history)
+	}
+	// 程序侧改写信号同步 Checked 状态但不回环触发 onChange
+	sel.Set(1)
+	tester.Frame()
+	if !tester.Checked("帮我批准") || len(history) != 6 {
+		t.Fatalf("程序侧改写信号异常：checked=%v history=%v", tester.Checked("帮我批准"), history)
 	}
 	assertNoReactiveIssues(t, tester)
 }
