@@ -286,7 +286,7 @@ func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req s
 		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, req.SessionID, "split-"+keySuffix+"-", req.Focused)
 	}
 	if req.Split && req.OnClose != nil {
-		kit.IconButton(kit.IconButtonSpec{Key: "split-close-" + keySuffix, Icon: icons.Close, Label: req.CloseTip, Tooltip: req.CloseTip, Size: 28, IconSize: 13, Radius: palRes.Peek().RBtn, ShrinkZero: true, OnClick: req.OnClose})
+		kit.IconButton(kit.IconButtonSpec{Key: "split-close-" + keySuffix, Icon: icons.Close, Label: req.CloseTip, LabelFunc: req.CloseTipFunc, Tooltip: req.CloseTip, TooltipFunc: req.CloseTipFunc, Size: 28, IconSize: 13, Radius: palRes.Peek().RBtn, ShrinkZero: true, OnClick: req.OnClose})
 	}
 }
 func (a *app) makeStageTitleRenderer(palRes ui.Reader[theme.Palette]) func(stateplugins.StagePaneTopRowReq) {
@@ -326,7 +326,7 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 				topAttrs = append(topAttrs, s.Opacity(0.6))
 			}
 			ui.Row().Key(keyPrefix + "card-top").Style(topAttrs...).Children(func() {
-				a.buildStagePaneTitleControls(palRes, stateplugins.StagePaneTopRowReq{PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true, Width: req.Width, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip, OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus})
+				a.buildStagePaneTitleControls(palRes, stateplugins.StagePaneTopRowReq{PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true, Width: req.Width, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip, CloseTipFunc: req.HeaderSlot.CloseTipFunc, OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus})
 			})
 			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() { chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp) })
 		})

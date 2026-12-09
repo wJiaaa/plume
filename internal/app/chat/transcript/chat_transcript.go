@@ -56,7 +56,15 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	}
 	ui.OnCleanup(stopHoldTimer)
 	a.AgentRuntime.Workflow.EnsureInit()
-	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(sid)
+	planKey := sid
+	if planKey == "" && view != nil {
+		if view.Id != "" {
+			planKey = view.Id
+		} else {
+			planKey = view.UiKey()
+		}
+	}
+	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(planKey)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
 		a.watchDomains(kit.DomainChat, kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 		_, _ = vpTick.Get(), planSig.Get()

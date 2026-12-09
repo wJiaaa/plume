@@ -25,7 +25,7 @@ func buildPlanFooter(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], isDraftMemo, hasReportMemo *ui.Memo[bool],
 	morphAnim *ui.Animated, compactMemo *ui.Memo[bool], ctrl *draftController,
-	readReduced func() bool, labels Labels, hooks Hooks, cb Callbacks,
+	readReduced func() bool, labels labelSource, hooks Hooks, cb Callbacks,
 ) {
 	withScope := theme.CaptureScope()
 	showAnyFooter := ui.NewMemo(func() bool { return isDraftMemo.Get() || !hasReportMemo.Get() })
@@ -83,7 +83,7 @@ func buildPlanFooter(
 func buildDraftFooterBar(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], compactMemo *ui.Memo[bool], ctrl *draftController,
-	readReduced func() bool, labels Labels, cb Callbacks,
+	readReduced func() bool, labels labelSource, cb Callbacks,
 ) {
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -111,13 +111,20 @@ func buildDraftFooterBar(
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Show(reviewingMemo, func() {
 				buildPulseDot(key+"-ft-review-dot", pal, reviewingMemo, readReduced)
-				ui.Text(labels.ReviewingPlan).Key(key+"-ft-reviewing").Style(
+				labels.text(func(l Labels) string { return l.ReviewingPlan }).Key(key+"-ft-reviewing").Style(
 					s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
 					s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 				)
 			}, func() {
-				if labels.DraftFooterHint != "" {
-					ui.Text(labels.DraftFooterHint).Style(
+				if labels.dynamic != nil {
+					ui.Show(func() bool { return labels.read().DraftFooterHint != "" }, func() {
+						labels.text(func(l Labels) string { return l.DraftFooterHint }).Style(
+							s.FontSize(theme.FontCaption), s.TextColor(faintCol),
+							s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
+						)
+					})
+				} else if labels.static.DraftFooterHint != "" {
+					ui.Text(labels.static.DraftFooterHint).Style(
 						s.FontSize(theme.FontCaption), s.TextColor(faintCol),
 						s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 					)
@@ -128,10 +135,11 @@ func buildDraftFooterBar(
 		// 右侧双按钮：次按钮 Keep planning（柔和浅灰圆角）+ 主按钮 Approve plan（高对比实心圆角）。
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
 			keepLabelFn := func() string {
+				l := labels.read()
 				if reviewingMemo.Get() {
-					return labels.ReviewingPlan
+					return l.ReviewingPlan
 				}
-				return labels.KeepPlanning
+				return l.KeepPlanning
 			}
 			keepBtn := ui.ButtonBase().Key(key+"-ft-keep").Style(
 				s.Height(planDraftFooterBtnHeight), s.Padding(0, 12),
@@ -172,7 +180,7 @@ func buildDraftFooterBar(
 				}
 			})
 
-			approveBtn := ui.ButtonBase().Key(key+"-ft-approve").Style(
+			approveBtn := labels.setLabel(ui.ButtonBase().Key(key+"-ft-approve").Style(
 				s.Height(planDraftFooterBtnHeight), s.Padding(0, 13),
 				s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
 				theme.LivePressMotionState(),
@@ -190,9 +198,9 @@ func buildDraftFooterBar(
 					}
 					return s.Of(s.Opacity(1), s.Cursor(s.CursorPointer))
 				}),
-			).Label(labels.ApprovePlan).Disabled(func() bool { return !canApproveMemo.Get() })
+			), func(l Labels) string { return l.ApprovePlan }).Disabled(func() bool { return !canApproveMemo.Get() })
 			approveBtn.Children(func() {
-				ui.Text(labels.ApprovePlan).Style(
+				labels.text(func(l Labels) string { return l.ApprovePlan }).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
 				)
 			})
@@ -202,13 +210,6 @@ func buildDraftFooterBar(
 				}
 				if ctrl != nil {
 					ctrl.flushPendingEdits()
-					if ctrl.addingStep.Peek() {
-						if pendingNew := strings.TrimSpace(ctrl.addDraft.Peek()); pendingNew != "" && cb.OnAddStep != nil {
-							cb.OnAddStep(pendingNew)
-						}
-						ctrl.addDraft.Set("")
-						ctrl.addingStep.Set(false)
-					}
 				}
 				if cb.OnApprove != nil {
 					cb.OnApprove()
@@ -221,10 +222,10 @@ func buildDraftFooterBar(
 func buildExecFooterBar(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], compactMemo *ui.Memo[bool],
-	labels Labels, hooks Hooks, cb Callbacks,
+	labels labelSource, hooks Hooks, cb Callbacks,
 ) {
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	statusTextFn := func() string { return formatFooterStatusText(snapMemo.Get(), metricsMemo.Get(), labels) }
+	statusTextFn := func() string { return formatFooterStatusText(snapMemo.Get(), metricsMemo.Get(), labels.read()) }
 
 	ui.Row().Key(key+"-ft-exec").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
@@ -252,10 +253,11 @@ func buildExecFooterBar(
 		})
 		ui.Show(showFooterAct, func() {
 			actLabelFn := func() string {
+				l := labels.read()
 				if snapMemo.Get().Status == StatusRunning {
-					return labels.Pause
+					return l.Pause
 				}
-				return labels.Resume
+				return l.Resume
 			}
 			actIconFn := func() *ui.SVG {
 				if snapMemo.Get().Status == StatusRunning {

@@ -33652,3 +33652,347 @@ func PlanNodeSubstepsCount(count int) string {
 func (msgs Messages) PlanNodeSubstepsCount(count int) string {
 	return Catalog.Format(msgs.locale, "planNodeSubstepsCount", map[string]any{"count": count})
 }
+
+// PlanNodeFilesCount says "{count} 个文件"
+// in the language the app shows.
+//
+// Count of target files in a plan step overview row.
+func PlanNodeFilesCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeFilesCount(count) })
+}
+
+// PlanNodeFilesCount says "{count} 个文件"
+// in the language of msgs.
+//
+// Count of target files in a plan step overview row.
+func (msgs Messages) PlanNodeFilesCount(count int) string {
+	return Catalog.Format(msgs.locale, "planNodeFilesCount", map[string]any{"count": count})
+}
+
+// PlanNodeNotesCount says "{count} 条批注"
+// in the language the app shows.
+//
+// Count of review comments in a plan step overview row.
+func PlanNodeNotesCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeNotesCount(count) })
+}
+
+// PlanNodeNotesCount says "{count} 条批注"
+// in the language of msgs.
+//
+// Count of review comments in a plan step overview row.
+func (msgs Messages) PlanNodeNotesCount(count int) string {
+	return Catalog.Format(msgs.locale, "planNodeNotesCount", map[string]any{"count": count})
+}
+
+// PlanSwitchExternalAppTip says "切换外部应用"
+// in the language the app shows.
+func PlanSwitchExternalAppTip() string {
+	return i18n.Say(func(l string) string { return In(l).PlanSwitchExternalAppTip() })
+}
+
+// PlanSwitchExternalAppTip says "切换外部应用"
+// in the language of msgs.
+func (msgs Messages) PlanSwitchExternalAppTip() string {
+	return Catalog.Format(msgs.locale, "planSwitchExternalAppTip", nil)
+}
+
+// AcCompactSubtitle says "压缩当前会话上下文"
+// in the language the app shows.
+func AcCompactSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).AcCompactSubtitle() })
+}
+
+// AcCompactSubtitle says "压缩当前会话上下文"
+// in the language of msgs.
+func (msgs Messages) AcCompactSubtitle() string {
+	return Catalog.Format(msgs.locale, "acCompactSubtitle", nil)
+}
+
+// ToolStatusNoAnswer says "没人回答"
+// in the language the app shows.
+func ToolStatusNoAnswer() string {
+	return i18n.Say(func(l string) string { return In(l).ToolStatusNoAnswer() })
+}
+
+// ToolStatusNoAnswer says "没人回答"
+// in the language of msgs.
+func (msgs Messages) ToolStatusNoAnswer() string {
+	return Catalog.Format(msgs.locale, "toolStatusNoAnswer", nil)
+}
+
+// BgJobStatusRunning says "后台运行中"
+// in the language the app shows.
+func BgJobStatusRunning() string {
+	return i18n.Say(func(l string) string { return In(l).BgJobStatusRunning() })
+}
+
+// BgJobStatusRunning says "后台运行中"
+// in the language of msgs.
+func (msgs Messages) BgJobStatusRunning() string {
+	return Catalog.Format(msgs.locale, "bgJobStatusRunning", nil)
+}
+
+// BgJobStatusStopping says "正在停止"
+// in the language the app shows.
+func BgJobStatusStopping() string {
+	return i18n.Say(func(l string) string { return In(l).BgJobStatusStopping() })
+}
+
+// BgJobStatusStopping says "正在停止"
+// in the language of msgs.
+func (msgs Messages) BgJobStatusStopping() string {
+	return Catalog.Format(msgs.locale, "bgJobStatusStopping", nil)
+}
+
+// ApprovalFromSource says "来自 {source}"
+// in the language the app shows.
+func ApprovalFromSource(source string) string {
+	return i18n.Say(func(l string) string { return In(l).ApprovalFromSource(source) })
+}
+
+// ApprovalFromSource says "来自 {source}"
+// in the language of msgs.
+func (msgs Messages) ApprovalFromSource(source string) string {
+	return Catalog.Format(msgs.locale, "approvalFromSource", map[string]any{"source": source})
+}
+
+// AskUserMultiBadge says "多选"
+// in the language the app shows.
+func AskUserMultiBadge() string {
+	return i18n.Say(func(l string) string { return In(l).AskUserMultiBadge() })
+}
+
+// AskUserMultiBadge says "多选"
+// in the language of msgs.
+func (msgs Messages) AskUserMultiBadge() string {
+	return Catalog.Format(msgs.locale, "askUserMultiBadge", nil)
+}
+
+// ToolWebSourcesCount says "{count} 个来源"
+// in the language the app shows.
+func ToolWebSourcesCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ToolWebSourcesCount(count) })
+}
+
+// ToolWebSourcesCount says "{count} 个来源"
+// in the language of msgs.
+func (msgs Messages) ToolWebSourcesCount(count int) string {
+	return Catalog.Format(msgs.locale, "toolWebSourcesCount", map[string]any{"count": count})
+}
+
+// ToolVerbSpawnSession says "建议新会话"
+// in the language the app shows.
+func ToolVerbSpawnSession() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbSpawnSession() })
+}
+
+// ToolVerbSpawnSession says "建议新会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbSpawnSession() string {
+	return Catalog.Format(msgs.locale, "toolVerbSpawnSession", nil)
+}
+
+// ToolVerbHandOffSession says "移交给新会话"
+// in the language the app shows.
+func ToolVerbHandOffSession() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbHandOffSession() })
+}
+
+// ToolVerbHandOffSession says "移交给新会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbHandOffSession() string {
+	return Catalog.Format(msgs.locale, "toolVerbHandOffSession", nil)
+}
+
+// ToolVerbDismissTask says "撤回建议"
+// in the language the app shows.
+func ToolVerbDismissTask() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbDismissTask() })
+}
+
+// ToolVerbDismissTask says "撤回建议"
+// in the language of msgs.
+func (msgs Messages) ToolVerbDismissTask() string {
+	return Catalog.Format(msgs.locale, "toolVerbDismissTask", nil)
+}
+
+// ToolVerbArchiveSession says "归档会话"
+// in the language the app shows.
+func ToolVerbArchiveSession() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbArchiveSession() })
+}
+
+// ToolVerbArchiveSession says "归档会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbArchiveSession() string {
+	return Catalog.Format(msgs.locale, "toolVerbArchiveSession", nil)
+}
+
+// ToolVerbStopSubagent says "停止子任务"
+// in the language the app shows.
+func ToolVerbStopSubagent() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbStopSubagent() })
+}
+
+// ToolVerbStopSubagent says "停止子任务"
+// in the language of msgs.
+func (msgs Messages) ToolVerbStopSubagent() string {
+	return Catalog.Format(msgs.locale, "toolVerbStopSubagent", nil)
+}
+
+// ToolVerbStoppingSubagent says "正在停止子任务"
+// in the language the app shows.
+func ToolVerbStoppingSubagent() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbStoppingSubagent() })
+}
+
+// ToolVerbStoppingSubagent says "正在停止子任务"
+// in the language of msgs.
+func (msgs Messages) ToolVerbStoppingSubagent() string {
+	return Catalog.Format(msgs.locale, "toolVerbStoppingSubagent", nil)
+}
+
+// ToolVerbYield says "提交结果"
+// in the language the app shows.
+func ToolVerbYield() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbYield() })
+}
+
+// ToolVerbYield says "提交结果"
+// in the language of msgs.
+func (msgs Messages) ToolVerbYield() string {
+	return Catalog.Format(msgs.locale, "toolVerbYield", nil)
+}
+
+// ToolVerbYielding says "正在提交结果"
+// in the language the app shows.
+func ToolVerbYielding() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbYielding() })
+}
+
+// ToolVerbYielding says "正在提交结果"
+// in the language of msgs.
+func (msgs Messages) ToolVerbYielding() string {
+	return Catalog.Format(msgs.locale, "toolVerbYielding", nil)
+}
+
+// DeliveryOutcomeIncomplete says "未完成"
+// in the language the app shows.
+func DeliveryOutcomeIncomplete() string {
+	return i18n.Say(func(l string) string { return In(l).DeliveryOutcomeIncomplete() })
+}
+
+// DeliveryOutcomeIncomplete says "未完成"
+// in the language of msgs.
+func (msgs Messages) DeliveryOutcomeIncomplete() string {
+	return Catalog.Format(msgs.locale, "deliveryOutcomeIncomplete", nil)
+}
+
+// DeliveryFromLinkedSession says "来自关联会话"
+// in the language the app shows.
+func DeliveryFromLinkedSession() string {
+	return i18n.Say(func(l string) string { return In(l).DeliveryFromLinkedSession() })
+}
+
+// DeliveryFromLinkedSession says "来自关联会话"
+// in the language of msgs.
+func (msgs Messages) DeliveryFromLinkedSession() string {
+	return Catalog.Format(msgs.locale, "deliveryFromLinkedSession", nil)
+}
+
+// DeliveryOpenLinkedSession says "打开关联会话"
+// in the language the app shows.
+func DeliveryOpenLinkedSession() string {
+	return i18n.Say(func(l string) string { return In(l).DeliveryOpenLinkedSession() })
+}
+
+// DeliveryOpenLinkedSession says "打开关联会话"
+// in the language of msgs.
+func (msgs Messages) DeliveryOpenLinkedSession() string {
+	return Catalog.Format(msgs.locale, "deliveryOpenLinkedSession", nil)
+}
+
+// HandedOffStoppedShort says "执行失败"
+// in the language the app shows.
+func HandedOffStoppedShort() string {
+	return i18n.Say(func(l string) string { return In(l).HandedOffStoppedShort() })
+}
+
+// HandedOffStoppedShort says "执行失败"
+// in the language of msgs.
+func (msgs Messages) HandedOffStoppedShort() string {
+	return Catalog.Format(msgs.locale, "handedOffStoppedShort", nil)
+}
+
+// CollabAnsweredBy says "由 {who} 代答"
+// in the language the app shows.
+func CollabAnsweredBy(who string) string {
+	return i18n.Say(func(l string) string { return In(l).CollabAnsweredBy(who) })
+}
+
+// CollabAnsweredBy says "由 {who} 代答"
+// in the language of msgs.
+func (msgs Messages) CollabAnsweredBy(who string) string {
+	return Catalog.Format(msgs.locale, "collabAnsweredBy", map[string]any{"who": who})
+}
+
+// PeerLetterLinkedSession says "关联会话"
+// in the language the app shows.
+func PeerLetterLinkedSession() string {
+	return i18n.Say(func(l string) string { return In(l).PeerLetterLinkedSession() })
+}
+
+// PeerLetterLinkedSession says "关联会话"
+// in the language of msgs.
+func (msgs Messages) PeerLetterLinkedSession() string {
+	return Catalog.Format(msgs.locale, "peerLetterLinkedSession", nil)
+}
+
+// PeerLetterFrom says "来自 {from}"
+// in the language the app shows.
+func PeerLetterFrom(from string) string {
+	return i18n.Say(func(l string) string { return In(l).PeerLetterFrom(from) })
+}
+
+// PeerLetterFrom says "来自 {from}"
+// in the language of msgs.
+func (msgs Messages) PeerLetterFrom(from string) string {
+	return Catalog.Format(msgs.locale, "peerLetterFrom", map[string]any{"from": from})
+}
+
+// PeerLetterOpenSourceTip says "前往来源会话"
+// in the language the app shows.
+func PeerLetterOpenSourceTip() string {
+	return i18n.Say(func(l string) string { return In(l).PeerLetterOpenSourceTip() })
+}
+
+// PeerLetterOpenSourceTip says "前往来源会话"
+// in the language of msgs.
+func (msgs Messages) PeerLetterOpenSourceTip() string {
+	return Catalog.Format(msgs.locale, "peerLetterOpenSourceTip", nil)
+}
+
+// StewardActiveNotice says "当前会话由插件「{name}」代管/代答（已禁用「以后不再问」）"
+// in the language the app shows.
+func StewardActiveNotice(name string) string {
+	return i18n.Say(func(l string) string { return In(l).StewardActiveNotice(name) })
+}
+
+// StewardActiveNotice says "当前会话由插件「{name}」代管/代答（已禁用「以后不再问」）"
+// in the language of msgs.
+func (msgs Messages) StewardActiveNotice(name string) string {
+	return Catalog.Format(msgs.locale, "stewardActiveNotice", map[string]any{"name": name})
+}
+
+// StewardStopButton says "停止代管"
+// in the language the app shows.
+func StewardStopButton() string {
+	return i18n.Say(func(l string) string { return In(l).StewardStopButton() })
+}
+
+// StewardStopButton says "停止代管"
+// in the language of msgs.
+func (msgs Messages) StewardStopButton() string {
+	return Catalog.Format(msgs.locale, "stewardStopButton", nil)
+}

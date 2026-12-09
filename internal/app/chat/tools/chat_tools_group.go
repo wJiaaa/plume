@@ -3,7 +3,6 @@ package tools
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -41,7 +40,7 @@ func (a *view) buildGroupBadgesAndSources(sid, cwd string, pal ui.Reader[theme.P
 		}
 		if sig.ws > 0 {
 			ui.Text(func() string {
-				return fmt.Sprintf(pickBiLabel(!strings.HasPrefix(strings.ToLower(c.Locale()), "en"), "%d 个来源", "%d sources"), sig.ws)
+				return locales.In(c.Locale()).ToolWebSourcesCount(sig.ws)
 			}).
 				Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 		}

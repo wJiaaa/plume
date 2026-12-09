@@ -177,12 +177,12 @@ func (c *Cache) put(k string, ent *cacheEntry) {
 	}
 }
 
-// BuildBackdropOverlay 在当前父容器内挂载一个 IgnoreInput(true) 的绝对定位全铺背景与/或磨砂层。
-// 必须挂载在内容层之前（底层），绝不拦截鼠标与键盘事件。
-func BuildBackdropOverlay(key string, src ui.ImageSource, bmp *ui.Bitmap, spec LayerSpec, darkMix float32) {
+// BuildBackdropOverlay 在当前父容器内挂载一个 IgnoreInput(true) 的绝对定位全铺背景与/或磨砂层，并返回该层元素供外部按主题变化调用 Repaint。
+// 必须挂载在内容层之前（底层），绝不拦截鼠标与键盘事件；darkMixFn 仅在 DrawOver 绘制期读取，避免主题渐变期重建节点。
+func BuildBackdropOverlay(key string, src ui.ImageSource, bmp *ui.Bitmap, spec LayerSpec, darkMixFn func() float32) ui.Element {
 	hasImage := src != nil || bmp != nil
 	if !hasImage && !spec.Grain {
-		return
+		return ui.Element{}
 	}
 	strength := clamp01f(spec.Strength)
 	if strength <= 0 {
@@ -196,6 +196,10 @@ func BuildBackdropOverlay(key string, src ui.ImageSource, bmp *ui.Bitmap, spec L
 		})
 	}
 	layer.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		darkMix := float32(0)
+		if darkMixFn != nil {
+			darkMix = darkMixFn()
+		}
 		if hasImage && (spec.Fit == FitTile || src == nil) && bmp != nil {
 			drawTiledBitmap(painter, r, bmp, strength)
 		}
@@ -206,6 +210,7 @@ func BuildBackdropOverlay(key string, src ui.ImageSource, bmp *ui.Bitmap, spec L
 			DrawGrain(painter, r, darkMix)
 		}
 	})
+	return layer
 }
 
 func computeSafeTileSize(bw, bh int, r ui.Rect) (tw, th float32, total int) {

@@ -268,11 +268,10 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 						ui.Image(sk.posterBmp).Style(s.MaxWidth(max(req.PanelW-32, 240)))
 					}
 					ui.Text(func() string {
-						curM := locales.In(c.Locale())
 						if sk.blurred {
-							return curM.PreviewWebPausedBlur()
+							return locales.PreviewWebPausedBlur()
 						}
-						return curM.PreviewWebUnavailable()
+						return locales.PreviewWebUnavailable()
 					}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
 				})
 			})

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strings"
 
@@ -370,11 +371,26 @@ func execSnapEqual(a, b execStepSnap) bool {
 }
 
 func planTracesKey(traces []planTraceEntry) string {
-	var b strings.Builder
-	for _, tr := range traces {
-		fmt.Fprintf(&b, "%s|%d|%s|%v|%d|%d|%s\x00", tr.ID, tr.State, tr.DurationText, tr.IsError, len(tr.InputText), len(tr.OutputText), tr.Summary)
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
 	}
-	return b.String()
+	for _, tr := range traces {
+		write(tr.ID)
+		write(tr.Kind)
+		write(tr.Summary)
+		write(tr.DurationText)
+		write(tr.InputText)
+		write(tr.OutputText)
+		write(tr.FilePath)
+		errByte := byte(0)
+		if tr.IsError {
+			errByte = 1
+		}
+		_, _ = h.Write([]byte{byte(tr.State), errByte})
+	}
+	return fmt.Sprintf("%d:%016x", len(traces), h.Sum64())
 }
 
 func planSubagentsKey(subs []planSubagentRecord) string {

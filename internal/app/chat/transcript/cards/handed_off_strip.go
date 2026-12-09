@@ -105,12 +105,12 @@ func buildHandedOffStripLive(pal ui.Reader[theme.Palette], m locales.Messages, k
 					item HandedOffItem
 				}{idx: -1}
 			})
-			buildHandedOffStripRow(c, pal, readMsgs, pfx, itemID, rowMemo, readRed, onOpen)
+			buildHandedOffStripRow(pal, readMsgs, pfx, itemID, rowMemo, readRed, onOpen)
 		})
 	})
 }
 
-func resolveHandedOffRowDisplay(it HandedOffItem, m locales.Messages, en bool) (title, step, aria string) {
+func resolveHandedOffRowDisplay(it HandedOffItem, m locales.Messages) (title, step, aria string) {
 	sid := strings.TrimSpace(it.SessionID)
 	title = cmp.Or(strings.TrimSpace(it.Title), sid, m.TrayNewSessionFallback())
 	step = strings.TrimSpace(it.CurrentStep)
@@ -122,11 +122,7 @@ func resolveHandedOffRowDisplay(it HandedOffItem, m locales.Messages, en bool) (
 		}
 	}
 	if step == "" && it.Status == HandedOffFailed {
-		if en {
-			step = "Stopped short"
-		} else {
-			step = m.NotifyStatusFailed()
-		}
+		step = m.HandedOffStoppedShort()
 	}
 	aria = title
 	if step != "" {
@@ -135,22 +131,22 @@ func resolveHandedOffRowDisplay(it HandedOffItem, m locales.Messages, en bool) (
 	return title, step, aria
 }
 
-func buildHandedOffStripRow(c *ui.Context, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, pfx, itemID string, rowMemo *ui.Memo[struct {
+func buildHandedOffStripRow(pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, pfx, itemID string, rowMemo *ui.Memo[struct {
 	idx  int
 	item HandedOffItem
 }], readRed func() bool, onOpen func(sessionID string)) {
 	sid := strings.TrimSpace(itemID)
 	clickable := onOpen != nil && sid != ""
 	titleFn := func() string {
-		t, _, _ := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs(), isEnglishCtx(c))
+		t, _, _ := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs())
 		return t
 	}
 	stepFn := func() string {
-		_, st, _ := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs(), isEnglishCtx(c))
+		_, st, _ := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs())
 		return st
 	}
 	ariaFn := func() string {
-		_, _, a := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs(), isEnglishCtx(c))
+		_, _, a := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs())
 		return a
 	}
 	attrs := []s.Attr{
@@ -330,7 +326,7 @@ func BuildHandedOffStripScoped(m locales.Messages, keyPrefix string, items []Han
 					item HandedOffItem
 				}{rowIdx, it}
 			})
-			buildHandedOffStripRow(c, pal, readMsgs, pfx, cmp.Or(sid, fmt.Sprintf("%d", rowIdx)), rowMemo, reducedReader(nil, pal, it.Reduced), func(target string) {
+			buildHandedOffStripRow(pal, readMsgs, pfx, cmp.Or(sid, fmt.Sprintf("%d", rowIdx)), rowMemo, reducedReader(nil, pal, it.Reduced), func(target string) {
 				if onOpen != nil && sid != "" {
 					onOpen(sid)
 				}
@@ -366,10 +362,7 @@ func BuildAnsweredBy(_ locales.Messages, byLabel string) {
 	}
 	c, pal := ui.Current(), theme.Reader()
 	textFn := func() string {
-		if isEnglishCtx(c) {
-			return "Answered by " + who
-		}
-		return "由 " + who + " 代答"
+		return locales.In(c.Locale()).CollabAnsweredBy(who)
 	}
 	ui.Row().Key("answered-by-"+who).Style(
 		s.Width(s.Fill), s.Padding(5, 10), s.Gap(5), s.Align(s.Center),

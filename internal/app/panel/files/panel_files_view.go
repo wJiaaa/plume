@@ -79,7 +79,6 @@ func (a *view) buildFilesPane(tab *state.PanelTab) {
 		return
 	}
 	c := ui.Current()
-	m := locales.In(c.Locale())
 	st := tab.Files
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 	querySig := ui.NewSignal(st.Query)
@@ -115,8 +114,8 @@ func (a *view) buildFilesPane(tab *state.PanelTab) {
 		return len(st.Roots) > 0
 	}, func() {
 		ui.Column().Key(fmt.Sprintf("files-pane-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			a.buildFilesToolbar(tab, st, querySig, m)
-			a.buildFilesSubBars(tab, st, panelRev, m)
+			a.buildFilesToolbar(tab, st, querySig)
+			a.buildFilesSubBars(tab, st, panelRev)
 
 			ui.DynamicOn(func() bool {
 				_ = panelRev.Get()
@@ -126,30 +125,28 @@ func (a *view) buildFilesPane(tab *state.PanelTab) {
 					a.buildFilesSearchResults(tab, st, panelRev)
 					return
 				}
-				a.buildFilesTreeList(tab, st, panelRev, locales.In(c.Locale()))
+				a.buildFilesTreeList(tab, st, panelRev)
 			})
 		})
 	})
 }
 
-func (a *view) buildFilesToolbar(tab *state.PanelTab, st *state.FilesPanelState, querySig *ui.Signal[string], m locales.Messages) {
-	c := ui.Current()
+func (a *view) buildFilesToolbar(tab *state.PanelTab, st *state.FilesPanelState, querySig *ui.Signal[string]) {
 	pal := theme.Reader()
-	curM := locales.In(c.Locale())
 	ui.Row().Key(fmt.Sprintf("files-toolbar-%d", tab.Id)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(8, 10), s.Gap(6),
 		s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		kit.SearchInputBox(kit.SearchInputSpec{
-			BoxKey:      fmt.Sprintf("files-search-box-%d", tab.Id),
-			InputKey:    fmt.Sprintf("files-search-in-%d", tab.Id),
-			ClearKey:    fmt.Sprintf("files-search-clr-%d", tab.Id),
-			Query:       querySig,
-			Ref:         &st.SearchInputHandle,
-			Label:       curM.FilesFilterLabel(),
-			Placeholder: curM.FilesFilterPlaceholder(),
-			ClearLabel:  curM.FilesFilterClear(),
+			BoxKey:         fmt.Sprintf("files-search-box-%d", tab.Id),
+			InputKey:       fmt.Sprintf("files-search-in-%d", tab.Id),
+			ClearKey:       fmt.Sprintf("files-search-clr-%d", tab.Id),
+			Query:          querySig,
+			Ref:            &st.SearchInputHandle,
+			Label:          locales.FilesFilterLabel(),
+			Placeholder:    locales.FilesFilterPlaceholder(),
+			ClearLabelFunc: locales.FilesFilterClear,
 			OnChange: func(v string) {
 				st.Query = v
 				st.PrevQuery = v
@@ -157,7 +154,7 @@ func (a *view) buildFilesToolbar(tab *state.PanelTab, st *state.FilesPanelState,
 				a.Signals.Notify(kit.DomainPanel)
 			},
 		})
-		kit.PanelHeaderIconButton(fmt.Sprintf("files-new-%d", tab.Id), curM.FilesNewFileLabel(), curM.FilesNewFileTooltip(), icons.FilePlus, func() {
+		kit.PanelHeaderIconButton(fmt.Sprintf("files-new-%d", tab.Id), locales.FilesNewFileLabel(), locales.FilesNewFileTooltip(), icons.FilePlus, func() {
 			if st.CreatingFile && !st.CreatingDir {
 				st.CreatingFile = false
 				a.Signals.Notify(kit.DomainPanel)
@@ -165,7 +162,9 @@ func (a *view) buildFilesToolbar(tab *state.PanelTab, st *state.FilesPanelState,
 			}
 			a.startFilesCreate(st, a.selectedFilesBaseDir(st), false)
 		})
-		kit.PanelHeaderIconButton(fmt.Sprintf("files-newdir-%d", tab.Id), curM.FilesNewFolderLabel(), curM.FilesNewFolderLabel(), icons.FolderPlus, func() {
+		// 同一条消息只说一次再两处原样传入，MyGo 才能把这次语言读取认领为绑定。
+		newFolderLabel := locales.FilesNewFolderLabel()
+		kit.PanelHeaderIconButton(fmt.Sprintf("files-newdir-%d", tab.Id), newFolderLabel, newFolderLabel, icons.FolderPlus, func() {
 			if st.CreatingFile && st.CreatingDir {
 				st.CreatingFile = false
 				st.CreatingDir = false
@@ -174,14 +173,13 @@ func (a *view) buildFilesToolbar(tab *state.PanelTab, st *state.FilesPanelState,
 			}
 			a.startFilesCreate(st, a.selectedFilesBaseDir(st), true)
 		})
-		kit.PanelHeaderIconButton(fmt.Sprintf("files-refresh-%d", tab.Id), curM.FilesRefreshLabel(), curM.SettingsStorageRefresh(), icons.RefreshCw, func() {
+		kit.PanelHeaderIconButton(fmt.Sprintf("files-refresh-%d", tab.Id), locales.FilesRefreshLabel(), locales.SettingsStorageRefresh(), icons.RefreshCw, func() {
 			a.refreshFilesPanel(st)
 		})
 	})
 }
 
-func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], m locales.Messages) {
-	c := ui.Current()
+func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64]) {
 	pal := theme.Reader()
 	// 无项目散聊的临时工作区操作条：提供访达直达与一键转为正式项目入口。
 	ui.Show(func() bool {
@@ -190,7 +188,6 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 	}, func() {
 		rootDir := st.RootPath
 		sid := a.CurrentID
-		curM := locales.In(c.Locale())
 		ui.Row().Key(fmt.Sprintf("files-chat-ws-bar-%d", tab.Id)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
@@ -206,7 +203,7 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
-			kit.MiniActionButton(fmt.Sprintf("files-chat-ws-reveal-%d", tab.Id), icons.ExternalLink, curM.SettingsRevealInFinder(), func() {
+			kit.MiniActionButton(fmt.Sprintf("files-chat-ws-reveal-%d", tab.Id), icons.ExternalLink, locales.SettingsRevealInFinder(), func() {
 				mygo.Shell.ShowItemInFolder(rootDir)
 			})
 			if a.host.PromoteChatWorkspace != nil && sid != "" {
@@ -222,7 +219,6 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 		_ = panelRev.Get()
 		return st.SearchScope != ""
 	}, func() {
-		curM := locales.In(c.Locale())
 		ui.Row().Key(fmt.Sprintf("files-scope-bar-%d", tab.Id)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(4, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
@@ -235,7 +231,7 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 			)
 			ui.Text(func() string {
 				_ = panelRev.Get()
-				return locales.In(c.Locale()).FilesSearchScopePrefix(filepath.Base(st.SearchScope))
+				return locales.FilesSearchScopePrefix(filepath.Base(st.SearchScope))
 			}).Tooltip(func() string {
 				_ = panelRev.Get()
 				return st.SearchScope
@@ -243,7 +239,7 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 				s.FontSize(11.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
-			kit.MiniActionButton(fmt.Sprintf("files-scope-clr-%d", tab.Id), icons.Close, curM.FilesFilterClear(), func() {
+			kit.MiniActionButton(fmt.Sprintf("files-scope-clr-%d", tab.Id), icons.Close, locales.FilesFilterClear(), func() {
 				st.SearchScope = ""
 				if st.Query != "" {
 					a.runFilesSearch(st)
@@ -267,10 +263,12 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 		if mode == 0 {
 			return
 		}
-		curM := locales.In(c.Locale())
-		label, placeholder := curM.FilesNewPathLabel(), curM.FilesNewPathPlaceholder()
+		// 只说实际展示的那组文案：说出却未原样交给 MyGo 属性的消息会被当作构建体读语言。
+		var label, placeholder string
 		if mode == 2 {
-			label, placeholder = curM.FilesNewFolderLabel(), curM.FilesNewFolderPlaceholder()
+			label, placeholder = locales.FilesNewFolderLabel(), locales.FilesNewFolderPlaceholder()
+		} else {
+			label, placeholder = locales.FilesNewPathLabel(), locales.FilesNewPathPlaceholder()
 		}
 		draftSig := ui.NewSignal(st.NewFileDraft)
 		ui.Row().Key(fmt.Sprintf("files-create-bar-%d", tab.Id)).Style(
@@ -305,7 +303,7 @@ func (a *view) buildFilesSubBars(tab *state.PanelTab, st *state.FilesPanelState,
 				},
 			})
 			box.Style(s.Grow(1), s.MinWidth(0))
-			kit.PanelActionButton(fmt.Sprintf("files-create-ok-%d", tab.Id), curM.CommonCreate(), func() {
+			kit.PanelActionButton(fmt.Sprintf("files-create-ok-%d", tab.Id), locales.CommonCreate(), func() {
 				a.createNewFileInFilesPanel(st)
 			})
 		})

@@ -166,9 +166,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
 				}),
-			).Role(ui.RoleDialog).Label(func() string {
-				return locales.In(c.Locale()).SettingsTitle()
-			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			).Role(ui.RoleDialog).Label(locales.SettingsTitle).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 			if !prewarmOnly {
 				ui.Effect(func() {
 					if animating.Get() || !openReader() {

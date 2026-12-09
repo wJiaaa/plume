@@ -262,7 +262,6 @@ func (a *view) finishPanelDrag() {
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
 func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
 	c := currentUIContext()
-	m := locales.In(currentLocale())
 	liveWinW := func() float32 {
 		if c != nil {
 			if w := c.Size().Get().Width; w > 0 {
@@ -310,7 +309,7 @@ func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, p
 		a.Signals.Notify(kit.DomainLayout)
 	}
 	return kit.BuildEdgeResizer(&a.Panels.PanelResizer, kit.EdgeResizerSpec{
-		Key: "panel-resizer", Label: m.PanelResizeLabel(),
+		Key: "panel-resizer", Label: locales.PanelResizeLabel(),
 		Enabled:  a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && maxProgress <= 0.01 && panelW >= 1 && maxPanelW > minPanelW,
 		TopInset: topInset, CurWidth: panelW, MinWidth: minPanelW, MaxWidth: maxPanelW, DefaultWidth: defW,
 		Width: widthSig, Active: activeSig, InvertDelta: true,

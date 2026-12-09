@@ -205,7 +205,7 @@ func (a *view) buildLightboxOpenModal(
 	ui.Overlay(func() {
 		root := ui.Box().Key("lightbox-dialog").Style(lbFullAbs).Role(ui.RoleDialog).Modal().
 			Label(func() string {
-				return locales.In(c.Locale()).LightboxLabel(ctrl.imageAt(ctrl.idxSig.Get()).Title)
+				return locales.LightboxLabel(ctrl.imageAt(ctrl.idxSig.Get()).Title)
 			})
 		root.OverlayShortcut(0, ui.KeyEscape, a.CloseImageLightbox)
 		zoomIn := func() { ctrl.setScale(ui.Untrack(curLB).Scale * 1.25) }
@@ -306,16 +306,27 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 			}
 		})
 		stage.Children(func() {
-			ui.Dynamic(func() {
-				a.Signals.Watch(kit.DomainOverlays)
-				_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
-				cur := ctrl.imageAt(ctrl.idxSig.Get())
-				source, bmpLoading := a.resolveLightboxSource(cur)
+			type lbStageKey struct {
+				ovVer, mediaVer uint64
+				idx             int
+				dpr, maxW, maxH float32
+			}
+			ui.DynamicOn(func() lbStageKey {
+				return lbStageKey{a.Signals.Watch(kit.DomainOverlays), a.Composer.MediaBitmaps.EnsureVersion().Get(), ctrl.idxSig.Get(), ctrl.dprSig.Get(), maxWVal(), maxHVal()}
+			}, func(k lbStageKey) {
+				var cur state.LightboxImage
+				var source ui.ImageSource
+				var bmpLoading bool
+				ui.Untrack(func() struct{} {
+					cur = ctrl.imageAt(k.idx)
+					source, bmpLoading = a.resolveLightboxSource(cur)
+					return struct{}{}
+				})
 				ctrl.st.lastImage = cur
 				if source != nil {
 					ctrl.st.lastSource = source
 					pxW, pxH, isVec := lightboxSourceIntrinsicSize(source)
-					dispW, dispH, fit := ComputeLightboxDisplaySize(pxW, pxH, isVec, ctrl.dprSig.Get(), maxWVal(), maxHVal())
+					dispW, dispH, fit := ComputeLightboxDisplaySize(pxW, pxH, isVec, k.dpr, k.maxW, k.maxH)
 					if math.Abs(float64(fit-ctrl.fitScaleSig.Peek())) > 0.005 {
 						f := fit
 						ctrl.c.Post(func() { ctrl.fitScaleSig.Set(f) })
@@ -335,22 +346,15 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 					return
 				}
 				title := cur.Title
-				ui.Box().Style(
-					s.Padding(24, 32),
-					theme.StyleOf(ctrl.r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RCard), s.Background(cur.Float))
-					}),
-				).Children(func() {
+				ui.Box().Style(s.Padding(24, 32), theme.StyleOf(ctrl.r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RCard), s.Background(cur.Float))
+				})).Children(func() {
 					ui.Text(func() string {
-						m := locales.In(ctrl.c.Locale())
 						if bmpLoading {
-							return m.CommonLoading()
+							return locales.CommonLoading()
 						}
-						return m.LightboxLoadFailed(title)
-					}).Style(
-						s.FontSize(13),
-						s.TextColor(theme.ColorOf(ctrl.r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					)
+						return locales.LightboxLoadFailed(title)
+					}).Style(s.FontSize(13), s.TextColor(theme.ColorOf(ctrl.r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				})
 			})
 		})

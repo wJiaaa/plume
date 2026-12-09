@@ -27,9 +27,7 @@ func (a *view) buildPlanReviewCommentBar(
 	selectedQuote, quoteInput, noteInput *ui.Signal[string],
 	bump func(),
 ) {
-	c := ui.Current()
 	pal := theme.Reader()
-	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -77,10 +75,10 @@ func (a *view) buildPlanReviewCommentBar(
 				if rev != nil {
 					cnt = len(rev.Comments)
 				}
-				return msgsFn().PlanReviewCommentsCount(cnt)
+				return locales.PlanReviewCommentsCount(cnt)
 			}).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
 			ui.Show(func() bool { return selectedQuote.Get() != "" }, func() {
-				kit.SmallPillButton(fmt.Sprintf("plan-use-sel-%d", tabID), msgsFn().PlanUseSelectionButton(), false, func() {
+				kit.SmallPillButton(fmt.Sprintf("plan-use-sel-%d", tabID), locales.PlanUseSelectionButton(), false, func() {
 					if sel := selectedQuote.Peek(); sel != "" {
 						quoteInput.Set(sel)
 					}
@@ -100,55 +98,79 @@ func (a *view) buildPlanReviewCommentBar(
 				BottomInset: 4,
 			}, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Dynamic(func() {
+					type planCommentItem struct {
+						rowKey string
+						idx    int
+						id     string
+						quote  string
+						note   string
+					}
+					itemsMemo := ui.NewMemoFunc(func() []planCommentItem {
 						_ = revTick()
 						_, rev := currentReview()
-						if rev == nil {
-							return
+						if rev == nil || len(rev.Comments) == 0 {
+							return nil
 						}
+						out := make([]planCommentItem, len(rev.Comments))
 						for idx, cm := range rev.Comments {
-							cIdx := idx
-							cmID := cm.ID
-							rowKey := fmt.Sprintf("plan-panel-cm-%d-%d", tabID, cIdx)
-							if cmID != "" {
-								rowKey = fmt.Sprintf("plan-panel-cm-%d-%s", tabID, cmID)
+							rowKey := fmt.Sprintf("plan-panel-cm-%d-%d", tabID, idx)
+							if cm.ID != "" {
+								rowKey = fmt.Sprintf("plan-panel-cm-%d-%s", tabID, cm.ID)
 							}
-							ui.Row().Key(rowKey).Style(
-								s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.BorderWidth(1), s.Align(s.Center),
-								theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-									return s.Of(s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
-								}),
-							).Children(func() {
-								ui.Box().Style(
-									s.Width(18), s.Height(18), s.Radius(9),
-									s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.AccentDim })),
-									s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-								).Children(func() {
-									ui.Text(fmt.Sprintf("%d", cIdx+1)).Style(
-										s.FontSize(11), s.FontFeatures("tnum"),
-										s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.SingleLine(true),
-									)
-								})
-								desc := cm.Note
-								if cm.Quote != "" {
-									desc = fmt.Sprintf("「%s」 %s", cm.Quote, cm.Note)
-								}
-								ui.Text(desc).Tooltip(desc).Style(
-									s.FontSize(12), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-								)
-								action.IconButton(action.IconSpec{
-									Key:       rowKey + "-rm",
-									Icon:      icons.Close,
-									LabelFunc: func() string { return msgsFn().CommonCancel() },
-									Size:      18,
-									IconSize:  10,
-									OnClick: func() {
-										rev.RemoveComment(cmID, cIdx)
-										bump()
-									},
-								})
-							})
+							out[idx] = planCommentItem{rowKey: rowKey, idx: idx, id: cm.ID, quote: cm.Quote, note: cm.Note}
 						}
+						return out
+					}, func(a, b []planCommentItem) bool {
+						if len(a) != len(b) {
+							return false
+						}
+						for i := range a {
+							if a[i] != b[i] {
+								return false
+							}
+						}
+						return true
+					})
+					ui.For(itemsMemo.Get, func(it planCommentItem) string {
+						return fmt.Sprintf("%s#%d", it.rowKey, it.idx)
+					}, func(it planCommentItem) {
+						ui.Row().Key(it.rowKey).Style(
+							s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.BorderWidth(1), s.Align(s.Center),
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+							}),
+						).Children(func() {
+							ui.Box().Style(
+								s.Width(18), s.Height(18), s.Radius(9),
+								s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.AccentDim })),
+								s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+							).Children(func() {
+								ui.Text(fmt.Sprintf("%d", it.idx+1)).Style(
+									s.FontSize(11), s.FontFeatures("tnum"),
+									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.SingleLine(true),
+								)
+							})
+							desc := it.note
+							if it.quote != "" {
+								desc = fmt.Sprintf("「%s」 %s", it.quote, it.note)
+							}
+							ui.Text(desc).Tooltip(desc).Style(
+								s.FontSize(12), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							)
+							action.IconButton(action.IconSpec{
+								Key:       it.rowKey + "-rm",
+								Icon:      icons.Close,
+								LabelFunc: locales.CommonCancel,
+								Size:      18,
+								IconSize:  10,
+								OnClick: func() {
+									if _, rev := currentReview(); rev != nil {
+										rev.RemoveComment(it.id, it.idx)
+										bump()
+									}
+								},
+							})
+						})
 					})
 				})
 			})
@@ -162,7 +184,7 @@ func (a *view) buildPlanReviewCommentBar(
 				action.IconButton(action.IconSpec{
 					Key:       fmt.Sprintf("plan-clear-q-%d", tabID),
 					Icon:      icons.Close,
-					LabelFunc: func() string { return msgsFn().CommonCancel() },
+					LabelFunc: locales.CommonCancel,
 					Size:      16,
 					IconSize:  10,
 					OnClick:   func() { quoteInput.Set("") },
@@ -177,7 +199,7 @@ func (a *view) buildPlanReviewCommentBar(
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.Line))
 				}),
 			).Children(func() {
-				ph := func() string { return msgsFn().PlanAddCommentPlaceholder() }
+				ph := locales.PlanAddCommentPlaceholder
 				ti := ui.TextInputBase(noteInput).
 					Placeholder(ph).
 					OnTextKey(func(k ui.TextKey) bool {
@@ -198,7 +220,7 @@ func (a *view) buildPlanReviewCommentBar(
 			noteBlank := ui.NewMemo(func() bool { return strings.TrimSpace(noteInput.Get()) == "" })
 			action.Button(action.ButtonSpec{
 				Key:          fmt.Sprintf("plan-cm-add-%d", tabID),
-				LabelFunc:    func() string { return msgsFn().PlanAddCommentButton() },
+				LabelFunc:    locales.PlanAddCommentButton,
 				Tone:         action.TonePrimary,
 				Size:         action.SizeSM,
 				DisabledFunc: noteBlank.Get,

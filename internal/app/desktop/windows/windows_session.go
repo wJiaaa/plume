@@ -288,9 +288,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				}
 			})
 
-			a.popoutHeaderButton("sw-dock-"+sw.SessionID, func() string {
-				return locales.In(c.Locale()).WindowOpenInMain()
-			}, icons.ArrowUpRight, palReader, func() {
+			a.popoutHeaderButton("sw-dock-"+sw.SessionID, locales.WindowOpenInMain, icons.ArrowUpRight, palReader, func() {
 				if bridge.HasBlockingNavModal(a.App, a.host.Bridge, true, true) {
 					if a.Host.FocusMainWindow != nil {
 						a.Host.FocusMainWindow()

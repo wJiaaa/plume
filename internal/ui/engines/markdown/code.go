@@ -293,14 +293,12 @@ var (
 // CopyButton 构建代码块复制按钮：代码围栏未闭合时禁用，点击后 2 秒内显示已复制反馈。
 func (b *CodeBlockView) CopyButton() ui.Element {
 	c, th, cs := ui.Current(), &b.st.th, b.cs
-	tx := stringsForLocale(c.Locale())
-	copyLabel, copiedLabel := tx.Copy(), tx.Copied()
 	btn := ui.Row().Style(
 		style.Align(style.Center), style.Padding(th.Em(0.2), th.Em(0.45)), style.Radius(5), style.Gap(th.Em(0.3)),
 		style.Cursor(style.CursorPointer), style.TextColor(th.Muted), style.FontSize(th.Em(0.8)),
 		style.Hover(style.Background(th.Text.Alpha(0.08))),
 		style.Disabled(style.Opacity(0.5), style.Background(style.Transparent)),
-	).Role(ui.RoleButton).Label(tx.CopyCode()).Focusable().Disabled(cs.open)
+	).Role(ui.RoleButton).Label(func() string { return stringsForLocale(c.Locale()).CopyCode() }).Focusable().Disabled(cs.open)
 	var cancel func()
 	ui.OnCleanup(func() {
 		if cancel != nil {
@@ -319,11 +317,13 @@ func (b *CodeBlockView) CopyButton() ui.Element {
 		size := th.Em(0.95)
 		ui.Show(cs.copied, func() { ui.Icon(checkIcon).Style(style.Width(size), style.Height(size)) },
 			func() { ui.Icon(copyIcon).Style(style.Width(size), style.Height(size)) })
+		// 文案在绑定里按当前语言取，切语言时原地更新，不触发整窗视图重建。
 		ui.Text(func() string {
+			tx := stringsForLocale(c.Locale())
 			if cs.copied.Get() {
-				return copiedLabel
+				return tx.Copied()
 			}
-			return copyLabel
+			return tx.Copy()
 		})
 	})
 }

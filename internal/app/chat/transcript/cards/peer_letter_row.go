@@ -35,10 +35,6 @@ type PeerLetterSpec struct {
 	OnOpenSource  func(sessionID string)
 }
 
-func isEnglishCtx(c *ui.Context) bool {
-	return c != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en")
-}
-
 func firstNonEmptyLine(raw string) string {
 	for _, line := range strings.Split(raw, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
@@ -72,25 +68,15 @@ func BuildPeerLetterRow(_ locales.Messages, spec PeerLetterSpec) {
 		rawFrom = strings.TrimSpace(spec.FromSessionID)
 	}
 	headlineFn := func() string {
-		en := isEnglishCtx(c)
+		m := locales.In(c.Locale())
 		lbl := rawFrom
 		if lbl == "" {
-			if en {
-				lbl = "linked session"
-			} else {
-				lbl = "关联会话"
-			}
+			lbl = m.PeerLetterLinkedSession()
 		}
-		if en {
-			return "From " + lbl
-		}
-		return "来自 " + lbl
+		return m.PeerLetterFrom(lbl)
 	}
 	openTipFn := func() string {
-		if isEnglishCtx(c) {
-			return "Open source session"
-		}
-		return "前往来源会话"
+		return locales.In(c.Locale()).PeerLetterOpenSourceTip()
 	}
 
 	rowKey := strings.TrimSpace(spec.Key)

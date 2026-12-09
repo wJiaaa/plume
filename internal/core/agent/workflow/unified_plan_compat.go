@@ -191,7 +191,8 @@ func DecodeUnifiedPlanJSON(raw json.RawMessage) (*UnifiedPlan, bool) {
 // LatestUnifiedPlan 从历史消息流恢复最新统一计划：自动合并已批准 submit_plan 的详案元信息与最新 todo_write 执行进度。
 func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 	var approved, latestTodo *UnifiedPlan
-	for _, m := range messages {
+	approvedMsgIdx := -1
+	for msgIdx, m := range messages {
 		for _, p := range m.Content {
 			if p.Type != "tool_result" || p.IsError || len(p.Details) == 0 {
 				continue
@@ -199,8 +200,11 @@ func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 			switch p.Name {
 			case "submit_plan":
 				var det PlanDetails
-				if json.Unmarshal(p.Details, &det) == nil && det.Status == "approved" {
+				if json.Unmarshal(p.Details, &det) == nil && det.Status == "approved" && !det.Handoff {
 					approved = UpgradeLegacyPlanDetails(det, det.PlanID, "")
+					// 新批准的计划开启全新执行周期，不得被更早历史回合的 todo_write 覆盖。
+					latestTodo = nil
+					approvedMsgIdx = msgIdx
 				}
 			case "todo_write":
 				var det TodoDetails
@@ -211,7 +215,11 @@ func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 		}
 	}
 	if latestTodo == nil {
-		if items := LatestTodoList(messages); len(items) > 0 {
+		scanMsgs := messages
+		if approvedMsgIdx >= 0 && approvedMsgIdx+1 <= len(messages) {
+			scanMsgs = messages[approvedMsgIdx+1:]
+		}
+		if items := LatestTodoList(scanMsgs); len(items) > 0 {
 			latestTodo = UpgradeLegacyTodoDetails(TodoDetails{Todos: items}, "", "")
 		}
 	}
@@ -220,6 +228,9 @@ func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 	}
 	if latestTodo == nil {
 		return approved
+	}
+	if approved.PlanID != "" && latestTodo.PlanID != "" && approved.PlanID != latestTodo.PlanID {
+		return latestTodo
 	}
 	return MergePlanWithExecution(approved, latestTodo)
 }
@@ -278,6 +289,9 @@ func MergePlanWithExecution(base, exec *UnifiedPlan) *UnifiedPlan {
 			rep.FilesChanged = cleanStringSlice(append(extra, rep.FilesChanged...), true)
 		}
 		merged.Report = rep
+	} else if merged.Phase != PhaseDone {
+		// 非完成态执行更新不得残留旧计划的完成报告。
+		merged.Report = nil
 	}
 	return merged
 }

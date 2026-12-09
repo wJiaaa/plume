@@ -4,6 +4,7 @@ package agentplan
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -96,6 +97,15 @@ func (c *draftController) stepIndexPeek(stepID string) int {
 func (c *draftController) flushPendingEdits() {
 	if c.commitActive != nil {
 		c.commitActive()
+	}
+	if c.addingStep != nil && c.addingStep.Peek() {
+		if c.addDraft != nil {
+			if pendingNew := strings.TrimSpace(c.addDraft.Peek()); pendingNew != "" && c.cb.OnAddStep != nil {
+				c.cb.OnAddStep(pendingNew)
+			}
+			c.addDraft.Set("")
+		}
+		c.addingStep.Set(false)
 	}
 }
 

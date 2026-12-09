@@ -41,6 +41,7 @@ type ButtonSpec struct {
 	Label        string
 	LabelFunc    func() string // 可选响应式按钮文案，非空时优先于 Label
 	Tooltip      string
+	TooltipFunc  func() string // 可选响应式提示文案，非空时优先于 Tooltip
 	Icon         *ui.SVG
 	TrailingIcon *ui.SVG
 	IconSize     float32
@@ -301,7 +302,9 @@ func Button(spec ButtonSpec) ui.Element {
 	if !spec.Disabled || hasDynDisabled {
 		btn.Group()
 	}
-	if spec.Tooltip != "" {
+	if spec.TooltipFunc != nil {
+		btn.Tooltip(spec.TooltipFunc)
+	} else if spec.Tooltip != "" {
 		btn.Tooltip(spec.Tooltip)
 	}
 

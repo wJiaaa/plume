@@ -29,7 +29,7 @@ const (
 // Failed 实心红盘白感叹号、Skipped 虚线圆环、Pending 细描边空心圆环。
 func buildStepGlyph(
 	key string, pal ui.Reader[theme.Palette], stateFn func() StepState,
-	openFn, reducedFn func() bool, labels Labels,
+	openFn, reducedFn func() bool, labels labelSource,
 ) ui.Element {
 	initState, curOpen := ui.Untrack(stateFn), true
 	if openFn != nil {
@@ -45,13 +45,14 @@ func buildStepGlyph(
 	box := ui.Box().Key(key).Style(
 		s.Width(planGlyphSize), s.Height(planGlyphSize), s.Shrink(0),
 	).Label(func() string {
+		l := labels.read()
 		switch stateFn() {
 		case StepFailed:
-			return labels.FailedBadge
+			return l.FailedBadge
 		case StepPaused:
-			return labels.Pause
+			return l.Pause
 		case StepSkipped:
-			return labels.SkippedBadge
+			return l.SkippedBadge
 		default:
 			return ""
 		}
@@ -62,6 +63,7 @@ func buildStepGlyph(
 		open    bool
 		reduced bool
 	}
+	firstWatch := true
 	ui.Watch(func() glyphSample {
 		return glyphSample{
 			state:   stateFn(),
@@ -70,6 +72,10 @@ func buildStepGlyph(
 		}
 	}, func(next, prev glyphSample) {
 		curState, curOpen, curReduced = next.state, next.open, next.reduced
+		if firstWatch {
+			firstWatch = false
+			return
+		}
 		if next.state == StepDone && prev.state != StepDone {
 			if next.reduced {
 				checkAnim.Jump(1)
@@ -289,8 +295,8 @@ func buildHeaderProgressBar(
 	})
 }
 
-func buildInlinePlanActionBtn(key string, pal ui.Reader[theme.Palette], icon *ui.SVG, label, tip string, primary bool, onClick func()) {
-	btn := ui.ButtonBase().Key(key).Style(
+func buildInlinePlanActionBtn(key string, pal ui.Reader[theme.Palette], icon *ui.SVG, labels labelSource, pickLabel, pickTip func(Labels) string, primary bool, onClick func()) {
+	btn := labels.setLabel(ui.ButtonBase().Key(key).Style(
 		s.Height(28), s.Padding(0, 12), s.Gap(6),
 		s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
 		theme.LivePressMotionState(),
@@ -309,9 +315,9 @@ func buildInlinePlanActionBtn(key string, pal ui.Reader[theme.Palette], icon *ui
 				theme.HoverAttr(cur.Animating),
 			)
 		}),
-	).Label(label)
-	if tip != "" {
-		btn.Tooltip(tip)
+	), pickLabel)
+	if pickTip != nil {
+		labels.setTooltip(btn, pickTip)
 	}
 	iconCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 		if primary {
@@ -321,7 +327,7 @@ func buildInlinePlanActionBtn(key string, pal ui.Reader[theme.Palette], icon *ui
 	})
 	btn.Children(func() {
 		ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(iconCol), s.Shrink(0))
-		ui.Text(label).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+		labels.text(pickLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 	})
 	btn.OnClick(onClick)
 }

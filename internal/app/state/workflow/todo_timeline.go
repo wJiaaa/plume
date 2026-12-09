@@ -230,6 +230,9 @@ type ProjectedPlan struct {
 
 // ProjectUnifiedPlan 将 UnifiedPlan 与时间线追踪态合并为与 UI 框架解耦的纯 Go 展示投影。
 func ProjectUnifiedPlan(up *workflow.UnifiedPlan, planSt *SessionPlanState, tl TodoTimelineSnap, fallbackModel string, running, paused, failed, canActGlobal bool) ProjectedPlan {
+	if up == nil {
+		return ProjectedPlan{}
+	}
 	selectedID := ""
 	if planSt != nil {
 		selectedID = planSt.SelectedStepID
@@ -323,15 +326,21 @@ func ProjectUnifiedPlan(up *workflow.UnifiedPlan, planSt *SessionPlanState, tl T
 // ProjectLegacyTodos 将未接入 UnifiedPlanManager 的历史 todo_write 会话投影为统一结构。
 func ProjectLegacyTodos(tl TodoTimelineSnap, running, paused, failed, canActGlobal bool) ProjectedPlan {
 	steps := make([]ProjectedStep, 0, len(tl.Items))
-	hasActive, activeStepNum, allSettled := false, 0, len(tl.Items) > 0
+	hasActive, hasFailed, activeStepNum, allSettled := false, false, 0, len(tl.Items) > 0
 	for i, it := range tl.Items {
 		meta, stepState := tl.StepMeta[it.ID], projectTodoItemState(it.Status, running, failed)
-		if it.Status == workflow.TodoInProgress {
+		switch it.Status {
+		case workflow.TodoInProgress:
 			allSettled, hasActive = false, true
 			if activeStepNum == 0 {
 				activeStepNum = i + 1
 			}
-		} else if it.Status == workflow.TodoPending || it.Status == workflow.TodoFailed {
+		case workflow.TodoFailed:
+			allSettled, hasFailed = false, true
+			if activeStepNum == 0 {
+				activeStepNum = i + 1
+			}
+		case workflow.TodoPending:
 			allSettled = false
 		}
 		errTxt := ""
@@ -341,14 +350,14 @@ func ProjectLegacyTodos(tl TodoTimelineSnap, running, paused, failed, canActGlob
 		steps = append(steps, ProjectedStep{
 			ID: it.ID, Title: it.Content, ActiveTitle: it.ActiveForm, State: stepState, DurationSec: meta.DurationSec,
 			AddedByAgent: meta.AddedByAgent, Note: meta.Note, Error: errTxt, TraceSubs: meta.Substeps,
-			HasDetail: len(meta.Substeps) > 0 || errTxt != "", CanAct: it.Status == workflow.TodoInProgress && canActGlobal,
+			HasDetail: len(meta.Substeps) > 0 || errTxt != "", CanAct: (it.Status == workflow.TodoInProgress || it.Status == workflow.TodoFailed) && canActGlobal,
 		})
 	}
 	status := ProjectedPlanIdle
 	switch {
 	case allSettled:
 		status = ProjectedPlanCompleted
-	case hasActive && failed:
+	case hasFailed || (hasActive && failed):
 		status = ProjectedPlanFailed
 	case hasActive && running:
 		status = ProjectedPlanRunning

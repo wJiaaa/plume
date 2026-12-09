@@ -16,7 +16,7 @@
   - 根目录仅允许 `main.go`（≤ 30 行，仅调 `shell.Run()`）与 `automation_e2e.go`；`resources/` 仅保留 `icon.png`。
   - `internal/` 仅允许 5 个顶层大域：`infra/`、`core/`、`plugin/`、`ui/`、`app/`；全仓任意非叶子代码目录直接子目录扇出 **≤ 7**。
   - 全仓**任意 Go 包手写生产 `.go` 文件数严格 ≤ 12**（无豁免基线），新增领域能力落 `internal/core/<domain>`，通用 UI 落 `internal/ui/{tokens,atoms,molecules,engines}/`，垂直交互功能落 `internal/app/<domain>/<atom>`。
-- **单文件 ≤ 400 行**：所有手写生产 `.go` 文件严格不超过 400 行。
+- **单文件 ≤ 650 行**：所有手写生产 `.go` 文件严格不超过 650 行。
 - **零横向耦合**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大业务域严禁横向 `import`，跨大域联动统一经 `internal/app/state` 的 `state.Bus` 由 `internal/app/shell/bus_wire.go` 装配。
 - **命名即归属**：按 `<模块前缀>_<子职责>.go` 组织文件，并在文件头写明 1–3 行职责说明。
 - **主题与动效统一封装**：所有过渡、离屏缓存与颜色动画统一走 `internal/ui/tokens/theme` 门面（`p.Hover` / `p.Motion` / `p.CacheLayer` / `p.AnimateColor`）。

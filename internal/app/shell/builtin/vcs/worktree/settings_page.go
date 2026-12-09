@@ -93,7 +93,7 @@ func (p *Plugin) buildSettingsConfigCard(
 			ui.Text(wtLocFn(c, locales.Messages.WtSettingsRootDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(0, 10), s.BorderWidth(1), s.Align(s.Center), inputShellAttr).Children(func() {
-					in := ui.TextInputBase(rootSig).Placeholder(initM.WtSettingsRootPlaceholder())
+					in := ui.TextInputBase(rootSig).Placeholder(locales.WtSettingsRootPlaceholder)
 					in.OnTextKey(func(k ui.TextKey) bool {
 						if k.Mods == 0 && k.Key == ui.KeyEnter {
 							p.saveConfigRootDir(k.Text())
@@ -124,7 +124,7 @@ func (p *Plugin) buildSettingsConfigCard(
 			})
 			ui.Text(func() string {
 				_ = p.watchSettings()
-				return locales.In(c.Locale()).WtSettingsRootResolved(p.engine.ResolvedRootDir(p.currentConfig()))
+				return locales.WtSettingsRootResolved(p.engine.ResolvedRootDir(p.currentConfig()))
 			}).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkFaint), s.SingleLine(true))
 		})
 

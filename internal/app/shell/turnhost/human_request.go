@@ -159,11 +159,27 @@ func ResolvePlanApproval(a *state.App, id string, reply statewf.PlanReply) {
 	if a != nil && a.AgentRuntime.Workflow.PlanReviews != nil {
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
 	}
-	if a != nil && a.AgentRuntime.Workflow.Plans != nil && (reply.Accept || reply.Action == workflow.PlanDecisionApprove) {
+	if a != nil && a.AgentRuntime.Workflow.Plans != nil {
+		var reqSID string
 		for _, pa := range a.Overlays.Approvals {
 			if pa != nil && pa.Req.ID == id && pa.Req.SessionID != "" {
-				a.AgentRuntime.Workflow.Plans.ApproveIfDraft(pa.Req.SessionID)
+				reqSID = pa.Req.SessionID
 				break
+			}
+		}
+		if reqSID != "" {
+			act := reply.ResolvedAction()
+			switch {
+			case reply.Expired || act == workflow.PlanDecisionDecline:
+				a.AgentRuntime.Workflow.Plans.DismissDraft(reqSID, id)
+			case act == workflow.PlanDecisionKeepPlanning:
+				a.AgentRuntime.Workflow.Plans.ConsumeRequestID(reqSID, id)
+			case act == workflow.PlanDecisionApprove:
+				if reply.Handoff {
+					a.AgentRuntime.Workflow.Plans.DismissDraft(reqSID, id)
+				} else {
+					a.AgentRuntime.Workflow.Plans.ApproveIfDraft(reqSID)
+				}
 			}
 		}
 	}

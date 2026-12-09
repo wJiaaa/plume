@@ -81,7 +81,7 @@ func (p *Plugin) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq)
 }
 
 func (p *Plugin) buildStreamingDraftCard(cardKey string, req stateplugins.ToolCardReq) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	raw := strings.TrimSpace(req.Partial)
 	if raw == "" {
 		raw = strings.TrimSpace(string(req.Input))
@@ -99,9 +99,9 @@ func (p *Plugin) buildStreamingDraftCard(cardKey string, req stateplugins.ToolCa
 				if title != "" {
 					return title
 				}
-				return locales.In(c.Locale()).PreviewWebPanelTitle()
+				return locales.PreviewWebPanelTitle()
 			}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0))
-			display.Badge(display.BadgeSpec{Key: cardKey + "-draft-badge", Text: locNow(c).PreviewWebDraftBadge(), Tone: display.BadgeInfo, Dot: true})
+			display.Badge(display.BadgeSpec{Key: cardKey + "-draft-badge", TextFunc: locales.PreviewWebDraftBadge, Tone: display.BadgeInfo, Dot: true})
 		})
 		if safeText != "" {
 			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
@@ -110,11 +110,10 @@ func (p *Plugin) buildStreamingDraftCard(cardKey string, req stateplugins.ToolCa
 }
 
 func (p *Plugin) buildCheckDiagnosticCard(cardKey string, details domain.CardDetails, req stateplugins.ToolCardReq) {
-	c, r := ui.Current(), theme.Reader()
-	initM := locNow(c)
-	tone, badgeText := display.BadgeSuccess, initM.PreviewWebCheckPassed()
+	r := theme.Reader()
+	tone, badgeTextFn := display.BadgeSuccess, locales.PreviewWebCheckPassed
 	if !details.CheckedOK || req.IsError {
-		tone, badgeText = display.BadgeDanger, initM.PreviewWebCheckFailed()
+		tone, badgeTextFn = display.BadgeDanger, locales.PreviewWebCheckFailed
 	}
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
@@ -126,7 +125,7 @@ func (p *Plugin) buildCheckDiagnosticCard(cardKey string, details domain.CardDet
 				title = details.SnapshotID
 			}
 			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0))
-			display.Badge(display.BadgeSpec{Key: cardKey + "-chk-badge", Text: badgeText, Tone: tone, Dot: true})
+			display.Badge(display.BadgeSpec{Key: cardKey + "-chk-badge", TextFunc: badgeTextFn, Tone: tone, Dot: true})
 		})
 		for i, errMsg := range append(append([]string(nil), details.Exceptions...), details.ConsoleErrors...) {
 			if i >= 4 {
@@ -333,14 +332,13 @@ func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], c *ui.Context, cardK
 			).IgnoreInput(true)
 		}
 		labelFn := func() string {
-			curM := locales.In(c.Locale())
 			if sk.blurred && sk.activeInChat {
-				return curM.PreviewWebPausedBlur()
+				return locales.PreviewWebPausedBlur()
 			}
 			if !mygo.WebViewAvailable() {
-				return curM.PreviewWebUnavailable()
+				return locales.PreviewWebUnavailable()
 			}
-			return curM.PreviewWebClickToActivate()
+			return locales.PreviewWebClickToActivate()
 		}
 		pillAttrs := []s.Attr{
 			s.ZIndex(1), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space4, theme.Space10), s.BorderWidth(1),
@@ -375,13 +373,13 @@ func isRealGestureEvent(ev ui.InputEvent) bool {
 }
 
 func (p *Plugin) buildFallbackSummaryCard(cardKey, title, summary string, isErr bool) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	ui.Column().Key(cardKey+"-fb").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space4), s.BorderWidth(1), cardChromeAttr(r)).Children(func() {
 		ui.Text(func() string {
 			if strings.TrimSpace(title) != "" {
 				return title
 			}
-			return locales.In(c.Locale()).PreviewWebPanelTitle()
+			return locales.PreviewWebPanelTitle()
 		}).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		if summary != "" {
 			ui.Text(summary).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {

@@ -31,7 +31,7 @@ type backdropCardSnap struct {
 	inChat      bool
 }
 
-func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
+func (a *view) buildSkinStudioBackdropCard() {
 	c := ui.Current()
 	pal := theme.Reader()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
@@ -109,7 +109,7 @@ func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
 			s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8),
 		).Children(func() {
 			ui.Icon(icons.FileImage).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
-			ui.Text(func() string { return msgsFn().BackdropCardTitle() }).Style(
+			ui.Text(locales.BackdropCardTitle).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.NoShrink(true),
 			)
 			ui.Spacer()
@@ -118,20 +118,20 @@ func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
 					s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.MaxWidth(110),
 				)
 			})
-			kit.PanelActionButton("skin-bg-upload", msgsFn().BackdropUpload(), func() {
+			kit.PanelActionButton("skin-bg-upload", locales.BackdropUpload(), func() {
 				a.pickGlobalBackgroundImage(msgsFn())
 			})
 			ui.Show(hasGlobalMemo, func() {
-				kit.PanelActionButton("skin-bg-clear", msgsFn().BackdropClear(), func() {
+				kit.PanelActionButton("skin-bg-clear", locales.BackdropClear(), func() {
 					a.clearGlobalBackground()
-					a.PushToast(ui.Toast{Title: msgsFn().BackdropClearedToast(), Type: "success"})
+					a.PushToast(ui.Toast{Title: locales.BackdropClearedToast(), Type: "success"})
 				})
 			}, func() {
 				ui.Row().Key("skin-backdrop-grain-inline").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text(func() string { return msgsFn().BackdropGrainLabel() }).Style(
+					ui.Text(locales.BackdropGrainLabel).Style(
 						s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.NoShrink(true),
-					).Tooltip(func() string { return msgsFn().BackdropGrainDetail() })
-					kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, toggleGrain)
+					).Tooltip(locales.BackdropGrainDetail)
+					kit.SettingsSwitch("skin-bg-grain", locales.BackdropGrainLabel(), grainSig, toggleGrain)
 				})
 			})
 		})
@@ -144,7 +144,7 @@ func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
 				}),
 			).Children(func() {
 				ui.Icon(icons.Info).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-				ui.Text(func() string { return msgsFn().BackdropSkinOverrideHint() }).Style(
+				ui.Text(locales.BackdropSkinOverrideHint).Style(
 					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 				)
 			})
@@ -159,10 +159,10 @@ func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
 				s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
 				s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 			).Children(func() {
-				ui.Text(func() string { return msgsFn().BackdropGrainLabel() }).Style(
+				ui.Text(locales.BackdropGrainLabel).Style(
 					s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
-				).Tooltip(func() string { return msgsFn().BackdropGrainDetail() })
-				kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, toggleGrain)
+				).Tooltip(locales.BackdropGrainDetail)
+				kit.SettingsSwitch("skin-bg-grain", locales.BackdropGrainLabel(), grainSig, toggleGrain)
 			})
 		})
 	})
@@ -173,17 +173,20 @@ func (a *view) buildBackdropFitAndStrength(pal ui.Reader[theme.Palette], msgsFn 
 	ui.Row().Key("skin-bg-fit-row").Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(func() string { return msgsFn().BackdropFitLabel() }).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true))
 		ui.Spacer()
-		m := msgsFn()
-		anim.PlumeSegmented("skin-bg-fit-seg", fitSig, []string{m.BackdropFitCover(), m.BackdropFitTile()}, false, func(idx int) {
-			cfg := a.ensureGlobalBackgroundPrefs()
-			if idx == 1 {
-				cfg.Fit = string(background.FitTile)
-			} else {
-				cfg.Fit = string(background.FitCover)
-			}
-			a.SavePreferences()
-			a.notifyPopout()
-			a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
+		// 分段控件选项只收 []string，语言作为 DynamicOn 键传入，避免构建体直接读语言。
+		ui.DynamicOn(ui.Current().Locale, func(locale string) {
+			m := locales.In(locale)
+			anim.PlumeSegmented("skin-bg-fit-seg", fitSig, []string{m.BackdropFitCover(), m.BackdropFitTile()}, false, func(idx int) {
+				cfg := a.ensureGlobalBackgroundPrefs()
+				if idx == 1 {
+					cfg.Fit = string(background.FitTile)
+				} else {
+					cfg.Fit = string(background.FitCover)
+				}
+				a.SavePreferences()
+				a.notifyPopout()
+				a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
+			})
 		})
 	})
 
@@ -235,7 +238,7 @@ func (a *view) buildBackdropPlacementRow(pal ui.Reader[theme.Palette], msgsFn fu
 		ui.Spacer()
 		ui.Row().Key("skin-bg-place-new").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Text(func() string { return msgsFn().BackdropShowNewChat() }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
-			kit.SettingsSwitch("skin-bg-on-new", msgsFn().BackdropShowNewChat(), onNewSig, func(on bool) {
+			kit.SettingsSwitch("skin-bg-on-new", locales.BackdropShowNewChat(), onNewSig, func(on bool) {
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.OnNewChat = state.BoolPtr(on)
 				a.SavePreferences()
@@ -245,7 +248,7 @@ func (a *view) buildBackdropPlacementRow(pal ui.Reader[theme.Palette], msgsFn fu
 		})
 		ui.Row().Key("skin-bg-place-in").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Text(func() string { return msgsFn().BackdropShowInChat() }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
-			kit.SettingsSwitch("skin-bg-in-chat", msgsFn().BackdropShowInChat(), inChatSig, func(on bool) {
+			kit.SettingsSwitch("skin-bg-in-chat", locales.BackdropShowInChat(), inChatSig, func(on bool) {
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.InChat = state.BoolPtr(on)
 				a.SavePreferences()

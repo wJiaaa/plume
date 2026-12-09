@@ -31,8 +31,8 @@
 
 ## 2. 文件规模、命名与可读性规范（CI 强制）
 
-1. **单文件 ≤ 400 行硬红线（`scripts/ci/check-file-size.sh`）**
-   - 所有手写生产 `.go` 文件不得超过 **400 行**（含注释与空行）；仅按 Go 官方约定自动豁免包声明前带 `// Code generated .* DO NOT EDIT\.` 标记的机器生成文件（如 `internal/infra/locales/catalog_gen.go`）。
+1. **单文件 ≤ 650 行硬红线（`scripts/ci/check-file-size.sh`）**
+   - 所有手写生产 `.go` 文件不得超过 **650 行**（含注释与空行）；仅按 Go 官方约定自动豁免包声明前带 `// Code generated .* DO NOT EDIT\.` 标记的机器生成文件（如 `internal/infra/locales/catalog_gen.go`）。
    - 历史基线 `scripts/ci/file-size-baseline.txt` 已清零，严禁新增任何超限手写文件或回添基线。
    - 测试文件建议控制在 **600 行以内**，按场景拆分独立测试文件。
 2. **函数与结构体高内聚**

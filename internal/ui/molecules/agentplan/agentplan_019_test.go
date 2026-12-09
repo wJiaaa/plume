@@ -284,7 +284,7 @@ func TestAgentPlan019ActivePulseMatrixTopologyClockwiseWaveAndClockStop(t *testi
 						s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
 						s.Align(s.Center), s.Justify(s.Center),
 					).Children(func() {
-						buildStepGlyph("pulse-test", pal, stateSig.Get, openSig.Get, reducedSig.Get, Labels{})
+						buildStepGlyph("pulse-test", pal, stateSig.Get, openSig.Get, reducedSig.Get, newLabelSource(Options{}))
 					})
 				})
 			}, canvas, canvas)

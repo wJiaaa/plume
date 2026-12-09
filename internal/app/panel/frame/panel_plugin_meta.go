@@ -150,21 +150,21 @@ func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
 }
 
 // buildPanelTabIconWithBadge 绘制面板标签图标并在存在未读状态时于左上角叠加 6px 强调色圆点（对齐 Electron TabIcon）。
-func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unread bool, hovered *ui.Signal[bool]) {
+func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unreadFn func() bool, hovered *ui.Signal[bool]) {
 	pal := theme.Reader()
 	icon := a.panelTabIcon(tab)
 	icoKey := fmt.Sprintf("panel-tab-ico-%d", tab.Id)
-	if !unread {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered)
-		return
-	}
 	ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Children(func() {
 		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered)
-		ui.Box().Style(
-			s.Position(s.Absolute), s.Top(s.Offset(-2)), s.Left(s.Offset(-2)),
-			s.Width(6), s.Height(6), s.Radius(3),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
-		)
+		if unreadFn != nil {
+			ui.Show(unreadFn, func() {
+				ui.Box().Style(
+					s.Position(s.Absolute), s.Top(s.Offset(-2)), s.Left(s.Offset(-2)),
+					s.Width(6), s.Height(6), s.Radius(3),
+					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
+				)
+			})
+		}
 	})
 }
 
@@ -182,11 +182,21 @@ func (a *view) buildPluginPanelOverlays() {
 	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return
 	}
-	ui.Dynamic(func() {
-		_ = a.Signals.Watch(kit.DomainPanel)
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		_ = a.Signals.Watch(kit.DomainPlugins)
-		a.RT.Plugins.BuildPanelTabOverlays(locales.In(currentLocale()))
+	type overlayKey struct {
+		panelVer   uint64
+		overlayVer uint64
+		pluginVer  uint64
+		locale     string
+	}
+	ui.DynamicOn(func() overlayKey {
+		return overlayKey{
+			panelVer:   a.Signals.Watch(kit.DomainPanel),
+			overlayVer: a.Signals.Watch(kit.DomainOverlays),
+			pluginVer:  a.Signals.Watch(kit.DomainPlugins),
+			locale:     locales.ActiveLocale(),
+		}
+	}, func(k overlayKey) {
+		a.RT.Plugins.BuildPanelTabOverlays(locales.In(k.locale))
 	})
 }
 

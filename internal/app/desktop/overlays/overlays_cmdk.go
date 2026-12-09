@@ -155,9 +155,7 @@ func (a *view) buildCmdKOverlayBody(
 						s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix),
 					)
 				}),
-			).Role(ui.RoleDialog).Label(func() string {
-				return locales.In(c.Locale()).MenuCommandPalette()
-			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			).Role(ui.RoleDialog).Label(locales.MenuCommandPalette).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 
 			ui.Effect(func() {
 				if animating.Get() || !openReader() {
@@ -185,9 +183,9 @@ func (a *view) buildCmdKOverlayBody(
 				).Children(func() {
 					ui.Icon(icons.Search).Style(s.Width(15), s.Height(15), s.TextColor(inkFaintCol), s.NoShrink(true))
 					searchInput = ui.TextInputBase(querySig)
-					searchInput.Placeholder(func() string { return locales.In(c.Locale()).CmdKSearchPlaceholder() })
+					searchInput.Placeholder(locales.CmdKSearchPlaceholder)
 					searchInput.Key("cmdk-input").
-						Label(func() string { return locales.In(c.Locale()).CmdKSearchLabel() }).
+						Label(locales.CmdKSearchLabel).
 						Ref(&a.Overlays.CmdKInputHandle).
 						AutoFocus().
 						Style(s.FontSize(14), s.TextColor(inkCol), s.PlaceholderColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
@@ -250,7 +248,7 @@ func (a *view) buildCmdKOverlayBody(
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 6, 14, 6), s.Gap(2)).Children(func() {
 							ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
 								ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-									ui.Text(func() string { return locales.In(c.Locale()).CmdKEmpty() }).Style(s.FontSize(13), s.TextColor(inkFaintCol))
+									ui.Text(locales.CmdKEmpty).Style(s.FontSize(13), s.TextColor(inkFaintCol))
 								})
 							})
 							ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {

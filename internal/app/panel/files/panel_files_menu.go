@@ -250,12 +250,11 @@ func (a *view) attachFileTreeContextMenu(st *state.FilesPanelState, nodePath str
 	// 将 workspace.IsProtectedRoot（内含 EvalSymlinks 磁盘系统调用）延后到实际右键展开菜单时执行，
 	// 避免渲染帧对每个可见行发起同步磁盘 IO。
 	row.ContextMenu(func(menu *ui.Menu) {
-		m := locales.In(c.Locale())
 		isRoot := rowIsRoot || workspace.IsProtectedRoot(a.allowedFilesRoots(st), nodePath)
-		menu.Item(m.FilesNewFileLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, false) })
-		menu.Item(m.FilesNewFolderLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, true) })
+		menu.Item(locales.FilesNewFileLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, false) })
+		menu.Item(locales.FilesNewFolderLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, true) })
 		if nodeIsDir {
-			menu.Item(m.FilesSearchInFolder()).OnClick(func() {
+			menu.Item(locales.FilesSearchInFolder()).OnClick(func() {
 				st.SearchScope = nodePath
 				if st.Query != "" {
 					a.runFilesSearch(st)
@@ -265,44 +264,44 @@ func (a *view) attachFileTreeContextMenu(st *state.FilesPanelState, nodePath str
 		}
 		menu.Separator()
 		if !isRoot {
-			menu.Item(m.FilesRenameLabel()).OnClick(func() { a.startFilesRename(st, nodePath) })
-			menu.Item(m.FilesCutLabel()).OnClick(func() {
+			menu.Item(locales.FilesRenameLabel()).OnClick(func() { a.startFilesRename(st, nodePath) })
+			menu.Item(locales.FilesCutLabel()).OnClick(func() {
 				a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), true)
 			})
 		}
-		menu.Item(m.FilesCopyLabel()).OnClick(func() {
+		menu.Item(locales.FilesCopyLabel()).OnClick(func() {
 			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), false)
 		})
 		if len(st.Clipboard.Paths) > 0 {
-			menu.Item(m.FilesPasteLabel()).OnClick(func() {
+			menu.Item(locales.FilesPasteLabel()).OnClick(func() {
 				a.moveOrCopyFilePaths(st, st.Clipboard.Paths, targetDir, st.Clipboard.Cut, false)
 			})
 		}
 		if !isRoot {
-			menu.Item(m.FilesDuplicateLabel()).OnClick(func() {
+			menu.Item(locales.FilesDuplicateLabel()).OnClick(func() {
 				a.duplicateFilePaths(st, a.filesEffectiveSelection(st, nodePath))
 			})
 		}
 		menu.Separator()
 		if !isRoot {
-			menu.Item(m.FilesTrashLabel()).OnClick(func() {
+			menu.Item(locales.FilesTrashLabel()).OnClick(func() {
 				a.trashFilePaths(st, a.filesEffectiveSelection(st, nodePath))
 			})
-			menu.Item(m.FilesDeletePermanentLabel()).OnClick(func() {
+			menu.Item(locales.FilesDeletePermanentLabel()).OnClick(func() {
 				a.requestPermanentDeleteFiles(st, a.filesEffectiveSelection(st, nodePath))
 			})
 			menu.Separator()
 		}
-		menu.Item(m.PreviewOpenDefault()).OnClick(func() {
+		menu.Item(locales.PreviewOpenDefault()).OnClick(func() {
 			if err := mygo.Shell.OpenPath(nodePath); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		})
-		menu.Item(m.SettingsRevealInFinder()).OnClick(func() { mygo.Shell.ShowItemInFolder(nodePath) })
-		menu.Item(m.FilesOpenInTerminal()).OnClick(func() { a.openDirInTerminalTab(targetDir) })
-		menu.Item(m.SettingsModelsCopyPath()).OnClick(func() {
+		menu.Item(locales.SettingsRevealInFinder()).OnClick(func() { mygo.Shell.ShowItemInFolder(nodePath) })
+		menu.Item(locales.FilesOpenInTerminal()).OnClick(func() { a.openDirInTerminalTab(targetDir) })
+		menu.Item(locales.SettingsModelsCopyPath()).OnClick(func() {
 			c.WriteClipboard(nodePath)
-			a.PushToast(ui.Toast{Title: m.SettingsModelsCopiedPathToast(), Type: "success"})
+			a.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
 		})
 	})
 }

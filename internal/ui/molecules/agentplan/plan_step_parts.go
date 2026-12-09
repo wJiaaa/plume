@@ -31,11 +31,12 @@ func buildRowSelectBackdrop(
 			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(0),
 			s.Cursor(s.CursorPointer),
 		).Label(func() string {
+			l := args.labels.read()
 			if args.isDraftMemo.Get() {
-				return titleMemo.Get() + " (" + args.labels.InspectStep + ")"
+				return titleMemo.Get() + " (" + l.InspectStep + ")"
 			}
 			if hasHistTraceMemo.Get() {
-				return titleMemo.Get() + " · " + args.labels.SubstepCount(len(allSubsMemo.Get()))
+				return titleMemo.Get() + " · " + l.SubstepCount(len(allSubsMemo.Get()))
 			}
 			return titleMemo.Get()
 		})
@@ -68,12 +69,12 @@ func buildDraftDragHandle(
 	ctrl *draftController,
 	isDraftFn func() bool,
 	rowHovered *ui.Signal[bool],
-	labels Labels,
+	labels labelSource,
 ) ui.Element {
 	focusedSig := ui.NewSignal(false)
 	var handleEl ui.Element
 	handle := ui.Box().Key(rowKey+"-drag-handle").Ref(&handleEl).TabStop(true).Role(ui.RoleButton).
-		Label(func() string { return labels.DragToReorder + ": " + titleMemo.Get() }).
+		Label(func() string { return labels.read().DragToReorder + ": " + titleMemo.Get() }).
 		Style(
 			s.Width(planGlyphSize), s.Height(planGlyphSize),
 			s.Radius(func() float32 { return pal.Get().RXS }),
@@ -146,7 +147,7 @@ func buildDraftRowTrailingActions(
 	hoveredSig *ui.Signal[bool],
 	rowEl ui.Element,
 	ctrl *draftController,
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 ) {
 	showDelete := ui.NewMemo(func() bool {
@@ -171,7 +172,7 @@ func buildDraftRowTrailingActions(
 					theme.HoverAttr(cur.Animating),
 				)
 			}),
-		).Label(func() string { return labels.InspectStep + ": " + titleMemo.Get() })
+		).Label(func() string { return labels.read().InspectStep + ": " + titleMemo.Get() })
 		inspectBtn.Children(func() {
 			ui.Icon(icons.Chevron).Style(
 				s.Width(11.5), s.Height(11.5), s.Shrink(0),
@@ -205,7 +206,7 @@ func buildDraftRowTrailingActions(
 					theme.HoverAttr(cur.Animating),
 				)
 			}),
-		).Label(func() string { return labels.DeleteStep + ": " + titleMemo.Get() })
+		).Label(func() string { return labels.read().DeleteStep + ": " + titleMemo.Get() })
 		delBtn.Children(func() {
 			ui.Icon(icons.Close).Style(s.Width(11.5), s.Height(11.5), s.Shrink(0))
 		})
@@ -226,7 +227,7 @@ func buildStepHistoryChip(
 	allSubsMemo *ui.Memo[[]Substep],
 	expandedSig, hoveredSig *ui.Signal[bool],
 	readReduced func() bool,
-	labels Labels,
+	labels labelSource,
 ) {
 	colFn := func() s.Color {
 		cur := pal.Get()
@@ -237,7 +238,7 @@ func buildStepHistoryChip(
 	}
 	ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
 		ui.Text(func() string {
-			return labels.SubstepCount(len(allSubsMemo.Get()))
+			return labels.read().SubstepCount(len(allSubsMemo.Get()))
 		}).Style(
 			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
 			s.TextColor(colFn), s.SingleLine(true), s.Shrink(0),
@@ -266,7 +267,7 @@ func buildStepTitleLine(
 	stateMemo *ui.Memo[StepState],
 	openSig *ui.Signal[bool],
 	compactFn, readReduced func() bool,
-	labels Labels,
+	labels labelSource,
 	hooks Hooks,
 ) {
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -318,7 +319,7 @@ func buildStepTitleLine(
 		})
 
 		ui.Show(func() bool { return stateMemo.Get() == StepSkipped }, func() {
-			ui.Text(labels.SkippedBadge).Key(rowKey+"-skipped-tag").Style(
+			labels.text(func(l Labels) string { return l.SkippedBadge }).Key(rowKey+"-skipped-tag").Style(
 				s.FontSize(theme.FontLabel), s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
 			)
 		})
@@ -356,7 +357,7 @@ func buildFailedDetailBlock(
 	rowKey, stepID string,
 	pal ui.Reader[theme.Palette],
 	errMemo *ui.Memo[string],
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 ) {
 	dangerCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
@@ -364,7 +365,7 @@ func buildFailedDetailBlock(
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(3, 0, 2, 0)).Children(func() {
 		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
 			ui.Row().Key(rowKey+"-err").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(5), s.MinWidth(0)).Children(func() {
-				ui.Text(labels.FailedBadge).Style(
+				labels.text(func(l Labels) string { return l.FailedBadge }).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),
 					s.TextColor(dangerCol), s.SingleLine(true), s.Shrink(0),
 				)
@@ -373,12 +374,12 @@ func buildFailedDetailBlock(
 		})
 
 		ui.Row().Key(rowKey+"-fail-actions").Style(s.Align(s.Center), s.Gap(8), s.Padding(2, 0, 0, 0)).Children(func() {
-			buildInlinePlanActionBtn(rowKey+"-retry", pal, icons.RotateCw, labels.Retry, labels.RetryTip, true, func() {
+			buildInlinePlanActionBtn(rowKey+"-retry", pal, icons.RotateCw, labels, func(l Labels) string { return l.Retry }, func(l Labels) string { return l.RetryTip }, true, func() {
 				if cb.OnRetryStep != nil {
 					cb.OnRetryStep(stepID)
 				}
 			})
-			buildInlinePlanActionBtn(rowKey+"-skip", pal, icons.SkipForward, labels.Skip, "", false, func() {
+			buildInlinePlanActionBtn(rowKey+"-skip", pal, icons.SkipForward, labels, func(l Labels) string { return l.Skip }, nil, false, func() {
 				if cb.OnSkipStep != nil {
 					cb.OnSkipStep(stepID)
 				}

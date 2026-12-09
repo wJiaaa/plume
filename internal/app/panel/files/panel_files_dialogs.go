@@ -227,23 +227,26 @@ func (a *view) buildFilesConfirmDialogs() {
 		if dc == nil || len(dc.Paths) == 0 {
 			return
 		}
-		m := locales.In(c.Locale())
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
-			BackdropKey:  "files-delete-backdrop",
-			DialogKey:    "files-delete-confirm",
-			Width:        400,
-			EstHeight:    172,
-			Title:        m.FilesDeleteConfirmTitle(),
-			Detail:       m.FilesDeleteConfirmDetail(filepath.Base(dc.Paths[0]), len(dc.Paths)),
-			CancelKey:    "files-delete-cancel",
-			ConfirmKey:   "files-delete-confirm-ok",
-			ConfirmLabel: m.FilesDeletePermanentLabel(),
-			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel: func() {
-				a.Overlays.FileDeleteConfirm = nil
-				a.Signals.Notify(kit.DomainOverlays)
-			},
-			OnConfirm: func() { a.confirmPermanentDeleteFiles() },
+		// ConfirmDialog 的标题/说明/按钮文案在浮层 body 内才使用、只收 string，语言作为 DynamicOn 键传入。
+		ui.DynamicOn(c.Locale, func(locale string) {
+			m := locales.In(locale)
+			kit.ConfirmDialog(kit.ConfirmDialogSpec{
+				BackdropKey:  "files-delete-backdrop",
+				DialogKey:    "files-delete-confirm",
+				Width:        400,
+				EstHeight:    172,
+				Title:        m.FilesDeleteConfirmTitle(),
+				Detail:       m.FilesDeleteConfirmDetail(filepath.Base(dc.Paths[0]), len(dc.Paths)),
+				CancelKey:    "files-delete-cancel",
+				ConfirmKey:   "files-delete-confirm-ok",
+				ConfirmLabel: m.FilesDeletePermanentLabel(),
+				ConfirmTone:  kit.DialogToneDanger,
+				OnCancel: func() {
+					a.Overlays.FileDeleteConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+				OnConfirm: func() { a.confirmPermanentDeleteFiles() },
+			})
 		})
 	})
 
@@ -255,30 +258,32 @@ func (a *view) buildFilesConfirmDialogs() {
 		if fc == nil {
 			return
 		}
-		m := locales.In(c.Locale())
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
-			BackdropKey:  "files-conflict-backdrop",
-			DialogKey:    "files-conflict-confirm",
-			Width:        400,
-			EstHeight:    172,
-			Title:        m.FilesConflictTitle(),
-			Detail:       m.FilesConflictDetail(fc.Name),
-			CancelKey:    "files-conflict-cancel",
-			ConfirmKey:   "files-conflict-confirm-ok",
-			ConfirmLabel: m.FilesConflictReplace(),
-			ConfirmTone:  kit.DialogTonePrimary,
-			OnCancel: func() {
-				a.Overlays.FileConflictConfirm = nil
-				a.Signals.Notify(kit.DomainOverlays)
-			},
-			OnConfirm: func() {
-				cur := a.Overlays.FileConflictConfirm
-				a.Overlays.FileConflictConfirm = nil
-				a.Signals.Notify(kit.DomainOverlays)
-				if cur != nil {
-					a.moveOrCopyFilePaths(cur.St, cur.Srcs, cur.DstDir, cur.Cut, true)
-				}
-			},
+		ui.DynamicOn(c.Locale, func(locale string) {
+			m := locales.In(locale)
+			kit.ConfirmDialog(kit.ConfirmDialogSpec{
+				BackdropKey:  "files-conflict-backdrop",
+				DialogKey:    "files-conflict-confirm",
+				Width:        400,
+				EstHeight:    172,
+				Title:        m.FilesConflictTitle(),
+				Detail:       m.FilesConflictDetail(fc.Name),
+				CancelKey:    "files-conflict-cancel",
+				ConfirmKey:   "files-conflict-confirm-ok",
+				ConfirmLabel: m.FilesConflictReplace(),
+				ConfirmTone:  kit.DialogTonePrimary,
+				OnCancel: func() {
+					a.Overlays.FileConflictConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+				OnConfirm: func() {
+					cur := a.Overlays.FileConflictConfirm
+					a.Overlays.FileConflictConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays)
+					if cur != nil {
+						a.moveOrCopyFilePaths(cur.St, cur.Srcs, cur.DstDir, cur.Cut, true)
+					}
+				},
+			})
 		})
 	})
 }

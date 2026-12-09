@@ -55,3 +55,54 @@ func TestFeedbackComponentsRender(t *testing.T) {
 		assertCleanReactive(t, tester)
 	}
 }
+
+func TestFeedbackReactiveTextFuncsUpdateInPlace(t *testing.T) {
+	lang := ui.NewSignal("zh")
+	runs := 0
+	tester := ui.NewTester(func() {
+		runs++
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			Banner(BannerSpec{
+				Key:  "banner-dyn",
+				Tone: BannerInfo,
+				TitleFunc: func() string {
+					if lang.Get() == "en" {
+						return "Disconnected"
+					}
+					return "网络已断开"
+				},
+			})
+			EmptyState(EmptySpec{
+				Key: "empty-dyn",
+				TitleFunc: func() string {
+					if lang.Get() == "en" {
+						return "No step"
+					}
+					return "未选步骤"
+				},
+				SubtitleFunc: func() string {
+					if lang.Get() == "en" {
+						return "Loading..."
+					}
+					return "加载中..."
+				},
+			})
+		})
+	}, 420, 260)
+	tester.Frame()
+	if !tester.HasText("网络已断开") || !tester.HasText("未选步骤") || !tester.HasText("加载中...") {
+		t.Fatalf("初始中文文案缺失：%q", tester.Texts())
+	}
+	before := runs
+	lang.Set("en")
+	tester.Frame()
+	if runs != before {
+		t.Fatalf("响应式文案切换不应重建视图：%d -> %d", before, runs)
+	}
+	for _, want := range []string{"Disconnected", "No step", "Loading..."} {
+		if !tester.HasText(want) {
+			t.Fatalf("切换后缺少原地更新文案 %q，实际=%q", want, tester.Texts())
+		}
+	}
+	assertCleanReactive(t, tester)
+}

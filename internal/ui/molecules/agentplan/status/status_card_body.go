@@ -24,7 +24,7 @@ func buildExpandedCardBody(
 	progAlpha, bodyAlpha, bodyShiftY *ui.Memo[float32],
 	readReduced func() bool,
 	paused bool,
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 ) {
 	buildSegmentedProgressSection(key+"-prog", pal, snapMemo, progAlpha, readReduced, paused)
@@ -51,7 +51,7 @@ func buildExpandedAgentList(
 	snapMemo *ui.Memo[Snapshot],
 	scrollSt *ui.ScrollState,
 	paused bool,
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 ) {
 	itemIDsMemo := ui.NewMemoFunc(func() []string {
@@ -130,7 +130,7 @@ func buildAgentListRow(
 	itemMemo *ui.Memo[AgentItem],
 	anyCanStopMemo *ui.Memo[bool],
 	paused bool,
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 ) {
 	scopedPal, hasScoped := theme.Scoped()
@@ -150,7 +150,7 @@ func buildAgentListRow(
 	)
 	wrap.OnHover(rowHover.Set)
 	wrap.Children(func() {
-		mainBtn := ui.ButtonBase().Key(rowKey).Style(
+		mainBtn := labels.setTooltip(ui.ButtonBase().Key(rowKey).Style(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 6, 0, 8), s.Radius(rowR),
 			s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 		).Label(func() string {
@@ -159,7 +159,7 @@ func buildAgentListRow(
 				return "@" + it.Role + " " + it.Title
 			}
 			return it.Title
-		}).Tooltip(labels.InspectTip)
+		}), func(l Labels) string { return l.InspectTip })
 		mainBtn.OnClick(func() {
 			if cb.OnSelectAgent != nil {
 				cb.OnSelectAgent(itemID)
@@ -264,7 +264,7 @@ func buildAgentListRow(
 			})
 		})
 		ui.Show(func() bool { return itemMemo.Get().CanStop }, func() {
-			stopBtn := ui.ButtonBase().Key(rowKey+"-stop").Style(
+			stopBtn := labels.setTooltip(labels.setLabel(ui.ButtonBase().Key(rowKey+"-stop").Style(
 				s.Width(24), s.Height(24), s.NoShrink(true),
 				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 				s.Background(s.Transparent),
@@ -275,7 +275,7 @@ func buildAgentListRow(
 						theme.HoverAttr(cur.Animating),
 					)
 				}),
-			).Label(labels.StopTip).Tooltip(labels.StopTip).Disabled(func() bool { return itemMemo.Get().Stopping })
+			), func(l Labels) string { return l.StopTip }), func(l Labels) string { return l.StopTip }).Disabled(func() bool { return itemMemo.Get().Stopping })
 			stopBtn.Children(func() { ui.Icon(icons.CircleStop).Style(s.Width(13), s.Height(13), s.NoShrink(true)) })
 			stopBtn.OnClick(func() {
 				if cb.OnStopAgent != nil {

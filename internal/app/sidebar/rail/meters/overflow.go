@@ -18,7 +18,6 @@ import (
 )
 
 func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyPrefix string, hidden []state.RailMeterItem) ui.Element {
-	c := ui.Current()
 	rm := &a.SessionList.RailMeter
 	hiddenLen := len(hidden)
 	isActive := func() bool {
@@ -41,7 +40,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 				theme.HoverAttr(cur.Animating),
 			)
 		}),
-	).Label(func() string { return fmt.Sprintf(locales.In(c.Locale()).RailMeterMoreStatusCount(), hiddenLen) })
+	).Label(func() string { return fmt.Sprintf(locales.RailMeterMoreStatusCount(), hiddenLen) })
 	theme.ApplyPressMotion(btn)
 
 	btn.OnHover(func(in bool) {
@@ -147,7 +146,7 @@ func (a *view) buildRailMeterOverflowPopover(
 		Key: "rail-meter-popover-overflow", Anchor: handle,
 		Placement: placement, Align: align, Width: 288, MaxHeight: 420,
 		Surface: kit.PopoverSurfacePanel, NoScroll: true, Role: ui.RoleDialog,
-		Label: locales.In(ui.Current().Locale()).RailMeterMoreStatus(), OnClose: dismiss,
+		LabelFunc: locales.RailMeterMoreStatus, OnClose: dismiss,
 		OnCard: func(card ui.Element) {
 			card.OnHover(func(in bool) {
 				if in {
@@ -164,7 +163,6 @@ func (a *view) buildRailMeterOverflowPopover(
 }
 
 func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []state.RailMeterItem) {
-	c := ui.Current()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	hasAnyRefresh := false
@@ -177,7 +175,7 @@ func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []sta
 	ui.Row().Key("rail-meter-ovf-hdr").Style(
 		s.Width(s.Fill), s.Padding(10, 10, 8, 12), s.Align(s.Center), s.Gap(6),
 	).Children(func() {
-		ui.Text(func() string { return locales.In(c.Locale()).RailMeterMoreStatus() }).Style(
+		ui.Text(locales.RailMeterMoreStatus).Style(
 			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.SingleLine(true),
 		)
 		ui.Box().Style(
@@ -192,7 +190,7 @@ func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []sta
 		})
 		ui.Spacer()
 		if hasAnyRefresh {
-			a.buildRailMeterHeaderIconBtn(r, "rail-meter-ovf-refresh-all", func() string { return locales.In(c.Locale()).RailMeterRefreshAll() }, icons.RefreshCw, func() {
+			a.buildRailMeterHeaderIconBtn(r, "rail-meter-ovf-refresh-all", locales.RailMeterRefreshAll, icons.RefreshCw, func() {
 				for _, it := range hidden {
 					if it.OnRefresh != nil {
 						it.OnRefresh()
@@ -214,7 +212,6 @@ func (a *view) buildOverflowMeterBody(r ui.Reader[theme.Palette], hidden []state
 }
 
 func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.RailMeterItem) {
-	c := ui.Current()
 	key := "rail-meter-ovf-row-" + item.ID
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -302,7 +299,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.Rail
 						theme.HoverAttr(cur.Animating),
 					)
 				}),
-			).Label(func() string { return fmt.Sprintf(locales.In(c.Locale()).RailMeterRefreshItem(), item.Title) })
+			).Label(func() string { return fmt.Sprintf(locales.RailMeterRefreshItem(), item.Title) })
 			btn.Children(func() { ui.Icon(icons.RefreshCw).Style(s.Width(11.5), s.Height(11.5)) })
 			btn.OnClick(item.OnRefresh)
 		}
@@ -310,7 +307,6 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.Rail
 }
 
 func buildOverflowMeterSummaryLine(r ui.Reader[theme.Palette], item state.RailMeterItem) {
-	c := ui.Current()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(item.Rings) > 0 {
@@ -344,7 +340,7 @@ func buildOverflowMeterSummaryLine(r ui.Reader[theme.Palette], item state.RailMe
 		if rawMsg != "" {
 			return rawMsg
 		}
-		return locales.In(c.Locale()).RailMeterClickOpenSettings()
+		return locales.RailMeterClickOpenSettings()
 	}).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 }
 

@@ -24,11 +24,6 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	if theme.IsBound() {
 		curP = pal.Peek()
 	}
-	locale := ""
-	if c != nil {
-		locale = c.Locale()
-	}
-	msgs := locales.In(locale)
 	opts.StripEmoji = false
 	opts.FileActionBar = nil
 	opts.FileLink = nil
@@ -54,6 +49,12 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		ctx := activeUICtx(c)
+		// 右键菜单打开时才取语言，避免在构建体内读取语言触发整窗重建。
+		locale := ""
+		if c != nil {
+			locale = c.Locale()
+		}
+		msgs := locales.In(locale)
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			browserLabel := msgs.MdContextOpenBrowser()
 			if name := filelink.MarkdownDefaultAppName(dest, ctx); name != "" {

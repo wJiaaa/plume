@@ -219,8 +219,8 @@ func (v *view) buildLaunchHero(
 	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[liquidglass.Palette],
 	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
-	slideLabelMemo := ui.NewMemo(func() string { return locales.In(c.Locale()).OnboardingSlideLabel() })
-	slidePendingMemo := ui.NewMemo(func() string { return locales.In(c.Locale()).OnboardingSlidePending() })
+	slideLabelMemo := ui.NewMemo(locales.OnboardingSlideLabel)
+	slidePendingMemo := ui.NewMemo(locales.OnboardingSlidePending)
 	ui.Column().Key("ob-launch-hero").
 		Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 32, 24, 32)).
 		Children(func() {
@@ -244,7 +244,7 @@ func (v *view) buildLaunchHero(
 						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offTitle.Get()} }),
 					).
 					Children(func() {
-						ui.Text(func() string { return locales.In(c.Locale()).OnboardingLaunchTitle() }).Style(
+						ui.Text(locales.OnboardingLaunchTitle).Style(
 							s.FontSize(heroSize.Get),
 							s.FontWeight(theme.WeightSemibold),
 							s.LineHeight(1.14),

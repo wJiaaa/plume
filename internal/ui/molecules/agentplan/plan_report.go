@@ -18,7 +18,7 @@ func buildPlanReportSection(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], hasReportMemo *ui.Memo[bool],
 	reportOpenSig *ui.Signal[bool], compactMemo *ui.Memo[bool],
-	readReduced func() bool, labels Labels, cb Callbacks,
+	readReduced func() bool, labels labelSource, cb Callbacks,
 ) {
 	reportMemo := ui.NewMemoFunc(func() ReportData {
 		if r := snapMemo.Get().Report; r != nil {
@@ -30,25 +30,25 @@ func buildPlanReportSection(
 	})
 
 	doneHeadlineMemo := ui.NewMemo(func() string {
-		r := reportMemo.Get()
+		r, l := reportMemo.Get(), labels.read()
 		dur := r.TotalDuration
 		if dur == "" {
 			dur = FormatDuration(metricsMemo.Get().totalDoneSec)
 		}
 		if dur != "" {
-			return labels.DoneIn(dur)
+			return l.DoneIn(dur)
 		}
-		return labels.CompletedPlain
+		return l.CompletedPlain
 	})
 
 	countsMemo := ui.NewMemo(func() string {
-		r := reportMemo.Get()
+		r, l := reportMemo.Get(), labels.read()
 		done, skipped, failed := r.CompletedCount, r.SkippedCount, r.FailedCount
 		if done == 0 && skipped == 0 && failed == 0 {
 			m := metricsMemo.Get()
 			done, skipped, failed = m.done, m.skipped, m.failed
 		}
-		return labels.ReportCounts(done, skipped, failed)
+		return l.ReportCounts(done, skipped, failed)
 	})
 
 	hasDetailsMemo := ui.NewMemo(func() bool {
@@ -110,10 +110,11 @@ func buildPlanReportSection(
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).Children(func() {
 						ui.Show(hasDetailsMemo, func() {
 							toggleTxt := func() string {
+								l := labels.read()
 								if reportOpenSig.Get() {
-									return labels.ReportCollapse
+									return l.ReportCollapse
 								}
-								return labels.ReportExpand
+								return l.ReportExpand
 							}
 							btn := ui.ButtonBase().Key(key+"-report-toggle").Style(
 								s.Height(24), s.Padding(0, 8), s.Gap(4),
@@ -148,7 +149,7 @@ func buildPlanReportSection(
 						})
 
 						if cb.OnOpenReport != nil {
-							openBtn := ui.ButtonBase().Key(key+"-report-open").Style(
+							openBtn := labels.setLabel(ui.ButtonBase().Key(key+"-report-open").Style(
 								s.Height(24), s.Padding(0, 9), s.Gap(4),
 								s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
 								theme.LivePressMotionState(),
@@ -161,9 +162,9 @@ func buildPlanReportSection(
 										theme.HoverAttr(cur.Animating),
 									)
 								}),
-							).Label(labels.OpenFullReport)
+							), func(l Labels) string { return l.OpenFullReport })
 							openBtn.Children(func() {
-								ui.Text(labels.OpenFullReport).Style(
+								labels.text(func(l Labels) string { return l.OpenFullReport }).Style(
 									s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 								)
 								ui.Icon(icons.ArrowUpRight).Style(s.Width(11.5), s.Height(11.5), s.TextColor(mutedCol), s.Shrink(0))
@@ -193,7 +194,7 @@ func buildPlanReportSection(
 	})
 }
 
-func buildPlanReportDetails(key string, pal ui.Reader[theme.Palette], reportMemo *ui.Memo[ReportData], labels Labels) {
+func buildPlanReportDetails(key string, pal ui.Reader[theme.Palette], reportMemo *ui.Memo[ReportData], labels labelSource) {
 	highlightsMemo := ui.NewMemoFunc(func() []string { return reportMemo.Get().Highlights }, slices.Equal)
 	filesMemo := ui.NewMemoFunc(func() []string { return reportMemo.Get().FilesChanged }, slices.Equal)
 	verifyMemo := ui.NewMemo(func() string { return reportMemo.Get().Verification })
@@ -222,7 +223,7 @@ func buildPlanReportDetails(key string, pal ui.Reader[theme.Palette], reportMemo
 		// 核心产出要点
 		ui.Show(func() bool { return len(highlightsMemo.Get()) > 0 }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				ui.Text(labels.ReportHighlights).Style(
+				labels.text(func(l Labels) string { return l.ReportHighlights }).Style(
 					s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold),
 					s.TextColor(faintCol), s.SingleLine(true),
 				)
@@ -244,7 +245,7 @@ func buildPlanReportDetails(key string, pal ui.Reader[theme.Palette], reportMemo
 		// 改动文件摘要
 		ui.Show(func() bool { return len(filesMemo.Get()) > 0 }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-				ui.Text(labels.ReportFiles).Style(
+				labels.text(func(l Labels) string { return l.ReportFiles }).Style(
 					s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold),
 					s.TextColor(faintCol), s.SingleLine(true),
 				)
@@ -275,7 +276,7 @@ func buildPlanReportDetails(key string, pal ui.Reader[theme.Palette], reportMemo
 			).Children(func() {
 				ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.Margin(2, 0, 0, 0), s.TextColor(okCol), s.Shrink(0))
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-					ui.Text(labels.ReportVerification).Style(
+					labels.text(func(l Labels) string { return l.ReportVerification }).Style(
 						s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold),
 						s.TextColor(okCol), s.SingleLine(true),
 					)

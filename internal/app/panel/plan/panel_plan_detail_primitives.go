@@ -146,35 +146,46 @@ func effectiveStepStatus(phase corewf.PlanPhase, st corewf.TodoStatus) corewf.To
 	return st
 }
 
-// planStatusGlyph 绘制与中栏 Arc Agent Plan 100% 同源的 16×16 纯 GPU 矢量状态图形（响应式主题 + 状态）。
+// planStatusGlyph 绘制与中栏 Arc Agent Plan 100% 同源的 16×16 纯 GPU 矢量状态图形（响应式主题 + 状态 + 减弱动效）。
 func planStatusGlyph(key string, stateFn func() corewf.TodoStatus, reducedFn func() bool) ui.Element {
 	pal := theme.Reader()
+	readRed := func() bool {
+		return theme.ReducedOf(pal)() || (reducedFn != nil && reducedFn())
+	}
 	curState := ui.Untrack(stateFn)
-	curReduced := pal.Peek().Reduced || (reducedFn != nil && ui.Untrack(reducedFn))
+	curReduced := ui.Untrack(readRed)
 	box := ui.Box().Key(key).Style(s.Width(16), s.Height(16), s.Shrink(0))
 	theme.RepaintOn(box, pal)
+	type glyphKey struct {
+		st  corewf.TodoStatus
+		red bool
+	}
 	first := true
-	ui.Watch(stateFn, func(next, _ corewf.TodoStatus) {
+	ui.Watch(func() glyphKey {
+		return glyphKey{st: stateFn(), red: readRed()}
+	}, func(next, _ glyphKey) {
+		curState, curReduced = next.st, next.red
 		if !first {
-			curState = next
 			box.Repaint()
 		}
 		first = false
 	})
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		curP := pal.Peek()
-		paintPlanStatusGlyph(painter, r, curState, curReduced || curP.Reduced || (reducedFn != nil && ui.Untrack(reducedFn)), curP)
+		paintPlanStatusGlyph(painter, r, curState, curReduced || painter.ReduceMotion(), curP)
 	})
 	return box
 }
 
 func planStatusGlyphStatic(key string, st corewf.TodoStatus, reducedFn func() bool) ui.Element {
 	pal := theme.Reader()
+	readRed := theme.ReducedOf(pal)
 	box := ui.Box().Key(key).Style(s.Width(16), s.Height(16), s.Shrink(0))
 	theme.RepaintOn(box, pal)
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		curP := pal.Peek()
-		paintPlanStatusGlyph(painter, r, st, curP.Reduced || (reducedFn != nil && ui.Untrack(reducedFn)), curP)
+		red := ui.Untrack(readRed) || painter.ReduceMotion() || (reducedFn != nil && ui.Untrack(reducedFn))
+		paintPlanStatusGlyph(painter, r, st, red, curP)
 	})
 	return box
 }
@@ -191,7 +202,7 @@ func paintPlanStatusGlyph(painter *ui.Painter, r ui.Rect, st corewf.TodoStatus, 
 		painter.StrokePath(path, 1.75, p.OnAccent)
 	case corewf.TodoInProgress:
 		const rad, sw float32 = 6.0, 1.65
-		painter.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, p.Ink.Alpha(0.16), sw, rad)
+		painter.StrokePath((&ui.Path{}).Circle(cx, cy, rad), sw, p.Ink.Alpha(0.16))
 		circum := float32(2 * math.Pi * float64(rad))
 		start, col := float32(0.15), p.Ink.Alpha(0.55)
 		if !reduced {

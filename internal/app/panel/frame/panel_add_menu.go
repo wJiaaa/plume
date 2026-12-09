@@ -14,6 +14,7 @@ import (
 type addMenuOverlayKey struct {
 	open     bool
 	anchorID uint64
+	locale   string
 }
 
 // openNewStartTab 响应右侧面板顶栏「+」按钮：像浏览器新标签页一样打开/切入居中「开始」新标签页并自动聚焦搜索框。
@@ -52,17 +53,17 @@ func (a *view) buildPanelAddMenu() {
 		if a.Panels.PanelAddBtnHandle.Valid() {
 			anchorID = a.Panels.PanelAddBtnHandle.ID()
 		}
-		return addMenuOverlayKey{open: true, anchorID: anchorID}
+		return addMenuOverlayKey{open: true, anchorID: anchorID, locale: locales.ActiveLocale()}
 	}, func(k addMenuOverlayKey) {
 		if !k.open {
 			return
 		}
-		a.buildPanelAddMenuPopover()
+		a.buildPanelAddMenuPopover(locales.In(k.locale))
 	})
 }
 
-func (a *view) buildPanelAddMenuPopover() {
-	m := locales.In(currentLocale())
+// buildPanelAddMenuPopover 的菜单项标题由 m 拼成纯字符串，语言经外层 DynamicOn 键传入，避免构建体直接读语言。
+func (a *view) buildPanelAddMenuPopover(m locales.Messages) {
 	entries := a.availablePanelCatalog(a.currentPanelSessionID(), m)
 	enabled := make([]bool, len(entries))
 	enabledIdx := make([]int, 0, len(entries))

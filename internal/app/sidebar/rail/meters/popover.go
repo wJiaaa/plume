@@ -186,7 +186,6 @@ func (a *view) buildRailMeterPopover() {
 }
 
 func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item state.RailMeterItem) {
-	c := ui.Current()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("rail-meter-pop-hdr").Style(
@@ -216,11 +215,11 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 		}
 		ui.Spacer()
 		if item.RenderPopover == nil && item.OnRefresh != nil {
-			a.buildRailMeterHeaderIconBtn(r, "rail-meter-refresh-"+item.ID, func() string { return locales.In(c.Locale()).RailMeterRefresh() }, icons.RefreshCw, item.OnRefresh)
+			a.buildRailMeterHeaderIconBtn(r, "rail-meter-refresh-"+item.ID, locales.RailMeterRefresh, icons.RefreshCw, item.OnRefresh)
 		}
 		if a.host.OpenPluginSettings != nil && item.PluginID != "" {
 			pluginID := item.PluginID
-			a.buildRailMeterHeaderIconBtn(r, "rail-meter-settings-"+item.ID, func() string { return locales.In(c.Locale()).RailMeterOpenSettings() }, icons.Settings, func() {
+			a.buildRailMeterHeaderIconBtn(r, "rail-meter-settings-"+item.ID, locales.RailMeterOpenSettings, icons.Settings, func() {
 				a.CloseTransientPopovers()
 				a.SessionList.RailMeter.Suppressed = item.ID
 				a.Overlays.CmdKOpen = false
@@ -275,7 +274,6 @@ func buildRailMeterPopoverBody(r ui.Reader[theme.Palette], item state.RailMeterI
 }
 
 func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring state.RailMeterRing) {
-	c := ui.Current()
 	pct := int(math.Round(math.Min(100, math.Max(0, ring.RemainingPercent))))
 	ratio := float32(math.Min(1, math.Max(0, ring.RemainingPercent/100)))
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -290,7 +288,7 @@ func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring state.Ra
 				if rawLbl != "" {
 					return rawLbl
 				}
-				return locales.In(c.Locale()).RailMeterMetricFallback()
+				return locales.RailMeterMetricFallback()
 			}).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
 				s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),

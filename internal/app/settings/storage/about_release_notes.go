@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -63,8 +62,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	return SelectAboutReleaseNotes(raw, locale)
 }
 
-func (a *view) buildCurrentVersionNotesSection(curVersion string, _ locales.Messages) {
-	locale := ui.Current().Locale()
+func (a *view) buildCurrentVersionNotesSection(curVersion, locale string) {
 	notes := CurrentVersionAboutNotes(curVersion, locale)
 	if notes == "" {
 		return

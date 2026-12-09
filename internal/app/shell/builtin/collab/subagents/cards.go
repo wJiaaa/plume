@@ -263,8 +263,8 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 	}
 	c := currentUIContext()
 	readM, readMsg, revSig := readLocalesForUI(c, m), readBundleForUI(c, m), p.mountUISignal()
-	initM, initMsg := ui.Untrack(readM), ui.Untrack(readMsg)
 	islandKey := "subagents-status-island-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID + chooseStr(req.GroupKey != "", "-"+req.GroupKey, "")
+	roundScoped := strings.TrimSpace(req.GroupKey) != ""
 	openSig, listAll := p.ui.islandOpenSigFor(islandKey), func() []domain.TaskRecord {
 		if !p.enabled.Load() {
 			return nil
@@ -273,17 +273,34 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 		if req.ReadTaskIDs != nil {
 			allowed = req.ReadTaskIDs()
 		}
+		if roundScoped && len(allowed) == 0 {
+			return nil
+		}
 		return orderRosterTasks(nativeview.FilterTasksByIDs(p.Registry().Store().ListTasks(req.SessionID), allowed))
 	}
-	syncMeta := func() {
+	syncMeta := func(allowAutoOpen bool) {
 		all := listAll()
-		p.maybeAutoOpenPanel(req.SessionID, slices.DeleteFunc(slices.Clone(all), func(t domain.TaskRecord) bool { return !t.State.IsActive() }))
+		// 自动展开面板按整会话活跃任务基线判定，避免历史已完成回合(active=0)清空 manualClosed 导致与运行中回合互相触发抢弹。
+		sessionTasks := p.Registry().Store().ListTasks(req.SessionID)
+		if allowAutoOpen {
+			active := slices.DeleteFunc(slices.Clone(sessionTasks), func(t domain.TaskRecord) bool { return !t.State.IsActive() })
+			p.maybeAutoOpenPanel(req.SessionID, active)
+		} else {
+			p.observeSessionBaseline(req.SessionID, sessionTasks)
+		}
 		if len(all) == 0 && (p.ui.islandOpen[islandKey] || openSig.Peek()) {
 			p.ui.setIslandOpen(islandKey, false)
 		}
 	}
-	syncMeta()
-	ui.Watch(revSig.Get, func(_, _ uint64) { syncMeta() })
+	firstSync := true
+	ui.Watch(revSig.Get, func(_, _ uint64) {
+		if firstSync {
+			firstSync = false
+			syncMeta(false)
+			return
+		}
+		syncMeta(true)
+	})
 	hasTasksMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listAll()) > 0 })
 	hasRunningMemo := ui.NewMemo(func() bool {
 		_ = revSig.Get()
@@ -293,7 +310,16 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 	ui.Show(hasTasksMemo, func() {
 		agentstatus.StatusIsland(agentstatus.Options{
 			Key: islandKey, Open: openSig, ScrollState: p.ui.islandScrollFor(islandKey),
-			Labels: agentstatus.Labels{HeaderTitle: initM.AgentStatusHeaderTitle(), ExpandTip: initM.AgentStatusExpandTip(), CollapseTip: initM.AgentStatusCollapseTip(), StopTip: initMsg.StopBtn, InspectTip: initM.AgentStatusInspectTip()},
+			LabelsFunc: func() agentstatus.Labels {
+				curM, curMsg := readM(), readMsg()
+				return agentstatus.Labels{
+					HeaderTitle: curM.AgentStatusHeaderTitle(),
+					ExpandTip:   curM.AgentStatusExpandTip(),
+					CollapseTip: curM.AgentStatusCollapseTip(),
+					StopTip:     curMsg.StopBtn,
+					InspectTip:  curM.AgentStatusInspectTip(),
+				}
+			},
 			Snapshot: func() agentstatus.Snapshot {
 				_ = revSig.Get()
 				if hasRunningMemo.Get() {

@@ -113,7 +113,14 @@ func (a *view) buildUnifiedPlanPane(
 			activeTab = statewf.DetailTabNode
 		}
 		stepID := st.SelectedStepID
-		if stepID == "" && len(st.Plan.Steps) > 0 {
+		foundSel := false
+		for _, step := range st.Plan.Steps {
+			if step.ID == stepID {
+				foundSel = true
+				break
+			}
+		}
+		if !foundSel && len(st.Plan.Steps) > 0 {
 			stepID = st.Plan.Steps[0].ID
 		}
 		isDraft := st.Plan.Phase == corewf.PhaseDraft || st.Plan.Phase == corewf.PhaseReviewing

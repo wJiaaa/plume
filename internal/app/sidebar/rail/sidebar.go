@@ -39,8 +39,8 @@ func (a *view) newChatRow() {
 				theme.HoverAttr(cur.Animating),
 			)
 		}),
-	).Label(func() string { return locales.In(c.Locale()).MenuNewChat() })
-	theme.AttachTooltip(row, func() string { return locales.In(c.Locale()).SidebarNewChatTooltip(kit.ShortcutLabel("N")) }, theme.TooltipBottom)
+	).Label(locales.MenuNewChat)
+	theme.AttachTooltip(row, func() string { return locales.SidebarNewChatTooltip(kit.ShortcutLabel("N")) }, theme.TooltipBottom)
 	theme.ApplyPressMotion(row)
 	row.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
@@ -52,7 +52,7 @@ func (a *view) newChatRow() {
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			kit.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{})
-			ui.Text(func() string { return locales.In(c.Locale()).MenuNewChat() }).
+			ui.Text(locales.MenuNewChat).
 				Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 		})
 	})
@@ -98,7 +98,6 @@ func (a *view) openLooseNewChat() {
 
 // settingsFooterRow 渲染固定置底在侧栏左下角的「设置」主行与右侧轻量工具按钮（更新、换肤工坊悬停快切与通知中心）。
 func (a *view) settingsFooterRow(keyPrefix string) {
-	c := ui.Current()
 	r := theme.Reader()
 	ui.Row().Key(keyPrefix+"sidebar-footer-row").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 		isActive := func() bool {
@@ -120,8 +119,8 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 					theme.HoverAttr(cur.Animating),
 				)
 			}),
-		).Label(func() string { return locales.In(c.Locale()).SettingsTitle() })
-		theme.AttachTooltip(row, func() string { return locales.In(c.Locale()).RailSettingsTooltip(kit.ShortcutLabel(",")) }, theme.TooltipRight)
+		).Label(locales.SettingsTitle)
+		theme.AttachTooltip(row, func() string { return locales.RailSettingsTooltip(kit.ShortcutLabel(",")) }, theme.TooltipRight)
 		theme.ApplyPressMotion(row)
 		row.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -135,7 +134,7 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 						return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 					}),
 				).Children(func() { kit.AnimatedIconGroup(keyPrefix+"btn-settings-cog", icons.Settings, 15.5, s.Color{}) })
-				ui.Text(func() string { return locales.In(c.Locale()).SettingsTitle() }).Style(s.FontSize(13.5), s.FontWeight(theme.WeightRegular), s.SingleLine(true))
+				ui.Text(locales.SettingsTitle).Style(s.FontSize(13.5), s.FontWeight(theme.WeightRegular), s.SingleLine(true))
 			})
 		})
 		row.OnClick(func() {
@@ -175,8 +174,7 @@ func (a *view) buildFooterIconButton(r ui.Reader[theme.Palette], key string, lab
 }
 
 func (a *view) buildFooterSkinButton(r ui.Reader[theme.Palette], keyPrefix string) {
-	c := ui.Current()
-	skinBtn := a.buildFooterIconButton(r, keyPrefix+"footer-skin-studio", func() string { return locales.In(c.Locale()).SkinStudioTitle() }, func() bool {
+	skinBtn := a.buildFooterIconButton(r, keyPrefix+"footer-skin-studio", locales.SkinStudioTitle, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.DialogOpen || a.SkinStudio.QuickPopoverOpen
 	}, &a.SkinStudio.RailBtnHandle)
@@ -202,7 +200,6 @@ func (a *view) buildFooterSkinButton(r ui.Reader[theme.Palette], keyPrefix strin
 }
 
 func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix string) {
-	c := ui.Current()
 	unreadFn := func() int {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		if a.host.UnreadNotificationCount != nil {
@@ -211,13 +208,12 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		return 0
 	}
 	tipFn := func() string {
-		curM := locales.In(c.Locale())
 		if n := unreadFn(); n > 0 {
-			return curM.RailNotificationsUnread(n)
+			return locales.RailNotificationsUnread(n)
 		}
-		return curM.RailNotifications()
+		return locales.RailNotifications()
 	}
-	button := a.buildFooterIconButton(r, keyPrefix+"footer-notify", func() string { return locales.In(c.Locale()).RailNotifications() }, func() bool {
+	button := a.buildFooterIconButton(r, keyPrefix+"footer-notify", locales.RailNotifications, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.NotifyMenuOpen
 	}, &a.Overlays.NotifyBtnHandle)
@@ -241,7 +237,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 // buildSidebarStickyOverlay 在 ScrollView 硬件 ClipInset 裁剪区之外渲染全透明两级独立吸顶槽：
 // L1（置顶/项目/聊天）居顶，L2（具体展开项目目录）紧贴 L1 下沿；零 Element.Mask，
 // 吸顶推挤顶缘通过纯 GPU 真 Alpha EdgeFade 着色器柔和消融，毛玻璃与实底双模式下均零色差、零白块。
-func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, m locales.Messages, keyPrefix string) {
+func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, keyPrefix string) {
 	c := ui.Current()
 	type l2StickyKey struct {
 		projID string
@@ -271,7 +267,7 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 				}),
 			).Children(func() {
 				ui.DynamicOn(func() string { return sticky.Pair.Get().L1ID }, func(l1ID string) {
-					a.buildStickyL1Header(sticky, l1ID, m, keyPrefix)
+					a.buildStickyL1Header(sticky, l1ID, keyPrefix)
 				})
 				ui.Show(func() bool { return sticky.Pair.Get().L2ID != "" }, func() {
 					l2Clip := ui.Box().Key(keyPrefix+"sidebar-sticky-l2-clip").Style(
@@ -328,8 +324,7 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 	})
 }
 
-func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID string, m locales.Messages, keyPrefix string) {
-	c := ui.Current()
+func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID string, keyPrefix string) {
 	openFn := func(secKey string) func() bool {
 		return func() bool {
 			_ = a.Signals.Watch(kit.DomainSidebar)
@@ -346,19 +341,19 @@ func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID s
 	}
 	switch l1ID {
 	case state.SectionKeyPinned:
-		a.sectionHeader(keyPrefix+"sticky-sec-pinned", func() string { return locales.In(c.Locale()).SidebarSectionPinned() }, true, nil, openFn(state.SectionKeyPinned), func() ([]session.Summary, int) {
+		a.sectionHeader(keyPrefix+"sticky-sec-pinned", locales.SidebarSectionPinned, true, nil, openFn(state.SectionKeyPinned), func() ([]session.Summary, int) {
 			g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
 			return g.Pinned, len(g.Pinned)
-		}, toggleL1(state.SectionKeyPinned), "", nil, nil)
+		}, toggleL1(state.SectionKeyPinned), nil, nil, nil)
 	case state.SectionKeyProjects:
-		a.sectionHeader(keyPrefix+"sticky-sec-projects", func() string { return locales.In(c.Locale()).SidebarSectionProjects() }, true, nil, openFn(state.SectionKeyProjects), func() ([]session.Summary, int) {
+		a.sectionHeader(keyPrefix+"sticky-sec-projects", locales.SidebarSectionProjects, true, nil, openFn(state.SectionKeyProjects), func() ([]session.Summary, int) {
 			g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
 			return g.AllProjectSessions, len(a.Projects)
-		}, toggleL1(state.SectionKeyProjects), m.SidebarNewProject(), func() { projects.OpenProjectCreateDialog(a.App) }, func() { a.buildProjectSortAction(keyPrefix+"sticky-", m) })
+		}, toggleL1(state.SectionKeyProjects), locales.SidebarNewProject, func() { projects.OpenProjectCreateDialog(a.App) }, func() { a.buildProjectSortAction(keyPrefix + "sticky-") })
 	case state.SectionKeyRecent:
-		a.sectionHeader(keyPrefix+"sticky-sec-recent", func() string { return locales.In(c.Locale()).SidebarSectionChats() }, true, nil, openFn(state.SectionKeyRecent), func() ([]session.Summary, int) {
+		a.sectionHeader(keyPrefix+"sticky-sec-recent", locales.SidebarSectionChats, true, nil, openFn(state.SectionKeyRecent), func() ([]session.Summary, int) {
 			g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
 			return g.Loose, len(g.Loose)
-		}, toggleL1(state.SectionKeyRecent), m.SidebarNewLooseChat(), a.openLooseNewChat, nil)
+		}, toggleL1(state.SectionKeyRecent), locales.SidebarNewLooseChat, a.openLooseNewChat, nil)
 	}
 }

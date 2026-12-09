@@ -26,7 +26,8 @@ type MenuItemSpec struct {
 	TitleWeight           s.Weight
 	Monospace             bool
 	Selected              bool
-	ReserveCheckSlot      bool // 为 true 时右侧恒定预留 16px 勾选槽，避免未选中项与选中项右侧元数据错位
+	SelectedFunc          func() bool // 可选响应式勾选态判定（非空时零重建切换勾选图标与字重）
+	ReserveCheckSlot      bool        // 为 true 时右侧恒定预留 16px 勾选槽，避免未选中项与选中项右侧元数据错位
 	Active                bool
 	ActiveFunc            func() bool // 可选响应式键盘激活判定（非空时零重建切换高亮）
 	DisableHoverHighlight bool
@@ -273,6 +274,13 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 			}
 			if titleWeight > 0 {
 				titleAttrs = append(titleAttrs, s.FontWeight(titleWeight))
+			} else if spec.SelectedFunc != nil {
+				titleAttrs = append(titleAttrs, s.FontWeight(func() s.Weight {
+					if spec.SelectedFunc() {
+						return theme.WeightMedium
+					}
+					return theme.WeightRegular
+				}))
 			}
 			if spec.Monospace {
 				titleAttrs = append(titleAttrs, s.Font("monospace"))
@@ -311,7 +319,28 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 					ui.Text(spec.Badge).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 				})
 			}
-			if trailingIcon != nil {
+			if spec.TrailingIcon == nil && spec.SelectedFunc != nil {
+				checkSize := spec.TrailingSize
+				if checkSize <= 0 {
+					checkSize = 13.5
+					if twoLine {
+						checkSize = 14
+					}
+				}
+				checkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					if spec.TrailingColor.IsSet() && spec.TrailingColor.A > 0 {
+						return spec.TrailingColor
+					}
+					return cur.Accent
+				})
+				if spec.MultilineSubtitle {
+					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+						renderMenuCheckSlot(spec.ReserveCheckSlot, false, spec.SelectedFunc, checkSize, checkCol)
+					})
+				} else {
+					renderMenuCheckSlot(spec.ReserveCheckSlot, false, spec.SelectedFunc, checkSize, checkCol)
+				}
+			} else if trailingIcon != nil {
 				if spec.ReserveCheckSlot && spec.TrailingIcon == nil {
 					slotAttrs := []s.Attr{s.Width(MenuCheckSlotWidth), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
 					if spec.MultilineSubtitle {

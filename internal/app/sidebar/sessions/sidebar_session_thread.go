@@ -105,24 +105,23 @@ func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) 
 	if len(children) == 0 {
 		return
 	}
-	c := ui.Current()
 	r := theme.Reader()
 	mark, activeCount := a.groupActivityOf(children)
 	switch mark {
 	case GroupMarkApproval:
-		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
+		a.groupActivityDotLive(func() string { return locales.SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
 		return
 	case GroupMarkRunning:
-		tip := func() string { return locales.In(c.Locale()).SidebarGroupRunning(activeCount) }
+		tip := func() string { return locales.SidebarGroupRunning(activeCount) }
 		ui.Box().Style(s.Width(14), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
 			anim.DrawActionSpinner(14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }), reduced || r.Peek().Reduced)
 		})
 		return
 	case GroupMarkFailed:
-		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarStatusFailedUnread() }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
+		a.groupActivityDotLive(locales.SidebarStatusFailedUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
 		return
 	case GroupMarkDone:
-		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarStatusDoneUnread() }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
+		a.groupActivityDotLive(locales.SidebarStatusDoneUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
 		return
 	}
 	ui.Box().Style(
@@ -138,18 +137,18 @@ func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) 
 
 // buildThreadFoldButton 画有后续会话的父行行首 20×20（size=xs）折叠箭头按钮，悬停或聚焦时盖在状态槽原位。
 func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	tip := func() string {
 		if collapsed {
-			return locales.In(c.Locale()).SidebarExpandFollowUps()
+			return locales.SidebarExpandFollowUps()
 		}
-		return locales.In(c.Locale()).SidebarCollapseFollowUps()
+		return locales.SidebarCollapseFollowUps()
 	}
 	ariaLabel := func() string {
 		if collapsed {
-			return locales.In(c.Locale()).SidebarExpandFollowUpsOne(title)
+			return locales.SidebarExpandFollowUpsOne(title)
 		}
-		return locales.In(c.Locale()).SidebarCollapseFollowUpsOne(title)
+		return locales.SidebarCollapseFollowUpsOne(title)
 	}
 	var btn ui.Element
 	wrap := theme.ApplyMotion(

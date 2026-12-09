@@ -79,33 +79,49 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 
 				ui.Box().Style(s.Height(theme.Space6), s.NoShrink(true))
 
-				ui.Dynamic(func() {
+				quickMemo := ui.NewMemoFunc(func() []QuickEntry {
 					_ = rev.Get()
-					q := querySig.Get()
-					filteredQuick := FilterQuickEntries(data.Quick, data.PluginItems, q)
-					if len(filteredQuick) > 0 {
-						buildQuickEntries(data.KeyPrefix, filteredQuick, data.Reduced)
+					return FilterQuickEntries(data.Quick, data.PluginItems, querySig.Get())
+				}, func(a, b []QuickEntry) bool {
+					if len(a) != len(b) {
+						return false
 					}
+					for i := range a {
+						if a[i].Key != b[i].Key || a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].ShortcutHint != b[i].ShortcutHint {
+							return false
+						}
+					}
+					return true
+				})
+				ui.For(quickMemo.Get, func(item QuickEntry) string {
+					return item.Key + "\x00" + item.Title
+				}, func(item QuickEntry) {
+					buildQuickEntries(data.KeyPrefix, []QuickEntry{item}, data.Reduced)
 				})
 
 				ui.Show(func() bool { return strings.TrimSpace(querySig.Get()) == "" }, func() {
 					buildPluginsRow(st, data.KeyPrefix, lblFn, rev, notify, data.Reduced)
 				})
 
-				ui.Dynamic(func() {
-					_ = rev.Get()
-					q := querySig.Get()
-					lbl := lblFn()
-					filteredQuick := FilterQuickEntries(data.Quick, data.PluginItems, q)
-					filteredSec := BuildFilteredSections(data.Sections, host.IsSectionHidden, q, lbl)
-					searching := strings.TrimSpace(q) != ""
+				type startSectionsKey struct {
+					rev    uint64
+					query  string
+					locale string
+				}
+				ui.DynamicOn(func() startSectionsKey {
+					return startSectionsKey{rev: rev.Get(), query: querySig.Get(), locale: c.Locale()}
+				}, func(k startSectionsKey) {
+					lbl := LabelsFor(k.locale)
+					filteredQuick := FilterQuickEntries(data.Quick, data.PluginItems, k.query)
+					filteredSec := BuildFilteredSections(data.Sections, host.IsSectionHidden, k.query, lbl)
+					searching := strings.TrimSpace(k.query) != ""
 
 					for _, sec := range filteredSec.Sections {
 						buildDynamicSection(st, data.KeyPrefix, sec, lbl, searching, notify, data.Reduced)
 					}
 
 					if searching && len(filteredQuick) == 0 && len(filteredSec.Sections) == 0 {
-						buildBrowserFallbackRow(data.KeyPrefix, q, lbl, host, data.Reduced)
+						buildBrowserFallbackRow(data.KeyPrefix, k.query, lbl, host, data.Reduced)
 					} else if !searching && filteredSec.HasAnyNonEmpty && len(filteredSec.Sections) == 0 && filteredSec.HiddenNonEmpty > 0 {
 						buildAllHiddenBanner(data.KeyPrefix, lbl, host, notify)
 					}
@@ -125,50 +141,53 @@ func buildSearchHeader(
 	host Host,
 ) {
 	keyPrefix := data.KeyPrefix
-	initLbl := lblFn()
 	ui.Row().Key(keyPrefix+"panel-start-search-row").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6),
 	).Children(func() {
+		// TextFieldSpec 只收纯字符串文案，语言作为 DynamicOn 键传入，避免构建体直接读语言。
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			_, _ = form.TextField(form.TextFieldSpec{
-				BoxKey:      keyPrefix + "panel-start-search-box",
-				InputKey:    keyPrefix + "panel-start-search-input",
-				ClearKey:    keyPrefix + "panel-start-search-clear",
-				Value:       querySig,
-				Label:       initLbl.SearchPlaceholder,
-				Placeholder: initLbl.SearchPlaceholder,
-				ClearLabel:  initLbl.ClearSearch,
-				PrefixIcon:  icons.Search,
-				Height:      omniboxHeight,
-				FontSize:    theme.FontBody,
-				PadX:        theme.Space12,
-				Radius:      omniboxRadius,
-				CardBg:      true,
-				FocusAccent: true,
-				Clearable:   true,
-				Ref:         &st.QueryHandle,
-				OnChange: func(v string) {
-					st.Query = v
-					notify()
-				},
-				OnTextKey: func(k ui.TextKey) bool {
-					switch k.Key {
-					case ui.KeyEnter:
-						curQ := k.Text()
-						st.Query = curQ
-						fq := FilterQuickEntries(data.Quick, data.PluginItems, curQ)
-						fs := BuildFilteredSections(data.Sections, host.IsSectionHidden, curQ, lblFn())
-						return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)
-					case ui.KeyEscape:
-						if strings.TrimSpace(querySig.Peek()) != "" {
-							st.Query = ""
-							querySig.Set("")
-							notify()
-							return true
+			ui.DynamicOn(ui.Current().Locale, func(locale string) {
+				lbl := LabelsFor(locale)
+				_, _ = form.TextField(form.TextFieldSpec{
+					BoxKey:      keyPrefix + "panel-start-search-box",
+					InputKey:    keyPrefix + "panel-start-search-input",
+					ClearKey:    keyPrefix + "panel-start-search-clear",
+					Value:       querySig,
+					Label:       lbl.SearchPlaceholder,
+					Placeholder: lbl.SearchPlaceholder,
+					ClearLabel:  lbl.ClearSearch,
+					PrefixIcon:  icons.Search,
+					Height:      omniboxHeight,
+					FontSize:    theme.FontBody,
+					PadX:        theme.Space12,
+					Radius:      omniboxRadius,
+					CardBg:      true,
+					FocusAccent: true,
+					Clearable:   true,
+					Ref:         &st.QueryHandle,
+					OnChange: func(v string) {
+						st.Query = v
+						notify()
+					},
+					OnTextKey: func(k ui.TextKey) bool {
+						switch k.Key {
+						case ui.KeyEnter:
+							curQ := k.Text()
+							st.Query = curQ
+							fq := FilterQuickEntries(data.Quick, data.PluginItems, curQ)
+							fs := BuildFilteredSections(data.Sections, host.IsSectionHidden, curQ, lblFn())
+							return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)
+						case ui.KeyEscape:
+							if strings.TrimSpace(querySig.Peek()) != "" {
+								st.Query = ""
+								querySig.Set("")
+								notify()
+								return true
+							}
 						}
-					}
-					return false
-				},
+						return false
+					},
+				})
 			})
 		})
 

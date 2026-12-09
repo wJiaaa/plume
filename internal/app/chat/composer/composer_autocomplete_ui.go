@@ -113,7 +113,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 		a.openAttachmentsDialogFor(pc)
 		return
 	}
-	if key != ui.KeyTab && (item.Kind == state.AcKindClear || item.Kind == state.AcKindManage || item.Kind == state.AcKindCommand) {
+	if trig.Kind == state.TriggerSlash && key != ui.KeyTab && (item.Kind == state.AcKindClear || item.Kind == state.AcKindManage || item.Kind == state.AcKindCommand) {
 		cmdName := item.CommandName
 		if cmdName == "" && item.Kind == state.AcKindClear {
 			cmdName = "clear"
@@ -265,7 +265,8 @@ func commandMenuItemsEqual(a, b []kit.CommandMenuItem) bool {
 	}
 	for i := range a {
 		if a[i].Key != b[i].Key || a[i].Prefix != b[i].Prefix || a[i].Name != b[i].Name ||
-			a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].Source != b[i].Source {
+			a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].Source != b[i].Source ||
+			a[i].Icon != b[i].Icon || a[i].IconColor != b[i].IconColor {
 			return false
 		}
 	}
@@ -280,7 +281,7 @@ func (a *view) buildAutocompleteMenuPopover(kind state.ComposerTriggerKind) {
 	var lastTrig state.ComposerTrigger
 	syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
 
-	menuLabel, initEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), ac, kind)
+	_, initEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), ac, kind)
 	itemsSig := ui.NewSignalFunc(projectAutocompleteMenuItems(r, pc, ac, kind), commandMenuItemsEqual)
 	querySig, activeSig, emptySig := ui.NewSignal(ac.Trigger.Query), ui.NewSignal(ac.Active), ui.NewSignal(initEmpty)
 	ac.MenuViewH = kit.CommandMenuMaxHeight - kit.CommandMenuPadY*2
@@ -308,10 +309,14 @@ func (a *view) buildAutocompleteMenuPopover(kind state.ComposerTriggerKind) {
 
 	kit.CommandMenu(kit.CommandMenuSpec{
 		Key: pc.scoped("composer-autocomplete"), Anchor: a.resolveAcAnchorEl(pc), Column: state.AnchorPaneHandle(a.App),
-		WidthMode: kit.PopoverWidthMatchAnchor, MaxHeight: kit.CommandMenuMaxHeight, Label: menuLabel,
+		WidthMode: kit.PopoverWidthMatchAnchor, MaxHeight: kit.CommandMenuMaxHeight,
+		LabelFunc: func() string {
+			lbl, _ := acMenuMeta(locales.In(c.Locale()), a.resolveAcPopoverPane().ac, kind)
+			return lbl
+		},
 		ItemsFn: itemsSig.Get, QueryFn: querySig.Get, ActiveFn: activeSig.Get, EmptyTextFn: emptySig.Get,
 		ScrollState: ac.EnsureScroll(), PointerGate: pointerGate, HandleEscape: true,
-		OnClose: func() { a.dismissAc(ac) }, OnCard: a.bindAcCardEscape(pc, ac),
+		OnClose: func() { a.dismissAc(a.resolveAcPopoverPane().ac) }, OnCard: a.bindAcCardEscape(pc, ac),
 		OnHover: func(idx int) {
 			if curAC := a.resolveAcPopoverPane().ac; idx >= 0 && idx < len(curAC.Items) && curAC.Active != idx {
 				pointerGate.MarkPointerSelect(idx)

@@ -147,7 +147,7 @@ func (a *view) buildGitBranchesView(tab *state.PanelTab, st *state.GitPanelState
 		}, func(bk gitBrViewKey) {
 			if bk.loading {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(func() string { return locales.In(c.Locale()).CommonLoading() }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+					ui.Text(locales.CommonLoading).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 				})
 				return
 			}
@@ -239,15 +239,14 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 6, 4, 6), s.Gap(6), s.Align(s.Center)).Children(func() {
 		faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
-		ui.Text(func() string { return locales.In(c.Locale()).GitBranchesLocal() }).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(locales.GitBranchesLocal).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
 		ui.Text(func() string { _ = panelRev.Get(); return fmt.Sprintf("%d", len(st.Branches.Local)) }).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
 		ui.Spacer().Style(s.MinWidth(4))
 		newTipFn := func() string {
-			m := locales.In(c.Locale())
 			if creatingMemo.Get() {
-				return m.GitBranchesCancelNew()
+				return locales.GitBranchesCancelNew()
 			}
-			return m.GitBranchesNew()
+			return locales.GitBranchesNew()
 		}
 		btn := ui.ButtonBase().Key(fmt.Sprintf("git-br-new-toggle-%d", tabID)).Style(
 			s.Width(22), s.Height(22), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
@@ -277,7 +276,7 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 				s.Grow(1), s.MinWidth(0), s.Height(26), s.Padding(0, 10), s.Align(s.Center),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) }),
 			).Children(func() {
-				in := ui.TextInputBase(nameSig).Placeholder(locales.In(c.Locale()).GitBranchesNamePlaceholder()).
+				in := ui.TextInputBase(nameSig).Placeholder(locales.GitBranchesNamePlaceholder).
 					OnChange(func() { st.NewBranchName = nameSig.Peek() }).
 					OnTextKey(func(k ui.TextKey) bool {
 						if k.Mods == 0 && k.Key == ui.KeyEnter && strings.TrimSpace(k.Text()) != "" {
@@ -294,11 +293,11 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 					})
 				in.Key(fmt.Sprintf("git-br-new-in-%d", tabID)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
-				).Label(func() string { return locales.In(c.Locale()).GitBranchesNew() }).AutoFocus().Ref(&st.NewBranchInput)
+				).Label(locales.GitBranchesNew).AutoFocus().Ref(&st.NewBranchInput)
 			})
 			kit.ActionButton(kit.ActionButtonSpec{
-				Key: fmt.Sprintf("git-br-new-ok-%d", tabID), LabelFunc: func() string { return locales.In(c.Locale()).GitBranchesCreateAndSwitch() },
-				Tooltip: locales.In(c.Locale()).GitBranchesCreateAndSwitch(), Icon: icons.GitBranchPlus, IconSize: 13.5,
+				Key: fmt.Sprintf("git-br-new-ok-%d", tabID), LabelFunc: locales.GitBranchesCreateAndSwitch,
+				Tooltip: locales.GitBranchesCreateAndSwitch(), Icon: icons.GitBranchPlus, IconSize: 13.5,
 				Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM,
 				DisabledFunc: func() bool { return busyFn() || blankMemo.Get() },
 				OnClick:      func() { st.NewBranchName = nameSig.Peek(); a.submitGitNewBranch(st) },

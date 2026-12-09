@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""生产 Go 文件 400 行硬红线与棘轮基线门禁：禁止新增超限文件，存量基线只降不升。"""
+"""生产 Go 文件 650 行硬红线与棘轮基线门禁：禁止新增超限文件，存量基线只降不升。"""
 
 import os
 import re
 import sys
 
-MAX_LINES = 400
+MAX_LINES = 650
 SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", "testdata"}
 RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 

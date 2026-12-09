@@ -66,13 +66,11 @@ func (a *view) popoutHeaderButton(key string, tipFn func() string, icon *ui.SVG,
 
 // popoutPinButton 渲染独立弹出窗置顶切换按钮：保持单一稳定节点与 Tooltip nodeID 不重建，内部用 ui.Show 切换 Pin/PinOff 图标。
 func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader ui.Reader[theme.Palette], onClick func()) {
-	c := ui.Current()
 	tipFn := func() string {
-		m := locales.In(c.Locale())
 		if pinnedSig.Get() {
-			return m.WindowUnpin()
+			return locales.WindowUnpin()
 		}
-		return m.WindowPin()
+		return locales.WindowPin()
 	}
 	btn := ui.ButtonBase().Key(key).Label(tipFn).Style(
 		s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),

@@ -152,7 +152,7 @@ func (a *view) buildProjectHoverCard(
 				ui.Text(func() string {
 					_ = a.Signals.Watch(kit.DomainSidebar)
 					groups := a.sidebarGroups()
-					return locales.In(c.Locale()).ProjectCardChats(len(groups.ByProject[projectID]))
+					return locales.ProjectCardChats(len(groups.ByProject[projectID]))
 				}).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
 			})
 			if len(folders) > 0 {
@@ -280,21 +280,20 @@ func sessionCardStatCell(icon *ui.SVG, label, value string, ink, inkFaint func()
 }
 
 func (a *view) buildGroupActivity(sessions []session.Summary, count int, countColor s.Color) {
-	c := ui.Current()
 	r := theme.Reader()
 	mark, activeCount := a.groupActivityOf(sessions)
 	switch mark {
 	case GroupMarkApproval:
-		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
+		a.groupActivityDotLive(func() string { return locales.SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
 	case groupMarkRunning:
-		tip := func() string { return locales.In(c.Locale()).SidebarGroupRunning(activeCount) }
+		tip := func() string { return locales.SidebarGroupRunning(activeCount) }
 		ui.Box().Style(s.Width(14), s.Height(14), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
 			anim.DrawActionSpinner(14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }), a.ReduceMotion() || r.Peek().Reduced)
 		})
 	case groupMarkFailed:
-		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarStatusFailedUnread() }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
+		a.groupActivityDotLive(locales.SidebarStatusFailedUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
 	case groupMarkDone:
-		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarStatusDoneUnread() }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
+		a.groupActivityDotLive(locales.SidebarStatusDoneUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
 	default:
 		if count > 0 {
 			col := countColor

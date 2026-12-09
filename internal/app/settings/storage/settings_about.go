@@ -60,12 +60,11 @@ func (a *view) updateProgressRatio() float32 {
 	return a.host.UpdateProgressRatio()
 }
 
-func (a *view) buildAboutPage(m locales.Messages) {
+func (a *view) buildAboutPage(m locales.Messages, locale string) {
 	curVersion := ""
 	if a.host.AppVersionString != nil {
 		curVersion = a.host.AppVersionString()
 	}
-	locale := ui.Current().Locale()
 	loc := strings.ToLower(strings.TrimSpace(locale))
 	isZH := loc == "" || strings.HasPrefix(loc, "zh")
 
@@ -143,7 +142,7 @@ func (a *view) buildAboutPage(m locales.Messages) {
 		})
 	})
 
-	a.buildCurrentVersionNotesSection(curVersion, m)
+	a.buildCurrentVersionNotesSection(curVersion, locale)
 }
 
 type aboutUpdateNotesKey struct {

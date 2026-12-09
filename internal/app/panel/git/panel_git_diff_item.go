@@ -22,7 +22,7 @@ import (
 
 // buildGitDiffFileItem 是改动、历史提交与分支对比三视图共用的手风琴文件行（单文件独立 ui.Show 展开不重建兄弟 DiffView）。
 func (a *view) buildGitDiffFileItem(tabID int, st *state.GitPanelState, item gitutil.DiffItem, openFn func() bool, indent float32, showDir bool, canSplitFn func() bool, commentable bool, onToggle func(), extraActions func()) {
-	c, pal, openMemo := ui.Current(), theme.Reader(), ui.NewMemo(openFn)
+	pal, openMemo := theme.Reader(), ui.NewMemo(openFn)
 	dir, name := splitGitDisplayPath(item.Path)
 	isDir, deleted, renamed := strings.HasSuffix(item.Path, "/"), item.Status == 'D', item.OldPath != "" && item.OldPath != item.Path
 	baseBgOf := func(cur theme.Palette, open bool) s.Color {
@@ -118,15 +118,14 @@ func (a *view) buildGitDiffFileItem(tabID int, st *state.GitPanelState, item git
 				ui.Show(showActions, func() {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 						btn, _ := kit.CopyIconButton(kit.CopyButtonSpec{
-							Key: fmt.Sprintf("git-df-cp-%d-%s", tabID, item.Key), Label: locales.In(c.Locale()).GitDiffCopyPath(),
+							Key: fmt.Sprintf("git-df-cp-%d-%s", tabID, item.Key), Label: locales.GitDiffCopyPath(),
 							Text: item.Path, Copied: copied, Size: 22, IconSize: 12, Radius: pal.Peek().RBtn,
 						})
 						btn.Tooltip(func() string {
-							m := locales.In(c.Locale())
 							if copied.Get() {
-								return m.GitDiffCopiedPath()
+								return locales.GitDiffCopiedPath()
 							}
-							return m.GitDiffCopyPath()
+							return locales.GitDiffCopyPath()
 						})
 						if extraActions != nil {
 							extraActions()
@@ -195,14 +194,13 @@ func (a *view) buildGitDiffFileBody(tabID int, st *state.GitPanelState, item git
 			if bk.kind != 6 {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(func() string {
-						m := locales.In(c.Locale())
 						if bk.kind == 1 {
 							return bk.errTxt
 						}
 						if bk.kind == 4 && bk.size > 0 {
-							return m.GitDiffBinarySized(kit.FormatByteSize(bk.size))
+							return locales.GitDiffBinarySized(kit.FormatByteSize(bk.size))
 						}
-						return [...]string{m.GitDiffLoading(), "", m.GitDiffUntrackedDir(), "", m.GitDiffBinary(), m.GitDiffNoLineDiff()}[bk.kind]
+						return [...]string{locales.GitDiffLoading(), "", locales.GitDiffUntrackedDir(), "", locales.GitDiffBinary(), locales.GitDiffNoLineDiff()}[bk.kind]
 					}).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 						if bk.kind == 1 {
 							return cur.Danger
@@ -263,27 +261,31 @@ func (a *view) buildGitDiffFileBody(tabID int, st *state.GitPanelState, item git
 
 func (a *view) buildGitImageDiffBody(tabID int, item gitutil.DiffItem, entry *state.GitDiffEntry) {
 	c, pal := ui.Current(), theme.Reader()
-	m := locales.In(c.Locale())
 	if entry.ImageTooLarge && entry.OldImage == nil && entry.NewImage == nil {
 		ui.Box().Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(func() string { return locales.In(c.Locale()).GitP8ImageTooLarge() }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+			ui.Text(locales.GitP8ImageTooLarge).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
 		return
 	}
-	mode, fallback, sz := diffstream.ImageDiffSideBySide, m.GitDiffBinary(), max(entry.SizeBytes, max(entry.NewSizeBytes, entry.OldSizeBytes))
+	mode, sz := diffstream.ImageDiffSideBySide, max(entry.SizeBytes, max(entry.NewSizeBytes, entry.OldSizeBytes))
 	if item.Status == 'A' || item.Status == '?' {
 		mode = diffstream.ImageDiffAfterOnly
 	} else if item.Status == 'D' {
 		mode = diffstream.ImageDiffBeforeOnly
 	}
-	if sz > 0 {
-		fallback = m.GitDiffBinarySized(kit.FormatByteSize(sz))
-	}
-	diffstream.ImageDiff(diffstream.ImageDiffSpec{
-		Key: fmt.Sprintf("git-img-%d-%s-%d", tabID, item.Key, entry.Gen), Mode: mode,
-		OldBmp: entry.OldImage, OldWidth: entry.OldImgW, OldHeight: entry.OldImgH, OldSizeBytes: entry.OldSizeBytes,
-		NewBmp: entry.NewImage, NewWidth: entry.NewImgW, NewHeight: entry.NewImgH, NewSizeBytes: entry.NewSizeBytes,
-		BeforeLabel: m.GitP8ImageBefore(), AfterLabel: m.GitP8ImageAfter(), EmptyLabel: m.GitP8ImageEmpty(), BinaryFallbackText: fallback,
+	// 图片对比的标签与兜底文案经 diffstream 组件转进子体，无法被认领：以语言为键只重建这块对比。
+	ui.DynamicOn(c.Locale, func(loc string) {
+		m := locales.In(loc)
+		fallback := m.GitDiffBinary()
+		if sz > 0 {
+			fallback = m.GitDiffBinarySized(kit.FormatByteSize(sz))
+		}
+		diffstream.ImageDiff(diffstream.ImageDiffSpec{
+			Key: fmt.Sprintf("git-img-%d-%s-%d", tabID, item.Key, entry.Gen), Mode: mode,
+			OldBmp: entry.OldImage, OldWidth: entry.OldImgW, OldHeight: entry.OldImgH, OldSizeBytes: entry.OldSizeBytes,
+			NewBmp: entry.NewImage, NewWidth: entry.NewImgW, NewHeight: entry.NewImgH, NewSizeBytes: entry.NewSizeBytes,
+			BeforeLabel: m.GitP8ImageBefore(), AfterLabel: m.GitP8ImageAfter(), EmptyLabel: m.GitP8ImageEmpty(), BinaryFallbackText: fallback,
+		})
 	})
 }
 
@@ -292,7 +294,7 @@ func gitDiffStatRow(added, removed int, alignEnd bool) {
 }
 
 func buildGitStatusBadge(code byte) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	glyph := cmp.Or(map[byte]string{'A': "A", '?': "U", 'D': "D", 'R': "R"}[code], "M")
 	fgOf := func(cur theme.Palette) (s.Color, float32) {
 		switch code {
@@ -312,8 +314,7 @@ func buildGitStatusBadge(code byte) {
 			return s.Of(s.Radius(cur.RSM), s.Background(fg.Alpha(a)))
 		}),
 	).Tooltip(func() string {
-		m := locales.In(c.Locale())
-		return cmp.Or(map[byte]string{'A': m.GitDiffStatusAdded(), '?': m.GitDiffStatusUntracked(), 'D': m.GitDiffStatusDeleted(), 'R': m.GitDiffStatusRenamed()}[code], m.GitDiffStatusModified())
+		return cmp.Or(map[byte]string{'A': locales.GitDiffStatusAdded(), '?': locales.GitDiffStatusUntracked(), 'D': locales.GitDiffStatusDeleted(), 'R': locales.GitDiffStatusRenamed()}[code], locales.GitDiffStatusModified())
 	}).Children(func() {
 		ui.Text(glyph).Style(s.Font("monospace"), s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { fg, _ := fgOf(cur); return fg })), s.SingleLine(true))
 	})

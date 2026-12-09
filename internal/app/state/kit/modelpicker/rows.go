@@ -41,7 +41,6 @@ func (rc *pickerRenderCtx) msgs() locales.Messages {
 func buildSearchBar(rc *pickerRenderCtx) {
 	st := rc.st
 	querySig := st.QuerySignal()
-	m := rc.msgs()
 	resetList := func() {
 		st.PrevQuery = ""
 		rc.pointerGate.LockKeyboard()
@@ -49,15 +48,15 @@ func buildSearchBar(rc *pickerRenderCtx) {
 		st.EnsureScroll().ScrollTo(0, 0)
 	}
 	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
-		BarKey:      rc.popKey + "-search-bar",
-		InputKey:    rc.popKey + "-search-input",
-		ClearKey:    rc.popKey + "-search-clear",
-		Query:       querySig,
-		Ref:         &st.SearchHandle,
-		Placeholder: m.ModelMenuSearchPlaceholder(),
-		ClearLabel:  m.ModelMenuClearSearch(),
-		FontSize:    14,
-		AutoFocus:   true,
+		BarKey:         rc.popKey + "-search-bar",
+		InputKey:       rc.popKey + "-search-input",
+		ClearKey:       rc.popKey + "-search-clear",
+		Query:          querySig,
+		Ref:            &st.SearchHandle,
+		Placeholder:    locales.ModelMenuSearchPlaceholder(),
+		ClearLabelFunc: func() string { return rc.msgs().ModelMenuClearSearch() },
+		FontSize:       14,
+		AutoFocus:      true,
 		OnChange: func(q string) {
 			if st.Query != q || st.PrevQuery != q {
 				st.Query = q

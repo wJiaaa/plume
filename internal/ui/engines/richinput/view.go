@@ -389,6 +389,6 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 		})
 	}
-	ui.OnCleanup(st.detachView)
+	ui.OnCleanup(func() { st.detachView(c) })
 	return ed
 }

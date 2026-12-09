@@ -7177,5 +7177,84 @@
         "type": "int"
       }
     }
-  }
+  },
+  "planNodeFilesCount": "{count} 个文件",
+  "@planNodeFilesCount": {
+    "description": "Count of target files in a plan step overview row.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planNodeNotesCount": "{count} 条批注",
+  "@planNodeNotesCount": {
+    "description": "Count of review comments in a plan step overview row.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planSwitchExternalAppTip": "切换外部应用",
+  "acCompactSubtitle": "压缩当前会话上下文",
+  "toolStatusNoAnswer": "没人回答",
+  "bgJobStatusRunning": "后台运行中",
+  "bgJobStatusStopping": "正在停止",
+  "approvalFromSource": "来自 {source}",
+  "@approvalFromSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserMultiBadge": "多选",
+  "toolWebSourcesCount": "{count} 个来源",
+  "@toolWebSourcesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolVerbSpawnSession": "建议新会话",
+  "toolVerbHandOffSession": "移交给新会话",
+  "toolVerbDismissTask": "撤回建议",
+  "toolVerbArchiveSession": "归档会话",
+  "toolVerbStopSubagent": "停止子任务",
+  "toolVerbStoppingSubagent": "正在停止子任务",
+  "toolVerbYield": "提交结果",
+  "toolVerbYielding": "正在提交结果",
+  "deliveryOutcomeIncomplete": "未完成",
+  "deliveryFromLinkedSession": "来自关联会话",
+  "deliveryOpenLinkedSession": "打开关联会话",
+  "handedOffStoppedShort": "执行失败",
+  "collabAnsweredBy": "由 {who} 代答",
+  "@collabAnsweredBy": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "peerLetterLinkedSession": "关联会话",
+  "peerLetterFrom": "来自 {from}",
+  "@peerLetterFrom": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      }
+    }
+  },
+  "peerLetterOpenSourceTip": "前往来源会话",
+  "stewardActiveNotice": "当前会话由插件「{name}」代管/代答（已禁用「以后不再问」）",
+  "@stewardActiveNotice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stewardStopButton": "停止代管"
 }

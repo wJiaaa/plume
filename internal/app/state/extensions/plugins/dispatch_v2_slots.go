@@ -310,24 +310,31 @@ func (r *Registry) HasTranscriptStatus(sessionID string, isChild bool) bool {
 
 // TranscriptStatusGroups 按对话回合收集全部状态胶囊挂载锚点；未实现按回合分组的旧贡献者自动回退到末尾分组（RoundIdx=-1）。
 func (r *Registry) TranscriptStatusGroups(sessionID string, isChild bool, rounds []TranscriptRoundRef) []TranscriptStatusGroup {
+	type groupID struct {
+		roundIdx int
+		key      string
+	}
 	var groups []TranscriptStatusGroup
-	byKey := map[string]int{}
+	byKey := map[groupID]int{}
 	for _, tc := range r.TranscriptStatusContributors() {
 		if rc, ok := tc.(RoundTranscriptStatusContributor); ok {
 			for _, g := range rc.TranscriptStatusGroups(sessionID, isChild, rounds) {
-				k := g.GroupKey
+				k := groupID{roundIdx: g.RoundIdx, key: g.GroupKey}
 				if idx, exists := byKey[k]; exists {
 					groups[idx].TaskIDs = append(groups[idx].TaskIDs, g.TaskIDs...)
 				} else {
 					byKey[k] = len(groups)
-					groups = append(groups, g)
+					cp := g
+					cp.TaskIDs = append([]string(nil), g.TaskIDs...)
+					groups = append(groups, cp)
 				}
 			}
 			continue
 		}
 		if tc.HasTranscriptStatus(sessionID, isChild) {
-			if _, exists := byKey[""]; !exists {
-				byKey[""] = len(groups)
+			k := groupID{roundIdx: -1}
+			if _, exists := byKey[k]; !exists {
+				byKey[k] = len(groups)
 				groups = append(groups, TranscriptStatusGroup{RoundIdx: -1})
 			}
 		}

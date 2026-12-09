@@ -3,6 +3,7 @@ package frame
 
 import (
 	"math"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -17,20 +18,15 @@ import (
 
 // buildPanelToggle 画钉在工作区右上角的单颗面板开关，开合时留在原处，图标右侧那格随开合淡入淡出。
 func (a *view) buildPanelToggle(top, right float32) {
-	c := currentUIContext()
 	openFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		return a.Panels.PanelOpen
 	}
 	labelFn := func() string {
-		m := locales.In("")
-		if c != nil {
-			m = locales.In(c.Locale())
-		}
 		if openFn() {
-			return m.PanelToggleClose()
+			return locales.PanelToggleClose()
 		}
-		return m.PanelToggleOpen()
+		return locales.PanelToggleOpen()
 	}
 	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, func() {
 		a.togglePanel()
@@ -163,25 +159,70 @@ func (a *view) buildPanelHeaderControls(compact, inCardHeader bool, maxMoving fu
 }
 
 func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader bool, maxMoving func() bool) {
-	c := currentUIContext()
 	pal := theme.Reader()
 	reducedFn := theme.ReducedOf(pal)
 	isReduced := func() bool { return reducedFn() || a.ReduceMotion() }
-	msgsFn := func() locales.Messages {
-		if c != nil {
-			return locales.In(c.Locale())
-		}
-		return locales.In("")
-	}
 	scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
 	animatingMemo := ui.NewMemo(func() bool { return maxMoving != nil && maxMoving() })
+
+	type panelTabForKey struct {
+		id   int
+		kind state.PanelTabKind
+	}
+	type panelTabEntry struct {
+		key panelTabForKey
+		tab *state.PanelTab
+	}
+	type revealTrigger struct {
+		panelVer, pluginVer uint64
+		animating           bool
+		locale              string
+	}
+	tabsMemo := ui.NewMemoFunc(func() []panelTabEntry {
+		_, _ = a.Signals.Watch(kit.DomainPanel), a.Signals.Watch(kit.DomainPlugins)
+		out := make([]panelTabEntry, len(a.Panels.PanelTabs))
+		for i, tab := range a.Panels.PanelTabs {
+			out[i] = panelTabEntry{key: panelTabForKey{id: tab.Id, kind: tab.Kind}, tab: tab}
+		}
+		return out
+	}, func(x, y []panelTabEntry) bool { return slices.Equal(x, y) })
+	activeIDMemo := ui.NewMemo(func() int {
+		_, _ = a.Signals.Watch(kit.DomainPanel), a.Signals.Watch(kit.DomainPlugins)
+		if act := a.ActivePanelTab(); act != nil {
+			return act.Id
+		}
+		return 0
+	})
+	activeSel := ui.NewSelector[int](activeIDMemo)
+	multiTabMemo := ui.NewMemo(func() bool { return len(tabsMemo.Get()) > 1 })
+	revealSeq := ui.NewSignal(uint64(0))
+	initNeedReveal := false
+	firstReveal := true
+	ui.Watch(func() revealTrigger {
+		return revealTrigger{
+			panelVer:  a.Signals.Watch(kit.DomainPanel),
+			pluginVer: a.Signals.Watch(kit.DomainPlugins),
+			animating: animatingMemo.Get(),
+			locale:    locales.ActiveLocale(),
+		}
+	}, func(cur, _ revealTrigger) {
+		_, need := a.syncPanelHeaderRevealState(locales.In(cur.locale), cur.animating)
+		if firstReveal {
+			firstReveal = false
+			initNeedReveal = need
+			return
+		}
+		if need {
+			revealSeq.Set(revealSeq.Peek() + 1)
+		}
+	})
 
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
 		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Align(s.Center))
 		wrapSize := wrap.Size()
 		wrap.Children(func() {
 			scroll := ui.ScrollView().Key("panel-tabs-scroll").Scrollbars(false).TrackScroll(scrollSt).
-				Role(ui.RoleTabList).Label(func() string { return msgsFn().PanelTabListLabel() }).
+				Role(ui.RoleTabList).Label(locales.PanelTabListLabel).
 				Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.MinWidth(0), s.Align(s.Center))
 			overX := layout.AttachNativeHorizontalPhysics(scroll, scrollSt, layout.NativeScrollHorizontalOptions{
 				OnScroll: func(ev ui.ScrollEvent) bool {
@@ -199,24 +240,23 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 					}),
 				)
 				inner.Children(func() {
-					ui.Dynamic(func() {
-						_ = a.Signals.Watch(kit.DomainPanel)
-						_ = a.Signals.Watch(kit.DomainPlugins)
-						m := msgsFn()
-						activeID, needReveal := a.syncPanelHeaderRevealState(m, animatingMemo.Get())
-						multiTab := len(a.Panels.PanelTabs) > 1
-						for idx, tab := range a.Panels.PanelTabs {
-							current := tab.Id == activeID
-							isFirst, isLast := idx == 0, idx == len(a.Panels.PanelTabs)-1
-							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isFirst, isLast, scroll, scrollSt, wrapSize)
+					ui.For(tabsMemo.Get, func(ent panelTabEntry) panelTabForKey {
+						return ent.key
+					}, func(ent panelTabEntry) {
+						tabID := ent.key.id
+						isCurrent := func() bool { return activeSel.Is(tabID) }
+						edgePos := func() (bool, bool) {
+							ts := tabsMemo.Peek()
+							return len(ts) > 0 && ts[0].key.id == tabID, len(ts) > 0 && ts[len(ts)-1].key.id == tabID
 						}
+						a.buildPanelTabChip(ent.tab, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize)
 					})
 				})
 			})
 			a.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize)
 		})
 
-		addLabelFn := func() string { return msgsFn().PanelAddLabel() }
+		addLabelFn := locales.PanelAddLabel
 		kit.IconButton(kit.IconButtonSpec{
 			Key:              "panel-add-tab",
 			Icon:             icons.Plus,
@@ -250,7 +290,7 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 	ui.Show(func() bool { return showPopout.Get() || showFullScreen.Get() }, func() {
 		ui.Row().Key("panel-top-actions").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 			ui.Show(showPopout, func() {
-				popLabelFn := func() string { return msgsFn().PanelPopoutLabel() }
+				popLabelFn := locales.PanelPopoutLabel
 				kit.IconButton(kit.IconButtonSpec{
 					Key:              "panel-popout-tab",
 					Icon:             icons.ExternalLink,
@@ -270,9 +310,9 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 			ui.Show(showFullScreen, func() {
 				fullLabelFn := func() string {
 					if maximizedMemo.Get() {
-						return msgsFn().PanelExitFullScreenLabel()
+						return locales.PanelExitFullScreenLabel()
 					}
-					return msgsFn().PanelFullScreenLabel()
+					return locales.PanelFullScreenLabel()
 				}
 				hoverSig := ui.NewSignal(false)
 				btn := ui.ButtonBase().Key("panel-maximize-tab").Label(fullLabelFn).Style(

@@ -71,10 +71,9 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	}
 	c, pal := ui.Current(), theme.Reader()
 	reduced := a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
-	m, reqID := ui.Untrack(readMsgs), pa.Req.ID
+	reqID := pa.Req.ID
 	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
-	collapsedSig, expiryReader, draft := ui.NewSignal(*collapsedPtr == reqID), approvalExpirySignal(m, pa.ExpiresAt), a.host.askDraft(c, reqID, ap)
+	collapsedSig, expiryReader, draft := ui.NewSignal(*collapsedPtr == reqID), approvalExpirySignal(pa.ExpiresAt), a.host.askDraft(c, reqID, ap)
 	st := &askCardState{
 		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
 		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
@@ -95,7 +94,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		return ok
 	})
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
-	styleComposerFloatCard(card, func() string { return readMsgs().AskUserCardTitle() })
+	styleComposerFloatCard(card, locales.AskUserCardTitle)
 	anim.TrackCardCollapseExpandFloor(collapsedSig, card, reduced, cp.SetApprovalExpandFloor)
 	openReader := func() bool { return !collapsedSig.Get() }
 	card.Children(func() {
@@ -176,7 +175,7 @@ func (a *view) buildAskHeader(cp *state.ChatPane, reqID, headline string, isMult
 						return s.Of(s.Radius(cur.RPill), s.Background(cur.Ink.Alpha(theme.Lerp(0.05, 0.09, cur.DarkMix))))
 					})).Children(func() {
 					ui.Text(func() string {
-						return pickBiLabel(!strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en"), "多选", "Multi")
+						return readMsgs().AskUserMultiBadge()
 					}).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(pal)), s.SingleLine(true))
 				})
 			}
@@ -254,7 +253,7 @@ func renderAskKeycap(pal ui.Reader[theme.Palette], digit string, isMulti bool, s
 }
 
 func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o statewf.AskUserOption, isMulti bool, st *askCardState, pal ui.Reader[theme.Palette]) {
-	c, pickedMemo := ui.Current(), ui.NewMemo(func() bool { return st.selected.Get()[i] })
+	pickedMemo := ui.NewMemo(func() bool { return st.selected.Get()[i] })
 	row := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("ask-opt-%s-%d", reqID, i))).Style(
 		s.Width(s.Fill), s.Padding(5, 7), s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), pickedMemo.Get()) }),
 	).Label(o.Label)
@@ -276,7 +275,7 @@ func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o stat
 				ui.Box().Style(s.Margin(1, 0, 0, 0), s.Padding(1, 6), s.NoShrink(true), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RPill), s.Background(cur.Accent.Alpha(theme.Lerp(0.10, 0.18, cur.DarkMix))))
 				})).Children(func() {
-					ui.Text(func() string { return locales.In(c.Locale()).AskUserRecommendedBadge() }).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+					ui.Text(locales.AskUserRecommendedBadge).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 							return cur.Accent.Mix(s.RGB(255, 255, 255), theme.Lerp(0, 0.28, cur.DarkMix))
 						})))
@@ -343,16 +342,15 @@ func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int,
 }
 
 func (a *view) buildAskFooter(cp *state.ChatPane, reqID string, pa *state.PendingApproval, ap *statewf.AskUserPayload, st *askCardState, canSubmit ui.Reader[bool], pal ui.Reader[theme.Palette], submitAnswer func()) {
-	readMsgs := func() locales.Messages { return locales.In(ui.Current().Locale()) }
 	ui.Row().Style(s.Width(s.Fill), s.Padding(2, 12, 9, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 		if ap.AllowSkip && ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
 			defLbl := ap.Options[*ap.DefaultOptionIndex].Label
-			ui.Text(func() string { return readMsgs().AskUserSkipWithDefault(defLbl) }).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.35), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(func() string { return locales.AskUserSkipWithDefault(defLbl) }).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.35), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		} else {
 			ui.Spacer()
 		}
 		if ap.AllowSkip {
-			kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID), LabelFunc: func() string { return readMsgs().AskUserSkipButton() },
+			kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID), LabelFunc: locales.AskUserSkipButton,
 				Tone: kit.ActionToneGhost, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: pa.Answering,
 				OnClick: func() {
 					if a.host.ResolveAskUser != nil {
@@ -363,9 +361,9 @@ func (a *view) buildAskFooter(cp *state.ChatPane, reqID string, pa *state.Pendin
 		kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-submit-"+reqID), TrailingIcon: icons.CornerDownLeft, IconSize: 12.5,
 			LabelFunc: func() string {
 				if st.customOn.Get() {
-					return readMsgs().AskUserSendButton()
+					return locales.AskUserSendButton()
 				}
-				return readMsgs().AskUserSubmitButton()
+				return locales.AskUserSubmitButton()
 			}, Tone: kit.ActionTonePrimary, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium,
 			DisabledFunc: func() bool { return pa.Answering || !canSubmit.Get() }, OnClick: submitAnswer})
 	})

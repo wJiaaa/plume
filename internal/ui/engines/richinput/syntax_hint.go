@@ -304,16 +304,13 @@ func styleEditorSpans(c *ui.Context, doc *richtext.Document, st *State, initPal,
 			spans[i].Style = s.Of(append([]s.Attr{spans[i].Style}, extras...)...)
 		}
 	}
-	if pStyle.CodeBlock {
-		return spans
-	}
 	var sb strings.Builder
 	for _, sp := range spans {
 		sb.WriteString(sp.Text)
 	}
 	text := sb.String()
 	compStart, compEnd, hasCompose := syncIMEComposingFromParagraph(c, st, paraIndex, doc, text)
-	if text == "" {
+	if pStyle.CodeBlock || text == "" {
 		return spans
 	}
 	var tokens []TokenSpan

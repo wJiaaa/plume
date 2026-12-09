@@ -32,6 +32,7 @@ type State struct {
 	chipsRev        *ui.Signal[int]
 	composingSig    *ui.Signal[bool]
 	preeditSig      *ui.Signal[string]
+	imeGen          uint64
 	onComposeChange func(string)
 	lastAvailW      float32
 	lastFontSize    float32

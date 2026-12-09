@@ -4,6 +4,7 @@ package personalization
 import (
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/prompt"
@@ -39,6 +40,7 @@ type State struct {
 	cancelSavedTimer func()
 
 	presetsRev      *ui.Signal[uint64]
+	presetsLocale   string
 	toneSig         *ui.Signal[prompt.Tone]
 	toneMenuOpenSig *ui.Signal[bool]
 
@@ -82,6 +84,17 @@ func (s *State) mount(host Host) {
 	if s == nil {
 		return
 	}
+	// 内置预设名由 prompt 包按应用语言本地化：放进语言 Watch 加载（apply 不计入构建体读取），
+	// 避免构建体读语言触发整窗重建，并让切语言后预设名随之刷新。
+	ui.Watch(i18n.Locale, func(loc, _ string) {
+		if host.LoadPresets == nil || (s.PresetsLoaded && loc == s.presetsLocale) {
+			return
+		}
+		s.PresetsView, s.PresetsLoaded, s.presetsLocale = host.LoadPresets(), true, loc
+		if s.presetsRev != nil {
+			s.presetsRev.Set(s.presetsRev.Peek() + 1)
+		}
+	})
 	s.ensureLoaded(host)
 	s.ensureSignals(host)
 	s.activeViews++

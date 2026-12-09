@@ -156,11 +156,11 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 						}
 						return s.Of(s.Radius(cur.RSM), s.Background(bg), s.TextColor(cur.InkMuted), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 					}),
-				).Label(func() string { return locales.In(c.Locale()).MenuProjectFiles() }).Expanded(treeOpenReader).Tooltip(func() string {
+				).Label(locales.MenuProjectFiles).Expanded(treeOpenReader).Tooltip(func() string {
 					if treeOpenReader() {
 						return ""
 					}
-					return locales.In(c.Locale()).MenuProjectFiles()
+					return locales.MenuProjectFiles()
 				}).Ref(&st.TreeAnchorHandle)
 				treeBtn.Children(func() {
 					action.DropdownChevron(fmt.Sprintf("prev-tree-ic-%d", tab.Id), treeOpenReader, 11, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))
@@ -182,18 +182,16 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 
 		ui.Show(func() bool { snap := hdrMemo.Get(); return snap.mode == state.PreviewMarkdown || snap.hasPluginDoc }, func() {
 			mdTip := func() string {
-				m := locales.In(c.Locale())
 				if hdrMemo.Get().showSource {
-					return m.PreviewMarkdownToggleTooltip(m.PreviewMarkdownRendered())
+					return locales.PreviewMarkdownToggleTooltip(locales.PreviewMarkdownRendered())
 				}
-				return m.PreviewMarkdownToggleTooltip(m.PreviewMarkdownSource())
+				return locales.PreviewMarkdownToggleTooltip(locales.PreviewMarkdownSource())
 			}
 			mdLabel := func() string {
-				m := locales.In(c.Locale())
 				if hdrMemo.Get().showSource {
-					return m.PreviewMarkdownToggleLabel(m.PreviewMarkdownRendered())
+					return locales.PreviewMarkdownToggleLabel(locales.PreviewMarkdownRendered())
 				}
-				return m.PreviewMarkdownToggleLabel(m.PreviewMarkdownSource())
+				return locales.PreviewMarkdownToggleLabel(locales.PreviewMarkdownSource())
 			}
 			btn := ui.ButtonBase().Key(fmt.Sprintf("prev-md-mode-%d", tab.Id)).Style(
 				s.Width(20), s.Height(20), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
@@ -231,7 +229,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 		}, func() {
 			kit.IconButton(kit.IconButtonSpec{
 				Key: fmt.Sprintf("prev-wrap-%d", tab.Id), Icon: icons.WrapText,
-				LabelFunc: func() string { return locales.In(c.Locale()).PreviewWrapLabel() }, TooltipFunc: func() string { return locales.In(c.Locale()).PreviewWrapTooltip() },
+				LabelFunc: locales.PreviewWrapLabel, TooltipFunc: locales.PreviewWrapTooltip,
 				Size: 20, IconSize: 12, Radius: pal.Peek().RSM, ShrinkZero: true, ActiveFunc: func() bool { return hdrMemo.Get().wrap },
 				OnClick: func() {
 					st.Wrap = !st.Wrap
@@ -266,7 +264,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 
 		kit.IconButton(kit.IconButtonSpec{
 			Key: fmt.Sprintf("prev-reload-%d", tab.Id), Icon: icons.RefreshCw,
-			LabelFunc: func() string { return locales.In(c.Locale()).PreviewReloadLabel() }, TooltipFunc: func() string { return locales.In(c.Locale()).PreviewReloadTooltip() },
+			LabelFunc: locales.PreviewReloadLabel, TooltipFunc: locales.PreviewReloadTooltip,
 			Size: 20, IconSize: 12, Radius: pal.Peek().RSM, ShrinkZero: true,
 			OnClick: func() {
 				keep := st.Mode != state.PreviewLoading && st.Mode != state.PreviewError
@@ -308,7 +306,6 @@ func (a *view) togglePreviewFileTree(tab *state.PanelTab, st *state.PreviewPanel
 }
 
 func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.PreviewPanelState) {
-	m := locales.In(ui.Current().Locale())
 	treeSt := st.TreeState
 	if treeSt == nil {
 		return
@@ -324,7 +321,7 @@ func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.Previe
 		Key: fmt.Sprintf("prev-tree-pop-%d", tab.Id), Anchor: st.TreeAnchorHandle,
 		Placement: kit.PopoverBottom, Align: kit.PopoverAlignStart,
 		Width: 320, Height: 340, Surface: kit.PopoverSurfacePanel, NoScroll: true,
-		Role: ui.RoleGroup, Label: m.MenuProjectFiles(), HandleEscape: true, OnClose: closeTree,
+		Role: ui.RoleGroup, LabelFunc: locales.MenuProjectFiles, HandleEscape: true, OnClose: closeTree,
 		OnCard: func(card ui.Element) {
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				if treeSt.Query != "" {
@@ -341,7 +338,7 @@ func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.Previe
 			kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
 				BarKey: fmt.Sprintf("prev-tree-sbar-%d", tab.Id), InputKey: fmt.Sprintf("prev-tree-sin-%d", tab.Id),
 				ClearKey: fmt.Sprintf("prev-tree-sclr-%d", tab.Id), Query: querySig, Ref: &treeSt.SearchInputHandle,
-				Placeholder: m.FilesFilterPlaceholder(), ClearLabel: m.FilesFilterClear(),
+				PlaceholderFunc: locales.FilesFilterPlaceholder, ClearLabelFunc: locales.FilesFilterClear,
 				FontSize: 12.5, AutoFocus: true, OnEscape: closeTree,
 				OnChange: func(v string) { treeSt.Query = v; a.Signals.Notify(kit.DomainPanel) },
 				OnClear: func() {

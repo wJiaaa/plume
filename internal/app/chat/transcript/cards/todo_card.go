@@ -237,16 +237,33 @@ func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *tod
 		initialReportOpen = st.ReportExpanded
 	}
 	openSig, reportOpenSig, scrollSt := ui.NewSignal(initialOpen), ui.NewSignal(initialReportOpen), ui.NewScrollState()
+	firstOpenWatch := true
 	ui.Watch(openSig.Get, func(nowOpen, wasOpen bool) {
+		if firstOpenWatch {
+			firstOpenWatch = false
+			return
+		}
 		if nowOpen && !wasOpen {
 			scrollSt.ScrollTo(0, 0)
 		}
 	})
-	ui.Watch(reportOpenSig.Get, func(open, _ bool) { plans.SetReportExpanded(planKey, open) })
+	firstReportWatch := true
+	ui.Watch(reportOpenSig.Get, func(open, _ bool) {
+		if firstReportWatch {
+			firstReportWatch = false
+			return
+		}
+		plans.SetReportExpanded(planKey, open)
+	})
+	firstDraftWatch := true
 	ui.Watch(func() bool {
 		_, _ = a.Signals.Watch(kit.DomainOverlays), planSig.Get()
 		return isPlanDraftPhase(a, view, planKey)
 	}, func(nowDraft, wasDraft bool) {
+		if firstDraftWatch {
+			firstDraftWatch = false
+			return
+		}
 		if nowDraft && !wasDraft {
 			if _, userSet := a.AgentRuntime.Workflow.TodoOpen[sid]; !userSet {
 				openSig.Set(true)
@@ -262,7 +279,7 @@ func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *tod
 	}
 	card := agentplan.Card(agentplan.Options{
 		Key: "todo-card-" + sid, Floating: floating, Open: openSig, ReportOpen: reportOpenSig,
-		ScrollState: scrollSt, Labels: buildAgentPlanLabels(readMsgs),
+		ScrollState: scrollSt, LabelsFunc: func() agentplan.Labels { return buildAgentPlanLabels(readMsgs()) },
 		Hooks: buildAgentPlanHooks(sid, readModel, readRed),
 		Snapshot: func() agentplan.Snapshot {
 			_, _, _ = a.Signals.Watch(kit.DomainChat), a.Signals.Watch(kit.DomainOverlays), planSig.Get()

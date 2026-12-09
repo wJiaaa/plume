@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生产 Go 文件 ≤ 400 行硬红线与棘轮基线门禁：委托给 scripts/ci/lib/check_file_size.py 执行。
+# 生产 Go 文件 ≤ 650 行硬红线与棘轮基线门禁：委托给 scripts/ci/lib/check_file_size.py 执行。
 
 set -euo pipefail
 

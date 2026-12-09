@@ -24,6 +24,7 @@ type ModalDialogSpec struct {
 	BackdropKey     string
 	DialogKey       string
 	Label           string
+	LabelFunc       func() string // 可选响应式无障碍标签（非空时优先于 Label），供拼接后的文案随语言原地更新
 	Width           float32
 	MinWidth        float32
 	EstHeight       float32
@@ -149,7 +150,12 @@ func ModalDialog(spec ModalDialogSpec) {
 				s.BorderColor(func() s.Color { return pal.Get().LineFloat }),
 				s.Overflow(s.Clip),
 				s.Dynamic(func() s.Attr { return theme.DialogShadowAttr(pal.Get().DarkMix) }),
-			).Modal().Role(ui.RoleDialog).Label(spec.Label)
+			).Modal().Role(ui.RoleDialog)
+			if spec.LabelFunc != nil {
+				card.Label(spec.LabelFunc)
+			} else {
+				card.Label(spec.Label)
+			}
 
 			theme.AttachDialogEnterScale(card)
 			// 统一在此处承接弹窗内 Escape：先交由 OnEscape 处理（如输入框退焦），未消费再按阻断条件关闭弹窗。

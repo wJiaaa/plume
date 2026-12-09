@@ -334,3 +334,63 @@ func TestSegmentedKeyboardAndCheckedState(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestFormReactiveTextFieldAndSegmentedFuncs(t *testing.T) {
+	lang := ui.NewSignal("zh")
+	val := ui.NewSignal("")
+	sel := ui.NewSignal(0)
+	runs := 0
+	tester := ui.NewTester(func() {
+		runs++
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			TextField(TextFieldSpec{
+				BoxKey:   "tf-dyn-box",
+				InputKey: "tf-dyn-in",
+				Value:    val,
+				LabelFunc: func() string {
+					if lang.Get() == "en" {
+						return "Address"
+					}
+					return "地址栏"
+				},
+				PlaceholderFunc: func() string {
+					if lang.Get() == "en" {
+						return "Enter URL"
+					}
+					return "输入网址"
+				},
+			})
+			SegmentedOptions("seg-dyn", sel, []SegmentedOption{
+				{LabelFunc: func() string {
+					if lang.Get() == "en" {
+						return "Unified"
+					}
+					return "统一视图"
+				}},
+				{LabelFunc: func() string {
+					if lang.Get() == "en" {
+						return "Split"
+					}
+					return "分栏视图"
+				}},
+			}, true)
+		})
+	}, 420, 160)
+	tester.Frame()
+	if !tester.HasText("统一视图") || !tester.HasText("分栏视图") {
+		t.Fatalf("初始分段文案缺失：%q", tester.Texts())
+	}
+	before := runs
+	lang.Set("en")
+	tester.Frame()
+	if runs != before {
+		t.Fatalf("切换响应式文案不应重建视图：%d -> %d", before, runs)
+	}
+	if !tester.HasText("Unified") || !tester.HasText("Split") {
+		t.Fatalf("切换后分段文案未原地更新：%q", tester.Texts())
+	}
+	if _, ok := tester.AccessNamed("Address"); !ok {
+		t.Fatalf("切换后输入框无障碍标签未原地更新")
+	}
+	assertNoReactiveIssues(t, tester)
+}

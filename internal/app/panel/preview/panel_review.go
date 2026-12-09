@@ -93,9 +93,11 @@ func (a *view) buildReviewPane(tab *state.PanelTab) {
 		ui.DynamicOn(structKeyMemo.Get, func(sk reviewStructKey) {
 			st := sk.st
 			if st == nil || sk.fileCount == 0 {
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
-					Key: fmt.Sprintf("review-empty-%d", tab.Id), Icon: icons.Check, IconSize: 28,
-					IconColor: pal.Peek().InkFaint, Title: locales.In(c.Locale()).DeliveryReviewEmpty(), PadBottom: 20,
+				ui.DynamicOn(c.Locale, func(loc string) {
+					kit.PanelPlaceholder(kit.PlaceholderSpec{
+						Key: fmt.Sprintf("review-empty-%d", tab.Id), Icon: icons.Check, IconSize: 28,
+						IconColor: pal.Peek().InkFaint, Title: locales.In(loc).DeliveryReviewEmpty(), PadBottom: 20,
+					})
 				})
 				return
 			}
@@ -111,7 +113,7 @@ func (a *view) buildReviewPane(tab *state.PanelTab) {
 
 	kit.PopoverHost(func() bool { return ctxMenu.Get() != nil }, kit.PopoverHostOptions{}, func() {
 		if st := tab.Review; st != nil {
-			a.buildReviewContextMenu(tab.Id, st, ctxMenu, locales.In(c.Locale()))
+			a.buildReviewContextMenu(tab.Id, st, ctxMenu)
 		}
 	})
 }
@@ -253,7 +255,7 @@ type reviewCtxMenuState struct {
 	ChangeIDs          []string
 }
 
-func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, ctxMenu *ui.Signal[*reviewCtxMenuState], m locales.Messages) {
+func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, ctxMenu *ui.Signal[*reviewCtxMenuState]) {
 	menu := ctxMenu.Peek()
 	if menu == nil {
 		return
@@ -264,33 +266,36 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 		Placement: kit.PopoverBottom, Align: kit.PopoverAlignStart, Width: kit.PopoverWidthCompact, MaxHeight: kit.PopoverMaxHeight,
 		Role: ui.RoleMenu, Label: menu.DisplayPath, OnClose: closeMenu,
 		Body: func(_ ui.Element) {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-				if !menu.IsDeleted {
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-open", Icon: icons.ExternalLink, Title: m.MdContextOpenInFiles(), OnClick: func() { closeMenu(); a.openFilePreview(menu.Path) }})
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-						Key: "rctx-default", Icon: icons.FileCode, Title: m.PreviewOpenDefault(),
-						OnClick: func() {
-							closeMenu()
-							if err := mygo.Shell.OpenPath(menu.Path); err != nil {
-								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-							}
-						},
-					})
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-reveal", Icon: icons.FolderOpen, Title: m.SettingsRevealInFinder(), OnClick: func() { closeMenu(); mygo.Shell.ShowItemInFolder(menu.Path) }})
-					kit.PopoverMenuSeparator()
-				}
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-copy-rel", Icon: icons.Copy, Title: m.MdContextCopyRelPath(), OnClick: func() { closeMenu(); ui.Current().WriteClipboard(menu.DisplayPath) }})
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-copy-abs", Icon: icons.Copy, Title: m.MdContextCopyAbsPath(), OnClick: func() { closeMenu(); ui.Current().WriteClipboard(menu.Path) }})
-				if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
-					kit.PopoverMenuSeparator()
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-						Key: "rctx-undo", Icon: icons.Undo, Title: m.DeliveryUndoButton(),
-						OnClick: func() {
-							closeMenu()
-							a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
-						},
-					})
-				}
+			ui.DynamicOn(ui.Current().Locale, func(loc string) {
+				m := locales.In(loc)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					if !menu.IsDeleted {
+						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-open", Icon: icons.ExternalLink, Title: m.MdContextOpenInFiles(), OnClick: func() { closeMenu(); a.openFilePreview(menu.Path) }})
+						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							Key: "rctx-default", Icon: icons.FileCode, Title: m.PreviewOpenDefault(),
+							OnClick: func() {
+								closeMenu()
+								if err := mygo.Shell.OpenPath(menu.Path); err != nil {
+									a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+								}
+							},
+						})
+						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-reveal", Icon: icons.FolderOpen, Title: m.SettingsRevealInFinder(), OnClick: func() { closeMenu(); mygo.Shell.ShowItemInFolder(menu.Path) }})
+						kit.PopoverMenuSeparator()
+					}
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-copy-rel", Icon: icons.Copy, Title: m.MdContextCopyRelPath(), OnClick: func() { closeMenu(); ui.Current().WriteClipboard(menu.DisplayPath) }})
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-copy-abs", Icon: icons.Copy, Title: m.MdContextCopyAbsPath(), OnClick: func() { closeMenu(); ui.Current().WriteClipboard(menu.Path) }})
+					if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
+						kit.PopoverMenuSeparator()
+						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							Key: "rctx-undo", Icon: icons.Undo, Title: m.DeliveryUndoButton(),
+							OnClick: func() {
+								closeMenu()
+								a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
+							},
+						})
+					}
+				})
 			})
 		},
 	})
@@ -384,7 +389,7 @@ func (a *view) buildReviewDiffBody(tabID int, st *statewf.ReviewPanelState, f fi
 				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
 				if f.Path != "" && !f.IsDeleted {
 					action.Button(action.ButtonSpec{
-						Key: rowKey + "-reveal", LabelFunc: func() string { return locales.In(c.Locale()).SettingsRevealInFinder() },
+						Key: rowKey + "-reveal", LabelFunc: locales.SettingsRevealInFinder,
 						Tone: action.ToneGhost, Size: action.SizeSM, OnClick: func() { mygo.Shell.ShowItemInFolder(f.Path) },
 					})
 				}

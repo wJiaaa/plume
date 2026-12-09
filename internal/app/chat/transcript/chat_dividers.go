@@ -23,26 +23,35 @@ import (
 )
 
 func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionRun) {
-	if run != nil {
-		cards.BuildCompactionRow(locales.In(ui.Current().Locale()), paneScopedKey(cp, "cmp-div-"+run.ID), run, ui.Untrack(a.reducedReader(theme.Reader())))
+	if run == nil {
+		return
 	}
+	ui.DynamicOn(ui.Current().Locale, func(loc string) {
+		cards.BuildCompactionRow(locales.In(loc), paneScopedKey(cp, "cmp-div-"+run.ID), run, ui.Untrack(a.reducedReader(theme.Reader())))
+	})
 }
 func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string) {
-	display.DividerRow(display.DividerRowSpec{Key: paneScopedKey(cp, "msw-div-"+key), Icon: icons.RefreshCw, Text: locales.In(ui.Current().Locale()).ModelSwitchDivider(fromModel, toModel)})
+	display.DividerRow(display.DividerRowSpec{
+		Key:      paneScopedKey(cp, "msw-div-"+key),
+		Icon:     icons.RefreshCw,
+		TextFunc: func() string { return locales.ModelSwitchDivider(fromModel, toModel) },
+	})
 }
 
 func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage) {
 	if msg == nil || msg.Peer == nil {
 		return
 	}
-	msgs, body := locales.In(ui.Current().Locale()), strings.TrimSpace(msg.SpokenText())
+	body := strings.TrimSpace(msg.SpokenText())
 	if body == "" {
 		body = strings.TrimSpace(msg.Text)
 	}
-	cards.BuildPeerLetterRow(msgs, cards.PeerLetterSpec{
-		Key: paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)), FromSessionID: msg.Peer.FromSessionID,
-		FromLabel: msg.Peer.FromLabel, Body: body, SentAt: msg.CreatedAt,
-		Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
+	ui.DynamicOn(ui.Current().Locale, func(loc string) {
+		cards.BuildPeerLetterRow(locales.In(loc), cards.PeerLetterSpec{
+			Key: paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)), FromSessionID: msg.Peer.FromSessionID,
+			FromLabel: msg.Peer.FromLabel, Body: body, SentAt: msg.CreatedAt,
+			Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
+		})
 	})
 }
 
@@ -62,7 +71,7 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 	if parsedReport {
 		body = cleanBody
 	}
-	msgs, sid := locales.In(ui.Current().Locale()), paneSessionID(cp, view)
+	sid := paneSessionID(cp, view)
 	spec := cards.DeliveryRowSpec{
 		Key: paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)), PaneID: paneID(cp), SessionID: sid, MessageSeq: msg.Seq,
 		Body: body, Width: width, Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
@@ -95,15 +104,17 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 			}
 		}
 	}
-	if len(specs) > 1 {
+	ui.DynamicOn(ui.Current().Locale, func(loc string) {
+		if len(specs) == 1 {
+			cards.BuildDeliveryRow(a.App, a.host.Cards, locales.In(loc), specs[0])
+			return
+		}
 		ui.Column().Key(spec.Key+"-multi").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			for _, sp := range specs {
-				cards.BuildDeliveryRow(a.App, a.host.Cards, msgs, sp)
+				cards.BuildDeliveryRow(a.App, a.host.Cards, locales.In(loc), sp)
 			}
 		})
-		return
-	}
-	cards.BuildDeliveryRow(a.App, a.host.Cards, msgs, specs[0])
+	})
 }
 
 func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
@@ -138,7 +149,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(view *state.SessionView, cp *pane.
 // buildToolGroupOrPluginCardsLiveFor 优先将常规工具组直连 tools.BuildToolGroupForLive 以保持流式跨步动画零重建，
 // 仅在命中插件 ChatCardContributor 或协作 AnsweredBy 注脚时按段落派发插件卡与媒体预览条。
 func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *pane.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, readWidth func() float32) {
-	sid := paneSessionID(cp, view)
+	c, sid := ui.Current(), paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
 		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers(), readWidth())
@@ -166,7 +177,6 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *p
 			members, width := ui.Untrack(readMembers), ui.Untrack(readWidth)
 			tailLive := readTailLive != nil && ui.Untrack(readTailLive)
 			hasPlugin, _ := a.hasSpecialToolGroupMembers(cp, sid, members, width)
-			msgs := locales.In(ui.Current().Locale())
 			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 				var pending, nonPluginMembers, pluginMembers []state.ToolGroupMember
 				segIdx := 0
@@ -182,7 +192,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *p
 					chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, subKey, pending, isTail)
 					for _, pmb := range pending {
 						if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
-							cards.BuildAnsweredBy(msgs, pmb.Call.AnsweredBy)
+							ui.DynamicOn(c.Locale, func(loc string) { cards.BuildAnsweredBy(locales.In(loc), pmb.Call.AnsweredBy) })
 						}
 					}
 					pending = nil
@@ -200,10 +210,12 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *p
 							}
 							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
 							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill)).Children(func() {
-								cards.TryBuildPluginToolCard(a.App, msgs, req)
-								if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
-									cards.BuildAnsweredBy(msgs, mb.Call.AnsweredBy)
-								}
+								ui.DynamicOn(c.Locale, func(loc string) {
+									cards.TryBuildPluginToolCard(a.App, locales.In(loc), req)
+									if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
+										cards.BuildAnsweredBy(locales.In(loc), mb.Call.AnsweredBy)
+									}
+								})
 							})
 							continue
 						}
@@ -220,29 +232,56 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *p
 	})
 }
 
-// spliceUnifiedPlanInContext 将唯一稳定计划卡片挂载在对话流正文/状态行之下、底部操作栏（ItemFooter）与交付卡之上。
+// spliceUnifiedPlanInContext 将唯一稳定计划卡片挂载在对话流正文/状态行之下、运行尾行（ItemTail）/底部操作栏（ItemFooter）与交付卡之上。
 func spliceUnifiedPlanInContext(items []state.TranscriptItem, card state.TranscriptItem) []state.TranscriptItem {
-	tailStart := len(items)
-	for tailStart > 0 && items[tailStart-1].Kind == state.ItemDelivery {
+	// 先剥离末尾 ItemTail 或内嵌 HasTail，确保计划卡落位在运行行上方且不破坏后续 spliceTranscriptBeforeTail。
+	var detachedTail *state.TranscriptItem
+	work := items
+	if n := len(work); n > 0 {
+		last := work[n-1]
+		if last.Kind == state.ItemTail {
+			cp := last
+			detachedTail = &cp
+			work = work[:n-1]
+		} else if last.HasTail {
+			cp := make([]state.TranscriptItem, n)
+			copy(cp, work)
+			tail := state.TranscriptItem{
+				Kind: state.ItemTail, Key: "transcript-tail", TopGap: 6, RoundIdx: -1,
+				TurnMessages: cp[n-1].TurnMessages, LastReplyMsg: cp[n-1].LastReplyMsg, SessionActive: cp[n-1].SessionActive,
+			}
+			cp[n-1].HasTail = false
+			detachedTail = &tail
+			work = cp
+		}
+	}
+	appendTail := func(res []state.TranscriptItem) []state.TranscriptItem {
+		if detachedTail != nil {
+			return append(res, *detachedTail)
+		}
+		return res
+	}
+	tailStart := len(work)
+	for tailStart > 0 && work[tailStart-1].Kind == state.ItemDelivery {
 		tailStart--
 	}
-	if tailStart > 0 && items[tailStart-1].Kind == state.ItemFooter {
+	if tailStart > 0 && work[tailStart-1].Kind == state.ItemFooter {
 		insertAt := tailStart - 1
-		out := make([]state.TranscriptItem, 0, len(items)+1)
-		return append(append(append(out, items[:insertAt]...), card), items[insertAt:]...)
+		out := make([]state.TranscriptItem, 0, len(work)+2)
+		return appendTail(append(append(append(out, work[:insertAt]...), card), work[insertAt:]...))
 	}
-	if tailStart > 0 && items[tailStart-1].Kind == state.ItemReply && items[tailStart-1].ShowActions && items[tailStart-1].Msg != nil {
+	if tailStart > 0 && work[tailStart-1].Kind == state.ItemReply && work[tailStart-1].ShowActions && work[tailStart-1].Msg != nil {
 		replyIdx := tailStart - 1
-		rep := items[replyIdx]
+		rep := work[replyIdx]
 		footer := state.TranscriptItem{
 			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", rep.Msg.Id), TopGap: 6,
 			Turn: rep.Turn, RoundIdx: rep.RoundIdx, UserSeq: rep.UserSeq, IsLastRound: rep.IsLastRound, Msg: rep.Msg, TurnStats: rep.TurnStats,
 		}
 		rep.ShowActions, rep.TurnStats = false, nil
-		out := make([]state.TranscriptItem, 0, len(items)+2)
-		return append(append(out, items[:replyIdx]...), append([]state.TranscriptItem{rep, card, footer}, items[tailStart:]...)...)
+		out := make([]state.TranscriptItem, 0, len(work)+3)
+		return appendTail(append(append(out, work[:replyIdx]...), append([]state.TranscriptItem{rep, card, footer}, work[tailStart:]...)...))
 	}
-	return append(append(make([]state.TranscriptItem, 0, len(items)+1), items...), card)
+	return appendTail(append(append(make([]state.TranscriptItem, 0, len(work)+2), work...), card))
 }
 
 // spliceTranscriptBeforeTail 将单张末尾流式卡片插入消息流末尾并置于运行行（ItemTail）之前。
@@ -273,19 +312,20 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 	if vp == nil || it.WindowHiddenCount <= 0 {
 		return
 	}
-	msgs, step := locales.In(ui.Current().Locale()), it.WindowStepCount
+	step := it.WindowStepCount
 	if step <= 0 {
 		step = kit.DefaultTranscriptWindowTurns
 	}
 	switch it.Kind {
 	case state.ItemShowEarlier:
-		label := msgs.ChatShowEarlierRest(it.WindowHiddenCount)
+		labelFn := func() string { return locales.ChatShowEarlierRest(it.WindowHiddenCount) }
 		if it.WindowHiddenCount > step {
-			label = msgs.ChatShowEarlier(step, it.WindowHiddenCount)
+			labelFn = func() string { return locales.ChatShowEarlier(step, it.WindowHiddenCount) }
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 0, 4, 0)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: paneScopedKey(cp, "transcript-show-earlier"), Label: label, Icon: icons.ChevronUp, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
+				Key: paneScopedKey(cp, "transcript-show-earlier"), LabelFunc: labelFn,
+				Icon: icons.ChevronUp, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
 				OnClick: func() {
 					sn := ui.Untrack(readSnap)
 					if vp.Window.HasLater(sn.totalRounds) || vp.ListEl == nil || !vp.ListEl.AtEnd() {
@@ -312,7 +352,8 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 		step = min(step, it.WindowHiddenCount)
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(4, 0, 4, 0)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: paneScopedKey(cp, "transcript-show-later"), Label: msgs.ChatShowLater(step), Icon: icons.ChevronDown, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
+				Key: paneScopedKey(cp, "transcript-show-later"), LabelFunc: func() string { return locales.ChatShowLater(step) },
+				Icon: icons.ChevronDown, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
 				OnClick: func() {
 					sn := ui.Untrack(readSnap)
 					vp.Returning = false

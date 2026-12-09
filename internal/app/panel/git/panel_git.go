@@ -198,6 +198,13 @@ func resolveSiblingSubRepos(prev []string, baseCWD, cwd, root string) []string {
 	return nil
 }
 
+func sameGitScope(panelCWD, panelRoot, cwd, root string) bool {
+	if cwd != "" && panelCWD != "" && filepath.Clean(panelCWD) == filepath.Clean(cwd) {
+		return true
+	}
+	return root != "" && panelRoot != "" && filepath.Clean(panelRoot) == filepath.Clean(root)
+}
+
 // reconcileGitOpenDiffs 清理已消失文件的展开态，并对仍展开的改动文件重新拉取最新 Diff。
 func (a *view) reconcileGitOpenDiffs(st *state.GitPanelState) {
 	st.EnsureMaps()

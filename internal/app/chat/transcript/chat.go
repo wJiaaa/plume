@@ -178,11 +178,11 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 			sv := a.ViewForPane(cp)
 			switch sk.mode {
 			case 0:
-				a.buildEmptyPanePlaceholder(cp, isPopout, func() string { return readMsgs().WindowLoadingSession() }, pal)
+				a.buildEmptyPanePlaceholder(cp, isPopout, locales.WindowLoadingSession, pal)
 				composer.BuildComposerFor(a.App, a.host.Composer, cp)
 			case 1:
 				if isChild || isPopout {
-					a.buildEmptyPanePlaceholder(cp, isPopout, func() string { return readMsgs().WindowNoMessages() }, pal)
+					a.buildEmptyPanePlaceholder(cp, isPopout, locales.WindowNoMessages, pal)
 					composer.BuildComposerFor(a.App, a.host.Composer, cp)
 				} else {
 					chatrun.BuildWelcomeFor(a.App, a.host.Running, cp, func() { composer.BuildComposerCenteredFor(a.App, a.host.Composer, true, cp) })
@@ -218,7 +218,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 		} else if st.RelayNotice != "" {
 			return st.RelayNotice
 		}
-		return "当前会话由插件「" + a.AgentRuntime.Steward.DisplayName + "」代管/代答（已禁用「以后不再问」）"
+		return readMsgs().StewardActiveNotice(a.AgentRuntime.Steward.DisplayName)
 	})
 	ui.Show(func() bool { return stewardMemo.Get() != "" }, func() {
 		stopHovered := ui.NewSignal(false)
@@ -233,12 +233,12 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 					bg = cur.CardHover
 				}
 				return s.Of(s.Radius(cur.RSM), s.BorderColor(cur.Line), s.Background(bg))
-			})).Label("停止代管").OnHover(stopHovered.Set).OnClick(func() {
+			})).Label(func() string { return readMsgs().StewardStopButton() }).OnHover(stopHovered.Set).OnClick(func() {
 				if a.host.StopSteward != nil {
 					a.host.StopSteward()
 				}
 			}).Children(func() {
-				ui.Text("停止代管").Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+				ui.Text(func() string { return readMsgs().StewardStopButton() }).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
 			})
 		})
 	})
@@ -338,12 +338,12 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 
 // BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
 func BuildFileDropOverlay(key string) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	ui.Box().Key(key).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(50), s.Align(s.Center), s.Justify(s.Center), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, 0.36).Mix(cur.Accent.Alpha(0.28), 0.22) })), theme.MotionAttr(motion.BackdropFadeSpec())).IgnoreInput(true).Children(func() {
 		ui.Box().Style(s.Padding(7, 16), s.BorderWidth(1), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderColor(cur.Accent.Alpha(0.60)))
 		})).Children(func() {
-			ui.Text(func() string { return locales.In(c.Locale()).ChatDropToAttach() }).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
+			ui.Text(locales.ChatDropToAttach).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
 		})
 	})
 }

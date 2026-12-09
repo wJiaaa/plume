@@ -25,21 +25,24 @@ func BuildOverlays(st *state.StartPaneState, data ViewData, host Host) {
 	if st == nil {
 		return
 	}
-	lbl := LabelsFor(ui.Current().Locale())
 	rev, notify := resolveStartPaneRev(host)
 
-	ui.Show(func() bool {
-		_ = rev.Get()
-		return st.CustomizeMenuOpen
-	}, func() {
-		buildCustomizePopover(st, data, lbl, host, rev, notify)
-	})
+	// 两个菜单的文案以纯字符串 Labels 传入，语言作为 DynamicOn 键，避免构建体直接读语言。
+	ui.DynamicOn(ui.Current().Locale, func(locale string) {
+		lbl := LabelsFor(locale)
+		ui.Show(func() bool {
+			_ = rev.Get()
+			return st.CustomizeMenuOpen
+		}, func() {
+			buildCustomizePopover(st, data, lbl, host, rev, notify)
+		})
 
-	ui.Show(func() bool {
-		_ = rev.Get()
-		return st.PluginsMenuOpen
-	}, func() {
-		buildPluginsPopover(st, data, lbl, host, notify)
+		ui.Show(func() bool {
+			_ = rev.Get()
+			return st.PluginsMenuOpen
+		}, func() {
+			buildPluginsPopover(st, data, lbl, host, notify)
+		})
 	})
 }
 
@@ -166,42 +169,41 @@ func buildCustomizePopover(
 			})
 		},
 		Body: func(_ ui.Element) {
-			ui.Dynamic(func() {
-				_ = rev.Get()
-				for i, spec := range SectionCatalog {
-					itemSpec := spec
-					visible := host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
-					badge := ""
-					if cnt := counts[itemSpec.ID]; cnt > 0 {
-						badge = strconv.Itoa(cnt)
-					}
-					idx := i
-					title := lbl.SectionTitle(itemSpec.ID)
-					el := overlay.MenuItem(overlay.MenuItemSpec{
-						Key:       data.KeyPrefix + "panel-start-cust-item-" + string(itemSpec.ID),
-						Title:     title,
-						Label:     lbl.ToggleSectionAria(title),
-						TitleSize: theme.FontBody,
-						Badge:     badge,
-						Selected:  visible,
-						OnHover: func() {
-							setIdx(idx)
-						},
-						OnClick: func() {
-							if host.ToggleSectionHidden != nil {
-								host.ToggleSectionHidden(itemSpec.ID)
-								notify()
-							}
-						},
-					})
-					el.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						if idxSig.Get() == idx {
-							return s.Background(cur.CardHover)
-						}
-						return s.Attr{}
-					}))
+			for i, spec := range SectionCatalog {
+				itemSpec := spec
+				badge := ""
+				if cnt := counts[itemSpec.ID]; cnt > 0 {
+					badge = strconv.Itoa(cnt)
 				}
-			})
+				idx := i
+				title := lbl.SectionTitle(itemSpec.ID)
+				el := overlay.MenuItem(overlay.MenuItemSpec{
+					Key:       data.KeyPrefix + "panel-start-cust-item-" + string(itemSpec.ID),
+					Title:     title,
+					Label:     lbl.ToggleSectionAria(title),
+					TitleSize: theme.FontBody,
+					Badge:     badge,
+					SelectedFunc: func() bool {
+						_ = rev.Get()
+						return host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
+					},
+					OnHover: func() {
+						setIdx(idx)
+					},
+					OnClick: func() {
+						if host.ToggleSectionHidden != nil {
+							host.ToggleSectionHidden(itemSpec.ID)
+							notify()
+						}
+					},
+				})
+				el.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					if idxSig.Get() == idx {
+						return s.Background(cur.CardHover)
+					}
+					return s.Attr{}
+				}))
+			}
 		},
 	})
 }

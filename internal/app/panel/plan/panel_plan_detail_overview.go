@@ -281,10 +281,12 @@ func (a *view) buildOverviewStepRow(
 						ui.Text(func() string { return msgsFn().PlanNodeAddedByAgentBadge() }).Style(s.FontSize(theme.FontMicro), s.TextColor(violet))
 					}
 					if len(step.Files) > 0 {
-						ui.Text(fmt.Sprintf("%d files", len(step.Files))).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(inkFaint))
+						fileCnt := len(step.Files)
+						ui.Text(func() string { return msgsFn().PlanNodeFilesCount(fileCnt) }).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 					}
 					if len(step.Comments) > 0 {
-						ui.Text(fmt.Sprintf("%d notes", len(step.Comments))).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(inkFaint))
+						noteCnt := len(step.Comments)
+						ui.Text(func() string { return msgsFn().PlanNodeNotesCount(noteCnt) }).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 					}
 				})
 			}

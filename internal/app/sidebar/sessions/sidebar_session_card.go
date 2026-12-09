@@ -346,12 +346,12 @@ func (a *view) buildSessionHoverCard(
 					cacheRead: stats.CacheRead, cacheWrite: stats.CacheWrite, spendEnt: spend.Entries, spendCost: spend.TotalCost,
 					pluginSig: pSig, pluginCount: len(parts),
 				}
-			}, func(_ sessionCardContentKey) {
+			}, func(k sessionCardContentKey) {
 				summary, ok := a.FindSession(sessionID)
 				if !ok {
 					return
 				}
-				a.renderSessionHoverCardBody(summary, c.Now(), locales.In(c.Locale()), ink, inkMuted, inkFaint)
+				a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), ink, inkMuted, inkFaint)
 			})
 		})
 	})

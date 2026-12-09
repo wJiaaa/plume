@@ -16,14 +16,17 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// sessionMenuRenderKey 含语言：菜单文案经 Popover 浮层体显示、m 还要交给插件菜单项，切语言须按键重建。
 type sessionMenuRenderKey struct {
 	menu   *state.SessionMenuState
 	mode   string
 	anchor ui.Element
+	locale string
 }
 
 // buildSessionMenu 画对齐旧 Plume SessionMenu.tsx + Popover.tsx 的 190px 动作菜单。
 func (a *view) buildSessionMenu() {
+	c := ui.Current()
 	ui.DynamicOn(func() sessionMenuRenderKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -32,7 +35,7 @@ func (a *view) buildSessionMenu() {
 			return sessionMenuRenderKey{}
 		}
 		anchor, _ := a.resolveSessionMenuAnchor(menu)
-		return sessionMenuRenderKey{menu: menu, mode: menu.Mode, anchor: anchor}
+		return sessionMenuRenderKey{menu: menu, mode: menu.Mode, anchor: anchor, locale: c.Locale()}
 	}, func(k sessionMenuRenderKey) {
 		if k.menu == nil {
 			return
@@ -51,18 +54,18 @@ func (a *view) buildSessionMenu() {
 			})
 			return
 		}
-		a.renderActiveSessionMenu(k.menu, k.anchor)
+		a.renderActiveSessionMenu(k.menu, k.anchor, k.locale)
 	})
 }
 
-func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.Element) {
+func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.Element, locale string) {
 	summary, ok := a.FindSession(menu.SessionID)
 	if !ok {
 		a.CloseSessionMenu()
 		return
 	}
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	m := locales.In(locale)
 	popoutPaneID := a.WindowPopoutPaneID()
 	closeMenu := func() {
 		a.CloseSessionMenu()
@@ -157,7 +160,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 
 	spec.Body = func(_ ui.Element) {
 		if menu.Mode == "projects" {
-			a.buildSessionMenuProjectsPage(menu, summary)
+			a.buildSessionMenuProjectsPage(menu, summary, m)
 			return
 		}
 		if !summary.Archived {
@@ -170,7 +173,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 				a.setSessionPinned(summary.ID, !summary.Pinned)
 			})
 		}
-		a.sessionMenuItem("smenu-rename", icons.Pencil, m.SessionMenuRename(), false, 0, func() {
+		a.sessionMenuItem("smenu-rename", icons.Pencil, locales.SessionMenuRename(), false, 0, func() {
 			a.openSessionRenameFor(summary, popoutPaneID)
 		})
 		archiveIcon, archiveLabel := icons.Archive, m.SessionMenuArchive()
@@ -197,7 +200,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			Key:      "smenu-project",
 			Icon:     icons.Folder,
 			IconSize: 13,
-			Title:    m.SessionMenuProject(),
+			Title:    locales.SessionMenuProject(),
 			Disabled: isRunning,
 			OnClick: func() {
 				stopLeaveTimer()
@@ -210,7 +213,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			Key:          "smenu-open-in",
 			Icon:         icons.ExternalLink,
 			IconSize:     13,
-			Title:        m.SessionMenuOpenIn(),
+			Title:        locales.SessionMenuOpenIn(),
 			TrailingIcon: icons.Chevron,
 			TrailingSize: 13,
 			Ref:          &menu.OpenInAnchorHandle,
@@ -261,29 +264,29 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 		kit.PopoverMenuSeparator()
 		if cwd := a.SessionCWD(summary.ID); cwd != "" {
 			dir := cwd
-			a.sessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder(), false, 0, func() {
+			a.sessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, locales.SettingsRevealInFinder(), false, 0, func() {
 				closeMenu()
 				mygo.Shell.ShowItemInFolder(dir)
 			})
-			a.sessionMenuItem("smenu-copy-cwd", icons.Copy, m.SessionMenuCopyCWD(), false, 0, func() {
+			a.sessionMenuItem("smenu-copy-cwd", icons.Copy, locales.SessionMenuCopyCWD(), false, 0, func() {
 				c.WriteClipboard(dir)
 				closeMenu()
-				a.PushToast(ui.Toast{Title: m.SessionMenuCopiedCWDToast(), Type: "success"})
+				a.PushToast(ui.Toast{Title: locales.SessionMenuCopiedCWDToast(), Type: "success"})
 			})
 		}
-		a.sessionMenuItem("smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite(), false, 0, func() {
+		a.sessionMenuItem("smenu-export-db", icons.FileDown, locales.SessionMenuExportSQLite(), false, 0, func() {
 			closeMenu()
 			if a.host.ExportSessionSQLite != nil {
 				a.host.ExportSessionSQLite(summary.ID)
 			}
 		})
-		a.sessionMenuItem("smenu-export-md", icons.FileDown, m.SessionMenuExportMarkdown(), false, 0, func() {
+		a.sessionMenuItem("smenu-export-md", icons.FileDown, locales.SessionMenuExportMarkdown(), false, 0, func() {
 			closeMenu()
 			if a.host.ExportSessionMarkdown != nil {
 				a.host.ExportSessionMarkdown(summary.ID)
 			}
 		})
-		a.sessionMenuItem("smenu-view-trace", icons.History, m.SessionMenuViewTrace(), false, 0, func() {
+		a.sessionMenuItem("smenu-view-trace", icons.History, locales.SessionMenuViewTrace(), false, 0, func() {
 			closeMenu()
 			if a.host.OpenTracePanel != nil {
 				a.host.OpenTracePanel(summary.ID)
@@ -297,14 +300,14 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 				}
 			}
 		})
-		a.sessionMenuItem("smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, 0, func() {
+		a.sessionMenuItem("smenu-copy-id", icons.Copy, locales.SessionMenuCopyID(), false, 0, func() {
 			c.WriteClipboard(summary.ID)
 			closeMenu()
-			a.PushToast(ui.Toast{Title: m.SessionMenuCopiedIDToast(), Type: "success"})
+			a.PushToast(ui.Toast{Title: locales.SessionMenuCopiedIDToast(), Type: "success"})
 		})
 
 		kit.PopoverMenuSeparator()
-		a.sessionMenuItem("smenu-delete", icons.Trash2, m.CommonDelete(), true, 0, func() {
+		a.sessionMenuItem("smenu-delete", icons.Trash2, locales.CommonDelete(), true, 0, func() {
 			a.openSessionDeleteConfirmFor(summary, popoutPaneID)
 		})
 	}

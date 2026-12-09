@@ -336,12 +336,8 @@ func buildTaskGroup(
 			ui.Spacer()
 			if alertTipFn != nil {
 				ui.Show(func() bool { return alertTipFn() != "" }, func() {
-					ui.Dynamic(func() {
-						if tip := alertTipFn(); tip != "" {
-							ui.Box().Key("diag-tasks-port-alert").Tooltip(tip).Label(tip).Children(func() {
-								ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
-							})
-						}
+					ui.Box().Key("diag-tasks-port-alert").Tooltip(alertTipFn).Label(alertTipFn).Children(func() {
+						ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
 					})
 				})
 			}
@@ -360,12 +356,8 @@ func buildTaskGroup(
 
 func buildReactiveBanner(key string, tone feedback.BannerTone, icon *ui.SVG, pad s.Attr, detailFn func() string) {
 	ui.Show(func() bool { return detailFn() != "" }, func() {
-		ui.Dynamic(func() {
-			if msg := detailFn(); msg != "" {
-				ui.Box().Key(key).Style(s.Width(s.Fill), pad).Children(func() {
-					feedback.Banner(feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, Detail: msg})
-				})
-			}
+		ui.Box().Key(key).Style(s.Width(s.Fill), pad).Children(func() {
+			feedback.Banner(feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, DetailFunc: detailFn})
 		})
 	})
 }

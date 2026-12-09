@@ -64,6 +64,9 @@ type harness struct {
 	model   *scriptedModel
 	usedIDs []string
 	updates chan func()
+	// viewRuns 统计根视图函数的执行次数：1.0 保留模式下只应在挂载时执行一次，
+	// 切换语言等操作若让它再次执行，说明整窗视图被销毁重建。
+	viewRuns int
 }
 
 func (h *harness) now() time.Time {
@@ -121,6 +124,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() { panelframe.CloseAllTerminals(&h.app.App) })
 	t.Cleanup(h.app.close)
 	h.tester = ui.NewTester(func() {
+		h.viewRuns++
 		h.ctx = ui.Current()
 		h.app.view()
 	}, 1240, 760)

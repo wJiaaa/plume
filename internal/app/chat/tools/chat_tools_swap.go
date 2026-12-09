@@ -44,7 +44,7 @@ func toolMarkSpans(m locales.Messages, p theme.Palette, marks toolMarks, fontSiz
 	case "denied":
 		add(m.ToolStatusCanceled(), p.InkFaint, 6, false)
 	case "unanswered":
-		add(pickBiLabel(!strings.EqualFold(strings.TrimSpace(m.ToolStatusUnanswered()), "unanswered"), "没人回答", "No answer"), p.InkFaint, 6, false)
+		add(m.ToolStatusNoAnswer(), p.InkFaint, 6, false)
 	}
 	if marks.added > 0 {
 		add("+"+strconv.Itoa(marks.added), p.Ok, 6, true)
@@ -189,10 +189,10 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry
 func (a *view) buildSingleBgJobBadge(cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time) {
 	c, pal, stopping := ui.Current(), theme.Reader(), snap.Status == bgjobs.StatusStopping
 	labelFn := func() string {
-		zh := strings.HasPrefix(strings.ToLower(c.Locale()), "zh")
-		lbl := pickBiLabel(zh, "后台运行中", "Running in background")
+		m := locales.In(c.Locale())
+		lbl := m.BgJobStatusRunning()
 		if stopping {
-			lbl = pickBiLabel(zh, "正在停止", "Stopping")
+			lbl = m.BgJobStatusStopping()
 		}
 		if sum := strings.TrimSpace(snap.Description); sum != "" {
 			return lbl + " · " + sum
@@ -276,7 +276,7 @@ func buildApprovalSourceBadge(key, label string) {
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Background(cur.AccentDim)) }),
 	).Children(func() {
 		ui.Text(func() string {
-			return pickBiLabel(!strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en"), "来自 "+label, "From "+label)
+			return locales.In(c.Locale()).ApprovalFromSource(label)
 		}).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(palAccent(pal)), s.SingleLine(true))
 	})
 }
@@ -292,7 +292,13 @@ func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive
 			(reqSID != "" && reqSID == sid) ||
 			(!isChild && isUnclaimedDirectChildApproval(a, sid, reqSID))
 		if belongsHere {
-			if pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil {
+			if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
+				// 主窗格本会话计划由对话流 ItemTodoCard 承接（严禁浮于输入框上方）；
+				// 仅子窗格与未认领直接子会话冒泡保留浮动审批卡兜底，防止子会话无审批入口。
+				if isChild || (reqSID != "" && reqSID != sid) {
+					current = append(current, pa)
+				}
+			} else {
 				current = append(current, pa)
 			}
 		} else if !isChild && !isPopout && other == nil && reqSID != "" && reqSID != sid &&
@@ -312,7 +318,7 @@ func (a *view) paneApprovalExtraCount(cp *state.ChatPane) int {
 	return max(0, len(current)-1)
 }
 
-func approvalExpirySignal(m locales.Messages, expiresAt time.Time) ui.Reader[string] {
+func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
 	if expiresAt.IsZero() {
 		return ui.NewSignal("")
 	}
@@ -326,10 +332,17 @@ func approvalExpirySignal(m locales.Messages, expiresAt time.Time) ui.Reader[str
 			wait = time.Second
 		}
 		secs := int(rem.Seconds())
-		return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60)), wait
+		return fmt.Sprintf("%d:%02d", secs/60, secs%60), wait
 	}
 	initVal, wait := sample(ui.Current().Now())
-	return startTickerSignal(initVal, wait, sample)
+	clock := startTickerSignal(initVal, wait, sample)
+	return ui.NewMemo(func() string {
+		left := clock.Get()
+		if left == "" {
+			return ""
+		}
+		return locales.ApprovalExpiresIn(left)
+	})
 }
 
 func (a *view) isHumanCardPaneActive(cp *state.ChatPane) bool {

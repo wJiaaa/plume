@@ -359,14 +359,18 @@ func SpliceTranscriptStatusRows[T any](
 				rowKey += "-" + g.GroupKey
 			}
 			taskMap[rowKey] = g.TaskIDs
-			out = append(out, makeRow(rowKey, g.GroupKey, -1))
+			insertAt := len(out)
+			for insertAt > 0 && isSlack(out[insertAt-1]) {
+				insertAt--
+			}
+			row := makeRow(rowKey, g.GroupKey, -1)
+			out = append(append(append(make([]T, 0, len(out)+1), out[:insertAt]...), row), out[insertAt:]...)
 			continue
 		}
 		if g.RoundIdx < startRound || g.RoundIdx >= endRound {
 			continue
 		}
 		rowKey, lastIdx := "agent-status-"+sessionKey+"-"+g.GroupKey, -1
-		taskMap[rowKey] = g.TaskIDs
 		for i := range out {
 			if roundOf(out[i]) == g.RoundIdx {
 				lastIdx = i
@@ -375,6 +379,7 @@ func SpliceTranscriptStatusRows[T any](
 		if lastIdx < 0 {
 			continue
 		}
+		taskMap[rowKey] = g.TaskIDs
 		insertAt := lastIdx + 1
 		if g.RoundIdx == endRound-1 && !hasLater {
 			for insertAt < len(out) && roundOf(out[insertAt]) < 0 && !isSlack(out[insertAt]) {

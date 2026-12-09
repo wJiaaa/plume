@@ -54,14 +54,13 @@ func (a *view) buildProjectSortMenu() {
 		if !k.open || !k.anchor.Valid() {
 			return
 		}
-		m := locales.In(ui.Current().Locale())
 		closeMenu := func() {
 			a.SessionList.ProjectSortMenuOpen = false
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		}
 		kit.Popover(kit.PopoverSpec{
 			Key: "project-sort-menu", Anchor: k.anchor, Placement: kit.PopoverBottom, Align: kit.PopoverAlignEnd,
-			Width: kit.PopoverWidthCompact, Role: ui.RoleMenu, Label: m.ProjectSortMenuLabel(), OnClose: closeMenu,
+			Width: kit.PopoverWidthCompact, Role: ui.RoleMenu, LabelFunc: locales.ProjectSortMenuLabel, OnClose: closeMenu,
 			Body: func(_ ui.Element) {
 				c := ui.Current()
 				type sortBodyKey struct {
@@ -132,8 +131,7 @@ func (a *view) buildProjectSortMenu() {
 }
 
 // buildSessionMenuProjectsPage 在同一菜单卡片内渲染「返回 / 项目列表 / 从 X 中移除」页面（对齐旧版 SessionMenu mode="projects"）。
-func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summary session.Summary) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summary session.Summary, m locales.Messages) {
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	curProj, _ := a.FindProject(summary.ProjectID)
 	closeMenu := func() {
@@ -145,7 +143,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		Key:      "smenu-proj-back",
 		Icon:     icons.FolderInput,
 		IconSize: 13,
-		Title:    m.CommonBack(),
+		Title:    locales.CommonBack(),
 		OnClick: func() {
 			menu.Mode = ""
 			a.Signals.Notify(kit.DomainOverlays)
@@ -158,7 +156,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		isCurrent := summary.ProjectID == prj.ID
 		trailing := ""
 		if isCurrent {
-			trailing = m.SessionMenuCurrentProject()
+			trailing = locales.SessionMenuCurrentProject()
 		}
 		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 			Key:          "smenu-proj-" + prj.ID,
@@ -186,7 +184,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 			Key:      "smenu-proj-remove",
 			Icon:     icons.FolderInput,
 			IconSize: 13,
-			Title:    m.SessionMenuRemoveFrom(removeName),
+			Title:    locales.SessionMenuRemoveFrom(removeName),
 			Disabled: isRunning,
 			OnClick: func() {
 				closeMenu()
@@ -238,7 +236,6 @@ func (a *view) buildSessionOpenInSubmenu(
 	if a.SessionList.Menu != menu || menu.Mode != "" || !menu.OpenInSubmenu {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
 	kit.Popover(kit.PopoverSpec{
 		Key:       "session-openin-submenu-" + summary.ID,
 		Anchor:    menu.OpenInAnchorHandle,
@@ -247,7 +244,7 @@ func (a *view) buildSessionOpenInSubmenu(
 		Width:     SessionMenuWidth,
 		MaxHeight: kit.PopoverMaxHeight,
 		Role:      ui.RoleMenu,
-		Label:     m.SessionMenuOpenIn(),
+		LabelFunc: locales.SessionMenuOpenIn,
 		OnClose: func() {
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}
@@ -264,7 +261,7 @@ func (a *view) buildSessionOpenInSubmenu(
 				Key:      "smenu-open-window",
 				Icon:     icons.ExternalLink,
 				IconSize: 13,
-				Title:    m.SessionMenuNewWindow(),
+				Title:    locales.SessionMenuNewWindow(),
 				OnClick: func() {
 					a.CloseSessionMenu()
 					a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)

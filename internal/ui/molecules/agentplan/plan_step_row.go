@@ -34,7 +34,7 @@ type stepRowArgs struct {
 	reducedFn       func() bool
 	isDynamicInsert bool
 	isNewSuggested  bool
-	labels          Labels
+	labels          labelSource
 	hooks           Hooks
 	callbacks       Callbacks
 }
@@ -79,10 +79,10 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 			return st.Note
 		}
 		if st.Suggested && args.isDraftMemo.Get() {
-			return labels.SuggestedBadge
+			return labels.read().SuggestedBadge
 		}
 		if st.AddedByAgent {
-			return labels.AddedByAgent
+			return labels.read().AddedByAgent
 		}
 		return ""
 	})
@@ -364,7 +364,7 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 
 func buildMorphedGlyphSlot(
 	rowKey string, args stepRowArgs, titleMemo *ui.Memo[string], stateMemo *ui.Memo[StepState],
-	openFn, readReduced func() bool, localMorphFn func() float32, hoveredSig *ui.Signal[bool], labels Labels,
+	openFn, readReduced func() bool, localMorphFn func() float32, hoveredSig *ui.Signal[bool], labels labelSource,
 ) {
 	showHandle := ui.NewMemo(func() bool { return args.isDraftMemo.Get() || localMorphFn() < 0.98 })
 	showGlyph := ui.NewMemo(func() bool { return !args.isDraftMemo.Get() || localMorphFn() > 0.02 })

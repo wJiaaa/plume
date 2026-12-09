@@ -174,11 +174,19 @@ func (a *view) buildModelSwitchConfirmDialog() {
 		return x == y
 	})
 
-	ui.DynamicOn(confirmMemo.Get, func(st *state.ModelSwitchConfirmState) {
+	c := ui.Current()
+	type confirmKey struct {
+		st  *state.ModelSwitchConfirmState
+		loc string
+	}
+	ui.DynamicOn(func() confirmKey {
+		return confirmKey{st: confirmMemo.Get(), loc: c.Locale()}
+	}, func(k confirmKey) {
+		st := k.st
 		if st == nil {
 			return
 		}
-		m := locales.In(ui.Current().Locale())
+		m := locales.In(k.loc)
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "mswitch-backdrop",
 			DialogKey:    "mswitch-dialog",

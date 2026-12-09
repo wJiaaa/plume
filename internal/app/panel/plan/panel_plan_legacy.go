@@ -64,7 +64,6 @@ func (a *view) buildLegacyPlanPane(
 ) {
 	c := ui.Current()
 	pal := theme.Reader()
-	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 
 	a.buildPlanToolbar(tab, revTick, extMenuOpen, extMenuEl, bump, onBackUnified)
 
@@ -92,7 +91,7 @@ func (a *view) buildLegacyPlanPane(
 		}
 		if k.loading {
 			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(func() string { return msgsFn().CommonLoading() }).Style(
+				ui.Text(locales.CommonLoading).Style(
 					s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				)
 			})

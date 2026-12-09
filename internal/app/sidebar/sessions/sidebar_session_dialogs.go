@@ -22,7 +22,6 @@ import (
 
 // buildSessionRenameDialog 画对齐旧 Plume SessionMenu.tsx + Dialog.tsx 的 420px 重命名弹窗。
 func (a *view) buildSessionRenameDialog() {
-	c := ui.Current()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -35,7 +34,6 @@ func (a *view) buildSessionRenameDialog() {
 		if st == nil {
 			return
 		}
-		m := locales.In(c.Locale())
 		draftSig := ui.NewSignal(st.Draft)
 		savingFn := func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
@@ -57,20 +55,20 @@ func (a *view) buildSessionRenameDialog() {
 		kit.ModalDialog(kit.ModalDialogSpec{
 			BackdropKey:    "rename-backdrop",
 			DialogKey:      "rename-dialog",
-			Label:          m.SessionRenameTitle(),
+			LabelFunc:      locales.SessionRenameTitle,
 			Width:          SessionRenameDialogW,
 			EstHeight:      204,
 			BlockCloseFunc: func() bool { return st.Saving },
 			OnClose:        closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20)).Children(func() {
-					ui.Text(func() string { return locales.In(c.Locale()).SessionRenameTitle() }).
+					ui.Text(locales.SessionRenameTitle).
 						Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 0, 20)).Children(func() {
 					form.Field(form.FieldSpec{
 						Key:       "rename-field",
-						Label:     m.SessionRenameFieldLabel(),
+						Label:     locales.SessionRenameFieldLabel(),
 						ErrorFunc: errFn,
 						Gap:       6,
 					}, func() {
@@ -99,7 +97,7 @@ func (a *view) buildSessionRenameDialog() {
 								return s.Of(attrs...)
 							}),
 						).Children(func() {
-							ti := ui.TextInputBase(draftSig).Placeholder(m.SessionRenamePlaceholder()).
+							ti := ui.TextInputBase(draftSig).Placeholder(locales.SessionRenamePlaceholder).
 								OnChange(func() {
 									st.Draft = draftSig.Peek()
 									if st.ErrText != "" {
@@ -120,7 +118,7 @@ func (a *view) buildSessionRenameDialog() {
 									return false
 								})
 							ti.SetTextSelection(0, utf8.RuneCountInString(st.Draft))
-							ti.Key("rename-input").Label(func() string { return locales.In(c.Locale()).SessionRenameFieldLabel() }).
+							ti.Key("rename-input").Label(locales.SessionRenameFieldLabel).
 								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 								Disabled(savingFn).ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
 								Ref(&st.Input).AutoFocus()
@@ -131,7 +129,7 @@ func (a *view) buildSessionRenameDialog() {
 					ui.Spacer()
 					kit.ActionButton(kit.ActionButtonSpec{
 						Key:          "rename-cancel",
-						LabelFunc:    func() string { return locales.In(c.Locale()).CommonCancel() },
+						LabelFunc:    locales.CommonCancel,
 						Tone:         kit.ActionToneSecondary,
 						Size:         kit.ActionSizeXL,
 						DisabledFunc: savingFn,
@@ -139,7 +137,7 @@ func (a *view) buildSessionRenameDialog() {
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
 						Key:       "rename-save",
-						LabelFunc: func() string { return locales.In(c.Locale()).CommonSave() },
+						LabelFunc: locales.CommonSave,
 						Tone:      kit.ActionTonePrimary,
 						Size:      kit.ActionSizeXL,
 						DisabledFunc: func() bool {
@@ -162,15 +160,24 @@ func (a *view) buildSessionDeleteDialog() {
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
-	ui.DynamicOn(func() *state.SessionDeleteState {
+	// 确认框标题/说明/按钮文案只收 string 且跨浮层构建体使用，语言并进键随切换重建。
+	type deleteDialogKey struct {
+		st     *state.SessionDeleteState
+		locale string
+	}
+	ui.DynamicOn(func() deleteDialogKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
-		return a.SessionList.ConfirmDelete
-	}, func(st *state.SessionDeleteState) {
+		if a.SessionList.ConfirmDelete == nil {
+			return deleteDialogKey{}
+		}
+		return deleteDialogKey{st: a.SessionList.ConfirmDelete, locale: c.Locale()}
+	}, func(k deleteDialogKey) {
+		st := k.st
 		if st == nil {
 			return
 		}
-		m := locales.In(c.Locale())
+		m := locales.In(k.locale)
 		sessionID := st.SessionID
 		descendants := append([]string(nil), st.Descendants...)
 		closeDialog := func() {
@@ -219,20 +226,20 @@ func (a *view) buildSessionDeleteDialog() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 12, 20), s.Gap(8)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Icon(icons.TriangleAlert).Style(s.Width(20), s.Height(20), s.TextColor(danger), s.NoShrink(true))
-						ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteTitle() }).
+						ui.Text(locales.SessionDeleteTitle).
 							Style(s.FontSize(15), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 					})
-					ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteDetail(st.Title, st.Messages) }).
+					ui.Text(func() string { return locales.SessionDeleteDetail(st.Title, st.Messages) }).
 						Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(inkMuted))
 					if len(descendants) > 0 {
-						ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteNested(len(descendants)) }).
+						ui.Text(func() string { return locales.SessionDeleteNested(len(descendants)) }).
 							Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(inkMuted))
 					}
 					if st.HasWorktree {
 						buildDeleteWorktreeWarningBox(st, r, c)
 					}
 					if st.HasChatWorkspace {
-						a.buildDeleteChatWorkspaceBox(st, r, c)
+						a.buildDeleteChatWorkspaceBox(st, r, m)
 					}
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20, 20, 20), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -265,7 +272,7 @@ func (a *view) buildSessionDeleteDialog() {
 	})
 }
 
-func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette], c *ui.Context) {
+func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette], m locales.Messages) {
 	wsPath := st.ChatWorkspacePath
 	removeSig := ui.NewSignal(st.DeleteChatWorkspace)
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -282,7 +289,7 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 			ui.Text(fmt.Sprintf("临时工作区包含 %d 个文件", st.ChatWorkspaceFileCount)).Style(
 				s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 			)
-			kit.MiniActionButton("delete-chat-ws-reveal", icons.ExternalLink, locales.In(c.Locale()).SettingsRevealInFinder(), func() {
+			kit.MiniActionButton("delete-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), func() {
 				mygo.Shell.ShowItemInFolder(wsPath)
 			})
 		})
@@ -314,24 +321,24 @@ func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[the
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Icon(icons.GitFork).Style(s.Width(13), s.Height(13), s.TextColor(danger), s.NoShrink(true))
-			ui.Text(func() string { return locales.In(c.Locale()).WtDeleteWarnTitle(st.WorktreeBranch) }).
+			ui.Text(func() string { return locales.WtDeleteWarnTitle(st.WorktreeBranch) }).
 				Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(danger), s.Grow(1), s.MinWidth(0))
 		})
 		if len(st.WorktreeUncommitted) > 0 {
-			ui.Text(func() string { return locales.In(c.Locale()).WtDeleteWarnUncommitted(len(st.WorktreeUncommitted)) }).
+			ui.Text(func() string { return locales.WtDeleteWarnUncommitted(len(st.WorktreeUncommitted)) }).
 				Style(s.FontSize(12), s.TextColor(ink))
 			limit := min(5, len(st.WorktreeUncommitted))
 			for i := 0; i < limit; i++ {
 				ui.Text("· "+st.WorktreeUncommitted[i]).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkMuted), s.SingleLine(true))
 			}
 			if extra := len(st.WorktreeUncommitted) - limit; extra > 0 {
-				ui.Text(func() string { return locales.In(c.Locale()).WtDeleteWarnMore(extra) }).
+				ui.Text(func() string { return locales.WtDeleteWarnMore(extra) }).
 					Style(s.FontSize(11.5), s.TextColor(inkFaint))
 			}
 		}
 		if st.WorktreeUnmerged > 0 {
 			ui.Text(func() string {
-				return locales.In(c.Locale()).WtDeleteWarnUnmerged(st.WorktreeBranch, st.WorktreeUnmerged)
+				return locales.WtDeleteWarnUnmerged(st.WorktreeBranch, st.WorktreeUnmerged)
 			}).
 				Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(warning))
 		}

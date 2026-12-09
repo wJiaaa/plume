@@ -70,25 +70,29 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 	if !initSnap.found {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
 			Key: fmt.Sprintf("plan-draft-empty-%d", tabID), Icon: icons.ListTodo,
-			IconSize: 26, Title: locales.In(ui.Untrack(c.Locale)).PlanDetailNoStepSelected(), PadBottom: 20,
+			IconSize: 26, TitleFunc: locales.PlanDetailNoStepSelected, PadBottom: 20,
 		})
 		return
 	}
 
 	titleSig, detailSig := ui.NewSignal(initSnap.step.Title), ui.NewSignal(initSnap.step.DetailMarkdown)
 	fileInputSig, commentInputSig, previewMode := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(false)
-	lastExternalTitle := initSnap.step.Title
+	undoTitle, lastSelfTitle := initSnap.step.Title, initSnap.step.Title
 	snapMemo := ui.NewMemoFunc(readSnap, draftSnapEqual)
 	isReviewing := func() bool { return snapMemo.Get().reviewing }
 
 	// 双向同步：外部改动实时回填输入框，并避免裁掉用户正在键入的尾随空白（跳过首帧零 OwnedWrites）。
+	// 仅在真正外部改动（非本输入框 OnChange 刚刚写出的值）时刷新 undoTitle，保证 Esc 撤销有效。
 	firstTitle, firstDetail := true, true
 	ui.Watch(func() string { return snapMemo.Get().step.Title }, func(ext, _ string) {
 		if firstTitle {
 			firstTitle = false
 			return
 		}
-		lastExternalTitle = ext
+		if ext != lastSelfTitle {
+			undoTitle = ext
+			lastSelfTitle = ext
+		}
 		if strings.TrimSpace(titleSig.Peek()) != ext {
 			titleSig.Set(ext)
 		}
@@ -188,19 +192,29 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 					ti := ui.TextInputBase(titleSig).Placeholder(titlePH).
 						OnChange(func() {
 							if plans != nil && !snapMemo.Peek().reviewing {
+								lastSelfTitle = strings.TrimSpace(titleSig.Peek())
 								plans.RenameStep(sid, stepID, titleSig.Peek())
 							}
 						}).
 						OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEscape {
-								titleSig.Set(lastExternalTitle)
-								if plans != nil {
-									plans.RenameStep(sid, stepID, lastExternalTitle)
+								if !snapMemo.Peek().reviewing {
+									titleSig.Set(undoTitle)
+									lastSelfTitle = undoTitle
+									if plans != nil {
+										plans.RenameStep(sid, stepID, undoTitle)
+									}
 								}
 								return true
 							}
 							return false
 						})
+					ti.OnFocus(func(focused bool) {
+						if focused {
+							undoTitle = snapMemo.Peek().step.Title
+							lastSelfTitle = undoTitle
+						}
+					})
 					ti.Key(keyPrefix+"-title-in").Label(titlePH).Disabled(isReviewing).
 						Style(s.Width(s.Fill), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(rc.ink), s.PlaceholderColor(rc.inkFaint)).
 						ContextMenu(func(menu *ui.Menu) { menu.EditItems() })

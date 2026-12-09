@@ -262,7 +262,7 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 	raw := tc.EffectiveInput()
 	switch tc.Name {
 	case "stop_subagent", "yield", "spawn_session", "hand_off_to_session", "dismiss_task", "archive_session":
-		return formatSubagentToolLabel(tc, running, zh)
+		return formatSubagentToolLabel(m, tc, running)
 	case "bg_delivery":
 		lbl := strings.TrimSpace(tc.Summary)
 		if lbl == "" {

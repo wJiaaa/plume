@@ -35,7 +35,7 @@ func StatusIsland(opts Options) ui.Element {
 	if key == "" {
 		key = "agent-status-island"
 	}
-	labels := opts.Labels.withDefaults()
+	labels := newLabelSource(opts)
 	openSig := opts.Open
 	if openSig == nil {
 		openSig = ui.NewSignal(false)
@@ -191,7 +191,7 @@ func StatusIsland(opts Options) ui.Element {
 
 	// 文档流原地单一容器：始终占据同一左上角坐标，向下向右弹簧舒展，100% 消灭 (24,26) 坐标瞬移与双树硬切。
 	slot.Children(func() {
-		card := ui.Column().Key(key+"-card").Role(ui.RoleRegion).Label(labels.HeaderTitle).Style(
+		card := labels.setLabel(ui.Column().Key(key+"-card").Role(ui.RoleRegion), func(l Labels) string { return l.HeaderTitle }).Style(
 			s.Width(func() s.Length { return s.Px(geomMemo.Get().width) }),
 			s.Height(func() s.Length { return s.Px(geomMemo.Get().height) }),
 			s.Radius(func() float32 { return geomMemo.Get().radius }),
@@ -265,7 +265,7 @@ func buildSharedIslandHeader(
 	headerHover *ui.Signal[bool],
 	readReduced func() bool,
 	paused bool,
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 	onToggle func(),
 ) {
@@ -294,15 +294,17 @@ func buildSharedIslandHeader(
 			if ph := composePillPhrase(sn.Headline, sn.Activity); ph != "" {
 				return ph
 			}
+			l := labels.read()
 			if openSig.Get() {
-				return labels.CollapseTip
+				return l.CollapseTip
 			}
-			return labels.ExpandTip
+			return l.ExpandTip
 		}).Tooltip(func() string {
+			l := labels.read()
 			if openSig.Get() {
-				return labels.CollapseTip
+				return l.CollapseTip
 			}
-			return labels.ExpandTip
+			return l.ExpandTip
 		}).Expanded(openSig)
 		trigger.OnClick(onToggle)
 

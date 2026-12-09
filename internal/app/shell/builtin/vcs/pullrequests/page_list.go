@@ -153,11 +153,10 @@ func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Cont
 		return cur.Ink
 	}
 	refreshLabelFn := func() string {
-		curM := locales.In(c.Locale())
 		if refreshingMemo.Get() {
-			return curM.PrRefreshing()
+			return locales.PrRefreshing()
 		}
-		return curM.PrRefresh()
+		return locales.PrRefresh()
 	}
 
 	ui.Row().Key(kp+"pr-sidebar-top-row").Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -211,7 +210,7 @@ func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], c *ui.Context
 	box.Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		inp := ui.TextInputBase(p.filterQuerySig).
-			Placeholder(prLocNow(c).PrSearchPlaceholder()).
+			Placeholder(locales.PrSearchPlaceholder).
 			OnChange(func() { p.filterQuery = p.filterQuerySig.Peek() }).
 			OnTextKey(func(key ui.TextKey) bool {
 				if key.Key == ui.KeyEscape && key.Mods == 0 && p.filterQuerySig.Peek() != "" {

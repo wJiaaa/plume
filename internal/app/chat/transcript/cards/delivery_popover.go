@@ -193,8 +193,7 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 	if anchor == nil || !anchor.Valid() {
 		return
 	}
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	pal := theme.Reader()
 	curP := pal.Peek()
 	wantKey := f.Path + ":" + entry.Signature
 	if entry.PreviewDiff == nil || *diffCacheKey != wantKey {
@@ -249,11 +248,11 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 						if !f.CanUndo && f.UndoReason != "" {
 							return f.UndoReason
 						}
-						return readMsgs().DeliveryUndoFileTip()
+						return locales.DeliveryUndoFileTip()
 					}
 					kit.IconButton(kit.IconButtonSpec{
 						Key: "delivery-pop-undo-" + entry.TurnKey, Icon: icons.Undo2,
-						LabelFunc: func() string { return readMsgs().DeliveryUndoButton() }, TooltipFunc: tipFn,
+						LabelFunc: locales.DeliveryUndoButton, TooltipFunc: tipFn,
 						Size: 22, IconSize: 14, Radius: curP.RBtn,
 						Disabled: entry.Undoing || !f.CanUndo,
 						OnClick: func() {

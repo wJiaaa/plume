@@ -146,30 +146,27 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 		},
 		Body: func(ui.Element) {
 			overlay.MenuSection("env-sections-title", m.EnvSectionsTitle(), sectionsMenuHeaderPad)
-			ui.Dynamic(func() {
-				prefs := host.currentPrefs()
-				for _, meta := range catalog {
-					secID := meta.ID
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:      "env-sec-toggle-" + string(secID),
-						Title:    meta.Label,
-						Selected: !prefs.IsHidden(secID),
-						OnClick: func() {
-							// 若菜单原本锚定空态按钮，恢复分区会让空态按钮卸载；提前固化为坐标锚点确保可连续勾选。
-							if !st.UsePointAnchor && st.SectionsAnchor.Valid() {
-								if r := st.SectionsAnchor.Bounds(); r.W > 0 || r.H > 0 {
-									st.UsePointAnchor = true
-									st.SectionsPoint = ui.Point{X: r.X, Y: r.Y + r.H + overlay.PopoverGap}
-									st.Touch()
-								}
+			for _, meta := range catalog {
+				secID := meta.ID
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key:          "env-sec-toggle-" + string(secID),
+					Title:        meta.Label,
+					SelectedFunc: func() bool { return !host.currentPrefs().IsHidden(secID) },
+					OnClick: func() {
+						// 若菜单原本锚定空态按钮，恢复分区会让空态按钮卸载；提前固化为坐标锚点确保可连续勾选。
+						if !st.UsePointAnchor && st.SectionsAnchor.Valid() {
+							if r := st.SectionsAnchor.Bounds(); r.W > 0 || r.H > 0 {
+								st.UsePointAnchor = true
+								st.SectionsPoint = ui.Point{X: r.X, Y: r.Y + r.H + overlay.PopoverGap}
+								st.Touch()
 							}
-							if host.OnSavePrefs != nil {
-								host.OnSavePrefs(host.currentPrefs().ToggleHidden(secID))
-							}
-						},
-					})
-				}
-			})
+						}
+						if host.OnSavePrefs != nil {
+							host.OnSavePrefs(host.currentPrefs().ToggleHidden(secID))
+						}
+					},
+				})
+			}
 		},
 	}
 	if st.UsePointAnchor {

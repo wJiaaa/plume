@@ -61,7 +61,6 @@ func (p *Plugin) buildToolbar(
 		return p.viewportMenuOpen && stateMemo.Get().activeTab != nil
 	})
 	inspectActiveMemo := ui.NewMemo(func() bool { _ = p.inspectRev.Get(); return p.inspectActive })
-	initPlaceholder := locNow(c).BrowserAddressPlaceholder()
 
 	ui.Row().Key("browser-toolbar-"+sessionID).Style(
 		s.Width(s.Fill), s.Height(40), s.NoShrink(true),
@@ -99,7 +98,7 @@ func (p *Plugin) buildToolbar(
 		ui.Row().Key("browser-addr-wrap-"+sessionID).Style(s.Grow(1), s.MinWidth(120), s.Align(s.Center)).Children(func() {
 			_, _ = form.TextField(form.TextFieldSpec{
 				BoxKey: "browser-addr-box-" + sessionID, InputKey: "browser-addr-in-" + sessionID, Value: draftSig,
-				Label: initPlaceholder, Placeholder: initPlaceholder, PrefixIcon: icons.Globe,
+				LabelFunc: locales.BrowserAddressPlaceholder, PlaceholderFunc: locales.BrowserAddressPlaceholder, PrefixIcon: icons.Globe,
 				Height: theme.HeightSM, FontSize: theme.FontCaption, CardBg: true, AutoFocus: autoFocus, Ref: addrEl,
 				OnChange: func(v string) { p.addrDrafts[sessionID] = v },
 				OnTextKey: func(k ui.TextKey) bool {
@@ -114,11 +113,10 @@ func (p *Plugin) buildToolbar(
 
 		// 收藏书签星标按钮（常驻 ButtonBase 保持稳定 nodeID 与 Tooltip）。
 		starTip := func() string {
-			curM := locales.In(c.Locale())
 			if bookmarkedMemo.Get() {
-				return curM.BrowserBookmarkRemove()
+				return locales.BrowserBookmarkRemove()
 			}
-			return curM.BrowserBookmarkAdd()
+			return locales.BrowserBookmarkAdd()
 		}
 		buildReactiveToggleIconBtn(
 			r, "browser-star-"+sessionID, starTip, bookmarkedMemo.Get, bookmarkedMemo.Get, noURLFn,

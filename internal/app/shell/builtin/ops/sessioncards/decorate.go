@@ -81,7 +81,7 @@ func (p *Plugin) buildApprovalDecoration(
 			r := theme.Reader()
 			tipFn := func() string {
 				if c != nil {
-					return locales.In(c.Locale()).SidebarStatusApproval()
+					return locales.SidebarStatusApproval()
 				}
 				return m.SidebarStatusApproval()
 			}

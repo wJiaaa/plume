@@ -92,7 +92,7 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 		}
 	}
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
-		return makeTip(markdown.FormatPathWithLine(raw, line, 0), m.MdFileHoverMultipleHint(len(cands)))
+		return makeTip(markdown.FormatPathWithLine(raw, line, 0), locales.MdFileHoverMultipleHint(len(cands)))
 	}
 	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRefFor 与非阻塞 PreferredEditorCachedFor，严禁同步磁盘 I/O。
 	ref := a.resolveWorkspaceFileRefFor(cwd, sessionID, dest, c)
@@ -103,7 +103,7 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 	if shown == "" {
 		shown = markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine)
 	}
-	hint := m.MdFileHoverOpenHint()
+	hint := locales.MdFileHoverOpenHint()
 	if ref.IsDir || strings.TrimSpace(a.Prefs.PreferredEditor) == kit.PreferredEditorReveal {
 		hint = kit.PreferredEditorRevealLabel(m)
 	} else if ed, ok := kit.PreferredEditorCachedFor(a.Prefs.PreferredEditor); ok {
@@ -169,7 +169,6 @@ func (a *view) buildMarkdownLinkContextMenu(m *ui.Menu, dest, cwd string) {
 
 func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID string) {
 	c := ui.Current()
-	msgs := locales.In(c.Locale())
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
 		for _, cand := range a.filterSafeCandidatePaths(cands) {
 			target := cand
@@ -182,9 +181,9 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 			})
 		}
 		m.Separator()
-		m.Item(msgs.MdContextCopyRelPath()).OnClick(func() {
+		m.Item(locales.MdContextCopyRelPath()).OnClick(func() {
 			c.WriteClipboard(markdown.FormatPathWithLine(raw, line, 0))
-			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedPathToast(), Type: "success"})
+			a.PushToast(ui.Toast{Title: locales.MdContextCopiedPathToast(), Type: "success"})
 		})
 		m.Separator()
 		m.EditItems()
@@ -196,18 +195,18 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 		isBundle := IsAppBundlePath(ref.AbsPath)
 		if ref.IsDir {
 			if !isBundle {
-				m.Item(msgs.MdContextOpen()).OnClick(func() {
+				m.Item(locales.MdContextOpen()).OnClick(func() {
 					a.openLocalPathChecked(ref.AbsPath)
 				})
 			}
 		} else {
-			m.Item(msgs.MdContextOpenInFiles()).OnClick(func() {
+			m.Item(locales.MdContextOpenInFiles()).OnClick(func() {
 				a.openFilePreviewFromContext(ref.AbsPath, ref.Line, a.WindowPopout() != nil)
 			})
 			if !isBundle {
 				if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
 					ed := prefEd
-					item := m.Item(msgs.MdContextOpenInEditor(ed.Name))
+					item := m.Item(locales.MdContextOpenInEditor(ed.Name))
 					if ed.MenuIcon != nil {
 						item.Icon(ed.MenuIcon)
 					}
@@ -218,7 +217,7 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 					})
 				}
 				editors := kit.DetectInstalledEditors()
-				m.Submenu(msgs.MdContextOpenWith(), func(sub *ui.Menu) {
+				m.Submenu(locales.MdContextOpenWith(), func(sub *ui.Menu) {
 					for _, ed := range editors {
 						editorChoice := ed
 						item := sub.Item(editorChoice.Name)
@@ -234,39 +233,39 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 					if len(editors) > 0 {
 						sub.Separator()
 					}
-					sub.Item(msgs.MdContextOpenDefault()).OnClick(func() {
+					sub.Item(locales.MdContextOpenDefault()).OnClick(func() {
 						a.openLocalPathChecked(ref.AbsPath)
 					})
 				})
 			}
 		}
-		m.Item(msgs.SettingsRevealInFinder()).OnClick(func() {
+		m.Item(locales.SettingsRevealInFinder()).OnClick(func() {
 			mygo.Shell.ShowItemInFolder(ref.AbsPath)
 		})
 		m.Separator()
-		m.Item(msgs.MdContextCopyRelPath()).OnClick(func() {
+		m.Item(locales.MdContextCopyRelPath()).OnClick(func() {
 			c.WriteClipboard(relText)
-			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedPathToast(), Type: "success"})
+			a.PushToast(ui.Toast{Title: locales.MdContextCopiedPathToast(), Type: "success"})
 		})
-		m.Item(msgs.MdContextCopyAbsPath()).OnClick(func() {
+		m.Item(locales.MdContextCopyAbsPath()).OnClick(func() {
 			c.WriteClipboard(absText)
-			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedPathToast(), Type: "success"})
+			a.PushToast(ui.Toast{Title: locales.MdContextCopiedPathToast(), Type: "success"})
 		})
 		m.Separator()
 		m.EditItems()
 		return
 	}
 	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-		browserLabel := msgs.MdContextOpenBrowser()
+		browserLabel := locales.MdContextOpenBrowser()
 		if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
-			browserLabel = msgs.MdContextOpenInBrowserName(bn)
+			browserLabel = locales.MdContextOpenInBrowserName(bn)
 		}
 		m.Item(browserLabel).OnClick(func() {
 			c.OpenURL(dest)
 		})
-		m.Item(msgs.MdContextCopyLink()).OnClick(func() {
+		m.Item(locales.MdContextCopyLink()).OnClick(func() {
 			c.WriteClipboard(dest)
-			a.PushToast(ui.Toast{Title: msgs.MdContextCopiedLinkToast(), Type: "success"})
+			a.PushToast(ui.Toast{Title: locales.MdContextCopiedLinkToast(), Type: "success"})
 		})
 		m.Separator()
 	}
@@ -313,7 +312,7 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 	c := ui.Current()
 	r := theme.Reader()
 	winSize := c.Size()
-	titleFn := func() string { return locales.In(c.Locale()).MdFileCandidatesTitle() }
+	titleFn := locales.MdFileCandidatesTitle
 	closeMenu := func() {
 		a.Overlays.FileCandidatesMenu = nil
 		a.Signals.Notify(kit.DomainOverlays)

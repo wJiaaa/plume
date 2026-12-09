@@ -167,6 +167,7 @@ func (m *UnifiedPlanManager) UpdateGoal(sid, goal string) bool {
 		return false
 	}
 	st.Plan.Goal = next
+	st.GoalUserEdited = true
 	m.emit(st, PlanChangeGoalUpdated, "")
 	return true
 }
@@ -284,7 +285,11 @@ func nextUniqueStepID(steps []corewf.PlanStep) string {
 	for _, st := range steps {
 		seen[st.ID] = true
 	}
-	for seq := len(steps) + 1; ; seq++ {
+	return nextUniqueStepIDExcluding(seen)
+}
+
+func nextUniqueStepIDExcluding(seen map[string]bool) string {
+	for seq := len(seen) + 1; ; seq++ {
 		cand := fmt.Sprintf("step-%d", seq)
 		if !seen[cand] {
 			return cand

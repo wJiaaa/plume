@@ -263,7 +263,6 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 }
 
 func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.Attr) {
-	c := ctrl.c
 	pagerWrap := ui.Row().Key("lightbox-pager-wrap").Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(22), s.Justify(s.Center), chromeMotionAttr,
 	).PassThrough(true)
@@ -292,8 +291,8 @@ func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.At
 		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite) })
 		btn.OnClick(func() { ctrl.stepIndex(delta) })
 	}
-	buildNavBtn("lightbox-prev", s.Left(20), icons.ChevronLeft, func() string { return locales.In(c.Locale()).LightboxPrev() }, -1)
-	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, func() string { return locales.In(c.Locale()).LightboxNext() }, 1)
+	buildNavBtn("lightbox-prev", s.Left(20), icons.ChevronLeft, locales.LightboxPrev, -1)
+	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, locales.LightboxNext, 1)
 }
 
 func (a *view) buildLightboxClosingLayer(c *ui.Context, st *lightboxMotionState, scheduleFlight func()) {

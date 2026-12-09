@@ -283,9 +283,13 @@ func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, 
 }
 
 func (st *viewState) imagePlaceholder(c *ui.Context, alt string) ui.Element {
-	th, label := &st.th, alt
-	if label == "" {
-		label = stringsForLocale(c.Locale()).Image()
+	th := &st.th
+	// 无替代文本时的占位文案在绑定里按当前语言取，避免构建体读语言触发整窗视图重建。
+	label := func() string {
+		if alt != "" {
+			return alt
+		}
+		return stringsForLocale(c.Locale()).Image()
 	}
 	return ui.Row().Style(style.Padding(th.Em(0.5), th.Em(0.75)), style.Radius(th.Em(0.3)), style.Background(th.CodeBackground)).
 		Role(ui.RoleImage).Label(alt).Children(func() { ui.Text(label).Style(style.TextColor(th.Muted), style.FontSize(th.Em(0.875))) })

@@ -31,39 +31,53 @@ func (m *UnifiedPlanManager) ApplyKeepPlanningResponse(sid string, newSteps []co
 	}
 	nowMs := m.now().UnixMilli()
 	curByID := make(map[string]corewf.PlanStep, len(st.Plan.Steps))
+	reservedIDs := make(map[string]bool, len(st.Plan.Steps)+len(newSteps))
 	for _, s := range st.Plan.Steps {
 		curByID[s.ID] = s
+		reservedIDs[s.ID] = true
 	}
 
-	normalized := corewf.NormalizePlanSteps(newSteps, true)
+	// 先做基础清洗但不为缺省 ID 顺编 step-1..N，避免 AI 新增无 ID 步骤误撞已有用户编辑步。
+	cleaned := make([]corewf.PlanStep, 0, len(newSteps))
 	hasOverlap := false
-	for _, ns := range normalized {
-		if _, ok := curByID[ns.ID]; ok {
-			hasOverlap = true
-			break
+	for _, raw := range newSteps {
+		cp := corewf.ClonePlanStep(raw)
+		cp.ID = strings.TrimSpace(cp.ID)
+		cp.Title = strings.TrimSpace(cp.Title)
+		if cp.Title == "" {
+			continue
 		}
+		if cp.ID != "" {
+			if _, ok := curByID[cp.ID]; ok {
+				hasOverlap = true
+			}
+		}
+		cleaned = append(cleaned, cp)
 	}
 
 	var merged, suggested []corewf.PlanStep
-	usedIDs := make(map[string]bool, len(st.Plan.Steps)+len(normalized))
+	usedIDs := make(map[string]bool, len(st.Plan.Steps)+len(cleaned))
 
 	if hasOverlap {
 		// 完整步骤列表回传模式：按 AI 复核顺序重组，保留用户编辑项与未提及的用户手写步，对新增步标 Suggested。
-		for _, ns := range normalized {
-			if prev, exists := curByID[ns.ID]; exists {
-				out := mergeReviewedExistingStep(prev, ns, nowMs)
-				usedIDs[out.ID] = true
-				merged = append(merged, out)
-				if out.Suggested && out.SuggestedAtMs == nowMs {
-					suggested = append(suggested, corewf.ClonePlanStep(out))
+		for _, ns := range cleaned {
+			if ns.ID != "" {
+				if prev, exists := curByID[ns.ID]; exists && !usedIDs[ns.ID] {
+					out := mergeReviewedExistingStep(prev, ns, nowMs)
+					usedIDs[out.ID] = true
+					merged = append(merged, out)
+					if out.Suggested && out.SuggestedAtMs == nowMs {
+						suggested = append(suggested, corewf.ClonePlanStep(out))
+					}
+					continue
 				}
-				continue
 			}
 			ns.Suggested = true
 			ns.SuggestedAtMs = nowMs
-			if ns.ID == "" || usedIDs[ns.ID] {
-				ns.ID = nextUniqueStepID(merged)
+			if ns.ID == "" || usedIDs[ns.ID] || reservedIDs[ns.ID] {
+				ns.ID = nextUniqueStepIDExcluding(reservedIDs)
 			}
+			reservedIDs[ns.ID] = true
 			usedIDs[ns.ID] = true
 			merged = append(merged, ns)
 			suggested = append(suggested, corewf.ClonePlanStep(ns))
@@ -79,15 +93,30 @@ func (m *UnifiedPlanManager) ApplyKeepPlanningResponse(sid string, newSteps []co
 		for _, s := range merged {
 			usedIDs[s.ID] = true
 		}
-		for _, ns := range normalized {
-			if ns.ID == "" || usedIDs[ns.ID] {
-				ns.ID = nextUniqueStepID(merged)
+		for _, ns := range cleaned {
+			if ns.ID == "" || usedIDs[ns.ID] || reservedIDs[ns.ID] {
+				ns.ID = nextUniqueStepIDExcluding(reservedIDs)
 			}
 			ns.Suggested = true
 			ns.SuggestedAtMs = nowMs
+			reservedIDs[ns.ID] = true
 			usedIDs[ns.ID] = true
 			merged = append(merged, ns)
 			suggested = append(suggested, corewf.ClonePlanStep(ns))
+		}
+	}
+
+	// 将 AI 本轮新增的建议步并入 Baseline，避免下一轮 diff 把 AI 建议步误报为用户新增，同时保留用户此前相对初版的修改记录。
+	if st.Baseline != nil && len(suggested) > 0 {
+		baseIDs := make(map[string]bool, len(st.Baseline.Steps))
+		for _, bs := range st.Baseline.Steps {
+			baseIDs[bs.ID] = true
+		}
+		for _, sg := range suggested {
+			if !baseIDs[sg.ID] {
+				st.Baseline.Steps = append(st.Baseline.Steps, corewf.ClonePlanStep(sg))
+				baseIDs[sg.ID] = true
+			}
 		}
 	}
 
@@ -195,6 +224,11 @@ func (m *UnifiedPlanManager) UpdateStepState(sid, stepID string, state corewf.To
 			rep := corewf.SynthesizePlanReport(st.Plan, "", m.now())
 			st.Plan.Report = &rep
 		}
+	} else if state == corewf.TodoInProgress || state == corewf.TodoPending {
+		if st.Plan.Phase == corewf.PhasePaused || st.Plan.Phase == corewf.PhaseDone {
+			st.Plan.Phase = corewf.PhaseRunning
+		}
+		st.Plan.Report = nil
 	}
 	m.emit(st, PlanChangeStepState, cur.ID)
 	return true
@@ -239,11 +273,15 @@ func (m *UnifiedPlanManager) UpdateExecutionReport(sid string, report corewf.Pla
 	return true
 }
 
-// BuildPlanReplyForApprove 锁定计划并生成供 submit_plan 审批通道回传的 PlanReply。
+// BuildPlanReplyForApprove 锁定计划并生成供 submit_plan 审批通道回传的 PlanReply；
+// 若 handoff=true（交接至新会话执行），则在生成修订快照后清理源会话草案而不将其锁入 PhaseRunning。
 func (m *UnifiedPlanManager) BuildPlanReplyForApprove(sid string, enableAuto, handoff bool, handoffModel, note string) (PlanReply, ApprovePlanResult, bool) {
 	res, ok := m.ApprovePlan(sid)
 	if !ok {
 		return PlanReply{}, ApprovePlanResult{}, false
+	}
+	if handoff {
+		m.CleanupSession(sid, "")
 	}
 	var diffPtr *corewf.PlanRevisionDiff
 	if res.Diff.HasChanges() {
@@ -331,10 +369,11 @@ func (m *UnifiedPlanManager) SyncFromApprovedPlanTool(sid, modelName string, det
 		return nil
 	}
 	var det corewf.PlanDetails
-	if json.Unmarshal(details, &det) != nil || det.Status != "approved" {
+	if json.Unmarshal(details, &det) != nil || det.Status != "approved" || det.Handoff {
 		return nil
 	}
-	if cur := m.Get(sid); cur != nil && cur.Plan != nil && cur.Plan.Phase != corewf.PhaseDraft && cur.Plan.Phase != corewf.PhaseReviewing {
+	if cur := m.Get(sid); cur != nil && cur.Plan != nil &&
+		cur.Plan.Phase != corewf.PhaseDraft && cur.Plan.Phase != corewf.PhaseReviewing && cur.Plan.Phase != corewf.PhaseDone {
 		return cur
 	}
 	up := corewf.UpgradeLegacyPlanDetails(det, det.PlanID, sid)
@@ -361,6 +400,37 @@ func (m *UnifiedPlanManager) SyncFromToolDone(sid, modelName, toolName string, d
 func (m *UnifiedPlanManager) ApproveIfDraft(sid string) {
 	if st := m.Get(sid); st != nil && st.Plan != nil && (st.Plan.Phase == corewf.PhaseDraft || st.Plan.Phase == corewf.PhaseReviewing) {
 		m.ApprovePlan(sid)
+	}
+}
+
+// ConsumeRequestID 在 Keep planning 结算已消费的审批请求 ID 时解绑 RequestID，保持 PhaseReviewing 等待 AI 复核回传。
+func (m *UnifiedPlanManager) ConsumeRequestID(sid, reqID string) {
+	st := m.Get(sid)
+	if st == nil || (reqID != "" && st.RequestID != reqID) {
+		return
+	}
+	st.RequestID = ""
+}
+
+// DismissDraft 在用户拒绝计划、审批过期或 Handoff 移交新会话时清理源会话尚未锁定的草案，防止对话流残留僵尸草案卡。
+func (m *UnifiedPlanManager) DismissDraft(sid, reqID string) {
+	st := m.Get(sid)
+	if st == nil || st.Plan == nil {
+		return
+	}
+	if reqID != "" && st.RequestID != "" && st.RequestID != reqID {
+		return
+	}
+	if st.Plan.Phase != corewf.PhaseDraft && st.Plan.Phase != corewf.PhaseReviewing {
+		return
+	}
+	sid = st.SessionID
+	delete(m.sessions, sid)
+	if sig, ok := m.signals[sid]; ok && sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
+	if m.onChange != nil {
+		m.onChange(PlanChangeEvent{SessionID: sid, PlanID: st.Plan.PlanID, Kind: PlanChangeCleared, Revision: st.Revision + 1})
 	}
 }
 

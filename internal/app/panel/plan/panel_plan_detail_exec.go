@@ -56,13 +56,14 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 	if !initSnap.found {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
 			Key: fmt.Sprintf("plan-exec-empty-%d", tabID), Icon: icons.ListChecks,
-			IconSize: 26, Title: locales.In(ui.Untrack(c.Locale)).PlanDetailNoStepSelected(), PadBottom: 20,
+			IconSize: 26, TitleFunc: locales.PlanDetailNoStepSelected, PadBottom: 20,
 		})
 		return
 	}
 
 	snapMemo := ui.NewMemoFunc(readSnap, execSnapEqual)
 	designOpen, designMDSig := ui.NewSignal(false), ui.NewSignal(initSnap.step.DetailMarkdown)
+	traceExpanded := map[string]bool{}
 	firstDesign := true
 	ui.Watch(func() string { return snapMemo.Get().step.DetailMarkdown }, func(next, _ string) {
 		if firstDesign {
@@ -220,7 +221,7 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 					for idx, item := range traces {
-						a.buildPlanTraceRow(fmt.Sprintf("%s-tr-%d-%s", keyPrefix, idx, item.ID), item)
+						a.buildPlanTraceRow(fmt.Sprintf("%s-tr-%d-%s", keyPrefix, idx, item.ID), item, traceExpanded)
 					}
 				})
 			})
@@ -258,10 +259,16 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 	})
 }
 
-func (a *view) buildPlanTraceRow(key string, tr planTraceEntry) {
+func (a *view) buildPlanTraceRow(key string, tr planTraceEntry, expanded map[string]bool) {
 	c, rc := ui.Current(), newPlanReactiveColors()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
-	openSig, icoCol := ui.NewSignal(tr.IsError), rc.inkMuted
+	initOpen := tr.IsError
+	if expanded != nil && tr.ID != "" {
+		if saved, ok := expanded[tr.ID]; ok {
+			initOpen = saved
+		}
+	}
+	openSig, icoCol := ui.NewSignal(initOpen), rc.inkMuted
 	if tr.State == statewf.TodoSubstepRunning {
 		icoCol = rc.accent
 	} else if tr.State == statewf.TodoSubstepFailed {
@@ -282,7 +289,13 @@ func (a *view) buildPlanTraceRow(key string, tr planTraceEntry) {
 			}
 			action.DropdownChevron(key+"-chev", openSig, 11, rc.inkFaint)
 		})
-		head.OnClick(func() { openSig.Set(!openSig.Peek()) })
+		head.OnClick(func() {
+			next := !openSig.Peek()
+			openSig.Set(next)
+			if expanded != nil && tr.ID != "" {
+				expanded[tr.ID] = next
+			}
+		})
 
 		planSmoothCollapse(key+"-detail", openSig.Get, a.ReduceMotion, func(cur theme.Palette) s.Color { return cur.Shell }, func() {
 			ui.Column().Style(

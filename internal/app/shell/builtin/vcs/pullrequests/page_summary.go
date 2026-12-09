@@ -171,7 +171,7 @@ func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], c *ui.Context, pr for
 				display.DiffStat(pr.Additions, pr.Deletions, theme.FontCaption, 5, false, false)
 			}
 			if fileCount > 0 {
-				ui.Text(func() string { return locales.In(c.Locale()).PrMetaFiles(fileCount) }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+				ui.Text(func() string { return locales.PrMetaFiles(fileCount) }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 			}
 		})
 
@@ -194,7 +194,7 @@ func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], c *ui.Context, pr for
 		})
 
 		buildMetaRow(r, icons.MessageSquare, prLocFn(c, locales.Messages.PrMetaComments), func() {
-			ui.Text(func() string { return locales.In(c.Locale()).PrMetaCommentCount(commentCount) }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
+			ui.Text(func() string { return locales.PrMetaCommentCount(commentCount) }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
 		})
 
 		buildMetaRow(r, icons.Circle, prLocFn(c, locales.Messages.PrSectionChecks), func() {

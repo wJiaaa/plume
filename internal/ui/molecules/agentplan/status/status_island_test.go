@@ -607,3 +607,85 @@ func TestStatusIslandRollingPhraseWidthSpringOverflowFadeAndNarrowQuickAction(t 
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestStatusIslandReactiveLabelsFuncZeroRebuild(t *testing.T) {
+	langSig := ui.NewSignal("zh-Hans")
+	openSig := ui.NewSignal(true)
+	snapSig := ui.NewSignal(&Snapshot{
+		State:    StateWorking,
+		Headline: "1 个子智能体运行中",
+		Activity: "正在核对词表",
+		Items: []AgentItem{
+			{
+				ID:          "ag-1",
+				Title:       "词表排查",
+				Role:        "audit",
+				Variant:     "pixel",
+				State:       StateWorking,
+				MascotState: mascot.StateWriting,
+				Activity:    "grep locales",
+				CanStop:     true,
+			},
+		},
+	})
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	viewRuns := 0
+
+	labelsFor := func(lang string) Labels {
+		if lang == "en" {
+			return Labels{
+				HeaderTitle: "Agent status",
+				ExpandTip:   "Expand agent status",
+				CollapseTip: "Collapse agent status",
+				StopTip:     "Stop agent",
+				InspectTip:  "Inspect in side panel",
+			}
+		}
+		return Labels{
+			HeaderTitle: "子智能体状态",
+			ExpandTip:   "展开子智能体详情",
+			CollapseTip: "收起子智能体详情",
+			StopTip:     "停止子智能体",
+			InspectTip:  "在右侧边栏查看详情",
+		}
+	}
+
+	tt := ui.NewTester(func() {
+		viewRuns++
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
+				StatusIsland(Options{
+					Key:        "island-reactive-labels",
+					Open:       openSig,
+					Snapshot:   func() Snapshot { return *snapSig.Get() },
+					LabelsFunc: func() Labels { return labelsFor(langSig.Get()) },
+					Callbacks: Callbacks{
+						OnStopAgent: func(string) {},
+					},
+				})
+			})
+		})
+	}, 520, 320)
+	tt.Frame()
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleRegion, "子智能体状态"); !ok {
+		t.Fatalf("初始中文态应展示 RoleRegion(子智能体状态)")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "停止子智能体"); !ok {
+		t.Fatalf("初始中文态应展示停止按钮无障碍标签「停止子智能体」")
+	}
+
+	langSig.Set("en")
+	tt.Frame()
+	if viewRuns != 1 {
+		t.Fatalf("切换语言不应重建外层视图：viewRuns=%d", viewRuns)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleRegion, "Agent status"); !ok {
+		t.Fatalf("切换英文后 RoleRegion 应原地更新为 Agent status")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Stop agent"); !ok {
+		t.Fatalf("切换英文后停止按钮无障碍标签应原地更新为 Stop agent")
+	}
+	assertCleanReactive(t, tt)
+}

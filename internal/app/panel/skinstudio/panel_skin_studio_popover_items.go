@@ -178,6 +178,6 @@ func (a *view) buildSkinStudioProblemBanner(msgsFn func() locales.Messages) {
 			_ = a.Signals.Watch(kit.DomainTheme)
 			return skinStudioErrorText(msgsFn(), a.SkinStudio.LoadErr)
 		}).Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
-		kit.PanelActionButton("skin-studio-retry", msgsFn().SkinStudioRetry(), a.reloadSkinStudio)
+		kit.PanelActionButton("skin-studio-retry", locales.SkinStudioRetry(), a.reloadSkinStudio)
 	})
 }

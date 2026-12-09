@@ -44,7 +44,7 @@ func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (moun
 			now := c.Now()
 			pNow, stillMoving, nextRem, pending := track.Status(now)
 			if pending {
-				if track.pendingAge(now) < dialogMaxPendingDefer {
+				if track.pendingAge(now) < track.maxPendingDefer() {
 					scheduleTimer(32 * time.Millisecond)
 					return
 				}
