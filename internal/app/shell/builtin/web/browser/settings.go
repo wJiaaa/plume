@@ -65,7 +65,9 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	ui.OnCleanup(p.uiNotif.Watch(c, func() { notifVer.Set(p.uiNotif.Version()) }))
 	revFn := func() [3]uint64 { return [3]uint64{p.settingsRev.Get(), p.bookmarkRev.Get(), notifVer.Get()} }
 
-	defaultOpenSig, chromeSyncSig, engineSig := ui.NewSignal(initSt.DefaultOpenLinks), ui.NewSignal(initSt.ChromeCookieSync), ui.NewSignal(initSt.SearchEngine)
+	defaultOpenSig := ui.NewSignal(initSt.DefaultOpenLinks)
+	chromeSyncSig := ui.NewSignal(initSt.ChromeCookieSync)
+	engineSig := ui.NewSignal(initSt.SearchEngine)
 	ui.Watch(revFn, func(_, _ [3]uint64) {
 		cur := p.settings.Get()
 		if defaultOpenSig.Peek() != cur.DefaultOpenLinks {
@@ -183,7 +185,10 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 			ui.Show(func() bool { return p.settingsUI.bookmarkErrSig.Get() != "" }, func() {
 				ui.Text(p.settingsUI.bookmarkErrSig.Get).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
 			})
-			bmListMemo := ui.NewMemoFunc(func() []domain.Bookmark { _ = revFn(); return p.settings.Get().Bookmarks }, slices.Equal)
+			bmListMemo := ui.NewMemoFunc(func() []domain.Bookmark {
+				_ = revFn()
+				return p.settings.Get().Bookmarks
+			}, slices.Equal)
 			ui.Show(func() bool { return len(bmListMemo.Get()) == 0 }, func() {
 				ui.Text(locFn(c, locales.Messages.BrowserBookmarkEmpty)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
@@ -198,7 +203,10 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 					action.IconButton(action.IconSpec{
 						Key: "browser-bm-del-" + b.ID, Icon: icons.Trash2, LabelFunc: locFn(c, locales.Messages.BrowserBookmarkRemove),
 						Size: theme.HeightXS, IconSize: 12, Tone: action.IconToneDangerHover, ShrinkZero: true,
-						OnClick: func() { _, _ = p.settings.RemoveBookmark(b.ID); p.bumpBookmark() },
+						OnClick: func() {
+							_, _ = p.settings.RemoveBookmark(b.ID)
+							p.bumpBookmark()
+						},
 					})
 				})
 			})
@@ -287,7 +295,7 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 			action.Button(action.ButtonSpec{
 				Key: "browser-clear-data-btn", LabelFunc: locFn(c, locales.Messages.BrowserSettingsClearDataBtn),
 				Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM,
-				OnClick: func() { p.settingsUI.clearConfirmOpen = true; p.bumpSettings() },
+				OnClick: func() { p.setClearConfirmOpen(true) },
 			})
 		})
 	})
@@ -315,6 +323,16 @@ func (p *Plugin) setEngineMenuOpen(open bool) {
 	}
 }
 
+func (p *Plugin) setClearConfirmOpen(open bool) {
+	p.settingsUI.clearConfirmOpen = open
+	p.bumpSettings()
+}
+
+func (p *Plugin) closeEngineMenu() {
+	p.setEngineMenuOpen(false)
+	p.bumpSettings()
+}
+
 func (p *Plugin) ResetSettingsOverlays() {
 	p.setEngineMenuOpen(false)
 	p.settingsUI.clearConfirmOpen = false
@@ -334,7 +352,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			Key: "browser-engine-popover", Anchor: p.settingsUI.engineAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 180, HandleEscape: true,
 			Label:   curM.BrowserSettingsSearchEngineTitle(),
-			OnClose: func() { p.setEngineMenuOpen(false); p.bumpSettings() },
+			OnClose: p.closeEngineMenu,
 			Body: func(_ ui.Element) {
 				pickEngine := func(id string) {
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.SearchEngine = id })
@@ -356,7 +374,11 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 		})
 	})
 
-	ui.Show(func() bool { _ = p.settingsRev.Get(); return p.settingsUI.clearConfirmOpen }, func() {
+	showClearConfirm := func() bool {
+		_ = p.settingsRev.Get()
+		return p.settingsUI.clearConfirmOpen
+	}
+	ui.Show(showClearConfirm, func() {
 		curM := locNow(c)
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey: "browser-clear-backdrop", DialogKey: "browser-clear-dialog",
@@ -365,7 +387,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			CancelKey: "browser-clear-cancel", CancelLabel: curM.BrowserInspectCancel(),
 			ConfirmKey: "browser-clear-ok", ConfirmLabel: curM.BrowserSettingsClearDataConfirmOk(),
 			ConfirmTone: overlay.DialogToneDanger,
-			OnCancel:    func() { p.settingsUI.clearConfirmOpen = false; p.bumpSettings() },
+			OnCancel:    func() { p.setClearConfirmOpen(false) },
 			OnConfirm: func() {
 				p.settingsUI.clearConfirmOpen = false
 				doneText := locNow(c).BrowserSettingsClearDataDone()

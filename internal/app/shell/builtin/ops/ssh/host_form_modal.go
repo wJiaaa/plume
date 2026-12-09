@@ -88,8 +88,8 @@ func (p *Plugin) buildSidebarHostRow(
 	rowKey := kp + "ssh-host-row-" + hostID
 	readHost := func() domain.PublicHost { return snapMemo.Get().ByID[hostID] }
 	peekHost := func() domain.PublicHost { return snapMemo.Peek().ByID[hostID] }
-	isConnected := func() bool { _ = p.watchTabs(); return p.isHostConnected(hostID) }
-	isActive := func() bool { _ = p.watchTabs(); return p.isHostActiveTab(hostID) }
+	isConnected := p.tabsBool(func() bool { return p.isHostConnected(hostID) })
+	isActive := p.tabsBool(func() bool { return p.isHostActiveTab(hostID) })
 
 	hoveredSig := ui.NewSignal(false)
 	pressedSig := ui.NewSignal(false)

@@ -332,7 +332,9 @@ func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
 	}
 	if nativeview.IsNativeSubagentTool(req.ToolName) {
 		p := subnative.ParseToolInput(req.Input)
-		meta.NativeID, meta.Agent, meta.Description = p.NativeID, chooseStr(meta.Agent != "", meta.Agent, p.Agent), chooseStr(meta.Description != "", meta.Description, p.Description)
+		meta.NativeID = p.NativeID
+		meta.Agent = chooseStr(meta.Agent != "", meta.Agent, p.Agent)
+		meta.Description = chooseStr(meta.Description != "", meta.Description, p.Description)
 		if meta.TaskID == "" && (req.CallID != "" || p.NativeID != "") {
 			meta.TaskID = subnative.TaskID(req.SessionID, req.CallID, p.NativeID)
 		}

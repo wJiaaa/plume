@@ -66,7 +66,10 @@ func (p *Plugin) computeSettingsLists(m locales.Messages, query string) settings
 	pctx := settingsPageCtx{
 		m: m, msg: bundleForLocales(m), sm: settingsMsgFor(m),
 		activeProj: activeProj, cwd: cwd, records: records, avatars: avatars, tools: tools,
-		openCreate: func() { p.openAgentEditor(cwd, projName, nil, false, records, avatars, tools); p.bumpOverlay() },
+		openCreate: func() {
+			p.openAgentEditor(cwd, projName, nil, false, records, avatars, tools)
+			p.bumpOverlay()
+		},
 	}
 	needle, ownScope := strings.ToLower(strings.TrimSpace(query)), domain.AgentScopeUser
 	if activeProj != nil {
@@ -97,7 +100,10 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 	readSM := func() settingsMsg { return settingsMsgFor(readM()) }
 	revSig, querySig := p.mountUISignal(), st.ensureQuerySig()
 
-	snapMemo := ui.NewMemoFunc(func() settingsSnap { _ = revSig.Get(); return p.computeSettingsLists(readM(), querySig.Get()) }, func(_, _ settingsSnap) bool { return false })
+	snapMemo := ui.NewMemoFunc(func() settingsSnap {
+		_ = revSig.Get()
+		return p.computeSettingsLists(readM(), querySig.Get())
+	}, func(_, _ settingsSnap) bool { return false })
 	installedNames := ui.NewMemoFunc(func() []string { return agentRecordNames(snapMemo.Get().installed) }, slices.Equal)
 	builtinNames := ui.NewMemoFunc(func() []string { return agentRecordNames(snapMemo.Get().builtins) }, slices.Equal)
 	type bodyVis struct {
@@ -117,7 +123,16 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 				feedback.Banner(feedback.BannerSpec{
 					Key: "subagents-settings-error", Tone: feedback.BannerDanger, Icon: icons.TriangleAlert, Title: errTxt,
 					Actions: func() {
-						action.Button(action.ButtonSpec{Key: "subagents-settings-retry", LabelFunc: func() string { return readSM().retry }, Tone: action.ToneGhost, Size: action.SizeSM, OnClick: func() { st.errText = ""; p.bumpUI(kit.DomainSettings) }})
+						action.Button(action.ButtonSpec{
+							Key:       "subagents-settings-retry",
+							LabelFunc: func() string { return readSM().retry },
+							Tone:      action.ToneGhost,
+							Size:      action.SizeSM,
+							OnClick: func() {
+								st.errText = ""
+								p.bumpUI(kit.DomainSettings)
+							},
+						})
 					},
 				})
 			}
@@ -141,6 +156,37 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 	})
 }
 
+// buildTabularCount 渲染等宽数字计数文本（用于工具栏总数与已安装/内置分组计数）。
+func buildTabularCount(r ui.Reader[theme.Palette], countFn func() int) {
+	ui.Text(func() string {
+		return strconv.Itoa(countFn())
+	}).Style(
+		s.Font("monospace"),
+		s.FontFeatures("tnum"),
+		s.FontSize(theme.FontCaption),
+		s.TextColor(palFaint(r)),
+	)
+}
+
+// buildCreateAgentButton 统一渲染新建子智能体按钮（分组顶栏描边态与空态主按钮）。
+func buildCreateAgentButton(key string, tone action.ButtonTone, readSM func() settingsMsg, onClick func()) {
+	action.Button(action.ButtonSpec{
+		Key:       key,
+		LabelFunc: func() string { return readSM().create },
+		Icon:      icons.Plus,
+		IconSize:  13,
+		Tone:      tone,
+		Size:      action.SizeMD,
+		OnClick:   onClick,
+	})
+}
+
+func buildRowMetaTag(show func() bool, textFn func() string, attrs []s.Attr) {
+	ui.Show(show, func() {
+		ui.Text(textFn).Style(attrs...)
+	})
+}
+
 func (p *Plugin) buildSettingsToolbar(
 	r ui.Reader[theme.Palette], readSM func() settingsMsg,
 	revSig *ui.Signal[uint64], querySig *ui.Signal[string], snapMemo *ui.Memo[settingsSnap],
@@ -154,7 +200,14 @@ func (p *Plugin) buildSettingsToolbar(
 		}
 		return ""
 	})
-	ui.Row().Key("subagents-toolbar").Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.SpaceBetween), s.Align(s.Center), s.GapX(theme.Space10), s.GapY(theme.Space8)).Children(func() {
+	ui.Row().Key("subagents-toolbar").Style(
+		s.Width(s.Fill),
+		s.Wrap(true),
+		s.Justify(s.SpaceBetween),
+		s.Align(s.Center),
+		s.GapX(theme.Space10),
+		s.GapY(theme.Space8),
+	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space10), s.MaxWidth(s.Percent(100))).Children(func() {
 			btn := ui.ButtonBase().Key("subagents-scope-btn").Style(
 				s.Height(theme.HeightDefault), s.MaxWidth(220), s.Padding(0, theme.Space10),
@@ -173,7 +226,16 @@ func (p *Plugin) buildSettingsToolbar(
 							}
 							ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(palInk(r)), s.NoShrink(true))
 						})
-						ui.Text(func() string { return chooseStr(projNameMemo.Get() != "", projNameMemo.Get(), readSM().user) }).Style(s.FontSize(theme.FontControl), s.TextColor(palInk(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+						scopeTitleFn := func() string {
+							return chooseStr(projNameMemo.Get() != "", projNameMemo.Get(), readSM().user)
+						}
+						ui.Text(scopeTitleFn).Style(
+							s.FontSize(theme.FontControl),
+							s.TextColor(palInk(r)),
+							s.SingleLine(true),
+							s.Shrink(1),
+							s.MinWidth(0),
+						)
 					})
 					rot := theme.AnimateToOrJump(func() float32 {
 						if scopeOpen() {
@@ -181,11 +243,19 @@ func (p *Plugin) buildSettingsToolbar(
 						}
 						return 0
 					}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, p.reducedReader(r))
-					ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(palFaint(r)), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
+					ui.Icon(icons.ChevronDown).Style(
+						s.Width(13),
+						s.Height(13),
+						s.TextColor(palFaint(r)),
+						s.NoShrink(true),
+						ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }),
+					)
 				})
 			})
 			btn.OnClick(func() {
-				st.scopeMenuOpen, st.modelMenuAgent, st.thinkingMenuAgent = !st.scopeMenuOpen, "", ""
+				st.scopeMenuOpen = !st.scopeMenuOpen
+				st.modelMenuAgent = ""
+				st.thinkingMenuAgent = ""
 				st.modelPicker.Close()
 				st.syncMenus()
 				p.bumpOverlay()
@@ -193,7 +263,10 @@ func (p *Plugin) buildSettingsToolbar(
 			ui.Box().Style(s.Width(1), s.Height(16), s.Background(palLine(r)), s.NoShrink(true))
 			ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				ui.Text(func() string { return readSM().agentsTitle }).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)))
-				ui.Text(func() string { sn := snapMemo.Get(); return strconv.Itoa(len(sn.installed) + len(sn.builtins)) }).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(palFaint(r)))
+				buildTabularCount(r, func() int {
+					sn := snapMemo.Get()
+					return len(sn.installed) + len(sn.builtins)
+				})
 			})
 		})
 		ui.Box().Style(s.Grow(1), s.Basis(180), s.MinWidth(120), s.MaxWidth(240), s.MaxWidth(s.Percent(100))).Children(func() {
@@ -216,17 +289,18 @@ func (p *Plugin) buildSettingsGroup(
 		ui.Row().Key("subagents-group-head-"+groupKey).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6)).Children(func() {
 				ui.Text(titleFn).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(palInk(r)))
-				ui.Text(func() string { return strconv.Itoa(len(namesMemo.Get())) }).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(palFaint(r)))
+				buildTabularCount(r, func() int { return len(namesMemo.Get()) })
 			})
 			ui.Spacer()
 			if showActions {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-					action.IconButton(action.IconSpec{
-						Key: "subagents-refresh", Icon: icons.RefreshCw, Size: theme.HeightMD, IconSize: 13.5, Tone: action.IconToneMuted,
-						LabelFunc: func() string { return readSM().refresh }, TooltipFunc: func() string { return readSM().refresh },
-						OnClick: func() { st.errText, st.notice = "", ""; p.bumpUI(kit.DomainSettings) },
+					refreshTip := func() string { return readSM().refresh }
+					buildRowIconAction("subagents-refresh", icons.RefreshCw, refreshTip, action.IconToneMuted, func() {
+						st.errText = ""
+						st.notice = ""
+						p.bumpUI(kit.DomainSettings)
 					})
-					action.Button(action.ButtonSpec{Key: "subagents-new", LabelFunc: func() string { return readSM().create }, Icon: icons.Plus, IconSize: 13, Tone: action.ToneOutline, Size: action.SizeMD, OnClick: openCreate})
+					buildCreateAgentButton("subagents-new", action.ToneOutline, readSM, openCreate)
 				})
 			}
 		})
@@ -235,7 +309,7 @@ func (p *Plugin) buildSettingsGroup(
 				feedback.EmptyState(feedback.EmptySpec{
 					Key: "subagents-empty-state-" + groupKey, Title: smInit.empty, Subtitle: smInit.emptyDetail, SubSize: theme.FontCaption, Gap: theme.Space8,
 					Actions: func() {
-						action.Button(action.ButtonSpec{Key: "subagents-empty-new", LabelFunc: func() string { return readSM().create }, Icon: icons.Plus, IconSize: 13, Tone: action.TonePrimary, Size: action.SizeMD, OnClick: openCreate})
+						buildCreateAgentButton("subagents-empty-new", action.TonePrimary, readSM, openCreate)
 					},
 				})
 			})
@@ -299,9 +373,20 @@ func (p *Plugin) buildAgentRow(r ui.Reader[theme.Palette], readSM func() setting
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 						ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-						ui.Show(func() bool { return snapMemo.Get().byName[name].Scope == domain.AgentScopeProject }, func() { ui.Text(func() string { return readSM().project }).Style(metaAttr...) })
-						ui.Show(func() bool { return snapMemo.Get().byName[name].Customized }, func() { ui.Text(func() string { return readSM().builtinCustomised }).Style(metaAttr...) })
-						ui.Text(func() string { sn := snapMemo.Get(); return toolCountText(sn.byName[name].Definition, sn.pctx.sm) }).Style(metaAttr...)
+						buildRowMetaTag(
+							func() bool { return snapMemo.Get().byName[name].Scope == domain.AgentScopeProject },
+							func() string { return readSM().project },
+							metaAttr,
+						)
+						buildRowMetaTag(
+							func() bool { return snapMemo.Get().byName[name].Customized },
+							func() string { return readSM().builtinCustomised },
+							metaAttr,
+						)
+						ui.Text(func() string {
+							sn := snapMemo.Get()
+							return toolCountText(sn.byName[name].Definition, sn.pctx.sm)
+						}).Style(metaAttr...)
 					})
 					ui.Text(func() string {
 						sn := snapMemo.Get()
@@ -330,7 +415,9 @@ func (p *Plugin) buildAgentRowControls(r ui.Reader[theme.Palette], readSM func()
 		rec := sn.byName[name]
 		ch, _ := store.Choice(name)
 		mt := resolveModelAndThinking(p.app, rec.Definition, ch, sn.pctx.m, sn.pctx.sm)
-		mLabel, brandID, brandName, tLabel := rowModelTriggerLabel(ch, mt, sn.pctx.sm), "", "", ""
+		mLabel := rowModelTriggerLabel(ch, mt, sn.pctx.sm)
+		brandID, brandName := "", ""
+		tLabel := ""
 		if ch.Model != "" {
 			brandID, brandName = ch.Model, mLabel
 			if mt.selectedModel != nil {
@@ -340,7 +427,19 @@ func (p *Plugin) buildAgentRowControls(r ui.Reader[theme.Palette], readSM func()
 		if len(mt.thinkingLevels) > 0 {
 			tLabel = rowThinkingTriggerLabel(ch, mt, sn.pctx.m, sn.pctx.sm)
 		}
-		return rowCtrlSnap{mLabel, tLabel, brandID, brandName, ch.Model == "", ch.Thinking == "", len(mt.thinkingLevels) > 0, mt.invalidModel || mt.invalidThinking, store.IsDisabled(name), rec.Customized, rec.Scope}
+		return rowCtrlSnap{
+			modelLabel:  mLabel,
+			thinkLabel:  tLabel,
+			brandID:     brandID,
+			brandName:   brandName,
+			modelMuted:  ch.Model == "",
+			thinkMuted:  ch.Thinking == "",
+			hasThinking: len(mt.thinkingLevels) > 0,
+			invalid:     mt.invalidModel || mt.invalidThinking,
+			disabled:    store.IsDisabled(name),
+			customized:  rec.Customized,
+			scope:       rec.Scope,
+		}
 	})
 	enabledSig := ui.NewSignal(!ctrlMemo.Peek().disabled)
 	ui.Watch(func() bool { return !ctrlMemo.Get().disabled }, func(_, on bool) {
@@ -349,13 +448,22 @@ func (p *Plugin) buildAgentRowControls(r ui.Reader[theme.Palette], readSM func()
 		}
 	})
 
-	ui.Row().Key("subagents-ctrls-"+name).Style(s.NoShrink(true), s.Wrap(true), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space6, theme.Space12, theme.Space6, theme.Space16)).Children(func() {
+	ui.Row().Key("subagents-ctrls-"+name).Style(
+		s.NoShrink(true),
+		s.Wrap(true),
+		s.MaxWidth(s.Percent(100)),
+		s.Align(s.Center),
+		s.Gap(theme.Space6),
+		s.Padding(theme.Space6, theme.Space12, theme.Space6, theme.Space16),
+	).Children(func() {
 		toggleMenu := func(target, other *string, isModel bool) {
 			st.modelPicker.Close()
 			if *target == name {
 				*target = ""
 			} else {
-				*target, *other, st.scopeMenuOpen = name, "", false
+				*target = name
+				*other = ""
+				st.scopeMenuOpen = false
 				if isModel {
 					st.modelPicker.SetOpen(true)
 				}
@@ -364,26 +472,54 @@ func (p *Plugin) buildAgentRowControls(r ui.Reader[theme.Palette], readSM func()
 			p.bumpOverlay()
 		}
 		modelLead := func(_ func() s.Color) {
-			ui.DynamicOn(func() [2]string { c := ctrlMemo.Get(); return [2]string{c.brandID, c.brandName} }, func(b [2]string) {
+			brandKeyFn := func() [2]string {
+				c := ctrlMemo.Get()
+				return [2]string{c.brandID, c.brandName}
+			}
+			ui.DynamicOn(brandKeyFn, func(b [2]string) {
 				if b[0] != "" {
 					modelpicker.BuildBrandIcon(b[0], b[1], 13)
 				}
 			})
 		}
-		buildCompactTrigger(r, "subagents-model-btn-"+name, func() string { return name + " " + ctrlMemo.Get().modelLabel }, func() string { return ctrlMemo.Get().modelLabel },
-			modelLead, func() bool { return ctrlMemo.Get().modelMuted }, func() bool { return menuSig.Get() == "model:"+name }, 168, st.modelAnchor(name),
-			func() { toggleMenu(&st.modelMenuAgent, &st.thinkingMenuAgent, true) })
+		buildCompactTrigger(r, compactTriggerSpec{
+			Key:     "subagents-model-btn-" + name,
+			AriaFn:  func() string { return name + " " + ctrlMemo.Get().modelLabel },
+			TextFn:  func() string { return ctrlMemo.Get().modelLabel },
+			Lead:    modelLead,
+			MutedFn: func() bool { return ctrlMemo.Get().modelMuted },
+			Open:    func() bool { return menuSig.Get() == "model:"+name },
+			MaxW:    168,
+			Anchor:  st.modelAnchor(name),
+			OnClick: func() { toggleMenu(&st.modelMenuAgent, &st.thinkingMenuAgent, true) },
+		})
 
 		ui.Show(func() bool { return ctrlMemo.Get().hasThinking }, func() {
 			thinkLead := func(fg func() s.Color) {
 				ui.Icon(icons.Brain).Style(s.Width(13), s.Height(13), s.TextColor(fg), s.NoShrink(true))
 			}
-			buildCompactTrigger(r, "subagents-think-btn-"+name, func() string { return name + " " + ctrlMemo.Get().thinkLabel }, func() string { return ctrlMemo.Get().thinkLabel },
-				thinkLead, func() bool { return ctrlMemo.Get().thinkMuted }, func() bool { return menuSig.Get() == "think:"+name }, 132, st.thinkingAnchor(name),
-				func() { toggleMenu(&st.thinkingMenuAgent, &st.modelMenuAgent, false) })
+			buildCompactTrigger(r, compactTriggerSpec{
+				Key:     "subagents-think-btn-" + name,
+				AriaFn:  func() string { return name + " " + ctrlMemo.Get().thinkLabel },
+				TextFn:  func() string { return ctrlMemo.Get().thinkLabel },
+				Lead:    thinkLead,
+				MutedFn: func() bool { return ctrlMemo.Get().thinkMuted },
+				Open:    func() bool { return menuSig.Get() == "think:"+name },
+				MaxW:    132,
+				Anchor:  st.thinkingAnchor(name),
+				OnClick: func() { toggleMenu(&st.thinkingMenuAgent, &st.modelMenuAgent, false) },
+			})
 		})
 		ui.Show(func() bool { return ctrlMemo.Get().invalid }, func() {
-			ui.Box().Key("subagents-alert-"+name).Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Tooltip(func() string { return readSM().configUnavailableDetail }).Children(func() {
+			ui.Box().Key("subagents-alert-"+name).Style(
+				s.Width(22),
+				s.Height(22),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.NoShrink(true),
+			).Tooltip(func() string {
+				return readSM().configUnavailableDetail
+			}).Children(func() {
 				ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(palDanger(r)))
 			})
 		})
@@ -393,7 +529,9 @@ func (p *Plugin) buildAgentRowControls(r ui.Reader[theme.Palette], readSM func()
 		}).Label(func() string { return fmt.Sprintf(readSM().enableNamed, name) })
 
 		dupTip := func() string { return fmt.Sprintf(readSM().duplicateFor, name) }
-		action.IconButton(action.IconSpec{Key: "subagents-copy-" + name, Icon: icons.Copy, LabelFunc: dupTip, TooltipFunc: dupTip, Size: theme.HeightMD, IconSize: 13.5, Tone: action.IconToneMuted, OnClick: func() { openFresh(true) }})
+		buildRowIconAction("subagents-copy-"+name, icons.Copy, dupTip, action.IconToneMuted, func() {
+			openFresh(true)
+		})
 		p.buildRowRemoveButton(readSM, snapMemo, ctrlMemo, name)
 	})
 }

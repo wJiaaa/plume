@@ -114,6 +114,10 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 	}
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	reloadDetail := func() {
+		p.loadPRDetailAsync(detailMemo.Peek().summary, true)
+		p.bumpPage()
+	}
 
 	ui.Column().Key("pr-detail-pane-"+key).Style(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
@@ -137,7 +141,7 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 				Key: "pr-detail-reload-btn", Icon: icons.RefreshCw,
 				LabelFunc: prLocFn(c, locales.Messages.PrReload), TooltipFunc: prLocFn(c, locales.Messages.PrReload),
 				Size: 26, IconSize: 13, DisabledFunc: func() bool { return detailMemo.Get().loading }, ShrinkZero: true,
-				OnClick: func() { p.loadPRDetailAsync(detailMemo.Peek().summary, true); p.bumpPage() },
+				OnClick: reloadDetail,
 			})
 			ui.Show(func() bool { return detailMemo.Get().summary.WebURL != "" }, func() {
 				action.IconButton(action.IconSpec{
@@ -172,7 +176,7 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 				action.Button(action.ButtonSpec{
 					Key: "pr-detail-retry-" + key, LabelFunc: prLocFn(c, locales.Messages.CommonRetry),
 					Tone: action.ToneOutline, Size: action.SizeXS,
-					OnClick: func() { p.loadPRDetailAsync(detailMemo.Peek().summary, true); p.bumpPage() },
+					OnClick: reloadDetail,
 				})
 			})
 		})
@@ -287,7 +291,7 @@ func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, pr
 			}
 
 			hasBody := strings.TrimSpace(e.body) != ""
-			openMemo := ui.NewMemo(func() bool { _ = p.pageRev.Get(); return p.activityItemExp[e.key] && hasBody })
+			openMemo := p.pageBoolMemo(func() bool { return p.activityItemExp[e.key] && hasBody })
 			ui.Column().Key("pr-cmt-"+prKey+"-"+e.key).Style(
 				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft)) }),

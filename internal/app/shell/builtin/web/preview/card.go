@@ -92,19 +92,23 @@ func (p *Plugin) buildStreamingDraftCard(cardKey string, req stateplugins.ToolCa
 	}
 	safeText := domain.StripScriptsForDraft(htmlFrag, 320)
 
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+
 	ui.Column().Key(cardKey+"-draft").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1), cardChromeAttr(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })))
+			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(accent))
 			ui.Text(func() string {
 				if title != "" {
 					return title
 				}
 				return locales.PreviewWebPanelTitle()
-			}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0))
+			}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
 			display.Badge(display.BadgeSpec{Key: cardKey + "-draft-badge", TextFunc: locales.PreviewWebDraftBadge, Tone: display.BadgeInfo, Dot: true})
 		})
 		if safeText != "" {
-			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 		}
 	})
 }
@@ -115,16 +119,18 @@ func (p *Plugin) buildCheckDiagnosticCard(cardKey string, details domain.CardDet
 	if !details.CheckedOK || req.IsError {
 		tone, badgeTextFn = display.BadgeDanger, locales.PreviewWebCheckFailed
 	}
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	ui.Column().Key(cardKey+"-check").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1), cardChromeAttr(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(inkMuted))
 			title := strings.TrimSpace(details.Title)
 			if title == "" {
 				title = details.SnapshotID
 			}
-			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0))
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
 			display.Badge(display.BadgeSpec{Key: cardKey + "-chk-badge", TextFunc: badgeTextFn, Tone: tone, Dot: true})
 		})
 		for i, errMsg := range append(append([]string(nil), details.Exceptions...), details.ConsoleErrors...) {
@@ -276,7 +282,11 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 			).Children(func() { ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(danger)) })
 		})
 
-		ui.Show(func() bool { st := stateMemo.Get(); return st.hasTweaks && st.tweakOpen && !st.movedToPanel }, func() {
+		showTweakBar := func() bool {
+			st := stateMemo.Get()
+			return st.hasTweaks && st.tweakOpen && !st.movedToPanel
+		}
+		ui.Show(showTweakBar, func() {
 			p.buildTweakBar(r, c, cardKey, stateMemo.Peek().snap, revFn)
 		})
 	})
@@ -294,7 +304,10 @@ func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], c *ui.Context, cardK
 			ui.Text(locFn(c, locales.Messages.PreviewWebMovedToPanelNotice)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
 				Key: cardKey + "-return", LabelFunc: locFn(c, locales.Messages.PreviewWebReturnToChat), Tone: action.ToneOutline, Size: action.SizeXS,
-				OnClick: func() { p.hostMgr.ReturnFromPanel(sk.snapID); p.bumpUI() },
+				OnClick: func() {
+					p.hostMgr.ReturnFromPanel(sk.snapID)
+					p.bumpUI()
+				},
 			})
 		})
 		return

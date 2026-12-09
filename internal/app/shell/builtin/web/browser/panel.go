@@ -210,7 +210,10 @@ func (p *Plugin) buildInnerTabStrip(
 				}
 				return domain.TabInfo{}, false
 			}
-			isActiveMemo := ui.NewMemo(func() bool { st := stateMemo.Get(); return st.activeTab != nil && st.activeTab.ID == tabID })
+			isActiveMemo := ui.NewMemo(func() bool {
+				st := stateMemo.Get()
+				return st.activeTab != nil && st.activeTab.ID == tabID
+			})
 			pill := ui.Row().Key("browser-tab-"+tabID).Style(
 				s.Height(24), s.MaxWidth(160), s.Padding(0, theme.Space6), s.Gap(theme.Space4),
 				s.Align(s.Center), s.BorderWidth(1), s.Cursor(s.CursorPointer),
@@ -240,7 +243,10 @@ func (p *Plugin) buildInnerTabStrip(
 				action.IconButton(action.IconSpec{
 					Key: "browser-tab-close-" + tabID, Icon: icons.Close,
 					LabelFunc: locFn(c, locales.Messages.BrowserCloseTab), Size: 16, IconSize: 10, NoTooltip: true, ShrinkZero: true,
-					OnClick: func() { _ = p.mgr.CloseTab(sessionID, tabID); p.bumpPanel() },
+					OnClick: func() {
+						_ = p.mgr.CloseTab(sessionID, tabID)
+						p.bumpPanel()
+					},
 				})
 			})
 			pill.OnClick(func() {

@@ -284,14 +284,18 @@ func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Cont
 				if strings.TrimSpace(errText) == "" {
 					return
 				}
+				warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
+				ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+				inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+				inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
-						ui.Text(wtLocFn(c, locales.Messages.WtFailedTitle)).Style(s.FontSize(uiSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true))
+						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warning), s.NoShrink(true))
+						ui.Text(wtLocFn(c, locales.Messages.WtFailedTitle)).Style(s.FontSize(uiSize), s.TextColor(ink), s.SingleLine(true))
 					})
-					ui.Text(wtLocFn(c, locales.Messages.WtFailedDetail)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Text(wtLocFn(c, locales.Messages.WtFailedDetail)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted))
 					ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
-						ui.Text(errText).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+						ui.Text(errText).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 					})
 				})
 			})

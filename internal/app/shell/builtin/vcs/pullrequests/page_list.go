@@ -79,7 +79,10 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 		}
 		layout.NativeScroll(kp+"pr-list-scroll", scroll, layout.NativeScrollOptions{
 			TopInset: 4, BottomInset: 4,
-			OnScrollElement: func(sc ui.Element) { scrollEl = sc; edgefade.AttachVerticalScroll(sc, scroll, 14, 22) },
+			OnScrollElement: func(sc ui.Element) {
+				scrollEl = sc
+				edgefade.AttachVerticalScroll(sc, scroll, 14, 22)
+			},
 		}, func() {
 			ui.Column().Key(kp+"pr-list-body").Style(s.Width(s.Fill), s.Padding(6, 10, 8, 10)).Children(func() {
 				ui.Show(func() bool { return !hasAcctsMemo.Get() }, func() {
@@ -97,7 +100,11 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line)) }),
 					).Children(func() { ui.Text(errMsg).Style(s.FontSize(11.5), s.TextColor(danger), s.LineHeight(1.45)) })
 				})
-				ui.Show(func() bool { st := listSnapMemo.Get(); return st.hasAccts && st.totalVisible == 0 }, func() {
+				listEmptyFn := func() bool {
+					st := listSnapMemo.Get()
+					return st.hasAccts && st.totalVisible == 0
+				}
+				ui.Show(listEmptyFn, func() {
 					ui.Column().Key(kp+"pr-sidebar-empty").Style(s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center)).Children(func() {
 						ui.Text(prLocFn(c, locales.Messages.PrEmptyListTitle)).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(inkFaint), s.TextAlign(s.Center))
 					})
@@ -144,7 +151,7 @@ func (p *Plugin) buildAddAccountCapsule(r ui.Reader[theme.Palette], c *ui.Contex
 }
 
 func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Context, kp string, reducedFn func() bool) {
-	refreshingMemo := ui.NewMemo(func() bool { _ = p.pageRevFn(); return p.refreshing.Load() })
+	refreshingMemo := p.pageRevBoolMemo(func() bool { return p.refreshing.Load() })
 	fgFn := func() s.Color {
 		cur := r.Get()
 		if refreshingMemo.Get() {
@@ -178,7 +185,10 @@ func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Cont
 				ui.Text(refreshLabelFn).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(fgFn), s.SingleLine(true), s.MinWidth(0))
 			})
 		})
-		refBtn.OnClick(func() { p.triggerRefreshAsync(true); p.bumpPage() })
+		refBtn.OnClick(func() {
+			p.triggerRefreshAsync(true)
+			p.bumpPage()
+		})
 
 		setBtn := ui.ButtonBase().Key(kp+"pr-settings-btn").Group().Style(
 			s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
@@ -282,7 +292,10 @@ func (p *Plugin) buildSidebarFilterBar(r ui.Reader[theme.Palette], c *ui.Context
 					}),
 				)
 			})
-			btn.OnClick(func() { p.listFilter = f.id; p.bumpPage() })
+			btn.OnClick(func() {
+				p.listFilter = f.id
+				p.bumpPage()
+			})
 		}
 	})
 }
@@ -294,7 +307,7 @@ func (p *Plugin) buildPRGroupSection(
 	scroll *ui.ScrollState, scrollTopY func() float32, reducedFn func() bool,
 ) {
 	searchingMemo := ui.NewMemo(func() bool { return strings.TrimSpace(p.filterQuerySig.Get()) != "" })
-	openMemo := ui.NewMemo(func() bool { _ = p.pageRevFn(); return searchingMemo.Get() || !p.groupCollapsed[group] })
+	openMemo := p.pageRevBoolMemo(func() bool { return searchingMemo.Get() || !p.groupCollapsed[group] })
 	keysMemo := ui.NewMemoFunc(func() []string {
 		items := groupItemsOf(listSnapMemo.Get().visible, group)
 		keys := make([]string, len(items))

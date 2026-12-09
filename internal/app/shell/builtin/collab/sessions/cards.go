@@ -248,7 +248,15 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 						}, func() {
 							ui.Spacer().Style(s.MinWidth(theme.Space4))
 						})
-						buildReactiveBadge(r, rowKey+"-status", func() string { return snapMemo.Get().statusText }, func() display.BadgeTone { return snapMemo.Get().statusTone }, true, false, theme.FontMicro)
+						buildReactiveBadge(
+							r,
+							rowKey+"-status",
+							func() string { return snapMemo.Get().statusText },
+							func() display.BadgeTone { return snapMemo.Get().statusTone },
+							true,
+							false,
+							theme.FontMicro,
+						)
 					})
 				})
 				toggle.OnClick(func() {

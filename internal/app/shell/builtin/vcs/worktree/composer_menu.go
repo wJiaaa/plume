@@ -230,7 +230,10 @@ func (p *Plugin) buildWorktreeConflictSection(
 		Key: "wt-act-resolve-" + slotKey, Title: curM.WtMenuResolveConflict(),
 		TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
 		Icon: icons.MessageSquare, IconSize: 13, IconSlotWidth: 18, Disabled: disabled,
-		OnClick: func() { closeMenu(); p.sendConflictToAgent(sid, baseLabel, conflictFiles) },
+		OnClick: func() {
+			closeMenu()
+			p.sendConflictToAgent(sid, baseLabel, conflictFiles)
+		},
 	})
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key: "wt-act-abort-" + slotKey, Title: curM.WtMenuAbortSync(),
@@ -270,7 +273,10 @@ func (p *Plugin) buildWorktreeMenuFooter(
 					Key: "wt-act-archive-" + slotKey, Title: wtLocNow(c).WtMenuArchive(),
 					TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
 					Icon: icons.Archive, IconSize: 13, IconSlotWidth: 18,
-					OnClick: func() { closeMenu(); p.archiveWorktreeSession(sid) },
+					OnClick: func() {
+						closeMenu()
+						p.archiveWorktreeSession(sid)
+					},
 				})
 			})
 		}

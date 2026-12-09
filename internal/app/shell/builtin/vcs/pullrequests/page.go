@@ -102,7 +102,7 @@ func (p *Plugin) BuildRailPage(_ locales.Messages, pageID string, width, _ float
 		})
 	})
 
-	ui.Show(func() bool { _ = p.pageRev.Get(); return p.pendingConfirm != nil }, func() {
+	ui.Show(p.pageBool(func() bool { return p.pendingConfirm != nil }), func() {
 		p.buildReviewConfirmDialog(r, c)
 	})
 }
@@ -145,7 +145,9 @@ func (p *Plugin) openHostingSettings() {
 	if p.app == nil {
 		return
 	}
-	p.app.Settings.SettingsOpen, p.app.Settings.SettingsSection, p.app.Settings.SettingsScroll = true, state.SecHosting, nil
+	p.app.Settings.SettingsOpen = true
+	p.app.Settings.SettingsSection = state.SecHosting
+	p.app.Settings.SettingsScroll = nil
 	p.syncPageVisibleFromUI()
 	p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	p.requestRepaint()
@@ -197,7 +199,7 @@ func (p *Plugin) buildSidebarAccountPills(
 
 	ui.Row().Key(kp+"pr-acct-tabs").Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		allFn := prLocFn(c, locales.Messages.PrFilterAll)
-		emitPill(kp+"pr-acct-tab-all", allFn, func() bool { _ = p.pageRevFn(); return p.filterAccount == "" }, 0, func() {
+		emitPill(kp+"pr-acct-tab-all", allFn, p.pageRevBool(func() bool { return p.filterAccount == "" }), 0, func() {
 			p.filterAccount = ""
 			p.bumpPage()
 		}, func(textAttr s.Attr) {
@@ -214,7 +216,7 @@ func (p *Plugin) buildSidebarAccountPills(
 			}
 			initAcct := findAcct(listSnapMemo.Peek())
 			titleFn := func() string { return findAcct(listSnapMemo.Get()).DisplayTitle() }
-			emitPill(kp+"pr-acct-tab-"+acctID, titleFn, func() bool { _ = p.pageRevFn(); return p.filterAccount == acctID }, 132, func() {
+			emitPill(kp+"pr-acct-tab-"+acctID, titleFn, p.pageRevBool(func() bool { return p.filterAccount == acctID }), 132, func() {
 				p.filterAccount = acctID
 				p.bumpPage()
 			}, func(textAttr s.Attr) {
@@ -236,10 +238,15 @@ func (p *Plugin) buildSidebarPRRow(
 	unreadDot bool, reducedFn func() bool,
 ) {
 	var initItem forge.PRSummary
-	if !ui.Untrack(func() bool { var ok bool; initItem, ok = lookupFn(itemKey); return ok }) {
+	found := ui.Untrack(func() bool {
+		var ok bool
+		initItem, ok = lookupFn(itemKey)
+		return ok
+	})
+	if !found {
 		return
 	}
-	selectedMemo := ui.NewMemo(func() bool { _ = p.pageRevFn(); return p.selectedKey == itemKey })
+	selectedMemo := p.pageRevBoolMemo(func() bool { return p.selectedKey == itemKey })
 	hasHLMemo := ui.NewMemo(func() bool {
 		_ = p.pageRevFn()
 		now := p.now()
@@ -306,7 +313,10 @@ func (p *Plugin) buildSidebarPRRow(
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Icon(stIcon).Style(
 					s.Width(14), s.Height(14), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { _, col := prStatusIconAndColor(cur, initItem); return col })),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+						_, col := prStatusIconAndColor(cur, initItem)
+						return col
+					})),
 				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {

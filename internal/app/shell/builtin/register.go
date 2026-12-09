@@ -41,38 +41,42 @@ import (
 
 // Host 汇聚全部内置插件与 HostContext 所需的显式壳层回调与子宿主。
 type Host struct {
-	AllDisplayProviders                func() []llm.ProviderConfig
-	ApplyComposerDraft                 func(sessionID, text string, appendMode bool, attachPaths []string)
-	AttachFilePaths                    func(paths []string)
-	ChildChat                          *childchat.Host
-	ContinueSession                    func(sessionID string)
-	CopyImageToClipboard               func(path string) error
-	HasAnyWindowFocused                func() bool
-	HasAnnotateOpen                    func() bool
-	HasPendingApprovalForSession       func(sessionID string) bool
-	MainWindow                         func() *mygo.Window
-	MediaBitmapState                   func(path string) (*ui.Bitmap, bool)
-	MediaThumbBitmapState              func(path string, maxSide int) (*ui.Bitmap, bool)
-	ModelForSession                    func(sessionID string) (state.ComposerModel, bool)
-	NewChatInProject                   func(projectID string)
-	OnWorkspaceChanged                 func()
-	OpenAnnotateWithCallback           func(srcPath, sessionID string, onAttach func(rawPNG []byte))
-	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
-	OpenFilePreview                    func(path string)
-	OpenSession                        func(sessionID string)
-	OpenSessionWindow                  func(sessionID string)
-	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error
-	PlumeEditorTheme                   func(pal theme.Palette, bg s.Color) *editor.Theme
-	PumpIdleQueueHead                  func(v *state.SessionView) (string, bool)
-	PushDraftToSessionWindow           func(sessionID, text string)
-	RefreshGitStatusFor                func(cwd string, force bool)
-	RemoveQueueItem                    func(v *state.SessionView, itemID string)
-	ReplaceSessionSummary              func(sum session.Summary)
-	RestoreDraft                       func(sessionID string)
-	RestoreSessionPanelState           func(sessionID string)
-	RevealPath                         func(path string)
-	RunWorktreeInit                    func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
-	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	AllDisplayProviders           func() []llm.ProviderConfig
+	ApplyComposerDraft            func(sessionID, text string, appendMode bool, attachPaths []string)
+	AttachFilePaths               func(paths []string)
+	ChildChat                     *childchat.Host
+	ContinueSession               func(sessionID string)
+	CopyImageToClipboard          func(path string) error
+	HasAnyWindowFocused           func() bool
+	HasAnnotateOpen               func() bool
+	HasPendingApprovalForSession  func(sessionID string) bool
+	MainWindow                    func() *mygo.Window
+	MediaBitmapState              func(path string) (*ui.Bitmap, bool)
+	MediaThumbBitmapState         func(path string, maxSide int) (*ui.Bitmap, bool)
+	ModelForSession               func(sessionID string) (state.ComposerModel, bool)
+	NewChatInProject              func(projectID string)
+	OnWorkspaceChanged            func()
+	OpenAnnotateWithCallback      func(srcPath, sessionID string, onAttach func(rawPNG []byte))
+	OpenExternal                  func(rawURL, sessionID string, forceExternal bool) error
+	OpenFilePreview               func(path string)
+	OpenSession                   func(sessionID string)
+	OpenSessionWindow             func(sessionID string)
+	OpenURL                       func(rawURL, sessionID string, forceExternal bool) error
+	PlumeEditorTheme              func(pal theme.Palette, bg s.Color) *editor.Theme
+	PumpIdleQueueHead             func(v *state.SessionView) (string, bool)
+	PushDraftToSessionWindow      func(sessionID, text string)
+	RefreshGitStatusFor           func(cwd string, force bool)
+	RemoveQueueItem               func(v *state.SessionView, itemID string)
+	ReplaceSessionSummary         func(sum session.Summary)
+	RestoreDraft                  func(sessionID string)
+	RestoreSessionPanelState      func(sessionID string)
+	RevealPath                    func(path string)
+	RunWorktreeInit               func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView, allowCreate bool, raw string,
+		atts []state.PendingAttachment, qs []state.DraftQuote,
+		deliver commands.Delivery, later bool,
+	)
 	SendQueueItemNow                   func(v *state.SessionView, itemID string)
 	SessionTitleByID                   func(id string) string
 	SetSessionActivity                 func(sessionID string, activity state.SessionActivity)

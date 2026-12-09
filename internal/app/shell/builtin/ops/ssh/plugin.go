@@ -27,7 +27,11 @@ import (
 type Host struct {
 	ChildChat                     *childchat.Host
 	HasAnyWindowFocused           func() bool
-	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView, allowCreate bool, raw string,
+		atts []state.PendingAttachment, qs []state.DraftQuote,
+		deliver commands.Delivery, later bool,
+	)
 }
 
 func (h *Host) orEmpty() *Host {

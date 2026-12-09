@@ -47,7 +47,11 @@ func (p *Plugin) sampleToolCard(req stateplugins.ToolCardReq) (toolCardSnap, dom
 	}
 	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, lookupID)
 	if hasLive {
-		meta.TaskID, meta.SessionID, meta.Agent, meta.Description, meta.State = liveTask.ID, liveTask.SessionID, liveTask.Agent, liveTask.Description, string(liveTask.State)
+		meta.TaskID = liveTask.ID
+		meta.SessionID = liveTask.SessionID
+		meta.Agent = liveTask.Agent
+		meta.Description = liveTask.Description
+		meta.State = string(liveTask.State)
 	}
 	if req.IsError && !hasLive && meta.TaskID == "" && !isNative && req.BuildFallback != nil {
 		return toolCardSnap{mode: 1}, domain.TaskRecord{}
@@ -70,7 +74,10 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 		return
 	}
 	r, readMsg, revSig := theme.Reader(), readBundleForUI(currentUIContext(), m), p.mountUISignal()
-	snapMemo := ui.NewMemo(func() toolCardSnap { _ = revSig.Get(); sn, _ := p.sampleToolCard(req); return sn })
+	snapMemo := watchMemo(revSig, func() toolCardSnap {
+		sn, _ := p.sampleToolCard(req)
+		return sn
+	})
 	ui.DynamicOn(func() uint8 { return snapMemo.Get().mode }, func(mode uint8) {
 		if mode == 1 && req.BuildFallback != nil {
 			req.BuildFallback()
@@ -98,7 +105,11 @@ func (p *Plugin) buildToolCardContent(r ui.Reader[theme.Palette], readMsg func()
 	})
 	row.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
-			ui.DynamicOn(func() string { sn := snapMemo.Get(); return sn.taskID + "|" + sn.agent }, func(string) {
+			avatarKeyFn := func() string {
+				sn := snapMemo.Get()
+				return sn.taskID + "|" + sn.agent
+			}
+			ui.DynamicOn(avatarKeyFn, func(string) {
 				sn := snapMemo.Peek()
 				av := p.taskAvatar(req.SessionID, sn.taskID, sn.agent, p.avatarMapFor(p.sessionCWD(req.SessionID)))
 				display.AgentAvatarAnimated(
@@ -194,7 +205,11 @@ func (p *Plugin) BuildDeliveryRow(m locales.Messages, req stateplugins.DeliveryR
 					ui.Text(first.Description).Style(s.FontSize(theme.FontCaption), s.TextColor(palFaint(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				}
 				if isFail {
-					ui.Text(func() string { _, out, _ := deliveryEntryMoodAndOutcome(first, readMsg()); return out }).Style(failAttr...)
+					outcomeFn := func() string {
+						_, out, _ := deliveryEntryMoodAndOutcome(first, readMsg())
+						return out
+					}
+					ui.Text(outcomeFn).Style(failAttr...)
 				}
 			} else {
 				pileItems, names := make([]display.AvatarPileItem, 0, len(entries)), make([]string, 0, len(entries))
@@ -302,7 +317,7 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 		}
 		syncMeta(true)
 	})
-	hasTasksMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listAll()) > 0 })
+	hasTasksMemo := watchMemo(revSig, func() bool { return len(listAll()) > 0 })
 	hasRunningMemo := ui.NewMemo(func() bool {
 		_ = revSig.Get()
 		return slices.ContainsFunc(listAll(), func(t domain.TaskRecord) bool { return t.State == domain.TaskRunning })
@@ -332,8 +347,11 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 				return p.buildStatusIslandSnapshot(readM(), readMsg(), req, listAll(), uiNow())
 			},
 			Callbacks: agentstatus.Callbacks{
-				OnToggleOpen:  func(open bool) { p.ui.setIslandOpen(islandKey, open) },
-				OnSelectAgent: func(tid string) { p.ui.setIslandOpen(islandKey, false); p.OpenPanelForTask(req.SessionID, tid) },
+				OnToggleOpen: func(open bool) { p.ui.setIslandOpen(islandKey, open) },
+				OnSelectAgent: func(tid string) {
+					p.ui.setIslandOpen(islandKey, false)
+					p.OpenPanelForTask(req.SessionID, tid)
+				},
 				OnStopAgent: func(tid string) {
 					p.ui.stoppingTasks[tid] = true
 					_, _ = p.Registry().StopTask("", tid)
@@ -345,7 +363,13 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 	})
 }
 
-func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, req stateplugins.TranscriptStatusReq, tasks []domain.TaskRecord, now time.Time) agentstatus.Snapshot {
+func (p *Plugin) buildStatusIslandSnapshot(
+	m locales.Messages,
+	msg msgBundle,
+	req stateplugins.TranscriptStatusReq,
+	tasks []domain.TaskRecord,
+	now time.Time,
+) agentstatus.Snapshot {
 	if len(tasks) == 0 {
 		return agentstatus.Snapshot{MaxWidth: req.Width}
 	}
@@ -357,7 +381,9 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 	var leadRun, leadWait, leadFail domain.TaskRecord
 	items := make([]agentstatus.AgentItem, 0, len(tasks))
 	for _, t := range tasks {
-		waiting, metrics, act := t.State.IsActive() && p.hasPendingApproval(t.SessionID), p.taskMetrics(t, now), p.liveTaskActivity(t, msg)
+		waiting := t.State.IsActive() && p.hasPendingApproval(t.SessionID)
+		metrics := p.taskMetrics(t, now)
+		act := p.liveTaskActivity(t, msg)
 		desc := cmp.Or(strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
 		switch t.State {
 		case domain.TaskRunning:
@@ -383,7 +409,9 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 			}
 			waitingCnt++
 		}
-		badge, elapsed, callsText := chooseStr(waiting, msg.StatusWaitingApproval, chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(t.State))), "", ""
+		badge := chooseStr(waiting, msg.StatusWaitingApproval,
+			chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(t.State)))
+		elapsed, callsText := "", ""
 		if t.State != domain.TaskQueued {
 			elapsed = domain.FormatElapsed(metrics.Elapsed)
 			if metrics.ToolCalls > 0 || !t.State.IsActive() {
@@ -408,12 +436,35 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 		})
 	}
 
-	aggState, headline, activity := p.summarizeIslandHeadline(m, msg, tasks, running, queued, done, failed, stopped, waitingCnt, leadRun, leadWait, leadFail)
+	aggState, headline, activity := p.summarizeIslandHeadline(m, msg, islandHeadlineInput{
+		tasks:      tasks,
+		running:    running,
+		queued:     queued,
+		done:       done,
+		failed:     failed,
+		stopped:    stopped,
+		waitingCnt: waitingCnt,
+		leadRun:    leadRun,
+		leadWait:   leadWait,
+		leadFail:   leadFail,
+	})
 	aggElapsed, prog := nativeview.ComputeGroupStats(tasks, running, queued, done, failed, stopped, now)
 	var quickAct *agentstatus.QuickAction
-	footerText, footerAct := m.AgentStatusFooterHint(), &agentstatus.QuickAction{ID: "open", Label: m.AgentStatusActionOpenPanel(), Icon: icons.SquareArrowOutUpRight, Tone: agentstatus.QuickToneNeutral}
+	footerText := m.AgentStatusFooterHint()
+	footerAct := &agentstatus.QuickAction{
+		ID:    "open",
+		Label: m.AgentStatusActionOpenPanel(),
+		Icon:  icons.SquareArrowOutUpRight,
+		Tone:  agentstatus.QuickToneNeutral,
+	}
 	if waitingCnt > 0 {
-		quickAct = &agentstatus.QuickAction{ID: "approve", Label: m.AgentStatusActionApprove(), Tooltip: m.AgentStatusNeedsApproval(waitingCnt), Icon: icons.ShieldAlert, Tone: agentstatus.QuickToneAccent}
+		quickAct = &agentstatus.QuickAction{
+			ID:      "approve",
+			Label:   m.AgentStatusActionApprove(),
+			Tooltip: m.AgentStatusNeedsApproval(waitingCnt),
+			Icon:    icons.ShieldAlert,
+			Tone:    agentstatus.QuickToneAccent,
+		}
 		footerAct, footerText = quickAct, m.AgentStatusNeedsApproval(waitingCnt)
 	}
 	return agentstatus.Snapshot{

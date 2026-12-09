@@ -174,7 +174,10 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 		{
 			ID: "browser.open", Group: m.BrowserPanelTitle(), Title: m.BrowserCmdOpen(),
 			Keywords: []string{"browser", "web", "url", "浏览器"}, Icon: icons.Compass,
-			Run: func() { p.ensurePanelOpen(sid); p.bumpPanel() },
+			Run: func() {
+				p.ensurePanelOpen(sid)
+				p.bumpPanel()
+			},
 		},
 		{
 			ID: "browser.new-tab", Group: m.BrowserPanelTitle(), Title: m.BrowserCmdNewTab(),

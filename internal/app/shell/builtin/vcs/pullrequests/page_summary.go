@@ -73,7 +73,7 @@ func (p *Plugin) buildSummaryView(
 
 			// 4. Flat 折叠分区（零背景卡片，仅区与区之间 1px LineSoft 顶线，响应折叠不重建摘要视图）
 			ui.Column().Key("pr-summary-sections-"+key).Style(s.Width(s.Fill), s.Margin(theme.Space16, 0, theme.Space12, 0)).Children(func() {
-				descOpen := ui.NewMemo(func() bool { _ = p.pageRev.Get(); return p.summaryOpen })
+				descOpen := p.pageBoolMemo(func() bool { return p.summaryOpen })
 				buildFlatDisclosure(r, "pr-sec-desc-"+key, prLocFn(c, locales.Messages.PrSectionDescription), "", true, descOpen, reducedFn, nil, func() {
 					p.summaryOpen = !p.summaryOpen
 					p.bumpPage()
@@ -94,7 +94,7 @@ func (p *Plugin) buildSummaryView(
 					checks = detail.Checks
 				}
 				if len(checks) > 0 {
-					checksOpen := ui.NewMemo(func() bool { _ = p.pageRev.Get(); return p.checksOpen })
+					checksOpen := p.pageBoolMemo(func() bool { return p.checksOpen })
 					buildFlatDisclosure(r, "pr-sec-checks-"+key, prLocFn(c, locales.Messages.PrSectionChecks), fmt.Sprintf("%d", len(checks)), false, checksOpen, reducedFn, nil, func() {
 						p.checksOpen = !p.checksOpen
 						p.bumpPage()
@@ -115,7 +115,7 @@ func (p *Plugin) buildSummaryView(
 							})
 						}
 					}
-					actOpen := ui.NewMemo(func() bool { _ = p.pageRev.Get(); return p.activityOpen })
+					actOpen := p.pageBoolMemo(func() bool { return p.activityOpen })
 					buildFlatDisclosure(r, "pr-sec-activity-"+key, prLocFn(c, locales.Messages.PrSectionActivity), fmt.Sprintf("%d", len(entries)), false, actOpen, reducedFn, trailing, func() {
 						p.activityOpen = !p.activityOpen
 						p.bumpPage()

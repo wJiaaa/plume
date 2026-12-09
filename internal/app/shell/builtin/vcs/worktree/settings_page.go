@@ -16,6 +16,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func (p *Plugin) settingsBool(read func() bool) func() bool {
+	return func() bool {
+		_ = p.watchSettings()
+		return read()
+	}
+}
+
 // BuildSettingsBody 渲染「设置 › 工作树」原生配置表单与各项目工作树管理列表。
 func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	if p.engine == nil {
@@ -169,7 +176,7 @@ func (p *Plugin) buildSettingsConfigCard(
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				action.IconButton(action.IconSpec{
 					Key: "wt-cfg-keep-dec", Icon: icons.Minus, Label: "-", Size: 26, IconSize: 12, ShrinkZero: true,
-					DisabledFunc: func() bool { _ = p.watchSettings(); return p.currentConfig().KeepLimit <= wt.MinKeepLimit },
+					DisabledFunc: p.settingsBool(func() bool { return p.currentConfig().KeepLimit <= wt.MinKeepLimit }),
 					OnClick:      func() { p.saveConfigKeepLimit(p.currentConfig().KeepLimit - 1) },
 				})
 				ui.Row().Style(s.Width(54), s.Height(28), s.Padding(0, 8), s.BorderWidth(1), s.Align(s.Center), inputShellAttr).Children(func() {
@@ -198,13 +205,13 @@ func (p *Plugin) buildSettingsConfigCard(
 				})
 				action.IconButton(action.IconSpec{
 					Key: "wt-cfg-keep-inc", Icon: icons.Plus, Label: "+", Size: 26, IconSize: 12, ShrinkZero: true,
-					DisabledFunc: func() bool { _ = p.watchSettings(); return p.currentConfig().KeepLimit >= wt.MaxKeepLimit },
+					DisabledFunc: p.settingsBool(func() bool { return p.currentConfig().KeepLimit >= wt.MaxKeepLimit }),
 					OnClick:      func() { p.saveConfigKeepLimit(p.currentConfig().KeepLimit + 1) },
 				})
 				action.Button(action.ButtonSpec{
 					Key: "wt-cfg-clean-now", LabelFunc: wtLocFn(c, locales.Messages.WtSettingsCleanNow),
 					Tone: action.ToneOutline, Size: action.SizeSM,
-					DisabledFunc: func() bool { _ = p.watchSettings(); return p.cleaning.Load() },
+					DisabledFunc: p.settingsBool(func() bool { return p.cleaning.Load() }),
 					OnClick:      func() { p.runManualClean() },
 				})
 			})

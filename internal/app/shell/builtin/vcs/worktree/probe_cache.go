@@ -350,7 +350,9 @@ func (p *Plugin) SyncProjectSnapshotsOnUI() {
 	}
 }
 
-func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot string, runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)) {
+type worktreeInitFn = func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+
+func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot string, runInit worktreeInitFn) {
 	clean := strings.TrimSpace(pid)
 	if clean == "" {
 		return
@@ -359,7 +361,7 @@ func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot 
 		cur := p.projSnap.Load()
 		enabled := map[string]bool{}
 		roots := map[string]string{}
-		var nextInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+		var nextInit worktreeInitFn
 		if cur != nil {
 			for k, v := range cur.enabled {
 				enabled[k] = v
@@ -386,7 +388,7 @@ func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot 
 	}
 }
 
-func (p *Plugin) lookupProjectPrefSnapshot(pid string) (wtEnabled bool, hasSnap bool, projRoot string, runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)) {
+func (p *Plugin) lookupProjectPrefSnapshot(pid string) (wtEnabled bool, hasSnap bool, projRoot string, runInit worktreeInitFn) {
 	clean := strings.TrimSpace(pid)
 	cur := p.projSnap.Load()
 	if cur == nil {

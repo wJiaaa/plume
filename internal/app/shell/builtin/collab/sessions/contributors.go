@@ -266,11 +266,49 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 			ui.Row().Key("sessions-settings-fates").Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true),
 			).Children(func() {
-				buildReceiptStatBadge(r, "queued", func() string { return fmt.Sprintf("%s %d", readMsg().StateQueued, statsMemo.Get().Queued) }, display.BadgeInfo)
-				buildReceiptStatBadge(r, "held", func() string { return fmt.Sprintf("%s %d", readMsg().StateHeld, statsMemo.Get().Held) }, display.BadgeWarning)
-				buildReceiptStatBadge(r, "delivered", func() string { return fmt.Sprintf("%s %d", readMsg().StateDelivered, statsMemo.Get().Delivered) }, display.BadgeSuccess)
-				buildReceiptStatBadge(r, "replied", func() string { return fmt.Sprintf("%s %d", readMsg().StateReplied, statsMemo.Get().Replied) }, display.BadgeSuccess)
-				buildReceiptStatBadge(r, "undelivered", func() string { return fmt.Sprintf("%s %d", readMsg().StateUndelivered, statsMemo.Get().Undelivered) }, display.BadgeDanger)
+				fates := []struct {
+					key   string
+					label func() string
+					count func() int
+					tone  display.BadgeTone
+				}{
+					{
+						key:   "queued",
+						label: func() string { return readMsg().StateQueued },
+						count: func() int { return statsMemo.Get().Queued },
+						tone:  display.BadgeInfo,
+					},
+					{
+						key:   "held",
+						label: func() string { return readMsg().StateHeld },
+						count: func() int { return statsMemo.Get().Held },
+						tone:  display.BadgeWarning,
+					},
+					{
+						key:   "delivered",
+						label: func() string { return readMsg().StateDelivered },
+						count: func() int { return statsMemo.Get().Delivered },
+						tone:  display.BadgeSuccess,
+					},
+					{
+						key:   "replied",
+						label: func() string { return readMsg().StateReplied },
+						count: func() int { return statsMemo.Get().Replied },
+						tone:  display.BadgeSuccess,
+					},
+					{
+						key:   "undelivered",
+						label: func() string { return readMsg().StateUndelivered },
+						count: func() int { return statsMemo.Get().Undelivered },
+						tone:  display.BadgeDanger,
+					},
+				}
+				for _, item := range fates {
+					f := item
+					buildReceiptStatBadge(r, f.key, func() string {
+						return fmt.Sprintf("%s %d", f.label(), f.count())
+					}, f.tone)
+				}
 			})
 		})
 

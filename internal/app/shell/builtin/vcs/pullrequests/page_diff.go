@@ -108,7 +108,7 @@ func (p *Plugin) buildPRDiffSection(
 				TooltipFunc: prLocFn(c, locales.Messages.PreviewWrapTooltip),
 				Size:        22,
 				IconSize:    12.5,
-				ActiveFunc:  func() bool { _ = p.pageRev.Get(); return p.diffWrap },
+				ActiveFunc:  p.pageBool(func() bool { return p.diffWrap }),
 				ShrinkZero:  true,
 				OnClick: func() {
 					p.diffWrap = !p.diffWrap

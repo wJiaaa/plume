@@ -155,9 +155,10 @@ func (p *Plugin) buildPendingSpawnCard(r ui.Reader[theme.Palette], m locales.Mes
 		}),
 	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 			// 1. 头部：SquarePen 图标 + 标题（右侧让出 24px 给右上角收起图标按钮）。
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 24, 0, 0), s.Align(s.Start), s.Gap(6)).Children(func() {
-				ui.Icon(icons.SquarePen).Style(s.Width(14), s.Height(14), s.Margin(3, 0, 0, 0), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+				ui.Icon(icons.SquarePen).Style(s.Width(14), s.Height(14), s.Margin(3, 0, 0, 0), s.TextColor(inkMuted), s.NoShrink(true))
 				titleStyle := s.Of(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0),
@@ -173,7 +174,7 @@ func (p *Plugin) buildPendingSpawnCard(r ui.Reader[theme.Palette], m locales.Mes
 			if desc != "" {
 				ui.Text(desc).Style(
 					s.Margin(2, 0, 0, 0), s.FontSize(theme.FontCaption), s.LineHeight(1.45),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.MaxLines(3),
+					s.TextColor(inkMuted), s.MaxLines(3),
 				)
 			}
 

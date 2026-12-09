@@ -36,21 +36,21 @@ func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 		return ""
 	}
 
-	ui.Show(ui.NewMemo(func() bool { _ = ovSig.Get(); return st.scopeMenuOpen }).Get, func() {
+	ui.Show(watchMemo(ovSig, func() bool { return st.scopeMenuOpen }).Get, func() {
 		choices := p.deduplicateProjects()
 		p.buildScopePopover(ui.Untrack(readSM), choices, p.activeProject(choices))
 	})
-	ui.DynamicOn(ui.NewMemo(func() string { _ = ovSig.Get(); return st.modelMenuAgent }).Get, func(name string) {
+	ui.DynamicOn(watchMemo(ovSig, func() string { return st.modelMenuAgent }).Get, func(name string) {
 		if name != "" {
 			p.buildModelPopover(ui.Untrack(readM), ui.Untrack(readSM), activeCWD(), name)
 		}
 	})
-	ui.DynamicOn(ui.NewMemo(func() string { _ = ovSig.Get(); return st.thinkingMenuAgent }).Get, func(name string) {
+	ui.DynamicOn(watchMemo(ovSig, func() string { return st.thinkingMenuAgent }).Get, func(name string) {
 		if name != "" {
 			p.buildThinkingPopover(ui.Untrack(readM), ui.Untrack(readSM), activeCWD(), name)
 		}
 	})
-	ui.DynamicOn(ui.NewMemo(func() *agentEditorState { _ = ovSig.Get(); return st.editor }).Get, func(ed *agentEditorState) {
+	ui.DynamicOn(watchMemo(ovSig, func() *agentEditorState { return st.editor }).Get, func(ed *agentEditorState) {
 		if ed == nil {
 			return
 		}
@@ -58,32 +58,71 @@ func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 		ui.Show(ed.scopeOpenSig.Get, func() { p.buildEditorScopePopover(ui.Untrack(readSM), ed) })
 		ui.Show(ed.avatarPickerOpenSig.Get, func() { p.buildAvatarPickerPopover(readM, readSM, ed) })
 	})
-	ui.DynamicOn(ui.NewMemo(func() *domain.AgentRecord { _ = ovSig.Get(); return st.deleteTarget }).Get, func(target *domain.AgentRecord) {
+	ui.DynamicOn(watchMemo(ovSig, func() *domain.AgentRecord { return st.deleteTarget }).Get, func(target *domain.AgentRecord) {
 		if target != nil {
 			p.buildDeleteConfirmDialog(readSM, activeCWD(), target)
 		}
 	})
 }
 
+// buildIconMenuItem 统一渲染带 14px 图标的设置浮层菜单项，供作用域与思考档位弹窗复用。
+func buildIconMenuItem(key, title, subtitle string, icon *ui.SVG, selected bool, onClick func()) {
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:      key,
+		Title:    title,
+		Subtitle: subtitle,
+		Icon:     icon,
+		IconSize: 14,
+		Selected: selected,
+		OnClick:  onClick,
+	})
+}
+
+// buildRowIconAction 统一渲染子智能体设置页行内 28px 图标操作按钮（刷新、复制、恢复、删除）。
+func buildRowIconAction(key string, icon *ui.SVG, tipFn func() string, tone action.IconTone, onClick func()) {
+	action.IconButton(action.IconSpec{
+		Key:         key,
+		Icon:        icon,
+		LabelFunc:   tipFn,
+		TooltipFunc: tipFn,
+		Size:        theme.HeightMD,
+		IconSize:    13.5,
+		Tone:        tone,
+		OnClick:     onClick,
+	})
+}
+
 func (p *Plugin) buildScopePopover(sm settingsMsg, choices []projectChoice, activeProj *projectChoice) {
 	st := p.settings
 	choose := func(nextPath string) {
-		st.projectPath, st.scopeMenuOpen, st.errText, st.notice = nextPath, false, "", ""
+		st.projectPath = nextPath
+		st.scopeMenuOpen = false
+		st.errText = ""
+		st.notice = ""
 		st.syncMenus()
 		p.bumpUI(kit.DomainSettings, kit.DomainOverlays)
 	}
 	overlay.Popover(overlay.PopoverSpec{
 		Key: "subagents-scope-popover", Anchor: st.scopeBtn, Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
 		Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: sm.projectScope,
-		OnClose: func() { st.scopeMenuOpen = false; st.syncMenus(); p.bumpOverlay() },
+		OnClose: func() {
+			st.scopeMenuOpen = false
+			st.syncMenus()
+			p.bumpOverlay()
+		},
 		Body: func(_ ui.Element) {
-			overlay.MenuItem(overlay.MenuItemSpec{Key: "subagents-scope-user", Title: sm.user, Icon: icons.Monitor, IconSize: 14, Selected: activeProj == nil, OnClick: func() { choose("") }})
+			buildIconMenuItem("subagents-scope-user", sm.user, "", icons.Monitor, activeProj == nil, func() {
+				choose("")
+			})
 			if len(choices) > 0 {
 				overlay.MenuSeparator()
 				overlay.MenuSection("subagents-scope-ws", sm.workspace, theme.Space4)
 				for idx, ch := range choices {
 					path := ch.Path
-					overlay.MenuItem(overlay.MenuItemSpec{Key: fmt.Sprintf("subagents-scope-proj-%d", idx), Title: ch.Name, Icon: icons.Folder, IconSize: 14, Selected: activeProj != nil && activeProj.Path == path, OnClick: func() { choose(path) }})
+					selected := activeProj != nil && activeProj.Path == path
+					buildIconMenuItem(fmt.Sprintf("subagents-scope-proj-%d", idx), ch.Name, "", icons.Folder, selected, func() {
+						choose(path)
+					})
 				}
 			}
 		},
@@ -97,34 +136,57 @@ func subagentModelPickerOptions(app *state.App) []modelpicker.Option {
 	opts := make([]modelpicker.Option, 0, len(app.Models))
 	for _, mdl := range app.Models {
 		if id := strings.TrimSpace(mdl.Id); id != "" {
-			opts = append(opts, modelpicker.Option{ID: id, ModelID: strings.TrimSpace(mdl.ModelID), Name: strings.TrimSpace(mdl.Name), Provider: strings.TrimSpace(mdl.Provider), Window: strings.TrimSpace(mdl.Window)})
+			opts = append(opts, modelpicker.Option{
+				ID:       id,
+				ModelID:  strings.TrimSpace(mdl.ModelID),
+				Name:     strings.TrimSpace(mdl.Name),
+				Provider: strings.TrimSpace(mdl.Provider),
+				Window:   strings.TrimSpace(mdl.Window),
+			})
 		}
 	}
 	return opts
 }
 
-func buildCompactTrigger(
-	r ui.Reader[theme.Palette], key string, ariaFn, textFn func() string, lead func(func() s.Color),
-	mutedFn func() bool, open func() bool, maxW float32, anchor *ui.Element, onClick func(),
-) {
-	fgFn := func() s.Color { cur := r.Get(); return chooseColor(mutedFn(), cur.InkMuted, cur.Ink) }
-	btn := ui.ButtonBase().Key(key).Style(
-		s.Height(theme.HeightMD), s.MaxWidth(maxW), s.Padding(0, theme.Space8),
+type compactTriggerSpec struct {
+	Key     string
+	AriaFn  func() string
+	TextFn  func() string
+	Lead    func(func() s.Color)
+	MutedFn func() bool
+	Open    func() bool
+	MaxW    float32
+	Anchor  *ui.Element
+	OnClick func()
+}
+
+func buildCompactTrigger(r ui.Reader[theme.Palette], spec compactTriggerSpec) {
+	fgFn := func() s.Color {
+		cur := r.Get()
+		return chooseColor(spec.MutedFn(), cur.InkMuted, cur.Ink)
+	}
+	btn := ui.ButtonBase().Key(spec.Key).Style(
+		s.Height(theme.HeightMD), s.MaxWidth(spec.MaxW), s.Padding(0, theme.Space8),
 		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.BorderWidth(1), theme.HoverOf(r),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft), s.Hover(s.Background(cur.CardHover)), s.When(open, s.Background(cur.CardHover), s.BorderColor(cur.Accent.Alpha(0.5))))
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.BorderColor(cur.LineSoft),
+				s.Hover(s.Background(cur.CardHover)),
+				s.When(spec.Open, s.Background(cur.CardHover), s.BorderColor(cur.Accent.Alpha(0.5))),
+			)
 		}),
-	).Label(ariaFn).Expanded(open).Ref(anchor)
+	).Label(spec.AriaFn).Expanded(spec.Open).Ref(spec.Anchor)
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.MinWidth(0)).Children(func() {
-			if lead != nil {
-				lead(fgFn)
+			if spec.Lead != nil {
+				spec.Lead(fgFn)
 			}
-			ui.Text(textFn).Style(s.FontSize(theme.FontCaption), s.TextColor(fgFn), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(spec.TextFn).Style(s.FontSize(theme.FontCaption), s.TextColor(fgFn), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(palFaint(r)), s.NoShrink(true))
 		})
 	})
-	btn.OnClick(onClick)
+	btn.OnClick(spec.OnClick)
 }
 
 func (p *Plugin) buildModelPopover(m locales.Messages, sm settingsMsg, cwd, name string) {
@@ -136,7 +198,11 @@ func (p *Plugin) buildModelPopover(m locales.Messages, sm settingsMsg, cwd, name
 	if mt.inheritedModel != nil {
 		inheritSub = mt.inheritedModel.Name
 	}
-	closePicker := func() { st.modelMenuAgent = ""; st.modelPicker.Close(); st.syncMenus() }
+	closePicker := func() {
+		st.modelMenuAgent = ""
+		st.modelPicker.Close()
+		st.syncMenus()
+	}
 	modelpicker.BuildPopover(&st.modelPicker, modelpicker.Spec{
 		Key: "subagents-model-popover", Label: name, PlainRowLabel: true, AnchorOverride: st.modelAnchor(name), SelectedID: ch.Model,
 		Options: subagentModelPickerOptions(p.app), FollowDefaultLabel: inheritTitle, FollowDefaultHint: inheritSub, Reduced: p.appReducedStatic(),
@@ -146,7 +212,10 @@ func (p *Plugin) buildModelPopover(m locales.Messages, sm settingsMsg, cwd, name
 			closePicker()
 			p.bumpUI(kit.DomainSettings, kit.DomainOverlays)
 		},
-		OnClose: func() { closePicker(); p.bumpOverlay() },
+		OnClose: func() {
+			closePicker()
+			p.bumpOverlay()
+		},
 	})
 }
 
@@ -168,18 +237,26 @@ func (p *Plugin) buildThinkingPopover(m locales.Messages, sm settingsMsg, cwd, n
 	overlay.Popover(overlay.PopoverSpec{
 		Key: "subagents-think-popover", Anchor: *st.thinkingAnchor(name), Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 		Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: name,
-		OnClose: func() { st.thinkingMenuAgent = ""; st.syncMenus(); p.bumpOverlay() },
+		OnClose: func() {
+			st.thinkingMenuAgent = ""
+			st.syncMenus()
+			p.bumpOverlay()
+		},
 		Body: func(_ ui.Element) {
-			overlay.MenuItem(overlay.MenuItemSpec{Key: "subagents-think-opt-default", Title: fmt.Sprintf(sm.defaultThinking, mt.fallbackThinkingLabel), Icon: icons.Brain, IconSize: 14, Selected: ch.Thinking == "", OnClick: func() { pick("") }})
+			defaultTitle := fmt.Sprintf(sm.defaultThinking, mt.fallbackThinkingLabel)
+			buildIconMenuItem("subagents-think-opt-default", defaultTitle, "", icons.Brain, ch.Thinking == "", func() {
+				pick("")
+			})
 			if mt.invalidThinking && ch.Thinking != "" {
-				overlay.MenuItem(overlay.MenuItemSpec{Key: "subagents-think-opt-invalid", Title: sm.levelUnavailable, Subtitle: ch.Thinking, Selected: true, Disabled: true})
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key: "subagents-think-opt-invalid", Title: sm.levelUnavailable, Subtitle: ch.Thinking, Selected: true, Disabled: true,
+				})
 			}
 			overlay.MenuSeparator()
 			for idx, lv := range mt.thinkingLevels {
 				opt, id := lv, string(lv.ID)
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: fmt.Sprintf("subagents-think-opt-%d", idx), Title: thinkingOptionLabel(opt, m, sm),
-					Subtitle: opt.Detail, Icon: icons.Brain, IconSize: 14, Selected: ch.Thinking == id, OnClick: func() { pick(id) },
+				buildIconMenuItem(fmt.Sprintf("subagents-think-opt-%d", idx), thinkingOptionLabel(opt, m, sm), opt.Detail, icons.Brain, ch.Thinking == id, func() {
+					pick(id)
 				})
 			}
 		},
@@ -187,16 +264,22 @@ func (p *Plugin) buildThinkingPopover(m locales.Messages, sm settingsMsg, cwd, n
 }
 
 func (p *Plugin) buildEditorScopePopover(sm settingsMsg, ed *agentEditorState) {
-	choose := func(sc domain.AgentScope) { ed.setScope(sc); ed.setScopeOpen(false); ed.setLeaving(false) }
+	choose := func(sc domain.AgentScope) {
+		ed.setScope(sc)
+		ed.setScopeOpen(false)
+		ed.setLeaving(false)
+	}
 	overlay.Popover(overlay.PopoverSpec{
 		Key: "subagents-ed-scope-popover", Anchor: ed.scopeBtn, Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 		Width: 200, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: sm.scopeLabel, OnClose: func() { ed.setScopeOpen(false) },
 		Body: func(_ ui.Element) {
-			overlay.MenuItem(overlay.MenuItemSpec{Key: "subagents-ed-scope-user", Title: sm.allProjects, Icon: icons.Monitor, IconSize: 14, Selected: ed.scope == domain.AgentScopeUser, OnClick: func() { choose(domain.AgentScopeUser) }})
+			buildIconMenuItem("subagents-ed-scope-user", sm.allProjects, "", icons.Monitor, ed.scope == domain.AgentScopeUser, func() {
+				choose(domain.AgentScopeUser)
+			})
 			if ed.project != "" {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: "subagents-ed-scope-project", Title: chooseStr(ed.projectName != "", ed.projectName, sm.currentProject), Icon: icons.Folder, IconSize: 14,
-					Selected: ed.scope == domain.AgentScopeProject, OnClick: func() { choose(domain.AgentScopeProject) },
+				projTitle := chooseStr(ed.projectName != "", ed.projectName, sm.currentProject)
+				buildIconMenuItem("subagents-ed-scope-project", projTitle, "", icons.Folder, ed.scope == domain.AgentScopeProject, func() {
+					choose(domain.AgentScopeProject)
 				})
 			}
 		},
@@ -271,7 +354,11 @@ func (p *Plugin) buildRowRemoveButton(readSM func() settingsMsg, snapMemo *ui.Me
 		scope      domain.AgentScope
 		customized bool
 	}
-	ui.DynamicOn(func() rmKey { c := ctrlMemo.Get(); return rmKey{c.scope, c.customized} }, func(rk rmKey) {
+	rmKeyFn := func() rmKey {
+		c := ctrlMemo.Get()
+		return rmKey{scope: c.scope, customized: c.customized}
+	}
+	ui.DynamicOn(rmKeyFn, func(rk rmKey) {
 		if rk.scope == domain.AgentScopeBuiltin || rk.scope == "" {
 			return
 		}
@@ -280,38 +367,32 @@ func (p *Plugin) buildRowRemoveButton(readSM func() settingsMsg, snapMemo *ui.Me
 				sm := readSM()
 				return fmt.Sprintf(chooseStr(rk.scope == domain.AgentScopeProject, sm.removeOverrideFor, sm.restoreFor), name)
 			}
-			action.IconButton(action.IconSpec{
-				Key: "subagents-restore-" + name, Icon: icons.RotateCcw, LabelFunc: tipFn, TooltipFunc: tipFn, Size: theme.HeightMD, IconSize: 13.5, Tone: action.IconToneMuted,
-				OnClick: func() {
-					sn := snapMemo.Peek()
-					if rec, ok := sn.byName[name]; ok {
-						if err := p.Registry().Definitions().Remove(sn.pctx.cwd, rec.ID, rec.Revision, p.trashPath); err != nil {
-							st.errText = defErrorText(err, sn.pctx.sm.en)
-						} else {
-							st.errText, st.notice = "", ""
-							if st.highlightName == name {
-								st.highlightName = ""
-							}
+			buildRowIconAction("subagents-restore-"+name, icons.RotateCcw, tipFn, action.IconToneMuted, func() {
+				sn := snapMemo.Peek()
+				if rec, ok := sn.byName[name]; ok {
+					if err := p.Registry().Definitions().Remove(sn.pctx.cwd, rec.ID, rec.Revision, p.trashPath); err != nil {
+						st.errText = defErrorText(err, sn.pctx.sm.en)
+					} else {
+						st.errText = ""
+						st.notice = ""
+						if st.highlightName == name {
+							st.highlightName = ""
 						}
-						p.bumpUI(kit.DomainSettings, kit.DomainPlugins)
 					}
-				},
+					p.bumpUI(kit.DomainSettings, kit.DomainPlugins)
+				}
 			})
 			return
 		}
 		delTip := func() string { return fmt.Sprintf(readSM().deleteFor, name) }
-		action.IconButton(action.IconSpec{
-			Key: "subagents-del-" + name, Icon: icons.Trash2, LabelFunc: delTip, TooltipFunc: delTip, Size: theme.HeightMD, IconSize: 13.5, Tone: action.IconToneDangerHover,
-			OnClick: func() {
-				if rec, ok := snapMemo.Peek().byName[name]; ok {
-					cp := rec
-					st.deleteTarget, st.deleteFromEditor = &cp, false
-					st.modelMenuAgent, st.thinkingMenuAgent, st.scopeMenuOpen = "", "", false
-					st.modelPicker.Close()
-					st.syncMenus()
-					p.bumpOverlay()
-				}
-			},
+		buildRowIconAction("subagents-del-"+name, icons.Trash2, delTip, action.IconToneDangerHover, func() {
+			if rec, ok := snapMemo.Peek().byName[name]; ok {
+				cp := rec
+				st.deleteTarget = &cp
+				st.deleteFromEditor = false
+				st.closeAllMenus()
+				p.bumpOverlay()
+			}
 		})
 	})
 }
@@ -321,10 +402,13 @@ func (p *Plugin) buildDeleteConfirmDialog(readSM func() settingsMsg, cwd string,
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey: "subagents-del-backdrop", DialogKey: "subagents-del-confirm", Title: fmt.Sprintf(sm.removeConfirm, name), Detail: sm.removeDetail,
 		CancelKey: "subagents-del-cancel", CancelLabel: sm.cancel, ConfirmKey: "subagents-del-ok", ConfirmLabel: sm.moveToTrash, ConfirmTone: overlay.DialogToneDanger,
-		OnCancel: func() { st.deleteTarget, st.deleteFromEditor = nil, false; p.bumpOverlay() },
+		OnCancel: func() {
+			st.clearDeleteTarget()
+			p.bumpOverlay()
+		},
 		OnConfirm: func() {
 			rec, fromEditor := *target, st.deleteFromEditor
-			st.deleteTarget, st.deleteFromEditor = nil, false
+			st.clearDeleteTarget()
 			if err := p.Registry().Definitions().Remove(cwd, rec.ID, rec.Revision, p.trashPath); err != nil {
 				st.errText = defErrorText(err, ui.Untrack(readSM).en)
 				p.bumpUI(kit.DomainSettings, kit.DomainOverlays)
@@ -392,7 +476,10 @@ func (p *Plugin) avatarMapFor(cwd string) map[string]display.Avatar {
 		records, _ := defs.List(cwd, nil)
 		out := avatarMapFromRecords(records)
 		if p.ui != nil {
-			p.ui.avatarCacheCWD, p.ui.avatarCacheVer, p.ui.avatarCacheAt, p.ui.avatarCache = cwd, ver, now, out
+			p.ui.avatarCacheCWD = cwd
+			p.ui.avatarCacheVer = ver
+			p.ui.avatarCacheAt = now
+			p.ui.avatarCache = out
 		}
 		return out
 	}

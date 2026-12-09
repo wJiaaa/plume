@@ -130,7 +130,9 @@ func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Propo
 	draft.starting = true
 	draft.errText = ""
 	draft.bump()
-	modelID, effort, useWT := draft.modelID, draft.thinkingEffort, draft.useWorktree && p.canShowWorktreeOption(originSessionID)
+	modelID := draft.modelID
+	effort := draft.thinkingEffort
+	useWT := draft.useWorktree && p.canShowWorktreeOption(originSessionID)
 
 	run := func(async bool) {
 		_, err := p.svc.StartProposal(p.lifeContext(), originSessionID, prop, modelID, effort, useWT)

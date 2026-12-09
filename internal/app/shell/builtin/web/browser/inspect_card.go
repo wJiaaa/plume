@@ -71,7 +71,10 @@ func (p *Plugin) samplePanelSnap(sid string, shown bool) *browserPanelSnap {
 	}
 	snap := &browserPanelSnap{tabs: tabs, activeTab: activeTab, handle: handle}
 	if activeTab != nil {
-		snap.curURL, snap.curTitle, snap.curVP, snap.loading = activeTab.URL, activeTab.Title, activeTab.Viewport, activeTab.Loading
+		snap.curURL = activeTab.URL
+		snap.curTitle = activeTab.Title
+		snap.curVP = activeTab.Viewport
+		snap.loading = activeTab.Loading
 	}
 	if handle != nil {
 		snap.canBack, snap.canFwd, snap.loading = handle.CanGoBack(), handle.CanGoForward(), handle.IsLoading()
@@ -210,7 +213,10 @@ func (p *Plugin) buildInspectBar(
 				action.IconButton(action.IconSpec{
 					Key: "browser-inspect-dismiss", Icon: icons.Close, LabelFunc: locFn(c, locales.Messages.BrowserInspectCancel),
 					Size: theme.HeightXS, IconSize: 12,
-					OnClick: func() { p.inspectCard = nil; p.bumpInspect() },
+					OnClick: func() {
+						p.inspectCard = nil
+						p.bumpInspect()
+					},
 				})
 			})
 			if snippet := strings.TrimSpace(card.OuterHTML); snippet != "" {

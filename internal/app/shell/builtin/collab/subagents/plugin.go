@@ -104,7 +104,11 @@ func (p *Plugin) newRegistry(st *domain.Store) *domain.Registry {
 }
 
 // Registry 返回底层 L1 纯领域子智能体调度器（供测试与诊断核验）。
-func (p *Plugin) Registry() *domain.Registry { p.mu.RLock(); defer p.mu.RUnlock(); return p.reg }
+func (p *Plugin) Registry() *domain.Registry {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.reg
+}
 
 func (p *Plugin) hostCtx() stateplugins.HostContext {
 	p.mu.RLock()

@@ -62,8 +62,12 @@ type Host struct {
 	OpenFilePreview               func(path string)
 	OpenSession                   func(sessionID string)
 	RevealPath                    func(path string)
-	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
-	StopSession                   func(sessionID string)
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView, allowCreate bool, raw string,
+		atts []state.PendingAttachment, qs []state.DraftQuote,
+		deliver commands.Delivery, later bool,
+	)
+	StopSession func(sessionID string)
 }
 
 func (h *Host) orEmpty() *Host {

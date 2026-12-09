@@ -60,7 +60,10 @@ func (p *Plugin) buildToolbar(
 		_ = p.overlayRev.Get()
 		return p.viewportMenuOpen && stateMemo.Get().activeTab != nil
 	})
-	inspectActiveMemo := ui.NewMemo(func() bool { _ = p.inspectRev.Get(); return p.inspectActive })
+	inspectActiveMemo := ui.NewMemo(func() bool {
+		_ = p.inspectRev.Get()
+		return p.inspectActive
+	})
 
 	ui.Row().Key("browser-toolbar-"+sessionID).Style(
 		s.Width(s.Fill), s.Height(40), s.NoShrink(true),
@@ -140,7 +143,10 @@ func (p *Plugin) buildToolbar(
 			LabelFunc: locFn(c, locales.Messages.BrowserViewportLabel), TooltipFunc: locFn(c, locales.Messages.BrowserViewportLabel),
 			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, Ref: &p.viewportAnchor,
 			ActiveFunc: vpOpenMemo.Get, DisabledFunc: noTabFn,
-			OnClick: func() { p.viewportMenuOpen = !p.viewportMenuOpen; p.bumpOverlay() },
+			OnClick: func() {
+				p.viewportMenuOpen = !p.viewportMenuOpen
+				p.bumpOverlay()
+			},
 		})
 		action.IconButton(action.IconSpec{
 			Key: "browser-inspect-btn-" + sessionID, Icon: icons.Telescope,
@@ -232,7 +238,10 @@ func buildReactiveToggleIconBtn(
 			}
 			parts := []s.Attr{s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg), s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink))}
 			if !reducedFn() {
-				parts = append(parts, s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink), s.Scale(theme.PressScaleDown)), theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating))
+				parts = append(parts,
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink), s.Scale(theme.PressScaleDown)),
+					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
+				)
 			} else {
 				parts = append(parts, s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
 			}
@@ -266,7 +275,10 @@ func (p *Plugin) buildViewportPopover(
 	overlay.Popover(overlay.PopoverSpec{
 		Key: "browser-vp-popover", Anchor: p.viewportAnchor, Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 		Width: 220, HandleEscape: true, Label: locNow(c).BrowserViewportLabel(),
-		OnClose: func() { p.viewportMenuOpen = false; p.bumpOverlay() },
+		OnClose: func() {
+			p.viewportMenuOpen = false
+			p.bumpOverlay()
+		},
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(func() domain.ViewportSpec { return stateMemo.Get().curVP }, func(curVP domain.ViewportSpec) {
 				curM := locNow(c)

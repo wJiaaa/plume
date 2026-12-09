@@ -76,6 +76,49 @@ func (p *Plugin) pageRevFn() [2]uint64 {
 	return [2]uint64{p.pageRev.Get(), pv}
 }
 
+func (p *Plugin) pageBool(read func() bool) func() bool {
+	return func() bool {
+		_ = p.pageRev.Get()
+		return read()
+	}
+}
+
+func (p *Plugin) pageBoolMemo(read func() bool) *ui.Memo[bool] {
+	return ui.NewMemo(p.pageBool(read))
+}
+
+func (p *Plugin) pageStr(read func() string) func() string {
+	return func() string {
+		_ = p.pageRev.Get()
+		return read()
+	}
+}
+
+func (p *Plugin) pageRevBool(read func() bool) func() bool {
+	return func() bool {
+		_ = p.pageRevFn()
+		return read()
+	}
+}
+
+func (p *Plugin) pageRevBoolMemo(read func() bool) *ui.Memo[bool] {
+	return ui.NewMemo(p.pageRevBool(read))
+}
+
+func (p *Plugin) settingsBool(read func() bool) func() bool {
+	return func() bool {
+		_ = p.settingsRev.Get()
+		return read()
+	}
+}
+
+func (p *Plugin) settingsStr(read func() string) func() string {
+	return func() string {
+		_ = p.settingsRev.Get()
+		return read()
+	}
+}
+
 func (p *Plugin) reviewDraft(prKey string) *prReviewDraft {
 	if p.draftsByPR == nil {
 		p.draftsByPR = map[string]*prReviewDraft{}
@@ -117,7 +160,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 	c, r := ui.Current(), theme.Reader()
 	prKey := pr.Key()
 	d := p.reviewDraft(prKey)
-	submittingFn := func() bool { _ = p.pageRev.Get(); return d.submitting }
+	submittingFn := p.pageBool(func() bool { return d.submitting })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	// 对齐旧版 .plume-pr-review：融合在 pal.Shell 底部，无厚重灰底与顶横线（常驻挂载，报错/提交态不重建失焦）。
@@ -126,7 +169,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 		s.Padding(theme.Space4, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space6),
 		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() {
-		ui.DynamicOn(func() string { _ = p.pageRev.Get(); return d.errText }, func(errText string) {
+		ui.DynamicOn(p.pageStr(func() string { return d.errText }), func(errText string) {
 			if errText == "" {
 				return
 			}
@@ -259,7 +302,10 @@ func (p *Plugin) buildReviewConfirmDialog(r ui.Reader[theme.Palette], c *ui.Cont
 				)
 			})
 		},
-		OnCancel:  func() { p.pendingConfirm = nil; p.bumpPage() },
+		OnCancel: func() {
+			p.pendingConfirm = nil
+			p.bumpPage()
+		},
 		OnConfirm: func() { p.executeReviewSubmission(prLocNow(c), sub) },
 	})
 }

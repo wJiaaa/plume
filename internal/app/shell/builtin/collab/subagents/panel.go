@@ -100,7 +100,10 @@ func (p *Plugin) BuildPanelBody(m locales.Messages, req stateplugins.PanelBodyRe
 		}
 		return p.Registry().Store().ListTasks(req.SessionID)
 	}
-	hasTasksMemo := ui.NewMemo(func() bool { _ = watchRev(); return len(listTasks()) > 0 })
+	hasTasksMemo := ui.NewMemo(func() bool {
+		_ = watchRev()
+		return len(listTasks()) > 0
+	})
 
 	ui.Column().Key(fmt.Sprintf("subagents-panel-%d-%s", req.TabID, req.SessionID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(palShell(r)), s.Overflow(s.Clip),
@@ -123,6 +126,18 @@ func (p *Plugin) BuildPanelBody(m locales.Messages, req stateplugins.PanelBodyRe
 	})
 }
 
+// buildCenteredEmptyState 在子 Agent 面板正文居中渲染统一规格空态。
+func buildCenteredEmptyState(key, title, subtitle string) {
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		feedback.EmptyState(feedback.EmptySpec{
+			Key:      key,
+			Icon:     icons.Bot,
+			Title:    title,
+			Subtitle: subtitle,
+		})
+	})
+}
+
 func (p *Plugin) buildPanelBodyFlow(
 	r ui.Reader[theme.Palette], readMsg func() msgBundle, req stateplugins.PanelBodyReq,
 	bk panelBodyKey, watchRev func() [3]uint64, listTasks func() []domain.TaskRecord,
@@ -131,12 +146,22 @@ func (p *Plugin) buildPanelBodyFlow(
 	if bk.empty {
 		noSess := strings.TrimSpace(req.SessionID) == ""
 		emptyView := func() {
-			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				feedback.EmptyState(feedback.EmptySpec{Key: fmt.Sprintf("subagents-panel-empty-%d", req.TabID), Icon: icons.Bot, Title: chooseStr(noSess, msg.NoSessionTitle, msg.EmptyTitle), Subtitle: chooseStr(noSess, "", msg.EmptySubtitle)})
-			})
+			buildCenteredEmptyState(
+				fmt.Sprintf("subagents-panel-empty-%d", req.TabID),
+				chooseStr(noSess, msg.NoSessionTitle, msg.EmptyTitle),
+				chooseStr(noSess, "", msg.EmptySubtitle),
+			)
 		}
 		if p.app != nil && p.childPane != nil {
-			p.childPane.Build(p.app, childchat.Options{PaneID: panelPaneID(req.TabID), Width: req.PanelW, Popout: req.Popout, SteerMode: true, ComposerDisabled: true, Placeholder: msg.SteerPlaceholderEmpty, EmptySlot: emptyView})
+			p.childPane.Build(p.app, childchat.Options{
+				PaneID:           panelPaneID(req.TabID),
+				Width:            req.PanelW,
+				Popout:           req.Popout,
+				SteerMode:        true,
+				ComposerDisabled: true,
+				Placeholder:      msg.SteerPlaceholderEmpty,
+				EmptySlot:        emptyView,
+			})
 			return
 		}
 		emptyView()
@@ -154,21 +179,24 @@ func (p *Plugin) buildPanelBodyFlow(
 		}
 		return selected
 	}
+	watchOutputKey := func() taskOutputKey {
+		_ = watchRev()
+		return taskOutputKeyFor(liveSelected())
+	}
+	steerHint := chooseStr(selected.State == domain.TaskQueued, msg.SteerPlaceholderQueued, msg.SteerPlaceholderFinished)
 	placeholder := chooseStr(isNative, nativeview.ComposerPlaceholder(msg.en, selected.Provider),
-		chooseStr(selected.State == domain.TaskRunning, msg.SteerPlaceholderRunning, chooseStr(selected.State == domain.TaskQueued, msg.SteerPlaceholderQueued, msg.SteerPlaceholderFinished)))
+		chooseStr(selected.State == domain.TaskRunning, msg.SteerPlaceholderRunning, steerHint))
 	emptyKey := fmt.Sprintf("subagents-empty-flow-%d-%s", req.TabID, selID)
 	emptySlot := func() {
 		ui.Column().Key(emptyKey+"-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			layout.NativeScroll(emptyKey+"-scroll", p.ui.emptyScrollFor(emptyKey), layout.NativeScrollOptions{}, func() {
-				ui.DynamicOn(func() taskOutputKey { _ = watchRev(); return taskOutputKeyFor(liveSelected()) }, func(taskOutputKey) {
+				ui.DynamicOn(watchOutputKey, func(taskOutputKey) {
 					cur := liveSelected()
 					metrics := p.taskMetrics(cur, uiNow())
 					hasOut := strings.TrimSpace(cur.ResultText) != "" || len(cur.Yielded) > 0 || len(cur.YieldWarnings) > 0 || strings.TrimSpace(cur.Error) != ""
 					needWB := !cur.IsProviderNative() && !cur.State.IsActive() && (metrics.Incomplete || cur.State == domain.TaskFailed || cur.State == domain.TaskStopped)
 					if strings.TrimSpace(cur.Prompt) == "" && !cur.State.IsActive() && !hasOut && !needWB && !nativeview.HasBodyContent(cur) {
-						ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							feedback.EmptyState(feedback.EmptySpec{Key: emptyKey + "-noout", Icon: icons.Bot, Title: ui.Untrack(readMsg).NoOutputTitle})
-						})
+						buildCenteredEmptyState(emptyKey+"-noout", ui.Untrack(readMsg).NoOutputTitle, "")
 						return
 					}
 					ui.Column().Key(emptyKey).Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10)).Children(func() {
@@ -211,7 +239,7 @@ func (p *Plugin) buildPanelBodyFlow(
 					return true
 				},
 				RenderTurnFooter: func(_ float32) {
-					ui.DynamicOn(func() taskOutputKey { _ = watchRev(); return taskOutputKeyFor(liveSelected()) }, func(taskOutputKey) {
+					ui.DynamicOn(watchOutputKey, func(taskOutputKey) {
 						cur := liveSelected()
 						p.buildTurnReportAndWayBack(r, readMsg, req.TabID, req.SessionID, cur, p.taskMetrics(cur, uiNow()))
 					})
@@ -295,7 +323,10 @@ func (p *Plugin) buildSingleAgentDetailHeader(
 			mascot.View(func() mascot.State { return snapMemo.Get().mascotSt }, mascot.Options{
 				Key: hdrKey + "-mascot-" + mk[1] + "-" + mk[0], Variant: mascot.Variant(mk[1]), Size: 26, ColorName: mk[0],
 				HostHovered: hdrHover.Get,
-				LabelFn:     func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc },
+				LabelFn: func() string {
+					sn := snapMemo.Get()
+					return "@" + sn.agent + " " + sn.desc
+				},
 			})
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -313,7 +344,10 @@ func (p *Plugin) buildSingleAgentDetailHeader(
 				).Children(func() {
 					ui.Text(func() string { return snapMemo.Get().badge }).Style(
 						s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-						s.TextColor(func() s.Color { _, fg := headerBadgeColors(snapMemo.Get(), r.Get()); return fg }),
+						s.TextColor(func() s.Color {
+							_, fg := headerBadgeColors(snapMemo.Get(), r.Get())
+							return fg
+						}),
 					)
 				})
 			})

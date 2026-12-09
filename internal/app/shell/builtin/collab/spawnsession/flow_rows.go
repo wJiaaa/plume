@@ -219,7 +219,10 @@ func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 			if spec.showChevron {
 				ui.Icon(icons.Chevron).Style(
 					s.Width(12), s.Height(12),
-					fgAttr(func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.80) }, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(0.80) }),
+					fgAttr(
+						func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.80) },
+						func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(0.80) },
+					),
 					s.NoShrink(true),
 				)
 			}

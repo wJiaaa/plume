@@ -28,8 +28,12 @@ import (
 
 // Host 声明 plume.preview 与桌面壳层的最小显式回调契约。
 type Host struct {
-	HasAnyWindowFocused                func() bool
-	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	HasAnyWindowFocused           func() bool
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView, allowCreate bool, raw string,
+		atts []state.PendingAttachment, qs []state.DraftQuote,
+		deliver commands.Delivery, later bool,
+	)
 	SyncCurrentSessionPanelPersistence func()
 }
 

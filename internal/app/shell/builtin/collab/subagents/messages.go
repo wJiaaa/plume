@@ -38,7 +38,18 @@ type msgBundle struct {
 	CopyReportLabel, CopiedLabel, PassedTrue, PassedFalse, BoolYes, BoolNo   string
 }
 
-func currentUIContext() (c *ui.Context) { defer func() { _ = recover() }(); return ui.Current() }
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+// watchMemo 在订阅版本信号变化后重新派生可比较快照，统一消除包内重复的 `_ = sig.Get(); return ...` 模板。
+func watchMemo[T comparable](rev ui.Reader[uint64], read func() T) *ui.Memo[T] {
+	return ui.NewMemo(func() T {
+		_ = rev.Get()
+		return read()
+	})
+}
 
 func uiNow() time.Time {
 	if c := currentUIContext(); c != nil {

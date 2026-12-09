@@ -370,7 +370,14 @@ func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domai
 		return entries
 	}
 	if t, ok := p.lookupTaskForDelivery(req, ""); ok {
-		return []domain.SubagentDeliveryEntry{{TaskID: t.ID, SessionID: t.SessionID, Agent: t.Agent, Description: t.Description, Status: string(t.State), StopReason: string(t.StopReason)}}
+		return []domain.SubagentDeliveryEntry{{
+			TaskID:      t.ID,
+			SessionID:   t.SessionID,
+			Agent:       t.Agent,
+			Description: t.Description,
+			Status:      string(t.State),
+			StopReason:  string(t.StopReason),
+		}}
 	}
 	return []domain.SubagentDeliveryEntry{{SessionID: req.SourceSession, Agent: "general", Description: strings.TrimSpace(req.Summary), Status: req.Status}}
 }

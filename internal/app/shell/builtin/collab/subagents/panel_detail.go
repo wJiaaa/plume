@@ -54,29 +54,43 @@ func (p *Plugin) mascotStateForTask(t domain.TaskRecord, waiting bool, activity 
 	}
 }
 
-func (p *Plugin) summarizeIslandHeadline(m locales.Messages, msg msgBundle, tasks []domain.TaskRecord, running, queued, done, failed, stopped, waitingCnt int, leadRun, leadWait, leadFail domain.TaskRecord) (agentstatus.State, string, string) {
+type islandHeadlineInput struct {
+	tasks                                  []domain.TaskRecord
+	running, queued, done, failed, stopped int
+	waitingCnt                             int
+	leadRun, leadWait, leadFail            domain.TaskRecord
+}
+
+func (p *Plugin) summarizeIslandHeadline(
+	m locales.Messages,
+	msg msgBundle,
+	in islandHeadlineInput,
+) (agentstatus.State, string, string) {
 	switch {
-	case waitingCnt > 0:
-		return agentstatus.StateNeedsInput, m.AgentStatusNeedsApproval(waitingCnt), p.liveTaskActivity(leadWait, msg)
-	case running > 0:
-		if running == 1 && len(tasks) == 1 {
-			return agentstatus.StateWorking, chooseStr(strings.TrimSpace(leadRun.Description) != "", strings.TrimSpace(leadRun.Description), msg.DefaultTaskTitle), p.liveTaskActivity(leadRun, msg)
+	case in.waitingCnt > 0:
+		return agentstatus.StateNeedsInput, m.AgentStatusNeedsApproval(in.waitingCnt), p.liveTaskActivity(in.leadWait, msg)
+	case in.running > 0:
+		if in.running == 1 && len(in.tasks) == 1 {
+			desc := strings.TrimSpace(in.leadRun.Description)
+			title := chooseStr(desc != "", desc, msg.DefaultTaskTitle)
+			return agentstatus.StateWorking, title, p.liveTaskActivity(in.leadRun, msg)
 		}
-		act := p.liveTaskActivity(leadRun, msg)
-		if act == "" && queued > 0 {
-			act = m.AgentStatusSummaryQueued(queued)
+		act := p.liveTaskActivity(in.leadRun, msg)
+		if act == "" && in.queued > 0 {
+			act = m.AgentStatusSummaryQueued(in.queued)
 		}
-		return agentstatus.StateWorking, m.AgentStatusWorkingMany(running), act
-	case queued > 0:
-		return agentstatus.StatePaused, m.AgentStatusPausedMany(queued), ""
-	case failed > 0:
-		return agentstatus.StateFailed, chooseStr(failed == 1, m.AgentStatusFailedOne(), m.AgentStatusFailedMany(failed)), strings.TrimSpace(leadFail.Description)
-	case done == 0 && stopped > 0:
-		return agentstatus.StatePaused, m.AgentStatusStoppedMany(stopped), ""
-	case len(tasks) == 1:
-		return agentstatus.StateDone, m.AgentStatusDoneOne(), chooseStr(strings.TrimSpace(tasks[0].Description) != "", strings.TrimSpace(tasks[0].Description), msg.DefaultTaskTitle)
+		return agentstatus.StateWorking, m.AgentStatusWorkingMany(in.running), act
+	case in.queued > 0:
+		return agentstatus.StatePaused, m.AgentStatusPausedMany(in.queued), ""
+	case in.failed > 0:
+		return agentstatus.StateFailed, chooseStr(in.failed == 1, m.AgentStatusFailedOne(), m.AgentStatusFailedMany(in.failed)), strings.TrimSpace(in.leadFail.Description)
+	case in.done == 0 && in.stopped > 0:
+		return agentstatus.StatePaused, m.AgentStatusStoppedMany(in.stopped), ""
+	case len(in.tasks) == 1:
+		desc := strings.TrimSpace(in.tasks[0].Description)
+		return agentstatus.StateDone, m.AgentStatusDoneOne(), chooseStr(desc != "", desc, msg.DefaultTaskTitle)
 	default:
-		return agentstatus.StateDone, m.AgentStatusDoneMany(len(tasks)), ""
+		return agentstatus.StateDone, m.AgentStatusDoneMany(len(in.tasks)), ""
 	}
 }
 
@@ -93,7 +107,13 @@ func (p *Plugin) buildTaskBrief(msg msgBundle, idKey, body string) {
 	}
 	long := utf8.RuneCountInString(body) > briefFoldRunes || strings.Count(body, "\n") >= briefFoldLines
 	expandedSig := ui.NewSignal(!long || p.ui.briefExpanded[idKey])
-	ui.Column().Key(keyBase).Style(s.Width(s.Fill), s.BorderWidth(1), s.Padding(theme.Space6, 14, theme.Space10, 14), s.Gap(theme.Space6), cardSurfaceStyle(r, false)).Children(func() {
+	ui.Column().Key(keyBase).Style(
+		s.Width(s.Fill),
+		s.BorderWidth(1),
+		s.Padding(theme.Space6, 14, theme.Space10, 14),
+		s.Gap(theme.Space6),
+		cardSurfaceStyle(r, false),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Icon(icons.CornerRightDown).Style(s.Width(13), s.Height(13), s.TextColor(palFaint(r)), s.NoShrink(true))
 			ui.Text(func() string { return readMsg().TaskBriefHeader }).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)), s.SingleLine(true))
@@ -115,13 +135,23 @@ func (p *Plugin) buildTaskBrief(msg msgBundle, idKey, body string) {
 		})
 		if long {
 			labelFn := func() string { return chooseStr(expandedSig.Get(), readMsg().CollapseText, readMsg().ExpandAll) }
-			toggle := ui.ButtonBase().Key(keyBase+"-toggle").Group().Style(s.AlignSelf(s.Start), s.Padding(theme.Space2, theme.Space4), s.Cursor(s.CursorPointer), theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }), theme.HoverOf(r)).Label(labelFn)
+			toggle := ui.ButtonBase().Key(keyBase+"-toggle").Group().Style(
+				s.AlignSelf(s.Start),
+				s.Padding(theme.Space2, theme.Space4),
+				s.Cursor(s.CursorPointer),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
+				theme.HoverOf(r),
+			).Label(labelFn)
 			toggle.Children(func() {
 				ui.Text(labelFn).Style(s.FontSize(theme.FontLabel), s.SingleLine(true), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.Ink)))
 				}))
 			})
-			toggle.OnClick(func() { next := !expandedSig.Peek(); p.ui.briefExpanded[idKey] = next; expandedSig.Set(next) })
+			toggle.OnClick(func() {
+				next := !expandedSig.Peek()
+				p.ui.briefExpanded[idKey] = next
+				expandedSig.Set(next)
+			})
 		}
 	})
 }
@@ -152,7 +182,16 @@ func (p *Plugin) buildTurnReportAndWayBack(r ui.Reader[theme.Palette], readMsg f
 	})
 }
 
-func (p *Plugin) buildReportCard(r ui.Reader[theme.Palette], readMsg func() msgBundle, repKey string, t domain.TaskRecord, metrics domain.TaskMetrics, sr domain.StructuredReport, hasStructured bool, answer, errText string) {
+func (p *Plugin) buildReportCard(
+	r ui.Reader[theme.Palette],
+	readMsg func() msgBundle,
+	repKey string,
+	t domain.TaskRecord,
+	metrics domain.TaskMetrics,
+	sr domain.StructuredReport,
+	hasStructured bool,
+	answer, errText string,
+) {
 	// 严格对齐 Electron ui.tsx:480 优先级：partial（红框+警示） > !reported（常框+未送达） > reported（汇报给主 Agent）。
 	partial, hdrIcon := metrics.Incomplete || t.State == domain.TaskFailed, icons.CornerLeftUp
 	if partial {
@@ -224,7 +263,12 @@ func (p *Plugin) buildReportCard(r ui.Reader[theme.Palette], readMsg func() msgB
 				})).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 					ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(palMuted(r)), s.NoShrink(true))
-					ui.Text(func() string { return readMsg().warningsSummary(len(t.YieldWarnings)) }).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(r)))
+					warnSummaryFn := func() string { return readMsg().warningsSummary(len(t.YieldWarnings)) }
+					ui.Text(warnSummaryFn).Style(
+						s.FontSize(theme.FontLabel),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(palMuted(r)),
+					)
 				})
 				for _, w := range t.YieldWarnings {
 					ui.Text("• "+w).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(palFaint(r)))
@@ -248,17 +292,7 @@ func (p *Plugin) buildStructuredReportBody(r ui.Reader[theme.Palette], readMsg f
 					}).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.SingleLine(true))
 					continue
 				}
-				ic, fgCol := icons.Check, theme.ColorOf(r, func(cur theme.Palette) s.Color { return chooseColor(flag.Value, cur.Ok, cur.Danger) })
-				if !flag.Value {
-					ic = icons.Close
-				}
-				ui.Row().Key(fmt.Sprintf("%s-fl-%d", keyBase, i)).Style(s.NoShrink(true), s.Padding(theme.Space2, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RSM), s.Background(chooseColor(flag.Value, cur.Ok.Alpha(0.14), cur.Danger.Alpha(0.14))))
-					})).Children(func() {
-					ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(fgCol), s.NoShrink(true))
-					ui.Text(func() string { return chooseStr(flag.Value, readMsg().PassedTrue, readMsg().PassedFalse) }).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(fgCol), s.SingleLine(true))
-				})
+				buildPassedFlagBadge(r, readMsg, fmt.Sprintf("%s-fl-%d", keyBase, i), flag.Value)
 			}
 		})
 	}
@@ -272,7 +306,16 @@ func (p *Plugin) buildStructuredReportBody(r ui.Reader[theme.Palette], readMsg f
 		})
 	}
 	section := func(k string, headingFn func() string, body func()) {
-		ui.Column().Key(k).Style(s.Width(s.Fill), s.Gap(theme.Space4), s.Padding(theme.Space6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(r))).Children(func() { ui.Text(headingFn).Style(faintLbl...); body() })
+		ui.Column().Key(k).Style(
+			s.Width(s.Fill),
+			s.Gap(theme.Space4),
+			s.Padding(theme.Space6, 0, 0, 0),
+			s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(palLineSoft(r)),
+		).Children(func() {
+			ui.Text(headingFn).Style(faintLbl...)
+			body()
+		})
 	}
 	for li, l := range sr.Lists {
 		list := l
@@ -295,7 +338,10 @@ func (p *Plugin) buildStructuredReportBody(r ui.Reader[theme.Palette], readMsg f
 		})
 	}
 	for ti, sc := range sr.LongTexts {
-		section(fmt.Sprintf("%s-txt-%d", keyBase, ti), keyLabel(sc.Key), func() { childchat.BuildMarkdown(p.app, fmt.Sprintf("%s-txtmd-%d", keyBase, ti), sc.Value) })
+		idx, val := ti, sc.Value
+		section(fmt.Sprintf("%s-txt-%d", keyBase, idx), keyLabel(sc.Key), func() {
+			childchat.BuildMarkdown(p.app, fmt.Sprintf("%s-txtmd-%d", keyBase, idx), val)
+		})
 	}
 	for ni, nest := range sr.Nested {
 		section(fmt.Sprintf("%s-nest-%d", keyBase, ni), keyLabel(nest.Key), func() {
@@ -304,6 +350,59 @@ func (p *Plugin) buildStructuredReportBody(r ui.Reader[theme.Palette], readMsg f
 			})
 		})
 	}
+}
+
+func buildPassedFlagBadge(r ui.Reader[theme.Palette], readMsg func() msgBundle, key string, passed bool) {
+	ic := icons.Check
+	if !passed {
+		ic = icons.Close
+	}
+	fgCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+		return chooseColor(passed, cur.Ok, cur.Danger)
+	})
+	labelFn := func() string {
+		return chooseStr(passed, readMsg().PassedTrue, readMsg().PassedFalse)
+	}
+	ui.Row().Key(key).Style(
+		s.NoShrink(true),
+		s.Padding(theme.Space2, theme.Space8),
+		s.Gap(theme.Space4),
+		s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg := chooseColor(passed, cur.Ok.Alpha(0.14), cur.Danger.Alpha(0.14))
+			return s.Of(s.Radius(cur.RSM), s.Background(bg))
+		}),
+	).Children(func() {
+		ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(fgCol), s.NoShrink(true))
+		ui.Text(labelFn).Style(
+			s.FontSize(theme.FontLabel),
+			s.FontWeight(theme.WeightMedium),
+			s.TextColor(fgCol),
+			s.SingleLine(true),
+		)
+	})
+}
+
+func buildSeverityBadge(r ui.Reader[theme.Palette], readMsg func() msgBundle, sev string) {
+	fgCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+		_, fg := severityStyle(sev, cur)
+		return fg
+	})
+	ui.Box().Style(
+		s.NoShrink(true),
+		s.Padding(1, theme.Space6),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg, _ := severityStyle(sev, cur)
+			return s.Of(s.Radius(cur.RSM), s.Background(bg))
+		}),
+	).Children(func() {
+		ui.Text(func() string { return readMsg().severityLabel(sev) }).Style(
+			s.FontSize(theme.FontMicro),
+			s.FontWeight(theme.WeightMedium),
+			s.SingleLine(true),
+			s.TextColor(fgCol),
+		)
+	})
 }
 
 func buildIndentBlock(r ui.Reader[theme.Palette], gap float32, body func()) {
@@ -333,12 +432,7 @@ func (p *Plugin) buildStructuredRecordRow(r ui.Reader[theme.Palette], readMsg fu
 			if rec.Severity != "" || rec.Path != "" {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 					if sev := rec.Severity; sev != "" {
-						ui.Box().Style(s.NoShrink(true), s.Padding(1, theme.Space6), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							bg, _ := severityStyle(sev, cur)
-							return s.Of(s.Radius(cur.RSM), s.Background(bg))
-						})).Children(func() {
-							ui.Text(func() string { return readMsg().severityLabel(sev) }).Style(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { _, fg := severityStyle(sev, cur); return fg })))
-						})
+						buildSeverityBadge(r, readMsg, sev)
 					}
 					if rec.Path != "" {
 						ui.Text(rec.Path).Style(append([]s.Attr{s.Font("monospace")}, mutedLbl...)...).Selectable()

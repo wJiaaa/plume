@@ -71,11 +71,41 @@ func (p *Plugin) buildKPIGrid(m locales.Messages) {
 		subFn   func() string
 		accent  func(theme.Palette) s.Color
 	}{
-		{"tokens", func() string { return liveMessages(c, m).UsageKpiTokens() }, formatCompactInt(k.TotalTokens), func() string { return liveMessages(c, m).UsageKpiTokensSub() }, inkOf},
-		{"reqs", func() string { return liveMessages(c, m).UsageKpiRequests() }, fmt.Sprintf("%d", k.RequestCount), func() string { return fmt.Sprintf("avg %s / req", formatCompactFloat(k.AvgTokensPerReq)) }, inkOf},
-		{"cost", func() string { return liveMessages(c, m).UsageKpiCost() }, costVal, costSubFn, inkOf},
-		{"hit", func() string { return liveMessages(c, m).UsageKpiCacheHit() }, hitVal, func() string { return hitSub }, okOf},
-		{"speed", func() string { return liveMessages(c, m).UsageKpiSpeed() }, speedVal, func() string { return ttftSub }, accOf},
+		{
+			key:     "tokens",
+			titleFn: func() string { return liveMessages(c, m).UsageKpiTokens() },
+			value:   formatCompactInt(k.TotalTokens),
+			subFn:   func() string { return liveMessages(c, m).UsageKpiTokensSub() },
+			accent:  inkOf,
+		},
+		{
+			key:     "reqs",
+			titleFn: func() string { return liveMessages(c, m).UsageKpiRequests() },
+			value:   fmt.Sprintf("%d", k.RequestCount),
+			subFn:   func() string { return fmt.Sprintf("avg %s / req", formatCompactFloat(k.AvgTokensPerReq)) },
+			accent:  inkOf,
+		},
+		{
+			key:     "cost",
+			titleFn: func() string { return liveMessages(c, m).UsageKpiCost() },
+			value:   costVal,
+			subFn:   costSubFn,
+			accent:  inkOf,
+		},
+		{
+			key:     "hit",
+			titleFn: func() string { return liveMessages(c, m).UsageKpiCacheHit() },
+			value:   hitVal,
+			subFn:   func() string { return hitSub },
+			accent:  okOf,
+		},
+		{
+			key:     "speed",
+			titleFn: func() string { return liveMessages(c, m).UsageKpiSpeed() },
+			value:   speedVal,
+			subFn:   func() string { return ttftSub },
+			accent:  accOf,
+		},
 	}
 
 	ui.Row().Key("usage-kpi-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {

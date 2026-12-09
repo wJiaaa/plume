@@ -59,16 +59,41 @@ func (ed *agentEditorState) bump() {
 		ed.rev.Update(func(v uint64) uint64 { return v + 1 })
 	}
 }
-func (ed *agentEditorState) setErr(text string)            { ed.errText = text; ed.errSig.Set(text) }
-func (ed *agentEditorState) setLeaving(on bool)            { ed.leaving = on; ed.leavingSig.Set(on) }
-func (ed *agentEditorState) clearErrAndLeaving()           { ed.setErr(""); ed.setLeaving(false) }
-func (ed *agentEditorState) setAvatar(av string)           { ed.draft.Avatar = av; ed.avatarSig.Set(av) }
-func (ed *agentEditorState) setScope(sc domain.AgentScope) { ed.scope = sc; ed.scopeSig.Set(sc) }
+func (ed *agentEditorState) setErr(text string) {
+	ed.errText = text
+	ed.errSig.Set(text)
+}
+
+func (ed *agentEditorState) setLeaving(on bool) {
+	ed.leaving = on
+	ed.leavingSig.Set(on)
+}
+
+func (ed *agentEditorState) clearErrAndLeaving() {
+	ed.setErr("")
+	ed.setLeaving(false)
+}
+
+func (ed *agentEditorState) setAvatar(av string) {
+	ed.draft.Avatar = av
+	ed.avatarSig.Set(av)
+}
+
+func (ed *agentEditorState) setScope(sc domain.AgentScope) {
+	ed.scope = sc
+	ed.scopeSig.Set(sc)
+}
+
 func (ed *agentEditorState) setAvatarPickerOpen(on bool) {
 	ed.avatarPickerOpen = on
 	ed.avatarPickerOpenSig.Set(on)
 }
-func (ed *agentEditorState) setScopeOpen(on bool) { ed.scopeOpen = on; ed.scopeOpenSig.Set(on) }
+
+func (ed *agentEditorState) setScopeOpen(on bool) {
+	ed.scopeOpen = on
+	ed.scopeOpenSig.Set(on)
+}
+
 func (ed *agentEditorState) setAdvancedOpen(on bool) {
 	ed.advancedOpen = on
 	ed.advancedOpenSig.Set(on)
@@ -122,7 +147,24 @@ func (st *settingsUIState) syncMenus() {
 	st.ensureMenuSig().Set(val)
 }
 
-func (st *settingsUIState) setQuery(q string) { st.query = q; st.ensureQuerySig().Set(q) }
+func (st *settingsUIState) setQuery(q string) {
+	st.query = q
+	st.ensureQuerySig().Set(q)
+}
+
+// closeAllMenus 统一关闭作用域、模型与思考档位下拉菜单并同步菜单信号。
+func (st *settingsUIState) closeAllMenus() {
+	st.scopeMenuOpen = false
+	st.modelMenuAgent = ""
+	st.thinkingMenuAgent = ""
+	st.modelPicker.Close()
+	st.syncMenus()
+}
+
+func (st *settingsUIState) clearDeleteTarget() {
+	st.deleteTarget = nil
+	st.deleteFromEditor = false
+}
 
 func (st *settingsUIState) anchorFor(m map[string]*ui.Element, name string) *ui.Element {
 	el := m[name]
@@ -181,10 +223,9 @@ func (p *Plugin) resetSettingsOverlaysQuiet() {
 	}
 	st := p.settings
 	st.stashEditorDraft()
-	st.editor, st.scopeMenuOpen, st.modelMenuAgent, st.thinkingMenuAgent = nil, false, "", ""
-	st.modelPicker.Close()
-	st.deleteTarget, st.deleteFromEditor = nil, false
-	st.syncMenus()
+	st.editor = nil
+	st.closeAllMenus()
+	st.clearDeleteTarget()
 }
 
 // ResetSettingsOverlays 关闭设置页全部暂态浮层；若编辑器存在未保存改动则暂存至本次应用退出前。
@@ -273,9 +314,7 @@ func (p *Plugin) openAgentEditor(
 	records []domain.AgentRecord, avatars map[string]display.Avatar, tools []domain.ToolOption,
 ) {
 	st := p.settings
-	st.scopeMenuOpen, st.modelMenuAgent, st.thinkingMenuAgent = false, "", ""
-	st.modelPicker.Close()
-	st.syncMenus()
+	st.closeAllMenus()
 
 	editing := rec != nil && !copyMode
 	taken, owners := make([]display.Avatar, 0, len(records)), make(map[string]string, len(records))

@@ -47,7 +47,9 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return nil
 	}
-	tasks, msg, running, queued := p.Registry().Store().ListTasks(req.SessionID), bundleFor(m), 0, 0
+	tasks := p.Registry().Store().ListTasks(req.SessionID)
+	msg := bundleFor(m)
+	running, queued := 0, 0
 	for _, t := range tasks {
 		if t.State == domain.TaskRunning {
 			running++
@@ -100,7 +102,16 @@ func (p *Plugin) renderEnvironmentSection(
 				if !canStop {
 					delete(p.ui.stoppingTasks, tid)
 				}
-				return envRowSnap{t.Agent, chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle), rightText, t.State, waiting, canStop, p.ui.stoppingTasks[tid]}
+				desc := chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
+				return envRowSnap{
+					agent:      t.Agent,
+					desc:       desc,
+					rightText:  rightText,
+					state:      t.State,
+					waiting:    waiting,
+					canStop:    canStop,
+					isStopping: p.ui.stoppingTasks[tid],
+				}
 			})
 			ui.Row().Key("env-subagent-wrap-"+tid).Style(s.Width(s.Fill), s.Height(theme.HeightMD), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
 				btn := ui.ButtonBase().Key("env-subagent-row-"+tid).Style(
@@ -108,10 +119,19 @@ func (p *Plugin) renderEnvironmentSection(
 					s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover))) }),
 					theme.HoverOf(r),
-				).Label(func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc }).Tooltip(func() string { return "@" + snapMemo.Get().agent })
+				).Label(func() string {
+					sn := snapMemo.Get()
+					return "@" + sn.agent + " " + sn.desc
+				}).Tooltip(func() string {
+					return "@" + snapMemo.Get().agent
+				})
 				btn.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-						ui.DynamicOn(func() string { sn := snapMemo.Get(); return fmt.Sprintf("%s|%s|%v", sn.agent, sn.state, sn.waiting) }, func(string) {
+						avatarKeyFn := func() string {
+							sn := snapMemo.Get()
+							return fmt.Sprintf("%s|%s|%v", sn.agent, sn.state, sn.waiting)
+						}
+						ui.DynamicOn(avatarKeyFn, func(string) {
 							sn := snapMemo.Peek()
 							display.AgentAvatar(p.taskAvatar(sid, tid, sn.agent, avatars), 16, taskAvatarMood(sn.state, sn.waiting))
 						})
@@ -379,7 +399,11 @@ func (p *Plugin) maybeAutoOpenPanel(parentID string, active []domain.TaskRecord)
 	}
 }
 
-var islandStateByTask = map[domain.TaskState]agentstatus.State{domain.TaskRunning: agentstatus.StateWorking, domain.TaskDone: agentstatus.StateDone, domain.TaskFailed: agentstatus.StateFailed}
+var islandStateByTask = map[domain.TaskState]agentstatus.State{
+	domain.TaskRunning: agentstatus.StateWorking,
+	domain.TaskDone:    agentstatus.StateDone,
+	domain.TaskFailed:  agentstatus.StateFailed,
+}
 
 func taskIslandState(st domain.TaskState, waiting bool) agentstatus.State {
 	if waiting {

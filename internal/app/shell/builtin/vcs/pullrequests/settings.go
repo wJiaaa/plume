@@ -41,13 +41,13 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	}, slices.Equal)
 
 	ui.Column().Key("pr-settings-body").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
-		ui.Show(func() bool { _ = p.settingsRev.Get(); return svc.Store().VaultUnreadable() }, func() {
+		ui.Show(p.settingsBool(func() bool { return svc.Store().VaultUnreadable() }), func() {
 			feedback.Banner(feedback.BannerSpec{
 				Key: "pr-settings-vault-warn", Tone: feedback.BannerWarning, Icon: icons.ShieldAlert,
 				TitleFunc: locales.PrSettingsVaultWarning,
 			})
 		})
-		ui.DynamicOn(func() string { _ = p.settingsRev.Get(); return p.settingsErr }, func(errMsg string) {
+		ui.DynamicOn(p.settingsStr(func() string { return p.settingsErr }), func(errMsg string) {
 			if errMsg == "" {
 				return
 			}
@@ -139,13 +139,20 @@ func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a d
 					Key: "pr-acct-edit-" + a.ID, Icon: icons.Pencil,
 					LabelFunc: prLocFn(c, locales.Messages.PrSettingsEditAccount), TooltipFunc: prLocFn(c, locales.Messages.PrSettingsEditAccount),
 					Size: 28, IconSize: 14, ShrinkZero: true,
-					OnClick: func() { cp := a; p.openAccountEditor(&cp) },
+					OnClick: func() {
+						cp := a
+						p.openAccountEditor(&cp)
+					},
 				})
 				action.IconButton(action.IconSpec{
 					Key: "pr-acct-del-" + a.ID, Icon: icons.Trash2,
 					LabelFunc: prLocFn(c, locales.Messages.PrSettingsDeleteBtn), TooltipFunc: prLocFn(c, locales.Messages.PrSettingsDeleteBtn),
 					Size: 28, IconSize: 14, Tone: action.IconToneGhost, ShrinkZero: true,
-					OnClick: func() { cp := a; p.deleteTarget = &cp; p.bumpSettings() },
+					OnClick: func() {
+						cp := a
+						p.deleteTarget = &cp
+						p.bumpSettings()
+					},
 				})
 			})
 		})
@@ -192,7 +199,10 @@ func (p *Plugin) cachedAvatarBitmap(avatarURL, baseURL string) *ui.Bitmap {
 			return
 		}
 		bmp := ui.NewBitmap(img)
-		p.dispatchUI(func() { p.avatarBitmaps[cacheKey] = bmp; p.requestRepaint() })
+		p.dispatchUI(func() {
+			p.avatarBitmaps[cacheKey] = bmp
+			p.requestRepaint()
+		})
 	}()
 	return nil
 }

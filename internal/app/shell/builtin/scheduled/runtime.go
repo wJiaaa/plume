@@ -124,7 +124,10 @@ func (p *Plugin) watchUI() uint64 {
 	return v
 }
 
-func (p *Plugin) watchOverlay() uint64 { p.ensureUISignals(); return p.overlayRev.Get() }
+func (p *Plugin) watchOverlay() uint64 {
+	p.ensureUISignals()
+	return p.overlayRev.Get()
+}
 
 func (p *Plugin) notifySignal(sig *ui.Signal[uint64], dom kit.UIDomain) {
 	if p == nil {
@@ -140,7 +143,10 @@ func (p *Plugin) notifySignal(sig *ui.Signal[uint64], dom kit.UIDomain) {
 
 func (p *Plugin) notifyUI()      { p.notifySignal(p.uiRev, kit.DomainPlugins) }
 func (p *Plugin) notifyOverlay() { p.notifySignal(p.overlayRev, kit.DomainOverlays) }
-func (p *Plugin) notifyAllUI()   { p.notifyUI(); p.notifyOverlay() }
+func (p *Plugin) notifyAllUI() {
+	p.notifyUI()
+	p.notifyOverlay()
+}
 
 func (p *Plugin) requestRepaint() {
 	p.mu.RLock()

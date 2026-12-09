@@ -63,7 +63,7 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 			action.Button(action.ButtonSpec{
 				Key: "wt-settings-refresh", LabelFunc: wtLocFn(c, locales.Messages.WtSettingsRefresh),
 				Icon: icons.RefreshCw, Tone: action.ToneGhost, Size: action.SizeXS,
-				DisabledFunc: func() bool { _ = p.watchSettings(); return p.loadingList.Load() },
+				DisabledFunc: p.settingsBool(func() bool { return p.loadingList.Load() }),
 				OnClick:      func() { p.refreshManagedListAsync() },
 			})
 		})
@@ -80,7 +80,11 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 		ui.Show(func() bool { return len(idsMemo.Get()) > 0 }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), cardStyle).Children(func() {
 				ui.For(idsMemo, func(id string) string { return id }, func(sessionID string) {
-					ui.Show(func() bool { _, idx, ok := lookupItem(sessionID); return ok && idx > 0 }, func() {
+					showDividerFn := func() bool {
+						_, idx, ok := lookupItem(sessionID)
+						return ok && idx > 0
+					}
+					ui.Show(showDividerFn, func() {
 						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(lineSoft))
 					})
 					p.buildManagedWorktreeRow(r, c, sessionID, lookupItem)
@@ -95,7 +99,12 @@ func (p *Plugin) buildManagedWorktreeRow(
 	sessionID string, lookup func(string) (wt.ManagedWorktree, int, bool),
 ) {
 	var initItem wt.ManagedWorktree
-	if !ui.Untrack(func() bool { var ok bool; initItem, _, ok = lookup(sessionID); return ok }) {
+	found := ui.Untrack(func() bool {
+		var ok bool
+		initItem, _, ok = lookup(sessionID)
+		return ok
+	})
+	if !found {
 		return
 	}
 	readItem := func() wt.ManagedWorktree {

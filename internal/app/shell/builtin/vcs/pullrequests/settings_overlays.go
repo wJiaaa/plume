@@ -99,7 +99,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	verifyingFn := func() bool { _ = p.settingsRev.Get(); return ed.verifying }
+	verifyingFn := p.settingsBool(func() bool { return ed.verifying })
 	initM := prLocNow(c)
 	titleFn := func() string {
 		if ed.isEdit {
@@ -115,7 +115,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 		Width:           520,
 		EstHeight:       470,
 		BlockCloseFunc:  verifyingFn,
-		BlockEscapeFunc: func() bool { _ = p.settingsRev.Get(); return ed.platOpen || ed.verifying },
+		BlockEscapeFunc: p.settingsBool(func() bool { return ed.platOpen || ed.verifying }),
 		OnClose:         p.ResetSettingsOverlays,
 		Body: func() {
 			ui.Column().Key("pr-acct-ed-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
@@ -132,7 +132,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 				form.Field(form.FieldSpec{Key: "pr-ed-fld-plat", Label: initM.PrSettingsPlatform(), Required: true}, func() {
 					form.Select(form.SelectSpec{
 						Key: "pr-ed-plat-sel", Label: initM.PrSettingsPlatform(),
-						ValueFunc: func() string { _ = p.settingsRev.Get(); return forge.MetaFor(ed.platform).DisplayName },
+						ValueFunc: p.settingsStr(func() string { return forge.MetaFor(ed.platform).DisplayName }),
 						FillWidth: true, Open: ed.platOpenSig, Disabled: ed.isEdit, Ref: &ed.platAnchor,
 						OnClick: func() {
 							if ed.verifying {
@@ -198,7 +198,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 						Ref: &ed.labelEl, OnChange: func(v string) { ed.label = v },
 					})
 				})
-				ui.DynamicOn(func() string { _ = p.settingsRev.Get(); return ed.errText }, func(errText string) {
+				ui.DynamicOn(p.settingsStr(func() string { return ed.errText }), func(errText string) {
 					if errText != "" {
 						ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
 					}
@@ -352,7 +352,10 @@ func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, acct domain.AccountVie
 		Detail:    curM.PrSettingsDeleteDetail(acct.DisplayTitle()),
 		CancelKey: "pr-acct-del-cancel", CancelLabel: curM.PrConfirmCancel(),
 		ConfirmKey: "pr-acct-del-ok", ConfirmLabel: curM.PrSettingsDeleteBtn(), ConfirmTone: overlay.DialogToneDanger,
-		OnCancel: func() { p.deleteTarget = nil; p.bumpSettings() },
+		OnCancel: func() {
+			p.deleteTarget = nil
+			p.bumpSettings()
+		},
 		OnConfirm: func() {
 			svc := p.Service()
 			p.deleteTarget = nil

@@ -207,10 +207,10 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, height 
 	})
 
 	// 统一在顶层 Overlay 按各自独立条件挂载模态弹窗（零粗粒度整包重建）。
-	ui.Show(func() bool { _ = p.watchModals(); return p.hostModal != nil }, func() {
+	ui.Show(p.modalsBool(func() bool { return p.hostModal != nil }), func() {
 		p.buildHostFormModal(m)
 	})
-	ui.Show(func() bool { _ = p.watchModals(); return p.tofuModal != nil }, func() {
+	ui.Show(p.modalsBool(func() bool { return p.tofuModal != nil }), func() {
 		p.buildTofuModal(m)
 	})
 	ui.DynamicOn(func() importModalKey {
@@ -240,9 +240,23 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, height 
 			p.buildBatchModal(m)
 		}
 	})
-	ui.Show(func() bool { _ = p.watchModals(); return p.sftpState.pendingDelete != nil }, func() {
+	ui.Show(p.modalsBool(func() bool { return p.sftpState.pendingDelete != nil }), func() {
 		p.buildSFTPDeleteModal(m)
 	})
+}
+
+func (p *Plugin) modalsBool(read func() bool) func() bool {
+	return func() bool {
+		_ = p.watchModals()
+		return read()
+	}
+}
+
+func (p *Plugin) tabsBool(read func() bool) func() bool {
+	return func() bool {
+		_ = p.watchTabs()
+		return read()
+	}
 }
 
 func (p *Plugin) buildRightAssistantColumn(m locales.Messages, width float32) {

@@ -19,7 +19,14 @@ import (
 
 // buildCompactModelControls 渲染对齐 Electron ui.ModelControls（ModelTrigger + EffortTrigger）的模型与思考档位触发控件：
 // 28px 高、厂商图标 + 正文字色模型名 + 14px 箭头，以及 Brain 15px 图标 + 思考档位名 + 14px 箭头。
-func (p *Plugin) buildCompactModelControls(r ui.Reader[theme.Palette], _ locales.Messages, readTxt func() uiStrings, keyPrefix string, draft *cardDraftState, appReduced, preferTop bool) {
+func (p *Plugin) buildCompactModelControls(
+	r ui.Reader[theme.Palette],
+	_ locales.Messages,
+	readTxt func() uiStrings,
+	keyPrefix string,
+	draft *cardDraftState,
+	appReduced, preferTop bool,
+) {
 	draftRev := draft.ensureRev()
 	resolveSelection := func(txt uiStrings) (shownModelID, modelName, shownEffort string, brand kit.ModelBrand, hasMdl bool, thinkOpts []kit.ThinkingOption) {
 		defaultModel, defaultEffort := p.defaultModelAndEffort()

@@ -290,7 +290,11 @@ func (p *Plugin) buildHostSectionHeader(
 					ui.Row().Key(key+"-summary").Style(
 						s.Gap(4), s.Align(s.Center), ui.LiveOpacity(alpha),
 					).Children(func() {
-						ui.Show(func() bool { live, _ := countsFn(); return live > 0 }, func() {
+						hasLiveFn := func() bool {
+							live, _ := countsFn()
+							return live > 0
+						}
+						ui.Show(hasLiveFn, func() {
 							ui.Box().Style(
 								s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
 								s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })),

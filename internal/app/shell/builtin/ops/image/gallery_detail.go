@@ -98,7 +98,13 @@ func (p *Plugin) buildGalleryDetail(
 		}
 		return w, h
 	}
-	initW := ui.Untrack(func() float32 { w, _ := availDims(); return w })
+	untrackAvailW := func() float32 {
+		return ui.Untrack(func() float32 {
+			w, _ := availDims()
+			return w
+		})
+	}
+	initW := untrackAvailW()
 	curPanelW, panelMaxW := p.resolvedPanelWidth(initW)
 
 	detail.Children(func() {
@@ -121,8 +127,7 @@ func (p *Plugin) buildGalleryDetail(
 						return avW - w - 4
 					},
 					Recompute: func() float32 {
-						avW := ui.Untrack(func() float32 { w, _ := availDims(); return w })
-						cur, _ := p.resolvedPanelWidth(avW)
+						cur, _ := p.resolvedPanelWidth(untrackAvailW())
 						return cur
 					},
 					OnReset:  persistWidth,

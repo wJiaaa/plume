@@ -54,12 +54,16 @@ func (pr PluginPrefs) confirmCloseEnabled() bool {
 // Plugin 是 plume.side-chat 侧边聊天内置插件的 L3 原生宿主适配器。
 // Host 定义侧边聊天插件对主壳层的显式回调依赖。
 type Host struct {
-	ChildChat                          *childchat.Host
-	ContinueSession                    func(sessionID string)
-	OpenSession                        func(sessionID string)
-	PumpIdleQueueHead                  func(v *state.SessionView) (string, bool)
-	RemoveQueueItem                    func(v *state.SessionView, itemID string)
-	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	ChildChat                     *childchat.Host
+	ContinueSession               func(sessionID string)
+	OpenSession                   func(sessionID string)
+	PumpIdleQueueHead             func(v *state.SessionView) (string, bool)
+	RemoveQueueItem               func(v *state.SessionView, itemID string)
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView, allowCreate bool, raw string,
+		atts []state.PendingAttachment, qs []state.DraftQuote,
+		deliver commands.Delivery, later bool,
+	)
 	SendQueueItemNow                   func(v *state.SessionView, itemID string)
 	StopSession                        func(sessionID string)
 	SyncCurrentSessionPanelPersistence func()
