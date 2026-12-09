@@ -70,13 +70,9 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 	c, st := ui.Current(), &replyGrowth{seenLive: true}
 	var step func(time.Time) bool
 	loop := ui.OnFrame(func(f ui.Frame) bool {
-		if step == nil {
-			return false
-		}
-		return step(f.Now)
+		return step != nil && step(f.Now)
 	})
 	loop.Stop()
-
 	step = func(now time.Time) bool {
 		live := readLive != nil && ui.Untrack(readLive)
 		if live {
@@ -100,9 +96,7 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 			dt = min(50, max(0, float64(now.Sub(st.at))/float64(time.Millisecond)))
 		}
 		st.at = now
-
-		settled, pinned := true, false
-		pending := natural - st.ramp.At
+		settled, pinned, pending := true, false, natural-st.ramp.At
 		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
 		// 流式输出期间 Markdown 临时块重排导致高度小幅回缩（<=48px）时维持单调高水位防整屏下坠抖动，待输出结束再贴合真实高。
 		if st.measured && live && !a.ReduceMotion() && pending < 0 && -pending <= 48 {
@@ -157,15 +151,12 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 		setIfChanged(settledSig, settled)
 		return !settled || output
 	}
-
 	ensureLoop := func() {
-		if !host.Valid() || loop.Running() {
-			return
+		if host.Valid() && !loop.Running() {
+			loop.Start()
 		}
-		loop.Start()
 	}
 	ensureLoop()
-
 	host.DrawOver(func(_ *ui.Painter, r ui.Rect) {
 		if st.seenLive && !loop.Running() && r.H > 0 && math.Abs(float64(r.H)-st.natural) >= 0.5 {
 			c.Post(ensureLoop)
@@ -175,7 +166,6 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 	ui.OnCleanup(func() { loop.Stop() })
 	return settledSig
 }
-
 func (st *replyGrowth) addFlow(now time.Time, grew float64) {
 	kept, added := 0.0, 0.0
 	if !st.flowAt.IsZero() {
@@ -204,7 +194,6 @@ func (st *replyGrowth) addFlow(now time.Time, grew float64) {
 	}
 	st.flow, st.flowAt = kept+added, now
 }
-
 func (st *replyGrowth) outputRate(now time.Time) float64 {
 	if st.flowAt.IsZero() {
 		return 0
@@ -212,9 +201,6 @@ func (st *replyGrowth) outputRate(now time.Time) float64 {
 	elapsed := max(150, float64(now.Sub(st.since))/float64(time.Millisecond))
 	return st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs) / (followFlowTauMs * (1 - math.Exp(-elapsed/followFlowTauMs)))
 }
-
-// firstVisibleTranscriptRound 从列表首个可见下标起查找第一条属于具体回合的 RoundIdx；
-// 若命中末尾非回合项（如 ItemShowLater/ItemTail/ItemSlack），则向前找最近的回合，全部缺失返回 -1。
 func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int {
 	if len(items) == 0 {
 		return -1
@@ -233,7 +219,6 @@ func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int
 	return -1
 }
 
-// applyTranscriptWindowPendingScroll 在列表更新后消费跨窗跳转与展开锚定的待定位请求。
 func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem) {
 	if vp == nil {
 		return
@@ -277,8 +262,6 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 		}
 	}
 }
-
-// syncTranscriptWindowTrim 在用户离底超过一屏后再滚回底部时，自动收回视口上方多余的已展开旧回合。
 func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int, viewH, distanceToBottom float32, holding bool) bool {
 	if vp == nil {
 		return false
@@ -312,13 +295,11 @@ func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.Transc
 	}
 	return false
 }
-
 func setIfChanged[T comparable](sig *ui.Signal[T], v T) {
 	if sig.Peek() != v {
 		sig.Set(v)
 	}
 }
-
 func startIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func() bool, onTick func(time.Time)) {
 	var cancel, arm func()
 	arm = func() {
@@ -339,20 +320,37 @@ func startIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func()
 }
 
 type replyRowMeta struct {
-	showActions, isLastRound, running bool
-	userSeq                           int
-	stats                             *state.TurnFooterStats
+	showActions, isLastRound, isTurnTail, running bool
+	userSeq                                       int
+	stats                                         *state.TurnFooterStats
+}
+type replyActionSig struct {
+	show, last, run, hasStats bool
+	userSeq                   int
+	stats                     state.TurnFooterStats
 }
 
-func snapReplyMeta(sn transcriptSnap, msgID int) replyRowMeta {
+func replyActionSigOf(rm replyRowMeta) replyActionSig {
+	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
+	if rm.stats != nil {
+		sig.hasStats, sig.stats = true, *rm.stats
+	}
+	return sig
+}
+func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
 	for i := len(sn.items) - 1; i >= 0; i-- {
-		if it := sn.items[i]; it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == msgID {
-			return replyRowMeta{it.ShowActions, it.IsLastRound, sn.tail.running, it.UserSeq, it.TurnStats}
+		if sn.items[i].Key == key {
+			return sn.items[i], true
 		}
+	}
+	return state.TranscriptItem{}, false
+}
+func snapReplyMeta(sn transcriptSnap, key string) replyRowMeta {
+	if it, ok := snapItemByKey(sn, key); ok {
+		return replyRowMeta{it.ShowActions, it.IsLastRound, it.IsTurnTail, sn.tail.running, it.UserSeq, it.TurnStats}
 	}
 	return replyRowMeta{running: sn.tail.running}
 }
-
 func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
 	if !followSet {
 		return true

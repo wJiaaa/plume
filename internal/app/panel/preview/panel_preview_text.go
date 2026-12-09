@@ -19,9 +19,23 @@ const (
 	previewBinarySniffBytes      = 8192
 	previewMaxHighlightLineBytes = 4096
 	previewMdChunkMinBytes       = 8 * 1024
+	previewMdLargeBytes          = 48 * 1024
 	previewMdChunkMinBlocks      = 8
 	previewMdChunkTargetWeight   = 1
 )
+
+// previewMarkdownOverscan 根据文档体积返回虚拟列表预挂块数，在平滑高速首次滚动与 120fps 拖拽重排之间取得平衡。
+func previewMarkdownOverscan(docBytes int) int {
+	if docBytes >= previewMdLargeBytes {
+		return 3
+	}
+	return 2
+}
+
+// previewMarkdownWrapCode 决定 Markdown 预览代码块是否软折行：超大文档默认横向滚动以避开高亮 Spans 的 CoreText/ICU 断行尖刺。
+func previewMarkdownWrapCode(docBytes int) bool {
+	return docBytes < previewMdLargeBytes
+}
 
 // preparePreviewMarkdown 对达到阈值的大型 Markdown 预拆分为顶层块文档，供 ui.List 虚拟化渲染。
 func preparePreviewMarkdown(src string) *markdown.PreparedDocument {

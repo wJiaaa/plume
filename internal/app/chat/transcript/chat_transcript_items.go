@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
@@ -71,36 +73,20 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 
 		// 在本轮内收集连续工作流成员（工具调用 + 穿插思考），对齐 turn-blocks.ts joins()。
 		var pendingMembers []state.ToolGroupMember
-		var pendingCat string
-		var pendingKey string
+		var pendingCat, pendingKey string
 		flushTools := func() {
 			if len(pendingMembers) == 0 {
 				return
 			}
 			merged := cards.MergeConsecutiveBashOutputs(pendingMembers, jobDescs)
-			items = append(items, state.TranscriptItem{
-				Kind:         state.ItemToolGroup,
-				Key:          "tgrp-" + pendingKey,
-				TopGap:       gapBefore(10),
-				Turn:         turn,
-				GroupKey:     pendingKey,
-				GroupMembers: merged,
-			})
+			items = append(items, state.TranscriptItem{Kind: state.ItemToolGroup, Key: "tgrp-" + pendingKey, TopGap: gapBefore(10), Turn: turn, GroupKey: pendingKey, GroupMembers: merged})
 			pendingMembers, pendingCat, pendingKey = nil, "", ""
 		}
-
 		// 前面还没有活时想过的推理：等下一次调用来开一段；等不到（接着说了话、这一轮到头了）就各自一行。
 		var thoughts []*state.ChatMessage
 		settleThoughts := func() {
 			for _, tm := range thoughts {
-				items = append(items, state.TranscriptItem{
-					Kind:         state.ItemThinking,
-					Key:          fmt.Sprintf("think-%d", tm.Id),
-					TopGap:       gapBefore(10),
-					Turn:         turn,
-					Msg:          tm,
-					ThinkingLive: thinkingStillWriting(tm),
-				})
+				items = append(items, state.TranscriptItem{Kind: state.ItemThinking, Key: fmt.Sprintf("think-%d", tm.Id), TopGap: gapBefore(10), Turn: turn, Msg: tm, ThinkingLive: thinkingStillWriting(tm)})
 			}
 			thoughts = nil
 		}
@@ -270,15 +256,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				if len(items) == 0 {
 					gap = 0
 				}
-				items = append(items, state.TranscriptItem{
-					Kind:        state.ItemUser,
-					Key:         fmt.Sprintf("user-%d", m.Id),
-					TopGap:      gap,
-					Turn:        turn,
-					Msg:         m,
-					IsLastUser:  k == lastUserIdx,
-					ShowTimeSep: showTime,
-				})
+				items = append(items, state.TranscriptItem{Kind: state.ItemUser, Key: fmt.Sprintf("user-%d", m.Id), TopGap: gap, Turn: turn, Msg: m, IsLastUser: k == lastUserIdx, ShowTimeSep: showTime})
 				if !m.CreatedAt.IsZero() {
 					prevMsgTime = m.CreatedAt
 				}
@@ -320,14 +298,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					emitRunsUpTo(cutSeq)
 				}
 				if modelChanged {
-					items = append(items, state.TranscriptItem{
-						Kind:      state.ItemModelSwitch,
-						Key:       fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
-						TopGap:    10,
-						Turn:      turn,
-						FromModel: lastCompletedModel,
-						ToModel:   tm.ModelID,
-					})
+					items = append(items, state.TranscriptItem{Kind: state.ItemModelSwitch, Key: fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID), TopGap: 10, Turn: turn, FromModel: lastCompletedModel, ToModel: tm.ModelID})
 				}
 				if tm.Done && tm.ModelID != "" {
 					lastCompletedModel = tm.ModelID
@@ -389,10 +360,40 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	return appendTranscriptTailIfNeeded(items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
 }
 
+func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg *state.ChatMessage, lastReplyRevealed *ui.Signal[bool]) func(bool) {
+	heldRev := false
+	return func(rev bool) {
+		sn := ui.Untrack(readSnap)
+		isTail := snapReplyMeta(sn, rowKey).isTurnTail || (msg != nil && !msg.Done)
+		if !rev {
+			if isTail {
+				heldRev = true
+				setIfChanged(lastReplyRevealed, false)
+			}
+			return
+		}
+		if isTail || (heldRev && !snapHasOtherTurnTailReply(sn, rowKey)) {
+			heldRev = false
+			setIfChanged(lastReplyRevealed, true)
+		}
+	}
+}
 func snapItemHasTail(sn transcriptSnap, key string) bool {
+	it, ok := snapItemByKey(sn, key)
+	return ok && it.HasTail
+}
+func snapItemThinkingLive(sn transcriptSnap, key string) bool {
+	it, ok := snapItemByKey(sn, key)
+	return ok && it.ThinkingLive
+}
+func snapItemIsLastUser(sn transcriptSnap, key string) bool {
+	it, ok := snapItemByKey(sn, key)
+	return ok && it.IsLastUser
+}
+func snapHasOtherTurnTailReply(sn transcriptSnap, excludeKey string) bool {
 	for i := len(sn.items) - 1; i >= 0; i-- {
-		if sn.items[i].Key == key {
-			return sn.items[i].HasTail
+		if it := sn.items[i]; it.Kind == state.ItemReply && it.IsTurnTail && it.Key != excludeKey {
+			return true
 		}
 	}
 	return false

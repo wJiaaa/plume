@@ -259,7 +259,7 @@ func (a *view) quietIconButton(key string, icon *ui.SVG, label, tip string, p th
 }
 
 // buildUserMessageActionsFor 对齐旧 Plume UserBubble.tsx，所有会话操作优先走目标会话回调。
-func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, targetHovered func() bool, isLastUser, sessionRunning bool, p theme.Palette) {
+func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, targetHovered, readLastUser, readRunning func() bool, p theme.Palette) {
 	c := ui.Current()
 	msgs := locales.In(c.Locale())
 	sid := paneSessionID(cp, view)
@@ -281,34 +281,33 @@ func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.Chat
 		}
 		a.copyMiniButtonWithTipFor(view, cp, m, "", copiedSig, p)
 		if m.Seq >= 0 {
-			undoTip := msgs.ChatRevertEditLabel()
-			if sessionRunning {
-				undoTip = msgs.ChatRevertDisabledRunning()
-			}
-			kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), icons.Undo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, p, func() {
-				a.SetConfirmTarget(paneID(cp), sid)
-				if sid != "" && a.host.RequestRevertMessageFor != nil {
-					a.host.RequestRevertMessageFor(sid, m, isLastUser)
-				} else if a.host.RequestRevertMessage != nil {
-					a.host.RequestRevertMessage(m, isLastUser)
+			ui.DynamicOn(func() [2]bool {
+				return [2]bool{readLastUser != nil && readLastUser(), readRunning != nil && readRunning()}
+			}, func(st [2]bool) {
+				isLastUser, sessionRunning := st[0], st[1]
+				undoTip, editTip := msgs.ChatRevertEditLabel(), msgs.ChatEditResendLabel()
+				if sessionRunning {
+					undoTip, editTip = msgs.ChatRevertDisabledRunning(), msgs.ChatEditDisabledRunning()
+				} else if !isLastUser {
+					editTip = msgs.ChatEditDisabledNotLast()
 				}
+				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), icons.Undo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, p, func() {
+					a.SetConfirmTarget(paneID(cp), sid)
+					if sid != "" && a.host.RequestRevertMessageFor != nil {
+						a.host.RequestRevertMessageFor(sid, m, isLastUser)
+					} else if a.host.RequestRevertMessage != nil {
+						a.host.RequestRevertMessage(m, isLastUser)
+					}
+				})
+				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), icons.Pencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, p, func() {
+					if sid != "" && a.host.BeginInlineEditFor != nil {
+						a.host.BeginInlineEditFor(sid, m)
+					} else if a.host.BeginInlineEdit != nil {
+						a.host.BeginInlineEdit(m)
+					}
+					a.Signals.Notify(kit.DomainChat)
+				})
 			})
-
-			editTip := msgs.ChatEditResendLabel()
-			if sessionRunning {
-				editTip = msgs.ChatEditDisabledRunning()
-			} else if !isLastUser {
-				editTip = msgs.ChatEditDisabledNotLast()
-			}
-			kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), icons.Pencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, p, func() {
-				if sid != "" && a.host.BeginInlineEditFor != nil {
-					a.host.BeginInlineEditFor(sid, m)
-				} else if a.host.BeginInlineEdit != nil {
-					a.host.BeginInlineEdit(m)
-				}
-				a.Signals.Notify(kit.DomainChat)
-			})
-
 			// 分叉不动原会话，运行中也允许（子会话隐藏分叉按钮，对齐 ForkAction.tsx）。
 			if cp == nil || !cp.IsChild() {
 				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {

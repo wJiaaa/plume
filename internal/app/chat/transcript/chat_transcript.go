@@ -37,8 +37,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	c, msgs, isLegacy, isChild := ui.Current(), locales.In(ui.Current().Locale()), a.IsLegacyPrimaryPane(cp), cp.Mode == pane.ModeChild
 	sid, cwd, sessionKey := paneSessionID(cp, view), a.paneCWD(cp, view), view.UiKey()
 	maxWMemo := ui.NewMemo(func() float32 { a.watchDomains(kit.DomainSettings, kit.DomainLayout); return a.ChatMaxWidth() })
-	mdOpts := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, 0, chatmd.KindReply)
-	reduced, revealFade := a.ReduceMotion() || p.Reduced, anim.PaceFade
+	mdOpts, reduced, revealFade := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, 0, chatmd.KindReply), a.ReduceMotion() || p.Reduced, anim.PaceFade
 	if reduced {
 		revealFade = -1
 	}
@@ -74,7 +73,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		}
 		return transcriptColMetrics{pl, pr + dw, max(minColW, min(maxW, max(minColW, availW-pl-pr)))}
 	})
-	wrap, initialMsgIDs := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)), make(map[int]bool, len(view.Messages))
+	wrap, initialMsgIDs, mountedAtInit := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)), make(map[int]bool, len(view.Messages)), true
+	c.Post(func() { mountedAtInit = false })
 	wrapSize, arriveTracker, chipCopyMap := wrap.Size(), anim.NewUserBubbleArriveTracker(), map[ui.Element]map[int]string{}
 	for _, msg := range view.Messages {
 		if msg != nil {
@@ -98,14 +98,17 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 							ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
 							return
 						}
-						topGap := it.TopGap
+						topGap, enterToolGroup := it.TopGap, false
 						if it.Kind == state.ItemReply && it.ReplyDoc != nil && it.ReplyChunkIdx > 0 {
 							topGap = it.ReplyDoc.ChunkTopGap(it.ReplyChunkIdx, mdOpts.Theme)
+						} else if it.Kind == state.ItemToolGroup && !mountedAtInit && !reduced && view.Cancel != nil && ui.Untrack(snapMemo.Get).groups[it.GroupKey].tailLive {
+							enterToolGroup = true
 						}
-						rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges {
-							cm := colMetrics.Get()
-							return s.Pad(topGap, cm.padRight, 0, cm.padLeft)
-						}))
+						rowTopGap := topGap
+						if enterToolGroup {
+							rowTopGap = 0
+						}
+						rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges { cm := colMetrics.Get(); return s.Pad(rowTopGap, cm.padRight, 0, cm.padLeft) }))
 						if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
 							turn := it.Turn
 							rowEl.OnHover(func(in bool) {
@@ -128,7 +131,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						})
 						rowEl.Children(func() {
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
-								a.renderTranscriptRow(view, cp, vp, mdOpts, it, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, lastReplyRevealed, it.Msg != nil && initialMsgIDs[it.Msg.Id], arriveTracker, chipCopyMap, bumpWindow, p)
+								a.renderTranscriptRow(view, cp, vp, mdOpts, it, topGap, enterToolGroup, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, lastReplyRevealed, it.Msg != nil && initialMsgIDs[it.Msg.Id], arriveTracker, chipCopyMap, bumpWindow, p)
 							})
 						})
 					},
@@ -182,17 +185,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					listEl.HoldPlace()
 				}
 				applyTranscriptWindowPendingScroll(vp, sn.items)
-				if a.host.SyncVisiblePluginCards != nil {
-					vis := VisiblePluginCards{CallIDs: map[string]struct{}{}, DeliverySeqs: map[int]struct{}{}, ConversationCardIDs: map[string]struct{}{}}
-					first, last := listEl.Visible()
-					if last <= first {
-						first, last = 0, len(sn.items)
-					}
-					for i := max(0, first); i < min(len(sn.items), last); i++ {
-						recordVisiblePluginCardItem(sn.items[i], sid, view, &vis)
-					}
-					a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
-				}
+				a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn.items)
 			}, nil)
 			listEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { vp.SelQuote.ListRect = r })
 			listEl.ObserveInput(func(ev ui.InputEvent) {
@@ -292,8 +285,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	})
 }
 
-func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, vp *state.TranscriptViewport, mdOpts *markdown.Options, it state.TranscriptItem, readSnap func() transcriptSnap, readCols func() transcriptColMetrics, readHoveredTurn func() int, lastReplyRevealed *ui.Signal[bool], freshMount bool, arriveTracker *anim.UserBubbleArriveTracker, chipCopyMap map[ui.Element]map[int]string, bumpWindow func(), p theme.Palette) {
-	readBubbleW, running := func() float32 { return readCols().bubbleMaxW }, view.Cancel != nil
+func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, vp *state.TranscriptViewport, mdOpts *markdown.Options, it state.TranscriptItem, topGap float32, enterToolGroup bool, readSnap func() transcriptSnap, readCols func() transcriptColMetrics, readHoveredTurn func() int, lastReplyRevealed *ui.Signal[bool], freshMount bool, arriveTracker *anim.UserBubbleArriveTracker, chipCopyMap map[ui.Element]map[int]string, bumpWindow func(), p theme.Palette) {
+	rowKey, readBubbleW := it.Key, func() float32 { return readCols().bubbleMaxW }
 	buildTail := func() {
 		a.buildTranscriptTailLiveFor(view, cp, func() []*state.ChatMessage { return readSnap().tail.turnMsgs }, func() *state.ChatMessage { return readSnap().tail.lastReply }, func() bool { return readSnap().tail.running }, lastReplyRevealed.Get, p)
 	}
@@ -310,13 +303,20 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW), p)
 		} else if isChildFirstUserMsg(view, cp, it.Msg) && cp.Child.RenderFirstUserMsg(p, it.Msg.SpokenText(), it.Msg.Id, ui.Untrack(readBubbleW)) {
 		} else {
-			a.buildUserBubbleFor(view, cp, it.Msg, it.IsLastUser, running, freshMount, arriveTracker, readBubbleW, p, chipCopyMap)
+			a.buildUserBubbleFor(view, cp, it.Msg, func() bool { return snapItemIsLastUser(readSnap(), rowKey) }, func() bool { return readSnap().tail.running }, freshMount, arriveTracker, readBubbleW, p, chipCopyMap)
 		}
 	case state.ItemThinking:
-		a.buildThinkingBlockFor(view, cp, it.Msg, it.ThinkingLive, p)
+		a.buildThinkingBlockLiveFor(view, cp, it.Msg, func() bool { return snapItemThinkingLive(readSnap(), rowKey) }, p)
 	case state.ItemToolGroup:
 		gk := it.GroupKey
-		a.buildToolGroupOrPluginCardsLiveFor(view, cp, gk, func() []state.ToolGroupMember { return readSnap().groups[gk].members }, func() bool { return readSnap().groups[gk].tailLive }, readBubbleW, p)
+		drawGroup := func() {
+			a.buildToolGroupOrPluginCardsLiveFor(view, cp, gk, func() []state.ToolGroupMember { return readSnap().groups[gk].members }, func() bool { return readSnap().groups[gk].tailLive }, readBubbleW, p)
+		}
+		if enterToolGroup {
+			display.RevealEntrance(paneScopedKey(cp, "tgrp-enter-"+gk), true, a.ReduceMotion() || p.Reduced, func() { ui.Column().Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0)).Children(drawGroup) })
+		} else {
+			drawGroup()
+		}
 	case state.ItemCompaction:
 		a.buildCompactionRowFor(cp, it.Compaction, p)
 	case state.ItemModelSwitch:
@@ -330,20 +330,19 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW), p)
 		} else if it.ReplyDoc != nil {
 			turn := it.Turn
-			a.buildReplyChunkSegmentFor(view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, it.UserSeq, it.IsLastRound, it.ShowActions, func() bool { return readHoveredTurn() == turn }, it.TurnStats, running, p)
+			a.buildReplyChunkSegmentFor(view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, rowKey, readSnap, func() bool { return readHoveredTurn() == turn }, p)
 		} else {
-			var onRev func(bool)
-			if it.IsTurnTail || !it.Msg.Done {
-				onRev = func(rev bool) { setIfChanged(lastReplyRevealed, rev) }
-			}
-			a.buildReplySegmentFor(view, cp, mdOpts, it.Msg, it.UserSeq, it.IsLastRound, it.ShowActions, it.TurnStats, running, readSnap, onRev, p)
+			a.buildReplySegmentFor(view, cp, mdOpts, it.Msg, 0, false, false, nil, false, readSnap, makeReplyRevealCallback(readSnap, rowKey, it.Msg, lastReplyRevealed), p)
 		}
 	case state.ItemFooter:
 		if !isChildSuppressedReply(view, cp, it.Msg) {
 			turn, footerHovered := it.Turn, ui.NewSignal(false)
 			footer := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).Style(s.Width(s.Fill)).OnHover(footerHovered.Set)
 			footer.Children(func() {
-				a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, it.UserSeq, it.IsLastRound, func() bool { return readHoveredTurn() == turn }, it.TurnStats, running, p)
+				ui.DynamicOn(func() replyActionSig { return replyActionSigOf(snapReplyMeta(readSnap(), rowKey)) }, func(_ replyActionSig) {
+					rm := ui.Untrack(func() replyRowMeta { return snapReplyMeta(readSnap(), rowKey) })
+					a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, rm.userSeq, rm.isLastRound, func() bool { return readHoveredTurn() == turn }, rm.stats, rm.running, p)
+				})
 			})
 		}
 	case state.ItemDelivery:
@@ -361,7 +360,6 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 	case state.ItemTail:
 		buildTail()
 	}
-	rowKey := it.Key
 	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
 		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)
 	})

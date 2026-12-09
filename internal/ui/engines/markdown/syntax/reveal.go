@@ -10,35 +10,23 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Reveal is how Stream shows text as it comes: rather than in the bursts
-// a network delivers, at an even pace that catches up with what came
-// within CatchUp, a unit at a time, each fading in, as the chat apps show
-// replies.
+// Reveal is how Stream shows text as it comes: rather than in the bursts a
+// network delivers, at an even pace that catches up within CatchUp, fading in.
 type Reveal struct {
-	// Unit is what shows at a time: a word by default.
+	// Unit is what shows at a time (ByWord by default).
 	Unit RevealUnit
-	// CatchUp is how long text that came waits at most before it shows:
-	// 250 ms when zero. Text comes in faster the more there is waiting.
+	// CatchUp is the max backlog catch-up window (250ms when zero).
 	CatchUp time.Duration
-	// Fade is how long text takes to fade in: 300 ms when zero, none when
-	// negative, nor when the desktop asks for less motion.
+	// Fade is the fade-in duration (300ms when zero, none when negative or reduced motion).
 	Fade time.Duration
-	// Phrase merges newly revealed text arriving within this window into a
-	// single fade group (for example 100 ms), so text emerges phrase by
-	// phrase rather than character jitter. Zero disables phrase merging.
+	// Phrase merges newly revealed text arriving within this window into one fade mark.
 	Phrase time.Duration
-	// Rush accelerates any remaining fade to complete within this window
-	// once a stream finishes and all text has shown (for example 120 ms).
-	// Zero leaves Fade duration unchanged.
+	// Rush accelerates remaining fade once a stream finishes (zero leaves Fade unchanged).
 	Rush time.Duration
-	// Direct releases all bytes passed into Stream immediately without running
-	// a second CatchUp/carry rate limiter (for callers whose own pacer already
-	// schedules release timing), while still driving per-span fade marks.
+	// Direct releases all bytes immediately without a second rate limiter while still fading.
 	Direct bool
-	// CompleteTail heals or holds incomplete trailing Markdown syntax while
-	// streaming (unclosed emphasis including next to CJK, inline code, links,
-	// table headers, bare markers and fences) and defers fade marks until held
-	// bytes actually become visible.
+	// CompleteTail heals or holds incomplete trailing Markdown syntax while streaming
+	// and defers fade marks until held bytes actually become visible.
 	CompleteTail bool
 }
 
@@ -46,22 +34,17 @@ type Reveal struct {
 type RevealUnit uint8
 
 const (
-	// ByWord shows a word and the spaces after it at a time. In Chinese
-	// and Japanese, written without spaces, each ideograph and kana is a
-	// word.
+	// ByWord shows a word (or CJK ideograph/kana) and trailing spaces at a time.
 	ByWord RevealUnit = iota
 	// ByCharacter shows a character at a time.
 	ByCharacter
-	// BySentence shows a sentence at a time, once it is complete: up to
-	// a period, a question or exclamation mark followed by a space, an
-	// ideographic full stop, or the end of a line.
+	// BySentence shows a complete sentence at a time.
 	BySentence
-	// ByLine shows a line at a time, once it is complete.
+	// ByLine shows a complete line at a time.
 	ByLine
-	// ByParagraph shows a paragraph, a block between blank lines, at a
-	// time, once it is complete.
+	// ByParagraph shows a paragraph between blank lines at a time.
 	ByParagraph
-	// AtOnce shows text as it comes, without pacing.
+	// AtOnce shows text immediately without pacing.
 	AtOnce
 )
 
@@ -200,14 +183,31 @@ func (rs *RevealState) appendMark(now time.Time, at int, r *Reveal, forceNew boo
 	}
 }
 
+// SeedShown 将前 n 字节预标记为不可逆已稳定展示前缀，防止流式重挂或阶段切换时从 At=0 归零白闪重淡。
+func (rs *RevealState) SeedShown(src string, n int) {
+	if n <= 0 || len(src) == 0 {
+		return
+	}
+	if n > len(src) {
+		n = len(src)
+	}
+	for n > 0 && n < len(src) && !utf8.RuneStart(src[n]) {
+		n--
+	}
+	if n > rs.shown {
+		rs.src, rs.shown = src[:n], n
+	}
+	if n > rs.visibleShown {
+		rs.visibleShown = n
+	}
+	rs.Marks = rs.Marks[:0]
+}
+
 // MarkVisible 在启用 CompleteTail 时按实际露出到页面的源字节终点记录淡入标记，
-// 使暂缓隐藏的行内代码、链接或表头在收口现身那一帧从 0 透明度起完整淡入。
+// 保持 visibleShown 单调不可逆，既让暂缓语法收口后完整淡入，又绝不倒退重淡已展示正文。
 func (rs *RevealState) MarkVisible(now time.Time, visibleEnd int, streaming bool, r *Reveal) {
 	if r == nil {
 		r = &DefaultReveal
-	}
-	if visibleEnd < rs.visibleShown {
-		rs.visibleShown = visibleEnd
 	}
 	if visibleEnd > rs.visibleShown {
 		rs.appendMark(now, rs.visibleShown, r, rs.heldBack)

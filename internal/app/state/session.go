@@ -114,6 +114,7 @@ type ChatMessage struct {
 	// streamed 标记回复经历过流式输出；replyRevealedOnce 在末尾完全淡入后置真，
 	// 随后长回复自动切为块级虚拟化行，不影响流式释字与追高动效。
 	Streamed          bool
+	RevealedPrefix    int
 	ReplyRevealedOnce bool
 	ReplyChunksText   string
 	ReplyChunks       *markdown.PreparedDocument

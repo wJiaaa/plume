@@ -166,13 +166,18 @@ func (v *ViewElement) ScrollToAnchor(name string) bool {
 
 // View 渲染静态或随信号更新的已完成 Markdown 文本 src。
 func View[V ui.StringValue](src V, o *Options) *ViewElement {
-	return build(ui.Current(), stringReader(src), func() bool { return false }, o)
+	return buildWithShown(ui.Current(), stringReader(src), func() bool { return false }, 0, o)
 }
 
 // Stream 渲染持续流入的 Markdown 文本 src，直到 done 为 true；整个回复生命周期保持同一视图实例。
 func Stream[V ui.StringValue, D ui.BoolValue](src V, done D, o *Options) *ViewElement {
+	return StreamFrom(src, done, 0, o)
+}
+
+// StreamFrom 与 Stream 相同，并将前 initialShown 字节预标记为已稳定展示前缀，避免重挂或阶段切换时整段从 At=0 归零重淡。
+func StreamFrom[V ui.StringValue, D ui.BoolValue](src V, done D, initialShown int, o *Options) *ViewElement {
 	d := boolReader(done)
-	return build(ui.Current(), stringReader(src), func() bool { return !d() }, o)
+	return buildWithShown(ui.Current(), stringReader(src), func() bool { return !d() }, initialShown, o)
 }
 
 func stringReader[V ui.StringValue](v V) func() string {
@@ -216,32 +221,32 @@ type viewInput struct {
 }
 
 type viewState struct {
-	c                             *ui.Context
-	o                             *Options
-	doc                           *parser.Document
-	ext                           parser.Extensions
-	th                            Theme
-	gen, pass, tailEnd            int
-	docVersion, notesVersion      uint64
-	reveal                        revealState
-	lastRaw, anchor               string
-	lastAnchor                    string
-	tailCached, ticking           bool
-	sb                            spanBuilder
-	fade                          func(src int) float32
-	notes                         map[string]int
-	root, footnotes, cur          *blockRow
-	revealed                      *ui.Signal[bool]
-	tick, synced                  *ui.Signal[int]
-	imgTick                       *ui.Signal[uint64]
-	stopTick                      func()
-	elems                         map[uint64]elemNote
-	nested                        []*nestedView
-	texts                         []textRow
-	lastResolveRev                uint64
-	lastResolveScope              string
-	lastResolvers                 uint8
-	lastLinkIconRev, lastImageRev uint64
+	c                                *ui.Context
+	o                                *Options
+	doc                              *parser.Document
+	ext                              parser.Extensions
+	th                               Theme
+	gen, pass, tailEnd, initialShown int
+	docVersion, notesVersion         uint64
+	reveal                           revealState
+	lastRaw, anchor                  string
+	lastAnchor                       string
+	tailCached, ticking              bool
+	sb                               spanBuilder
+	fade                             func(src int) float32
+	notes                            map[string]int
+	root, footnotes, cur             *blockRow
+	revealed                         *ui.Signal[bool]
+	tick, synced                     *ui.Signal[int]
+	imgTick                          *ui.Signal[uint64]
+	stopTick                         func()
+	elems                            map[uint64]elemNote
+	nested                           []*nestedView
+	texts                            []textRow
+	lastResolveRev                   uint64
+	lastResolveScope                 string
+	lastResolvers                    uint8
+	lastLinkIconRev, lastImageRev    uint64
 }
 
 type textRow struct {
@@ -329,7 +334,7 @@ func (st *viewState) mountChildren(c *ui.Context, root ui.Element) {
 	})
 }
 
-func build(c *ui.Context, src func() string, streaming func() bool, o *Options) *ViewElement {
+func buildWithShown(c *ui.Context, src func() string, streaming func() bool, initialShown int, o *Options) *ViewElement {
 	if o == nil {
 		o = &defaultOptions
 	}
@@ -339,7 +344,7 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 	}
 	st := &viewState{
 		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(o.Theme, DefaultTheme(ui.Untrack(c.Theme))),
-		root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
+		initialShown: initialShown, root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
 		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.imageRevision.Load()),
 	}
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th

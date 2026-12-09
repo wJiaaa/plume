@@ -2,8 +2,11 @@
 package kit
 
 import (
+	"encoding/json"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -290,4 +293,88 @@ func MatchComposerCommandTokens(m locales.Messages, cmds []commands.DiskCommand,
 // ContextSegmentColor 返回上下文用量多色分段条、图例与缓存复用条共享的主题语义色（委托给 theme 唯一事实源）。
 func ContextSegmentColor(key string, p theme.Palette) s.Color {
 	return theme.ContextSegmentColor(key, p)
+}
+
+func extractJSONStringField(raw, key string, requireClosed bool) string {
+	if raw == "" || key == "" {
+		return ""
+	}
+	needle := `"` + key + `"`
+	for off := 0; off < len(raw); {
+		idx := strings.Index(raw[off:], needle)
+		if idx < 0 {
+			return ""
+		}
+		pos := off + idx
+		off = pos + len(needle)
+		if precededByOddBackslashes(raw, pos) {
+			continue
+		}
+		rest := strings.TrimLeft(raw[off:], " \t\r\n")
+		if len(rest) == 0 || rest[0] != ':' {
+			continue
+		}
+		rest = strings.TrimLeft(rest[1:], " \t\r\n")
+		if len(rest) == 0 || rest[0] != '"' {
+			continue
+		}
+		body, end, closed := rest[1:], len(rest)-1, false
+		for i := 0; i < len(body); i++ {
+			if body[i] == '\\' {
+				i++
+			} else if body[i] == '"' {
+				end, closed = i, true
+				break
+			}
+		}
+		if !closed && requireClosed {
+			return ""
+		}
+		return decodePartialJSONString(body[:end])
+	}
+	return ""
+}
+
+func decodePartialJSONString(body string) string {
+	chunk := trimTrailingIncompleteJSONEscape(body)
+	if chunk == "" {
+		return ""
+	}
+	var decoded string
+	if err := json.Unmarshal([]byte(`"`+chunk+`"`), &decoded); err == nil {
+		return decoded
+	}
+	var out strings.Builder
+	out.Grow(len(chunk))
+	for i := 0; i < len(chunk); i++ {
+		if chunk[i] != '\\' || i+1 >= len(chunk) {
+			out.WriteByte(chunk[i])
+			continue
+		}
+		i++
+		switch ch := chunk[i]; ch {
+		case 'n', 't', 'r', 'b', 'f', '"', '\\', '/':
+			out.WriteByte(map[byte]byte{'n': '\n', 't': '\t', 'r': '\r', 'b': '\b', 'f': '\f', '"': '"', '\\': '\\', '/': '/'}[ch])
+		case 'u':
+			if i+4 < len(chunk) {
+				if v1, err := strconv.ParseUint(chunk[i+1:i+5], 16, 16); err == nil {
+					r1 := rune(v1)
+					i += 4
+					if r1 >= 0xD800 && r1 <= 0xDBFF && i+6 < len(chunk) && chunk[i+1] == '\\' && chunk[i+2] == 'u' {
+						if v2, err2 := strconv.ParseUint(chunk[i+3:i+7], 16, 16); err2 == nil && v2 >= 0xDC00 && v2 <= 0xDFFF {
+							out.WriteRune(utf16.DecodeRune(r1, rune(v2)))
+							i += 6
+							continue
+						}
+					}
+					out.WriteRune(r1)
+					continue
+				}
+			}
+			out.WriteString(`\u`)
+		default:
+			out.WriteByte(ch)
+		}
+	}
+	return out.String()
 }

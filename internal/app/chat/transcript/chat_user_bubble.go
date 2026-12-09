@@ -77,7 +77,8 @@ func (a *view) buildUserBubbleFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	m *state.ChatMessage,
-	isLastUser, sessionRunning, freshMount bool,
+	readLastUser, readRunning func() bool,
+	freshMount bool,
 	arriveTracker *anim.UserBubbleArriveTracker,
 	readColW func() float32,
 	p theme.Palette,
@@ -122,7 +123,7 @@ func (a *view) buildUserBubbleFor(
 			a.buildUserBubbleImagesFor(cp, m, sentFiles, lbImages, msgs, p)
 			a.buildUserBubbleBodyFor(view, cp, m, &bubbleCache, lbImages, cwd, readColW, msgs, reduced, p, chipCopyMap)
 			ui.Box().Style(s.Padding(4, 4, 0, 0)).Children(func() {
-				a.buildUserMessageActionsFor(view, cp, m, row, rowHovered.Get, isLastUser, sessionRunning, p)
+				a.buildUserMessageActionsFor(view, cp, m, row, rowHovered.Get, readLastUser, readRunning, p)
 			})
 		})
 	})

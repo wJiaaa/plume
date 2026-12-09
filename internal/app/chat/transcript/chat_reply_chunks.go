@@ -73,7 +73,6 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking, block
 func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false, false, 0, nil)
 }
-
 func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) (blockingBg, stripFollowup bool, replyTransformVer uint64, replyTransform func(string) string) {
 	if a == nil || v == nil {
 		return false, false, 0, nil
@@ -122,7 +121,6 @@ func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp
 	vp.WindowCacheStart, vp.WindowCacheEnd, vp.WindowCacheTotal, vp.WindowCacheValid = startRound, endRound, totalRounds, true
 	return items[:len(items):len(items)], startRound, endRound, totalRounds, roundWeights
 }
-
 func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool, rtVer uint64, rtFn func(string) string) []state.TranscriptItem {
 	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup, rtVer)
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
@@ -132,7 +130,6 @@ func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThink
 	v.TranscriptCacheItems, v.TranscriptCacheSig, v.TranscriptCacheCount, v.TranscriptCacheValid = items, sig, len(v.Messages), true
 	return items[:len(items):len(items)]
 }
-
 func joinSelectedTexts(parts []ui.SelectedText) string {
 	return display.FormatSelectedTexts(parts, nil)
 }
@@ -180,8 +177,8 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 	})
 }
 
-// buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并挂载操作栏。
-func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx, userSeq int, isLastRound, showActions bool, turnHovered func() bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
+// buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并响应式挂载操作栏。
+func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, rowKey string, readSnap func() transcriptSnap, turnHovered func() bool, p theme.Palette) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
@@ -191,9 +188,14 @@ func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatP
 		if !suppressed {
 			chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 			markdown.ViewChunk(doc, chunkIdx, mdOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)))
-		}
-		if showActions && strings.TrimSpace(m.Text) != "" && !suppressed {
-			a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, userSeq, isLastRound, turnHovered, stats, sessionRunning, p)
+			if strings.TrimSpace(m.Text) != "" {
+				ui.DynamicOn(func() replyActionSig { return replyActionSigOf(snapReplyMeta(readSnap(), rowKey)) }, func(sig replyActionSig) {
+					if sig.show {
+						rm := ui.Untrack(func() replyRowMeta { return snapReplyMeta(readSnap(), rowKey) })
+						a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, turnHovered, rm.stats, rm.running, p)
+					}
+				})
+			}
 		}
 	})
 }
@@ -380,17 +382,18 @@ func (a *view) computeTranscriptSnap(view *state.SessionView, cp *pane.ChatPane,
 	if vp.Slack > 0 {
 		items = append(items, state.TranscriptItem{Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1})
 	}
-	// 将易变的工具成员与运行尾抽离到 groups/tail 响应式读取，使 ui.List 在流式和跨步更新期间零重建。
-	groups, listItems := make(map[string]liveToolGroup, 4), make([]state.TranscriptItem, len(items))
-	var tail liveTailState
+	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List 在流式与跨步全周期 0 销毁 0 重建。
+	groups, listItems, tail := make(map[string]liveToolGroup, 4), make([]state.TranscriptItem, len(items)), liveTailState{running: view.Cancel != nil}
 	for i, it := range items {
 		row := it
 		if it.Kind == state.ItemToolGroup {
-			groups[it.GroupKey], row.GroupMembers, row.SessionActive = liveToolGroup{it.GroupMembers, it.SessionActive}, nil, false
+			groups[it.GroupKey], row.GroupMembers = liveToolGroup{it.GroupMembers, it.SessionActive}, nil
 		}
 		if it.Kind == state.ItemTail || it.HasTail {
-			tail, row.TurnMessages, row.LastReplyMsg, row.SessionActive = liveTailState{it.TurnMessages, it.LastReplyMsg, it.SessionActive}, nil, nil, false
+			tail, row.TurnMessages, row.LastReplyMsg = liveTailState{it.TurnMessages, it.LastReplyMsg, it.SessionActive}, nil, nil
 		}
+		row.HasTail, row.SessionActive, row.ThinkingLive, row.IsLastUser = false, false, false, false
+		row.ShowActions, row.IsTurnTail, row.IsLastRound, row.UserSeq, row.TurnStats = false, false, false, 0, nil
 		listItems[i] = row
 	}
 	return transcriptSnap{items, listItems, groups, tail, startRound, endRound, totalRounds, roundWeights, hasLater, holding, pendingPlan, pendingPlanExtra, vp.Slack}

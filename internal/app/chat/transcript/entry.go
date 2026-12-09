@@ -148,14 +148,12 @@ func paneID(cp *pane.ChatPane) string {
 	}
 	return ""
 }
-
 func paneScopedKey(cp *pane.ChatPane, name string) string {
 	if cp != nil {
 		return cp.ScopedKey(name)
 	}
 	return name
 }
-
 func paneSessionID(cp *pane.ChatPane, sv *state.SessionView) string {
 	if cp != nil && cp.SessionID != "" {
 		return cp.SessionID
@@ -165,15 +163,12 @@ func paneSessionID(cp *pane.ChatPane, sv *state.SessionView) string {
 	}
 	return ""
 }
-
 func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
-	sid := paneSessionID(cp, sv)
-	if sid != "" {
+	if sid := paneSessionID(cp, sv); sid != "" {
 		return a.SessionCWD(sid)
 	}
 	return a.CurrentSessionCWD()
 }
-
 func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
 		if a.host.AddQuote != nil {
@@ -186,12 +181,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 		return
 	}
 	cp.Composer.NextQuoteID++
-	cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{
-		Id:            fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID),
-		Text:          text,
-		From:          from,
-		PendingInsert: true,
-	})
+	cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID), Text: text, From: from, PendingInsert: true})
 	if cp.Composer.InputHandle.Valid() {
 		cp.Composer.InputHandle.Focus()
 	}
@@ -348,10 +338,7 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 		switch items[len(items)-1].Kind {
 		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
 			last := &items[len(items)-1]
-			last.HasTail = true
-			last.TurnMessages = lastTurn
-			last.LastReplyMsg = lastReply
-			last.SessionActive = running
+			last.HasTail, last.TurnMessages, last.LastReplyMsg, last.SessionActive = true, lastTurn, lastReply, running
 			return items
 		}
 	}
@@ -386,6 +373,21 @@ func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *
 			out.ConversationCardIDs[cardID] = struct{}{}
 		}
 	}
+}
+
+func (a *view) syncVisiblePluginCardsForSnap(cp *pane.ChatPane, sid string, view *state.SessionView, listEl *ui.ListElement[state.TranscriptItem, string], items []state.TranscriptItem) {
+	if a.host.SyncVisiblePluginCards == nil {
+		return
+	}
+	vis := VisiblePluginCards{CallIDs: map[string]struct{}{}, DeliverySeqs: map[int]struct{}{}, ConversationCardIDs: map[string]struct{}{}}
+	first, last := listEl.Visible()
+	if last <= first {
+		first, last = 0, len(items)
+	}
+	for i := max(0, first); i < min(len(items), last); i++ {
+		recordVisiblePluginCardItem(items[i], sid, view, &vis)
+	}
+	a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
 }
 
 func boolFloat(b bool) float32 {

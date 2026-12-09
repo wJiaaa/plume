@@ -85,7 +85,7 @@ func (st *viewState) list(c *ui.Context, r *blockRow) {
 			}))
 			item.el.Children(func() {
 				st.marker(r, item, ordered, marker, depth)
-				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() { st.blocks(c, item) })
+				ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { st.blocks(c, item) })
 			})
 		})
 	})

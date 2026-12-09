@@ -189,7 +189,7 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 	if a.host.ReplyMarkdownTheme != nil {
 		st.Md.Theme = a.host.ReplyMarkdownTheme(p)
 	}
-	st.Md.WrapCode = true
+	st.Md.WrapCode = previewMarkdownWrapCode(len(st.Text))
 	st.Md.ShareSelection = true
 	st.Md.Reveal = nil
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
@@ -223,12 +223,12 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 					ui.Box().Key(fmt.Sprintf("prev-md-chunk-wrap-%d-%d", tab.Id, i)).Style(
-						s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 20, botPad, 20),
+						s.Width(s.Fill), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 20, botPad, 20),
 					).Children(func() {
 						markdown.ViewChunk(prep, i, &st.Md).Key(fmt.Sprintf("prev-md-chunk-%d-%d-%d", tab.Id, st.ContentGen, i))
 					})
 				})
-			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(1).OnWidth(anchor.OnWidth)
+			}).RowStyle(s.Of(s.Radius(0), s.Padding(0), s.Width(s.Fill))).Overscan(previewMarkdownOverscan(len(st.Text))).OnWidth(anchor.OnWidth)
 			listEl.HoldRow(func() (int, float32, bool) {
 				return anchor.Resolve(listEl.Bounds, listEl.Visible, func() float32 { return ui.Untrack(scrollSt.Y) }, nil)
 			})
@@ -252,7 +252,7 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 			ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id)).Style(
-				s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 32, 20),
+				s.Width(s.Fill), s.MinWidth(0), s.MaxWidth(896), s.Padding(16, 20, 32, 20),
 			).Children(func() {
 				markdown.View(st.Text, &st.Md).Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen))
 			})

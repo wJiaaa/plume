@@ -82,6 +82,10 @@ func (st *viewState) update(text string, streaming bool) {
 	if st.reveal.Last.IsZero() {
 		st.reveal.Last = now
 	}
+	if st.pass == 0 && st.initialShown > 0 {
+		st.reveal.SeedShown(text, st.initialShown)
+		st.initialShown = 0
+	}
 	shown, revealing := st.reveal.Step(text, streaming, st.o.Reveal)
 	activeStream := streaming || revealing
 	st.doc.SetStreaming(activeStream)
@@ -130,8 +134,7 @@ func (st *viewState) update(text string, streaming bool) {
 	if !revealing && !st.reveal.Fading() {
 		st.reveal.Last = time.Time{}
 	} else if !st.ticking {
-		st.ticking = true
-		st.stopTick = st.c.After(16*time.Millisecond, func() {
+		st.ticking, st.stopTick = true, st.c.After(16*time.Millisecond, func() {
 			st.ticking = false
 			st.tick.Update(func(n int) int { return n + 1 })
 		})

@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -332,51 +333,37 @@ func SmallPillButton(key, label string, p theme.Palette, disabled bool, onClick 
 	})
 }
 
-// ExtractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值。
+// ExtractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值，正确解码 \uXXXX（含代理对）并安全裁掉尾部残缺转义。
 func ExtractStreamedJSONString(partial, key string) string {
-	if partial == "" || key == "" {
-		return ""
+	return extractJSONStringField(partial, key, true)
+}
+
+// ExtractPartialJSONString 在不完整流式 JSON 中提取指定 key 的已写出字符串前缀（未闭合时同样解码 \uXXXX 并安全截断残缺转义）。
+func ExtractPartialJSONString(partial, key string) string {
+	return extractJSONStringField(partial, key, false)
+}
+
+func precededByOddBackslashes(s string, pos int) bool {
+	n := 0
+	for i := pos - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
 	}
-	needle := `"` + key + `"`
-	idx := strings.Index(partial, needle)
-	if idx < 0 {
-		return ""
-	}
-	rest := partial[idx+len(needle):]
-	colon := strings.IndexByte(rest, ':')
-	if colon < 0 {
-		return ""
-	}
-	rest = strings.TrimLeft(rest[colon+1:], " \t\r\n")
-	if len(rest) == 0 || rest[0] != '"' {
-		return ""
-	}
-	var out strings.Builder
-	escaped := false
-	for i := 1; i < len(rest); i++ {
-		ch := rest[i]
-		if escaped {
-			switch ch {
-			case 'n':
-				out.WriteByte('\n')
-			case 't':
-				out.WriteByte('\t')
-			case 'r':
-				out.WriteByte('\r')
-			default:
-				out.WriteByte(ch)
-			}
-			escaped = false
-			continue
+	return n%2 == 1
+}
+
+func trimTrailingIncompleteJSONEscape(s string) string {
+	if idx := strings.LastIndex(s, `\u`); idx >= 0 && len(s)-idx < 6 && !precededByOddBackslashes(s, idx) {
+		if _, err := strconv.ParseUint(s[idx+2:], 16, 16); err == nil || idx+2 == len(s) {
+			s = s[:idx]
 		}
-		if ch == '\\' {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			return out.String()
-		}
-		out.WriteByte(ch)
 	}
-	return ""
+	if len(s) > 0 && s[len(s)-1] == '\\' && !precededByOddBackslashes(s, len(s)-1) {
+		s = s[:len(s)-1]
+	}
+	if len(s) >= 6 && s[len(s)-6] == '\\' && s[len(s)-5] == 'u' && !precededByOddBackslashes(s, len(s)-6) {
+		if v, err := strconv.ParseUint(s[len(s)-4:], 16, 16); err == nil && v >= 0xD800 && v <= 0xDBFF {
+			s = s[:len(s)-6]
+		}
+	}
+	return s
 }

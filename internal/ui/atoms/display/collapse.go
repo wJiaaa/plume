@@ -222,28 +222,13 @@ type revealFrameState struct {
 	visibleH float32
 }
 
-// RevealRows 使用双级串联临界阻尼弹簧实现连续新增行的顺滑露出（位置、速度与加速度全程连续）。
-func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func()) {
-	readCount, _, isStatic := intValueReader(rowCount)
+func mountRevealClip(key string, viewSig *ui.Signal[revealFrameState], fn func()) ui.Element {
 	clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
-	if isStatic || reduced {
-		clip.Children(func() {
-			inner := ui.Column().Key(key+"-inner").Style(s.Width(s.Fill), s.NoShrink(true))
-			if fn != nil {
-				inner.Children(fn)
-			}
-		})
-		return
-	}
-
-	viewSig := ui.NewSignal(revealFrameState{})
 	var inner ui.Element
 	clip.Children(func() {
 		inner = ui.Column().Key(key+"-inner").Style(
 			s.Width(s.Fill), s.NoShrink(true),
-			s.When(func() bool { return viewSig.Get().active },
-				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
-			),
+			s.When(func() bool { return viewSig.Get().active }, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0)),
 		)
 		if fn != nil {
 			inner.Children(fn)
@@ -256,14 +241,25 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 		}
 		return s.Of(s.Overflow(s.ClipY), s.Height(st.visibleH))
 	}))
+	return inner
+}
 
-	seenRows := ui.Untrack(readCount)
-	pendingRows := 0
-	pendingFrames := 0
-	lastTotalH := 0.0
+// RevealRows 使用双级串联临界阻尼弹簧实现连续新增行的顺滑露出（位置、速度与加速度全程连续）。
+func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func()) {
+	readCount, _, isStatic := intValueReader(rowCount)
+	if isStatic || reduced {
+		ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+			inner := ui.Column().Key(key+"-inner").Style(s.Width(s.Fill), s.NoShrink(true))
+			if fn != nil {
+				inner.Children(fn)
+			}
+		})
+		return
+	}
+	viewSig := ui.NewSignal(revealFrameState{})
+	inner := mountRevealClip(key, viewSig, fn)
+	seenRows, pendingRows, pendingFrames, lastTotalH, active := ui.Untrack(readCount), 0, 0, 0.0, false
 	var ramp, shown Spring
-	active := false
-
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		innerH := float64(inner.Bounds().H)
 		if !active {
@@ -275,39 +271,23 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 		if pendingRows > 0 {
 			if innerH > lastTotalH+0.5 {
 				added := innerH - lastTotalH
-				ramp.At += added
-				shown.At += added
-				lastTotalH = innerH
-				pendingRows = 0
-				pendingFrames = 0
-			} else {
-				pendingFrames++
-				if pendingFrames >= 2 {
-					lastTotalH = innerH
-					pendingRows = 0
-					pendingFrames = 0
-				}
+				ramp.At, shown.At, lastTotalH, pendingRows, pendingFrames = ramp.At+added, shown.At+added, innerH, 0, 0
+			} else if pendingFrames++; pendingFrames >= 2 {
+				lastTotalH, pendingRows, pendingFrames = innerH, 0, 0
 			}
 		}
-		dtMs := float64(f.Delta) / float64(time.Millisecond)
-		if dtMs > 50 {
-			dtMs = 50
-		}
+		dtMs := min(50.0, float64(f.Delta)/float64(time.Millisecond))
 		if pendingRows == 0 && dtMs > 0 {
 			omega := 1.0 / revealRowsTauMs
 			AdvanceSpring(&ramp, 0, omega, dtMs)
 			AdvanceSpring(&shown, ramp.At, 2*omega, dtMs)
 			if shown.At < 0.5 && ramp.At < 0.5 {
-				ramp = Spring{}
-				shown = Spring{}
-				active = false
-				lastTotalH = innerH
+				ramp, shown, active, lastTotalH = Spring{}, Spring{}, false, innerH
 				viewSig.Set(revealFrameState{})
 				return false
 			}
 		}
-		visH := float32(max(0.0, lastTotalH-shown.At))
-		viewSig.Set(revealFrameState{active: true, visibleH: visH})
+		viewSig.Set(revealFrameState{active: true, visibleH: float32(max(0.0, lastTotalH-shown.At))})
 		return true
 	})
 	loop.Stop()
@@ -319,30 +299,75 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 			lastTotalH = float64(h)
 		}
 	})
-
 	ui.Watch(readCount, func(next, _ int) {
 		innerH := float64(inner.Bounds().H)
 		if next > seenRows {
-			if live && lastTotalH > 0 {
-				pendingRows += next - seenRows
-				pendingFrames = 0
-				active = true
-				viewSig.Set(revealFrameState{active: true, visibleH: float32(max(0.0, lastTotalH-shown.At))})
-				loop.Start()
+			if live {
+				if lastTotalH == 0 && seenRows > 0 && innerH > 0 {
+					lastTotalH = innerH
+				}
+				if lastTotalH > 0 || seenRows == 0 {
+					pendingRows, pendingFrames, active = pendingRows+next-seenRows, 0, true
+					viewSig.Set(revealFrameState{active: true, visibleH: float32(max(0.0, lastTotalH-shown.At))})
+					loop.Start()
+				} else if innerH > 0 {
+					lastTotalH = innerH
+				}
 			} else if innerH > 0 {
 				lastTotalH = innerH
 			}
 			seenRows = next
 		} else if next < seenRows {
-			seenRows = next
-			pendingRows = 0
-			pendingFrames = 0
-			lastTotalH = innerH
-			ramp = Spring{}
-			shown = Spring{}
-			active = false
+			seenRows, pendingRows, pendingFrames, lastTotalH = next, 0, 0, innerH
+			ramp, shown, active = Spring{}, Spring{}, false
 			loop.Stop()
 			viewSig.Set(revealFrameState{})
 		}
 	})
+}
+
+// RevealEntrance 为实时新挂载的流式块（如正文后紧接插入的新工具组）提供首帧 0 高起步的双级临界阻尼弹簧高度缓释，
+// 消除新行首帧硬撑高度触发 ui.List.FollowEnd 单帧硬拉跳屏；历史加载或减弱动效时零开销直接满高。
+func RevealEntrance(key string, live, reduced bool, fn func()) {
+	if !live || reduced {
+		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
+		if fn != nil {
+			clip.Children(fn)
+		}
+		return
+	}
+	viewSig := ui.NewSignal(revealFrameState{active: true})
+	inner := mountRevealClip(key, viewSig, fn)
+	measured, emptyFrames, targetH := false, 0, 0.0
+	var ramp, shown Spring
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		innerH := float64(inner.Bounds().H)
+		if !measured {
+			if innerH > 0.5 {
+				measured, targetH, ramp.At, shown.At = true, innerH, innerH, innerH
+			} else if emptyFrames++; emptyFrames >= 3 {
+				viewSig.Set(revealFrameState{})
+				return false
+			} else {
+				return true
+			}
+		} else if innerH > targetH+0.5 {
+			added := innerH - targetH
+			ramp.At, shown.At, targetH = ramp.At+added, shown.At+added, innerH
+		} else if innerH > 0 && innerH < targetH-0.5 {
+			targetH, ramp.At, shown.At = innerH, min(ramp.At, innerH), min(shown.At, innerH)
+		}
+		if dtMs := min(50.0, float64(f.Delta)/float64(time.Millisecond)); dtMs > 0 {
+			omega := 1.0 / revealRowsTauMs
+			AdvanceSpring(&ramp, 0, omega, dtMs)
+			AdvanceSpring(&shown, ramp.At, 2*omega, dtMs)
+			if shown.At < 0.5 && ramp.At < 0.5 {
+				viewSig.Set(revealFrameState{})
+				return false
+			}
+		}
+		viewSig.Set(revealFrameState{active: true, visibleH: float32(max(0.0, targetH-shown.At))})
+		return true
+	})
+	ui.OnCleanup(loop.Stop)
 }

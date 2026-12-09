@@ -45,13 +45,17 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
 	cwd, hideFollowup := a.paneCWD(cp, view), a.shouldHideFollowupFor(view, cp, m)
+	rowKey := fmt.Sprintf("reply-%d", m.Id)
 	readMeta := func() replyRowMeta {
 		if readSnap == nil {
-			return replyRowMeta{showActions, isLastRound, sessionRunning, userSeq, stats}
+			return replyRowMeta{showActions, isLastRound, false, sessionRunning, userSeq, stats}
 		}
-		return snapReplyMeta(readSnap(), m.Id)
+		return snapReplyMeta(readSnap(), rowKey)
 	}
 	if m.Done && m.Pace == nil {
+		if len(m.Text) > m.RevealedPrefix {
+			m.RevealedPrefix = len(m.Text)
+		}
 		c := ui.Current()
 		if onReveal != nil {
 			c.Post(func() { onReveal(true) })
@@ -73,8 +77,7 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 				chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 				markdown.View(a.transformReplyText(view, cp, m, m.Text, false, hideFollowup), mdOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 			}
-			type staticActKey struct{ show, last, run bool }
-			ui.DynamicOn(func() staticActKey { rm := readMeta(); return staticActKey{rm.showActions, rm.isLastRound, rm.running} }, func(ak staticActKey) {
+			ui.DynamicOn(func() replyActionSig { return replyActionSigOf(readMeta()) }, func(ak replyActionSig) {
 				if ak.show && !suppressed && strings.TrimSpace(m.Text) != "" {
 					rm := ui.Untrack(readMeta)
 					a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running, p)
@@ -125,7 +128,12 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 		}
 		return a.transformReplyText(view, cp, m, prefix, isStreaming, hideFollowup), !isStreaming, isStreaming, false, nextWake
 	}
+	prevShown := max(m.RevealedPrefix, m.Pace.MaxShown())
 	initText, initDone, initLive, initSup, initWake := evalPace(c.Now())
+	initSeed := min(len(initText), prevShown)
+	if !initSup && len(initText) > m.RevealedPrefix {
+		m.RevealedPrefix = len(initText)
+	}
 	renderedSig, streamDoneSig, liveGrowthSig, suppressedSig := ui.NewSignal(initText), ui.NewSignal(initDone), ui.NewSignal(initLive), ui.NewSignal(initSup)
 	scheduleWake := func(now, wake time.Time) {
 		if wake.IsZero() {
@@ -143,6 +151,9 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 		txt, done, live, sup, wake := evalPace(now)
 		setIfChanged(suppressedSig, sup)
 		if !sup {
+			if len(txt) > m.RevealedPrefix {
+				m.RevealedPrefix = len(txt)
+			}
 			setIfChanged(renderedSig, txt)
 		}
 		setIfChanged(streamDoneSig, done)
@@ -163,18 +174,21 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	col.Children(func() {
 		chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, func() ui.Element {
-			mdEl = markdown.Stream(renderedSig, streamDoneSig, mdOpts)
+			mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, mdOpts)
 			mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 			return mdEl.Element
 		})
-		type revealState struct{ rev, suppressed, show, last, run bool }
+		type revealState struct {
+			rev, suppressed bool
+			act             replyActionSig
+		}
 		revealedMemo := ui.NewMemo(func() revealState {
-			rm := readMeta()
+			act := replyActionSigOf(readMeta())
 			if suppressedSig.Get() {
-				return revealState{true, true, rm.showActions, rm.isLastRound, rm.running}
+				return revealState{true, true, act}
 			}
 			rev := streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get())
-			return revealState{rev, false, rm.showActions, rm.isLastRound, rm.running}
+			return revealState{rev, false, act}
 		})
 		type promoteKey struct {
 			rs    revealState
@@ -185,8 +199,7 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 			if vp != nil {
 				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
 			}
-			atEnd := vp != nil && ((vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2))
-			return promoteKey{revealedMemo.Get(), atEnd}
+			return promoteKey{revealedMemo.Get(), vp != nil && ((vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2))}
 		}
 		maybePromote := func(pk promoteKey) {
 			if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
@@ -206,7 +219,7 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 			maybePromote(pk)
 		})
 		ui.DynamicOn(revealedMemo.Get, func(rs revealState) {
-			if !rs.show || rs.suppressed || strings.TrimSpace(m.Text) == "" {
+			if !rs.act.show || rs.suppressed || strings.TrimSpace(m.Text) == "" {
 				return
 			}
 			if rs.rev {
@@ -221,16 +234,18 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 
 // buildThinkingBlockFor 消费 msg.EnsureStream() 绘制可折叠思考过程块。
 func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
-	c := ui.Current()
-	msgs, cwd, reduced := locales.In(c.Locale()), a.paneCWD(cp, view), a.ReduceMotion() || p.Reduced
-	stateKey, ss := fmt.Sprintf("think-%d", m.Id), m.EnsureStream()
+	a.buildThinkingBlockLiveFor(view, cp, m, func() bool { return live }, p)
+}
+func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, readLive func() bool, p theme.Palette) {
+	c, cwd, reduced := ui.Current(), a.paneCWD(cp, view), a.ReduceMotion() || p.Reduced
+	msgs, stateKey, ss := locales.In(c.Locale()), fmt.Sprintf("think-%d", m.Id), m.EnsureStream()
+	liveMemo := ui.NewMemo(func() bool { return readLive != nil && readLive() })
 	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
-	if live && !m.ThinkingStartedAt.IsZero() {
-		startIntervalTicker(c, 250*time.Millisecond, func() bool { return !m.Done }, nowSig.Set)
+	if ui.Untrack(liveMemo.Get) && !m.ThinkingStartedAt.IsZero() {
+		startIntervalTicker(c, 250*time.Millisecond, func() bool { return liveMemo.Peek() && !m.Done }, nowSig.Set)
 	}
-
 	summaryMemo := ui.NewMemo(func() [2]string {
-		if !live {
+		if !liveMemo.Get() {
 			return [2]string{thoughtDurationLabelFor(msgs, m.ThinkingDurationMs), ""}
 		}
 		if m.ThinkingStartedAt.IsZero() {
@@ -239,16 +254,14 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 		elapsed := max(time.Duration(0), nowSig.Get().Sub(m.ThinkingStartedAt))
 		return [2]string{kit.LiveThinkingWordFor(msgs, elapsed), kit.FormatElapsed(elapsed)}
 	})
-
 	palSig, headHovered, hdrHovered := ui.NewSignal(p), ui.NewSignal(false), ui.NewSignal(false)
 	fgAnim := anim.ChevronHoverColor(palSig, hdrHovered, func(pl theme.Palette) s.Color { return pl.InkMuted }, func(pl theme.Palette) s.Color { return pl.Ink })
-
 	var bodyShown ui.Reader[float32]
 	var bodyBoxEl ui.Element
 	ui.Column().Key(paneScopedKey(cp, "think-wrap-"+stateKey)).Style(s.Width(s.Fill)).Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "think-head-"+stateKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26), s.Gap(4), s.Align(s.Center)).OnHover(headHovered.Set).Children(func() {
 			modelID, modelName := a.ResolveMessageModel(cp, view, m)
-			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, live, headHovered, p, reduced)
+			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, liveMemo, headHovered, p, reduced)
 			hdr := ui.ButtonBase().Key(paneScopedKey(cp, "think-hdr-"+stateKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(26), s.Padding(0, 8, 0, 2), s.Radius(p.RPill), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Background(hoverColor(hdrHovered, s.Transparent, p.CardHover))).Label(func() string { return msgs.ChatThinkingLabel(summaryMemo.Get()[0]) }).Expanded(openSig).OnHover(hdrHovered.Set).OnClick(func() {
 				next, shrinking := !openSig.Peek(), float32(0)
 				if !next {
@@ -262,7 +275,7 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 				view.SetGroupOpen(stateKey, next)
 				m.ThinkingOpen = next
-				if next && live {
+				if next && liveMemo.Peek() {
 					m.ThinkingPinned = true
 				}
 				openSig.Set(next)
@@ -270,27 +283,23 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 			theme.ApplyPressMotion(hdr, reduced)
 			hdr.Children(func() {
 				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
-					swapPrefix := "done:"
-					if live {
-						swapPrefix = "live:"
-					}
-					anim.PlumeSwapText(paneScopedKey(cp, "think-word-"+stateKey), func() string { return swapPrefix + summaryMemo.Get()[0] }, func() string { return summaryMemo.Get()[0] }, 13, p.InkMuted, p.Ink, live, reduced)
-					if live {
+					ui.Show(liveMemo.Get, func() {
+						anim.PlumeSwapText(paneScopedKey(cp, "think-word-live-"+stateKey), func() string { return "live:" + summaryMemo.Get()[0] }, func() string { return summaryMemo.Get()[0] }, 13, p.InkMuted, p.Ink, true, reduced)
 						ui.Show(func() bool { return summaryMemo.Get()[1] != "" }, func() {
 							ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(func() s.Color { return fgAnim.Get().Alpha(0.45) }), s.NoShrink(true))
 							ui.Text(func() string { return summaryMemo.Get()[1] }).Style(s.FontSize(12.5), s.TextColor(fgAnim.Get), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 						})
-					} else {
+					}, func() {
+						anim.PlumeSwapText(paneScopedKey(cp, "think-word-done-"+stateKey), func() string { return "done:" + summaryMemo.Get()[0] }, func() string { return summaryMemo.Get()[0] }, 13, p.InkMuted, p.Ink, false, reduced)
 						anim.RotatingChevron(openSig, 12, p.InkMuted.Alpha(0.75), 0.25, reduced)
-					}
+					})
 				})
 			})
 		})
-
 		bodyShown = anim.PlumeCollapse(paneScopedKey(cp, "think-body-"+stateKey), openSig, reduced, func() {
 			bodyBoxEl = ui.Box().Style(s.Width(s.Fill), s.Margin(4, 0, 2, 0), s.BorderWidth(0, 0, 0, 1.5), s.BorderColor(p.Line), s.Padding(2, 0, 2, 12))
 			bodyBoxEl.Children(func() {
-				if live {
+				ui.Show(liveMemo.Get, func() {
 					type liveThinkTail struct {
 						shown   string
 						omitted int
@@ -312,10 +321,9 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 						})
 						ui.Text(func() string { return tailMemo.Get().shown }).Style(s.FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)), s.LineHeight(1.5), s.TextColor(p.InkFaint)).Selectable()
 					})
-				} else {
-					thinkMD := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, m.Id, chatmd.KindThinking)
-					markdown.View(m.Thinking, thinkMD).Key(paneScopedKey(cp, "think-md-"+stateKey))
-				}
+				}, func() {
+					markdown.View(m.Thinking, chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, m.Id, chatmd.KindThinking)).Key(paneScopedKey(cp, "think-md-"+stateKey))
+				})
 			})
 		})
 	})
@@ -331,7 +339,6 @@ func thoughtDurationLabelFor(m locales.Messages, durationMs int64) string {
 		return m.ChatThinkingDurationMinSec(secs/60, secs%60)
 	}
 }
-
 func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitted int) {
 	runes := []rune(text)
 	if len(runes) <= keepRunes {
@@ -346,11 +353,8 @@ func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitt
 	}
 	return string(runes[cut:]), cut
 }
-
 func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
-	cards.BuildRetryRowFor(func(k string) string { return paneScopedKey(cp, k) }, a.ReduceMotion() || p.Reduced, m, p, func(now time.Time, shrinking float32) {
-		a.HoldTranscriptFor(cp, view, now, shrinking)
-	})
+	cards.BuildRetryRowFor(func(k string) string { return paneScopedKey(cp, k) }, a.ReduceMotion() || p.Reduced, m, p, func(now time.Time, shrinking float32) { a.HoldTranscriptFor(cp, view, now, shrinking) })
 }
 
 // specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，避免后台子代理广播导致插件卡片重建。

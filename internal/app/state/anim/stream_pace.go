@@ -69,6 +69,14 @@ func (sp *StreamPace) ms(now time.Time) float64 {
 	return float64(now.Sub(sp.origin)) / float64(time.Millisecond)
 }
 
+// MaxShown 返回该时间线已稳定放出过的最大原文字节前缀（不可逆高水位）。
+func (sp *StreamPace) MaxShown() int {
+	if sp == nil {
+		return 0
+	}
+	return sp.maxShown
+}
+
 // advanceReplyPrefix 返回本帧已放出的字节数和下次需要刷新正文的时间。静态历史不建逐字时间线，
 // 正在收尾的回复仍放完最后一批再释放；之后的淡入由 Markdown 视图自己持有。
 func AdvanceReplyPrefix(pace **StreamPace, text string, done bool, now time.Time, reduced bool) (int, time.Time) {
